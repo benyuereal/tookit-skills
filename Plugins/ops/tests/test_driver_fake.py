@@ -217,3 +217,17 @@ def test_candidates_loader_accepts_bare_list(tmp_path):
     import backends
     d = backends._load_candidates(card)
     assert d["candidates"][0]["id"] == "c1"
+
+
+def test_no_work_record_carries_queue_diagnosis():
+    """NO_WORK 的 change 要能回答"为什么没得派"，否则只能人去翻卡。"""
+    class B(D.FakeBackend):
+        def queue_summary(self):
+            return {"total": 3, "implemented": 1, "no_variant": 2,
+                    "blocked": 0, "pending_runnable": 0}
+
+    be = B(work=False)
+    recs = D.iterate(be, 3, card="fake")
+    assert recs[0].verdict == "NO_WORK"
+    assert "缺 variant 2" in recs[0].change, recs[0].change
+    assert be.agent_calls == []

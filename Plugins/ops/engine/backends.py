@@ -439,6 +439,33 @@ class RealBackend:
                 return c
         return None
 
+    def queue_summary(self) -> dict:
+        """队列为什么没得派 —— 给 NO_WORK 的留痕用（不是判定）。"""
+        try:
+            cd = _load_candidates(self.card)
+        except Exception:                                    # noqa: BLE001
+            return {}
+        impl = self._implemented_variants()
+        out = {"total": 0, "implemented": 0, "no_variant": 0,
+               "blocked": 0, "pending_runnable": 0}
+        for c in cd.get("candidates") or []:
+            if not isinstance(c, dict):
+                continue
+            out["total"] += 1
+            st = str(c.get("status") or "")
+            v = str(c.get("variant") or "")
+            if st in ("done", "implemented"):
+                out["implemented"] += 1
+            elif st in ("blocked", "refuted"):
+                out["blocked"] += 1
+            elif not v:
+                out["no_variant"] += 1
+            elif v in impl:
+                out["implemented"] += 1
+            else:
+                out["pending_runnable"] += 1
+        return out
+
     @property
     def changed_files(self) -> list[str]:
         return self.git.changed_files
