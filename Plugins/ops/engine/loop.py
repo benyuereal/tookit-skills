@@ -1481,6 +1481,7 @@ def cmd_status(a):
     print("卡片      %s" % card)
     # **第一行就说下一步**。实测（2026-11-28）：C 臂唯一一次执行 loop.py 就是
     # `status`，读到「待做 0」就走了。它不会再读第二屏 —— 所以下一步必须在这儿。
+    _plan = None
     try:
         _ns = _nextstep()
         _plan = _ns.plan_next(card)
@@ -1532,6 +1533,25 @@ def cmd_status(a):
         hint, _needs_forge = next_step_hint(cands, runnable, card.name)
         if hint:
             print(hint)
+    if getattr(a, "json_out", False):
+        # 机器读的摘要：调 status 的人（driver/CI）不用解析上面那些中文行。
+        print(json.dumps({
+            "card": card.name,
+            "next": ({"action": _plan.get("action"), "why": _plan.get("why"),
+                      "cmd": _plan.get("cmd")} if _plan else None),
+            "candidates": {"pending": len(pend), "proposed": len(prop),
+                           "refuted": len(cands["refuted"]),
+                           "stalled": len(cands.get("stalled") or [])},
+            "records": {"total": len(recs), "rounds": len(_rounds),
+                        "reruns": len(_reruns)},
+            "directions": {k: {"refutes": v["refutes"],
+                               "exhausted": bool(v["exhausted"])}
+                           for k, v in sorted(table.items())},
+            "best": {str(k): {"tag": r.get("tag"), "cand_ms": r.get("cand_ms"),
+                              "base_ms": r.get("base_ms"),
+                              "delta_pct": r.get("delta_pct")}
+                     for k, r in sorted(best.items())},
+        }, ensure_ascii=False))
 
 
 def cmd_queue(a):
@@ -1578,8 +1598,31 @@ def cmd_queue(a):
         print()
         for prob in probs:
             print(_c("caveat " + prob, WARN))
+        if getattr(a, "json_out", False):
+            print(json.dumps(_queue_json(d, done), ensure_ascii=False))
         return 2
+    if getattr(a, "json_out", False):
+        print(json.dumps(_queue_json(d, done), ensure_ascii=False))
     return 0
+
+
+def _queue_json(d, done):
+    """`queue --json` 的形状：方向预算 + 待做 + 停滞 + 已判死。"""
+    def _cand(c):
+        return {"id": c.get("id"), "priority": c.get("priority"),
+                "direction": c.get("direction"), "status": c.get("status", "pending"),
+                "variant": c.get("variant"), "expect": c.get("expect"),
+                "ran": c.get("id") in done,
+                "fails": len(c.get("fails") or [])}
+    return {
+        "directions": {k: {"refutes": v["refutes"], "status": v["status"],
+                           "exhausted": bool(v["exhausted"]),
+                           "statement": v["statement"]}
+                       for k, v in sorted(direction_table(d).items())},
+        "candidates": [_cand(c) for c in d["candidates"] if isinstance(c, dict)],
+        "stalled": d.get("stalled") or [],
+        "refuted": d["refuted"],
+    }
 
 
 # 天花板 → 允许的动作类。这是 op-constrain 的替代：约束来自 roofline 的 verdict，
@@ -2383,6 +2426,8 @@ def cmd_report(a):
     frags = _report_fragments()
     if not recs:
         print(_report_fill(frags["cr_empty"]))
+        if getattr(a, "json_out", False):
+            print(json.dumps({"rows": [], "held": []}, ensure_ascii=False))
         return 1
     best = {}
     for r in recs:
@@ -2414,6 +2459,15 @@ def cmd_report(a):
             print(_report_fill(frags["cr_held_item"],
                                tag=tag, skv=skv, reasons=", ".join(reasons)))
         print(_report_fill(frags["cr_help"]))
+    if getattr(a, "json_out", False):
+        def _row(t):
+            skv, tag, r, reasons = t
+            return {"skv": skv, "tag": tag, "decision": r.get("decision"),
+                    "base_ms": r.get("base_ms"), "cand_ms": r.get("cand_ms"),
+                    "delta_pct": r.get("delta_pct"), "measure_mode": r.get("measure_mode"),
+                    "acc_ok": r.get("acc_ok"), "held": list(reasons or [])}
+        print(json.dumps({"rows": [_row(t) for t in rows],
+                          "held": [_row(t) for t in held]}, ensure_ascii=False))
     return 0
 
 
@@ -2855,10 +2909,16 @@ def main():
     ap.add_argument("-C", "--card", required=True, help="算子卡目录（含 candidates.yaml）")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    sub.add_parser("status", help="当前最强 + 待做 + 记录数")
-    sub.add_parser("queue", help="打印候选队列与已证伪清单")
+    st = sub.add_parser("status", help="当前最强 + 待做 + 记录数")
+    st.add_argument("--json", action="store_true", dest="json_out",
+                    help="末行输出结构化摘要（AUDIT-STRUCTURE S3）")
+    qp = sub.add_parser("queue", help="打印候选队列与已证伪清单")
+    qp.add_argument("--json", action="store_true", dest="json_out",
+                    help="末行输出队列结构化 JSON（出题/编排侧取数用）")
     rp = sub.add_parser("report", help="从记录渲染交付表（默认只出 claimable）")
     rp.add_argument("--all", action="store_true", help="也显示未达主张门槛的记录")
+    rp.add_argument("--json", action="store_true", dest="json_out",
+                    help="末行输出交付表的结构化 JSON（三臂报告等取数用）")
 
     e = sub.add_parser("enumerate", help="列出攻击面（direction 只能从这挑），标出已封的")
     e.add_argument("--new", action="store_true", help="只打印可用的 candidates.yaml 片段")

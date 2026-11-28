@@ -43,3 +43,35 @@ class TestCommandTemplate(unittest.TestCase):
     def test_unknown_template_is_loud(self):
         with self.assertRaises(KeyError):
             self.m.command("no-such-command")
+
+
+class TestRenderTemplates(unittest.TestCase):
+    """`render` 的约定：带后缀按原名读、只换 `{{key}}`（普通 `{}` 原样）、缺键空串。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.m = _load()
+
+    def test_suffix_template_is_read_as_is(self):
+        # judge 的生成物源码：`{}` 是 Python 字面量，不能吞掉
+        text = self.m.render("judge_runner.py", card="/c", repo="/r",
+                             engine="/e", evidence="vendor_library")
+        self.assertIn('CARD = Path(r"/c")', text)
+        self.assertIn("or {}", text)
+        self.assertNotIn("{{", text)
+
+    def test_missing_key_renders_empty(self):
+        out = self.m.render("explore")          # 不传任何上下文
+        self.assertNotIn("{{", out, "缺键必须渲染成空串，不能把占位符留在文本里")
+
+    def test_every_evidence_kind_has_a_note_template(self):
+        """judge 的结论句模板按证据种类选；文件名里的 `-` 要换掉。
+
+        2026-11-28 实测：`self-consistent-only` 少换一次就成了不存在的文件名，
+        judge 在写完 judge.py 之后崩掉（只有 vendor 卡能跑）。
+        """
+        prompts = REPO / "Plugins/ops/instrument/prompts"
+        for kind in ("self-consistent-only", "vendor_library"):
+            f = prompts / ("calibration_note_%s.md" % kind.replace("-", "_"))
+            self.assertTrue(f.is_file(), "缺结论句模板：%s" % f)
+            self.m.render("calibration_note_" + kind.replace("-", "_"))

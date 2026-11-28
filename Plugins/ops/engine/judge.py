@@ -139,6 +139,8 @@ def generate(card: Path, out: Path) -> int:
         return 2
 
     evidence = _evidence_kind(card)
+    # 证据种类 → 模板名（`self-consistent-only` 里的 `-` 不能直接进文件名）
+    note = render("calibration_note_" + evidence.replace("-", "_"))
     out.mkdir(parents=True, exist_ok=True)
     judge_py = out / "judge.py"
     # 生成物源码在 `instrument/prompts/judge_runner.py`（对外契约，不在代码里拼）
@@ -170,7 +172,7 @@ def generate(card: Path, out: Path) -> int:
         "calibration", card=str(card), shape=shape, evidence=evidence,
         calibrated_at=tol["calibrated_at"], calibration_cmd=tol["calibration_cmd"],
         # 结论句也按证据种类分模板（`calibration_note_<kind>.md`）
-        note=render("calibration_note_" + evidence)), encoding="utf-8")
+        note=note), encoding="utf-8")
 
     print("✓ judge 生成：%s" % out)
     print("  evidence_kind=%s  shape=%s" % (evidence, shape))

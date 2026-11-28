@@ -281,3 +281,28 @@ op_bootstrap → 补 reference → 跑一次基线 → floor → lang_select →
 - `advance` → `lang_select`（读 roofline，不读 skill 实现）
 - `forge_step` → `kernel_scaffold`（按路径加载，不靠 sys.path）
 - `op_bootstrap` → `floor` 的算法（复算 bytes，不重新实现地板）
+
+## 十一、机器可读契约（`--json`）与模板位置（2026-11-28）
+
+**规则**：中文输出是给人看的，**不是契约**；程序之间只走 `--json` 的末行。
+改一句 print 文案不能改变任何判定（此前 `claim` 靠 `"结论：**PASS**" in stdout` 判定，
+文案一改整条链静默失效）。
+
+| 命令 | 末行契约 | 字段 |
+|---|---|---|
+| `loop.py -C <卡> claim --tag <t> --json` | `{"tag","found","verdict","exit_code","checks":[{"key","name","passed","why"}],"reasons":[...]}` | `verdict` ∈ PASS/FAIL；`reasons` 是机器键（`caliber`/`reproducible`/`impl`/`env`/`evidence`） |
+| `loop.py -C <卡> run <tag>... --json` | `{"card","worst","ledger_dir","records": {tag: 记录}}` | 记录字段与 `runs/loop/*.jsonl` 同一份，不二次加工 |
+| `loop.py -C <卡> status --json` | `{"card","next","candidates","records","directions","best"}` | `next = {action,why,cmd}`，与 `nextstep.plan_next` 同源 |
+
+**消费者**：`engine/backends.py`（`EngineEvaluator` / `_claim_for`）只读 JSON；
+`tests/test_driver_fake.py::test_run_json_is_the_machine_contract` 钉住这一点。
+旧版引擎树不认识 `--json` 时，evaluator 去掉该参数重试一次（兼容装好的布局）。
+
+### 文本模板的唯一位置
+
+- **prompt / 报告 / 生成物源码**：`Plugins/ops/instrument/prompts/`（`{{key}}` 占位，
+  `instrument.render`）。judge 的生成物源码 `judge_runner.py`、SessionStart 开场白
+  `session_start.md` 都在这里，代码里不再出现大段字符串。
+- **可复制的展示命令**：`Plugins/ops/instrument/prompts/commands.yaml`（playbook）。
+  执行层仍用 argv list；这里只负责"复制粘贴即可"的那一行。
+- **scripts 侧**：`scripts/templates/`（`scripts/template_render.py`，同语义）。

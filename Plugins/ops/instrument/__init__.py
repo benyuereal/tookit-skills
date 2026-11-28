@@ -29,7 +29,7 @@ def _commands() -> dict:
     return yaml.safe_load((_DIR / "commands.yaml").read_text(encoding="utf-8")) or {}
 
 
-def command(name: str, **ctx) -> str:
+def command(name: str, /, **ctx) -> str:
     """渲染命令模板（playbook）。`{{key}}` → shlex 转义；`{{key:raw}}` → 原样。"""
     tpl = _commands().get(name)
     if tpl is None:
@@ -44,7 +44,7 @@ def command(name: str, **ctx) -> str:
     return _CMD_PLACEHOLDER.sub(_sub, tpl)
 
 
-def render(name: str, **ctx) -> str:
+def render(name: str, /, **ctx) -> str:
     """读 `prompts/<name>.md`（带了后缀就按原名，如生成物源码 `.py`），
     把 `{{key}}` 替换成 ctx[key]（缺失 → 空串）。"""
     fname = name if Path(name).suffix else "%s.md" % name
