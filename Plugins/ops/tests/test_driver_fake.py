@@ -200,3 +200,20 @@ def test_stop_reason_is_persisted_by_on_round():
         "iter": r.iter, "stop": r.stop_reason, "verdict": r.verdict}))
     assert [s["stop"] for s in saved] == [None, None, "rounds_done"], saved
     assert recs[-1].stop_reason == "rounds_done"
+
+
+def test_candidates_loader_accepts_bare_list(tmp_path):
+    """裸 list 的 candidates.yaml（4 张卡是这种布局）不许让 next_candidate 崩。
+
+    此前 backends 直接 yaml.safe_load 后 `.get("candidates")`，实测抛
+    `'list' object has no attribute 'get'`；归一化只在 engine/card.py。
+    """
+    import yaml
+    card = tmp_path / "op-fake"
+    card.mkdir()
+    (card / "candidates.yaml").write_text(
+        yaml.safe_dump([{"id": "c1", "status": "pending", "variant": "v1"}]),
+        encoding="utf-8")
+    import backends
+    d = backends._load_candidates(card)
+    assert d["candidates"][0]["id"] == "c1"

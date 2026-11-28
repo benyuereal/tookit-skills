@@ -23,6 +23,24 @@ from contract import (Backend, ENGINE_PATHS, NOISE_FLOOR,  # noqa: F401
                       correctness_of_decision)
 
 
+def _load_candidates(card: Path) -> dict:
+    """读候选队列：**唯一入口是 `engine/card.py`**（归一化 + overlay 合并只在那里）。
+
+    此前这里直接 `yaml.safe_load`，于是**裸 list 布局的卡**（op-gemm-bf16 /
+    op-mqa-logits / op-fusion-rmsnorm-rope / op-fusion-add-rmsnorm-quant）在
+    `next_candidate()` 里抛 `'list' object has no attribute 'get'` —— 同一个坑
+    在 `scripts/check_expect.py` 已经踩过一次（见 engine/card.py 的头注释）。
+    """
+    try:
+        from card import load_candidates            # engine/card.py
+        return load_candidates(card)
+    except ImportError:                              # 只装了部分引擎模块时
+        import yaml
+        d = yaml.safe_load((Path(card) / "candidates.yaml").read_text(
+            encoding="utf-8")) or {}
+        return {"candidates": d} if isinstance(d, list) else d
+
+
 class FakeBackend:
     """确定性 fake：不跑 GPU、不调 agent、不做 git。"""
 
@@ -299,9 +317,7 @@ class EngineEvaluator:
             or self._read_repeat_record()
         variant = ""
         try:
-            import yaml
-            cd = yaml.safe_load((self.card / "candidates.yaml").read_text(
-                encoding="utf-8")) or {}
+            cd = _load_candidates(self.card)
             for x in cd.get("candidates") or []:
                 if str(x.get("id")) == str(tag) and x.get("variant"):
                     variant = str(x["variant"])
@@ -406,9 +422,7 @@ class RealBackend:
         同一个候选连派 3 轮，每轮白等 20 分钟（HEALTHCHECK P1-4 实测）。
         """
         try:
-            import yaml
-            cd = yaml.safe_load((self.card / "candidates.yaml").read_text(
-                encoding="utf-8")) or {}
+            cd = _load_candidates(self.card)
         except Exception:                                    # noqa: BLE001
             return None
         impl = self._implemented_variants()
