@@ -158,25 +158,29 @@ def iterate(backend: Backend, rounds: int, card: str = "",
             noise_floor=noise,
             agent_meta=dict(getattr(backend, "last_agent_meta", {}) or {}),
         )
+        # 停止原因必须在**落盘之前**算好：早先的顺序是 append/on_round 之后才写
+        # stop_reason，于是磁盘上的最后一条永远 stop_reason=None（实测
+        # .artifacts/driver/records 的 223634 这次三轮全是 None）。
+        stop = None
+        if noops >= MAX_NOOP:
+            stop = ("agent_timeout"
+                    if str(change).startswith("[agent-timeout") else "noop")
+        elif impl_fails >= max_impl_fails:
+            stop = "impl_fails"
+        elif plateau >= max_plateau:
+            stop = "plateau"
+        elif i == rounds:
+            stop = "rounds_done"
+        rec.stop_reason = stop
+
         records.append(rec)
         if on_round is not None:
             # 每轮立即落盘：崩溃/超时最多丢当前这一轮，不会丢整次运行
             on_round(rec)
         if delta is not None:
             ratios.append(1.0 + delta)
-
-        if noops >= MAX_NOOP:
-            rec.stop_reason = ("agent_timeout"
-                               if str(change).startswith("[agent-timeout") else "noop")
+        if stop:
             break
-        if impl_fails >= max_impl_fails:
-            rec.stop_reason = "impl_fails"
-            break
-        if plateau >= max_plateau:
-            rec.stop_reason = "plateau"
-            break
-        if i == rounds:
-            rec.stop_reason = "rounds_done"
     return records
 
 

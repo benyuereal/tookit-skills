@@ -190,3 +190,13 @@ def test_realbackend_exposes_system_prompt_contract(tmp_path):
     assert be.env["OPS_WS"] == str(tmp_path.resolve())
     assert be.env["OPS_SYSTEM_PROMPT_FILE"].endswith("system_student.md")
     assert be.env["OPS_ENV_FILE"]
+
+
+def test_stop_reason_is_persisted_by_on_round():
+    """逐轮落盘必须带 stop_reason（此前先 on_round 再赋值 → 磁盘上永远是 None）。"""
+    saved = []
+    be = D.FakeBackend()
+    recs = D.iterate(be, 3, card="fake", on_round=lambda r: saved.append({
+        "iter": r.iter, "stop": r.stop_reason, "verdict": r.verdict}))
+    assert [s["stop"] for s in saved] == [None, None, "rounds_done"], saved
+    assert recs[-1].stop_reason == "rounds_done"
