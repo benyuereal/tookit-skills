@@ -655,20 +655,6 @@ def build_candidates_yaml(name, pattern, bytes_mb):
     }
 
 
-_PREFLIGHT_BLOCK = '''# **默认跑前置检查**（scripts/bench_preflight.py）。
-# 2026-11-25 的 5 小时根因是「设备绑定方式」问题 —— 纯 torch 探活查不出，
-# 必须用自定义 kernel 试。默认检查是为了不依赖「谁记得跑」。
-# 想跳过必须显式 --skip-preflight，且那时测出的数字不可信。
-if not %(a)s.skip_preflight:
-    try:
-        from bench_preflight import preflight
-    except ImportError:                                      # 没装检查器不阻塞
-        preflight = None
-    if preflight is not None and not preflight(
-            device=getattr(%(a)s, "device", None)):
-        print("✗ 前置检查未全过 —— 加 --skip-preflight 可强制继续，"
-              "但测出的数字不可信", file=sys.stderr)
-        return 2'''
 
 
 def _reindent(block, prefix):
@@ -705,7 +691,7 @@ def _inject_preflight(text):
             "模板结构变了，请同步更新 scripts/op_bootstrap._inject_preflight")
     ind, args, parser = m.group("ind"), m.group("args"), m.group("parser")
     arg_line = _preflight_arg(parser, ind)
-    block = _reindent(_PREFLIGHT_BLOCK % {"a": args}, ind)
+    block = _reindent(_render_text("bootstrap_preflight.py", a=args), ind)
     line = text[m.start():m.end()]
     rest = text[m.end():]
     if rest.startswith("\n"):

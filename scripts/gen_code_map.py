@@ -128,7 +128,7 @@ GROUPS = [
         ("scripts/send_report.py", "把进展汇报发到邮箱"),
         ("scripts/hygon-upstream-sync.py", "HYGON-AI GitHub 开源上游同步工具（dcu skills 用）"),
         ("scripts/gen_code_map.py", "生成 docs/CODE_MAP.md 本身（按角色分组；由测试守护，不许腐烂）"),
-        ("scripts/template_render.py", "scripts 侧的模板渲染器（{{key}} 占位；与 engine/instrument 同语义）"),
+        ("scripts/template_render.py", "scripts 侧的模板渲染器（{{key}} 占位；与 Plugins/ops/instrument 同语义）"),
     ]),
 ]
 

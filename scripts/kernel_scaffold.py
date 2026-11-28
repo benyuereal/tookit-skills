@@ -49,13 +49,21 @@ reduce-lastdim 的 HIP 骨架接受 3 个 tile 参数，缺省即默认值：
 """
 import argparse
 import json
-import re
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
+# 生成物源码放 scripts/templates/（带后缀按原名读）。
+# `-I` 不把脚本目录放进 sys.path（测试还按路径 importlib 加载），这里补一次。
+_SCRIPTS = Path(__file__).resolve().parent
+if str(_SCRIPTS) not in sys.path:
+    sys.path.append(str(_SCRIPTS))
+
+from template_render import render  # noqa: E402
+
 REPO = Path(__file__).resolve().parents[1]
+TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
 INSPECT_SO = REPO / "Plugins/ops/skills/op-hip-compile/inspect_so.py"
 
 # ---------------------------------------------------------------- 参数规范
@@ -84,137 +92,10 @@ PARAM_SPECS = {
     },
 }
 
-# ---------------------------------------------------------------- HIP 模板
-
-HIP_REDUCE = r'''// 由 kernel_scaffold.py 生成 —— 行内归约（RMSNorm 形态）的**可编译起点**
-//
-// 已做对的（不要改坏）：
-//   - 每行一个 block，整行读进 LDS 后做归约（避免两趟 HBM）
-//   - 用 float 累加，避免 bf16 精度损失
-//   - 归约走 warp shuffle，跨 warp 只过静态 LDS 的 warp_part 表
-//
-// **这是起点，不是最优解。** 已知可改的地方（agent 要自己判断哪个值得改）：
-//   1. LDS 用量：动态 = 行长 × 4 × BLOCK_ROWS。行长大时要分块 + 在线归约
-//   2. VGPR：当前每线程持 1~2 个元素。若用向量化（float4），VGPR 会涨但指令数会降
-//   3. 归约：跨 warp 现在是 LDS + barrier，可换 ds_bpermute 省掉一次屏障
-//   4. 向量宽度：读用 `__hip_bfloat16` 单元素，可改成 float4 一次读 4 个
-//   5. 驻留：threads=THREADS，动态 LDS=R*4*BLOCK_ROWS。用 inspect_so.py 算 CTA/CU 再定
-//
-// 编译：
-//   hipcc -O3 --offload-arch=gfx938 k.hip -o k
-// 看资源：
-//   python3 -I Plugins/ops/skills/op-hip-compile/inspect_so.py k --json
-#include <hip/hip_runtime.h>
-#include <hip/hip_bfloat16.h>
-#include <cstdio>
-#include <cstdlib>
-#include <cmath>
-
-using bf16 = hip_bfloat16;   // 本机头文件提供 operator float()，无 __bfloat162float
-
-// ---- tile 参数（由 --params 写入；改这里 = 改 kernel 结构） ----
-#define BLOCK_ROWS @BLOCK_ROWS@
-#define WARPS @WARPS@
-#define THREADS @THREADS@
-
-// RMSNorm(x) * weight —— 每 CTA 处理 BLOCK_ROWS 行
-__global__ void __launch_bounds__(THREADS) rmsnorm_kernel(
-    const bf16* __restrict__ x,
-    const bf16* __restrict__ w,
-    bf16* __restrict__ y,
-    int M, int H, float eps) {
-  extern __shared__ float sdata[];          // BLOCK_ROWS × 行长 H 个 float
-  // 静态 LDS：跨 warp 归约表；每行归一化因子复用 warp_part[r][0]。
-  // 大小恰为 BLOCK_ROWS*WARPS*4 字节 —— 会进 kernel metadata，可被 inspect_so 回读。
-  __shared__ float warp_part[BLOCK_ROWS][WARPS];
-
-  const int lane = threadIdx.x & 63;
-  const int warp = threadIdx.x >> 6;
-  const int row0 = blockIdx.x * BLOCK_ROWS;
-
-  // 1) 逐行读进 LDS 并归约平方和
-  for (int r = 0; r < BLOCK_ROWS; ++r) {
-    const int row = row0 + r;
-    if (row >= M) break;
-    float* s = sdata + (size_t)r * H;
-    const bf16* xr = x + (size_t)row * H;
-
-    float local = 0.f;
-    for (int i = threadIdx.x; i < H; i += THREADS) {
-      const float v = static_cast<float>(xr[i]);
-      s[i] = v;
-      local += v * v;
-    }
-
-    // 2) 归约：warp 内 shuffle → 每 warp 一份 → warp0 汇总（表长 = WARPS）
-    #pragma unroll
-    for (int o = 32; o > 0; o >>= 1) local += __shfl_down(local, o);
-    if (lane == 0) warp_part[r][warp] = local;
-    __syncthreads();
-    if (warp == 0) {
-      float v = (lane < WARPS) ? warp_part[r][lane] : 0.f;
-      #pragma unroll
-      for (int o = 32; o > 0; o >>= 1) v += __shfl_down(v, o);
-      if (lane == 0) warp_part[r][0] = sqrtf(v / (float)H + eps);
-    }
-    __syncthreads();
-  }
-
-  // 3) 从 LDS 读回并写 y（不再读一遍 HBM —— 本骨架最重要的设计）
-  for (int r = 0; r < BLOCK_ROWS; ++r) {
-    const int row = row0 + r;
-    if (row >= M) break;
-    const float* s = sdata + (size_t)r * H;
-    bf16* yr = y + (size_t)row * H;
-    const float inv = 1.f / warp_part[r][0];
-    for (int i = threadIdx.x; i < H; i += THREADS) {
-      const float v = s[i];
-      const float wv = static_cast<float>(w[i]);
-      yr[i] = bf16(v * inv * wv);
-    }
-  }
-}
-
-int main(int argc, char** argv) {
-  const int M = (argc > 1) ? atoi(argv[1]) : 8192;
-  const int H = (argc > 2) ? atoi(argv[2]) : 4096;
-
-  bf16 *dx, *dw, *dy;
-  hipMalloc(&dx, (size_t)M * H * sizeof(bf16));
-  hipMalloc(&dw, (size_t)H * sizeof(bf16));
-  hipMalloc(&dy, (size_t)M * H * sizeof(bf16));
-
-  hipMemset(dx, 0, (size_t)M * H * sizeof(bf16));
-  hipMemset(dw, 0, (size_t)H * sizeof(bf16));
-
-  // 参数化的启动配置：BLOCK_ROWS 改 grid，THREADS 进 launch
-  const int threads = THREADS;
-  const size_t shmem = (size_t)H * sizeof(float) * BLOCK_ROWS;
-  const dim3 grid((M + BLOCK_ROWS - 1) / BLOCK_ROWS);
-
-  // 预热 + 计时
-  for (int i = 0; i < 5; i++)
-    rmsnorm_kernel<<<grid, threads, shmem>>>(dx, dw, dy, M, H, 1e-6f);
-  hipDeviceSynchronize();
-
-  hipEvent_t e1, e2;
-  hipEventCreate(&e1); hipEventCreate(&e2);
-  float best = 1e30f;
-  for (int i = 0; i < 21; i++) {
-    hipEventRecord(e1);
-    rmsnorm_kernel<<<grid, threads, shmem>>>(dx, dw, dy, M, H, 1e-6f);
-    hipEventRecord(e2);
-    hipEventSynchronize(e2);
-    float ms; hipEventElapsedTime(&ms, e1, e2);
-    if (ms < best) best = ms;
-  }
-  const double bytes = (double)M * H * 2 * sizeof(bf16);   // 1读1写
-  printf("median_ms=%.4f  GB/s=%.0f  grid=%d threads=%d shmem=%zu\n",
-         best, bytes / (best * 1e-3) / 1e9, (int)grid.x, threads, shmem);
-  return 0;
-}
-'''
-
+# ---------------------------------------------------------------- 源码模板
+#
+# 模板源码逐字放在 scripts/templates/，`{{key}}` 由 render() 填参数。
+# 模板名带后缀 → 按原名读，不拼 .md。
 
 # ---------------------------------------------------------------- 融合残差（库形态）
 
@@ -228,178 +109,29 @@ int main(int argc, char** argv) {
 # **寄存器数组的索引必须是编译期常量**。VEC 若作为运行期变量传入，
 # xv[]/rv[]/xf[] 会整块溢出到私有内存（实测 private 0 → 528 B，0.165 → 0.538 ms，
 # 慢 3.3 倍）。所以 VEC/THREADS/WARPS 全部走 -D 宏，且每次改值重新编译。
-HIP_FUSED = r'''// 由 kernel_scaffold.py 生成 —— 融合残差 RMSNorm（库形态，可直接 ctypes 加载）
-//
-// y = w * (x+r) * rsqrt(mean((x+r)^2) + eps),  residual_out = x+r
-//
-// 已做对的（**不要改坏，这两条是本实现比厂商快的全部原因**）：
-//   1. (x+r) 留寄存器 —— 不落 LDS，省掉整行往返
-//   2. 16 字节向量读写（uint4 = 8 个 bf16）
-// 已知可改：
-//   1. VEC（每线程向量数）与 THREADS —— 用 --params 扫，必须重新编译
-//   2. 归约：跨 warp 现在过静态 LDS 表，可换 ds_bpermute 省一次 __syncthreads
-//   3. 多行/CTA：当前 1 行 1 CTA，M 小时 grid 填不满 64 CU
-#include <hip/hip_runtime.h>
-#include <hip/hip_bfloat16.h>
-
-using bf16 = hip_bfloat16;
-
-#ifndef WARPS
-#define WARPS @WARPS@
-#endif
-#ifndef THREADS
-#define THREADS @THREADS@
-#endif
-#ifndef VEC
-#define VEC @VEC@
-#endif
-// 是否额外写一份 residual_out (x+r)。
-// **必须可关**：两张 rmsnorm 卡的语义不同 —— op-rmsnorm-fused 的
-// semantics.outputs 有 out + residual_out（下游残差连接要用），
-// op-fused-add-rmsnorm 只有 y。多写一份 = 多 25% 流量，
-// 拿它比少写一份的实现就是「比两件不同的活」。
-#ifndef WRITE_RO
-#define WRITE_RO @WRITE_RO@
-#endif
-
-__global__ void __launch_bounds__(THREADS) fused_rms_k(
-    const bf16* __restrict__ x, const bf16* __restrict__ r,
-    const bf16* __restrict__ w, bf16* __restrict__ y, bf16* __restrict__ ro,
-    int M, int H, float eps) {
-  __shared__ float warp_part[WARPS];
-  const int lane = threadIdx.x & 63;
-  const int warp = threadIdx.x >> 6;
-  const int row = blockIdx.x;
-
-  const size_t base = (size_t)row * H;
-  const bf16* xr = x + base;
-  const bf16* rr = r + base;
-  bf16* orow = ro + base;
-  bf16* yrow = y + base;
-
-  bf16 xv[VEC * 8], rv[VEC * 8];
-  float xf[VEC * 8];
-  float acc = 0.f;
-  #pragma unroll
-  for (int j = 0; j < VEC; ++j) {
-    const int off = (threadIdx.x + j * THREADS) * 8;
-    *(uint4*)&xv[j * 8] = *(const uint4*)(xr + off);
-    *(uint4*)&rv[j * 8] = *(const uint4*)(rr + off);
-  }
-  #pragma unroll
-  for (int i = 0; i < VEC * 8; ++i) {
-    xf[i] = static_cast<float>(xv[i]) + static_cast<float>(rv[i]);
-    acc += xf[i] * xf[i];
-  }
-  #pragma unroll
-  for (int o = 32; o > 0; o >>= 1) acc += __shfl_down(acc, o);
-  if (lane == 0) warp_part[warp] = acc;
-  __syncthreads();
-  if (warp == 0 && lane == 0) {
-    float s = 0.f;
-    #pragma unroll
-    for (int i = 0; i < WARPS; ++i) s += warp_part[i];
-    warp_part[0] = rsqrtf(s / (float)H + eps);
-  }
-  __syncthreads();
-  const float inv = warp_part[0];
-
-  #pragma unroll
-  for (int j = 0; j < VEC; ++j) {
-    const int off = (threadIdx.x + j * THREADS) * 8;
-    uint4 rv_out, yv_out;
-    bf16* rp = (bf16*)&rv_out;
-    bf16* yp = (bf16*)&yv_out;
-    uint4 wv = *(const uint4*)(w + off);
-    const bf16* wp = (const bf16*)&wv;
-    #pragma unroll
-    for (int k = 0; k < 8; ++k) {
-      const float v = xf[j * 8 + k];
-      rp[k] = bf16(v);
-      yp[k] = bf16(v * inv * static_cast<float>(wp[k]));
-    }
-#if WRITE_RO
-    *(uint4*)(orow + off) = rv_out;
-#endif
-    *(uint4*)(yrow + off) = yv_out;
-  }
-}
-
-// 库入口：ctypes 用。stream 走 NULL（默认流），与 torch 默认流一致。
-extern "C" void fused_rms_launch(const void* x, const void* r, const void* w,
-                                 void* y, void* ro, int M, int H, float eps) {
-  fused_rms_k<<<M, THREADS>>>((const bf16*)x, (const bf16*)r, (const bf16*)w,
-                              (bf16*)y, (bf16*)ro, M, H, eps);
-}
-'''
 
 # ---------------------------------------------------------------- Triton 模板
 
-TRITON_REDUCE = r'''# 由 kernel_scaffold.py 生成 —— 行内归约的 Triton 起点
-#
-# Triton 的优势：迭代快、autotune 便宜。
-# Triton 的劣势：**控不了 LDS bank / 寄存器排布**。
-#   ⇒ 若瓶颈是这两个，本模板改到头也到不了厂商水平，该换 HIP。
-#   （依据：rmsnorm 上 triton 比 lightop 慢约 20%，而 tilelang 只差 12%）
-#
-# 已做对的：
-#   - 单 kernel 内完成读→归约→写，不落中间态
-#   - 用 tl.float32 累加
-# 已知可改：
-#   1. num_warps（当前 4）——用 autotune 扫
-#   2. BLOCK 是否等于 H（当前是）——H 大时考虑分块 + 两趟
-#   3. 若 H 不是 2 的幂，需要 mask（本模板假定是）
-import torch
-import triton
-import triton.language as tl
-
-
-@triton.jit
-def rmsnorm_k(X, W, Y, stride, H: tl.constexpr, eps: tl.constexpr,
-              BLOCK: tl.constexpr):
-    row = tl.program_id(0)
-    c = tl.arange(0, BLOCK)
-    x = tl.load(X + row * stride + c).to(tl.float32)
-    inv = tl.math.rsqrt(tl.sum(x * x, axis=0) / H + eps)
-    w = tl.load(W + c).to(tl.float32)
-    tl.store(Y + row * stride + c, (x * inv * w).to(Y.dtype.element_ty))
-
-
-def run(x, w, eps=1e-6, num_warps=4):
-    M, H = x.shape
-    y = torch.empty_like(x)
-    rmsnorm_k[(M,)](x, w, y, x.stride(0), H, eps, H, num_warps=num_warps)
-    return y
-
-
-if __name__ == "__main__":
-    import statistics
-    M, H = 8192, 4096
-    x = torch.randn(M, H, dtype=torch.bfloat16, device="cuda")
-    w = torch.randn(H, dtype=torch.bfloat16, device="cuda")
-    for _ in range(5):
-        run(x, w)
-    torch.cuda.synchronize()
-    ts = []
-    for _ in range(21):
-        e1, e2 = torch.cuda.Event(True), torch.cuda.Event(True)
-        e1.record(); run(x, w); e2.record(); torch.cuda.synchronize()
-        ts.append(e1.elapsed_time(e2))
-    med = statistics.median(ts)
-    byts = M * H * 2 * 2
-    print("median_ms=%.4f  GB/s=%.0f" % (med, byts / (med * 1e-3) / 1e9))
-'''
-
 TEMPLATES = {
-    "reduce-lastdim": {"hip": HIP_REDUCE, "triton": TRITON_REDUCE,
+    "reduce-lastdim": {"hip": "hip_reduce.hip", "triton": "triton_reduce.py",
                        "note": "行内归约（rmsnorm / layernorm 形态）；"
                                "带 main() 的可执行骨架，只适合手改"},
-    "fused-add-reduce": {"hip": HIP_FUSED,
+    "fused-add-reduce": {"hip": "hip_fused.hip",
                          "note": "融合残差 + 行内归约的**库形态**（extern \"C\"，"
                                  "无 main）；生成即可被 ctypes 加载当变体"},
 }
 
 LANGS = ("hip", "triton")
+
+
+def template_source(name):
+    """模板文件名 → 源码文本。**对外契约**：`variant_forge.load_template` 用它。
+
+    `TEMPLATES` 从 2026-11-28 起存文件名（源码搬到了 `scripts/templates/`），
+    而 variant_forge 之前直接把 `TEMPLATES[...]["triton"]` 当源码解析 ——
+    搬家的同时必须把这个读取点一起改，否则锚点全部消失（实测 25 个用例 error）。
+    """
+    return (TEMPLATE_DIR / name).read_text(encoding="utf-8")
 
 
 class ParamError(ValueError):
@@ -465,8 +197,6 @@ def parse_params(template, text):
 
 # ---------------------------------------------------------------- 生成
 
-_PLACEHOLDER = re.compile(r"@([A-Z_]+)@")
-
 
 def generate(template, lang, params=None):
     """生成骨架源码。
@@ -479,8 +209,8 @@ def generate(template, lang, params=None):
         return None, "未知模板 %r（可选 %s）" % (template, sorted(TEMPLATES))
     if lang not in LANGS:
         return None, "未知语言 %r（可选 %s）" % (lang, list(LANGS))
-    src = t.get(lang)
-    if not src:
+    tpl_name = t.get(lang)
+    if not tpl_name:
         return None, "模板 %s 没有 %s 版本" % (template, lang)
     if params is not None and template not in PARAM_SPECS:
         return None, "模板 %r 不支持 --params" % template
@@ -488,11 +218,7 @@ def generate(template, lang, params=None):
         vals = resolve_params(template, params)
     except ParamError as e:
         return None, str(e)
-    if vals:
-        src = _PLACEHOLDER.sub(
-            lambda m: str(vals[m.group(1)]) if m.group(1) in vals else m.group(0),
-            src)
-    return src, None
+    return render(tpl_name, **vals), None
 
 
 def resolve_params(template, params):

@@ -187,6 +187,10 @@ def load_template(name):
     if not src:
         raise ForgeError("模板 %s 没有 Triton 版本；HIP 侧请标 forge: manual"
                          % (name))
+    # 新布局：TEMPLATES 存的是**文件名**，源码在 scripts/templates/。
+    # 旧布局存源码本身（含换行）—— 两种都接受，避免读旧安装树时炸。
+    if "\n" not in src and hasattr(ks, "template_source"):
+        src = ks.template_source(src)
     params = discover_params(src)
     if not params:
         raise ForgeError("模板 %s 没有可 forge 的锚点（kernel 签名 / launch "

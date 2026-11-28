@@ -45,6 +45,14 @@ import sys
 import tempfile
 from pathlib import Path
 
+# 生成物源码放 scripts/templates/（带后缀按原名读）。
+# `-I` 不把脚本目录放进 sys.path（测试还按路径 importlib 加载），这里补一次。
+_SCRIPTS = Path(__file__).resolve().parent
+if str(_SCRIPTS) not in sys.path:
+    sys.path.append(str(_SCRIPTS))
+
+from template_render import render  # noqa: E402
+
 # 探针 kernel 的源码。故意做到最小 —— 只做一次 matmul，
 # 任何复杂度都会让"崩了"这件事变得难以归因。
 PROBE_SRC = r"""#include <torch/extension.h>
@@ -133,25 +141,10 @@ def _ensure_probe_so():
     return so
 
 
-_ONE_CARD = """
-import ctypes, os, torch
-dev = "cuda:0"
-# ① 纯 torch 路径
-a = torch.randn(256, 256, device=dev, dtype=torch.bfloat16)
-c = a @ a
-torch.cuda.synchronize()
-assert torch.isfinite(c).all(), "纯 torch 结果非有限"
-# ② **自定义 kernel** —— 这一步才是 2026-11-25 真正崩的东西
-lib = ctypes.CDLL(os.environ["PROBE_SO"])
-fn = lib.probe_launch
-fn.argtypes = [ctypes.c_void_p]
-fn.restype = None
-t = torch.zeros(4, device=dev, dtype=torch.float32)
-fn(t.data_ptr())
-torch.cuda.synchronize()
-assert float(t[0].item()) == 1.0, "自定义 kernel 没执行"
-print("OK")
-"""
+# 探测代码逐字放在 scripts/templates/env_one_card.py：模板里用
+# `ctypes.CDLL(os.environ["PROBE_SO"])` 加载自定义 .so，并调用
+# `probe_launch`；必须同时测纯 torch 与自定义 kernel **两条路径**。
+_ONE_CARD = render("env_one_card.py")
 
 
 def probe_one(card, build_dir=None):
