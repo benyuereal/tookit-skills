@@ -22,8 +22,10 @@ import sys
 from pathlib import Path
 
 _ENGINE_DIR = Path(__file__).resolve().parent
-if str(_ENGINE_DIR) not in sys.path:
-    sys.path.insert(0, str(_ENGINE_DIR))
+_OPS_DIR = _ENGINE_DIR.parent          # Plugins/ops（instrument/ 在这里）
+for _p in (str(_ENGINE_DIR), str(_OPS_DIR)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
 
 from instrument import render  # noqa: E402
 

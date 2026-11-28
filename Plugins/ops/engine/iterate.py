@@ -38,6 +38,7 @@ import json
 import shlex
 import subprocess
 import sys
+sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
 import time
 from pathlib import Path

@@ -1709,7 +1709,7 @@ def write_bench_std(out_path, card, ab, variants, denominator=None):
 # 报告模板：文本（标题 / 表格 / 说明）全在 `instrument/prompts/report.md`，
 # 本文件只把实测数字和行数据填进去。按 `<!-- name -->` 分片段；非最后一段去掉
 # 与下一标记之间的分隔换行，最后一段（wr_main）原样读到文件末尾。
-_REPORT_TPL = (Path(__file__).resolve().parent
+_REPORT_TPL = (Path(__file__).resolve().parents[1]
                / "instrument" / "prompts" / "report.md")
 _REPORT_MARK = re.compile(r"^<!-- (\w+) -->\n", re.M)
 _REPORT_PH = re.compile(r"\{\{(\w+)\}\}")
@@ -2218,6 +2218,15 @@ def cmd_run(a):
     elif worst == "ACCEPTED_BITEXACT":
         print("下一步：先给候选补 done_when，再 loop.py verify --tag <tag>（rc=0 才算完成），"
               "然后把它落进生产文件并复测。")
+    # S2：机器读的结论走 JSON，驱动方不再解析中文文案、也不 glob 账本目录。
+    # 放在**最后一行**：前面的中文输出是给人看的，这一行是契约。
+    if getattr(a, "json_out", False):
+        print(json.dumps({
+            "card": card.name,
+            "worst": worst,
+            "ledger_dir": str(db_dir(card)),
+            "records": _recs_by_tag,
+        }, ensure_ascii=False))
     return 0
 
 
@@ -2906,6 +2915,9 @@ def main():
                         "**这是交付物的唯一合法来源**：手写的同形状文件不满足"
                         "「由引擎驱动」的可复现契约")
     r.add_argument("--force", action="store_true", help="允许重跑已证伪的变体")
+    r.add_argument("--json", action="store_true", dest="json_out",
+                   help="末行输出本次记录的结构化 JSON（驱动方只读它，"
+                        "不再 glob runs/loop/*.jsonl —— AUDIT-STRUCTURE S2）")
 
     i = sub.add_parser("impl-broken", help="实现级失败：修实现，不耗方向预算")
     i.add_argument("tag")

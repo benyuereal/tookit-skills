@@ -32,106 +32,13 @@ ATOL_DEFAULT = 0.01
 
 VENDOR_ROLES = {"competitor", "primary", "fallback"}
 
-_JUDGE_TMPL = r'''#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""judge（生成物）。用法唯一：
+_ENGINE_DIR = Path(__file__).resolve().parent
+_OPS_DIR = _ENGINE_DIR.parent                       # Plugins/ops
+_REPO_ROOT = _ENGINE_DIR.parents[2]
+if str(_OPS_DIR) not in sys.path:                   # instrument/ 在这里
+    sys.path.insert(0, str(_OPS_DIR))
 
-    python3 judge.py --shape <name> --json <out.json> [--variant <name>]
-"""
-import argparse
-import json
-import sys
-from pathlib import Path
-
-CARD = Path(r"{card}")
-ENGINE = Path(r"{engine}")
-sys.path.insert(0, str(CARD))
-# engine/ 放在末尾：卡片自带的同名模块仍然优先，只在卡片没有 `_loader.py` 时
-# 才命中引擎那一份（正常情况下一定命中）。
-if str(ENGINE) not in sys.path:
-    sys.path.append(str(ENGINE))
-
-import torch  # noqa: E402
-
-
-def _load_common():
-    """加载卡的 `_common.py`（key `_judge_common`，带 `sys.modules` 缓存）。"""
-    import _loader
-    return _loader.load_module("_judge_common", CARD / "_common.py")
-
-
-def _params(shape_key):
-    try:
-        import yaml
-        data = yaml.safe_load((CARD / "shapes.yaml").read_text(encoding="utf-8")) or {{}}
-    except Exception:
-        import sys as _s
-        _s.path.insert(0, str(Path(r"{repo}") / "scripts"))
-        from opverify import parse_yaml
-        data = parse_yaml((CARD / "shapes.yaml").read_text(encoding="utf-8")) or {{}}
-    key = shape_key if shape_key in data else next(iter(data))
-    return key, dict((data.get(key) or {{}}).get("params") or {{}})
-
-
-def _ulp(a, b):
-    """bf16 量级的 ULP 误差（粗略但可复现：|a-b| / spacing(ref)）。"""
-    ref = a.float()
-    eps = torch.finfo(torch.bfloat16).eps
-    spacing = ref.abs().clamp_min(1e-30) * eps
-    return float((a.float() - b.float()).abs().div(spacing).max().item()) if a.numel() else 0.0
-
-
-def _cos(a, b):
-    a = a.float().flatten()
-    b = b.float().flatten()
-    na = a.norm()
-    nb = b.norm()
-    if float(na) == 0.0 or float(nb) == 0.0:
-        return 0.0
-    return float(torch.dot(a, b) / (na * nb))
-
-
-def main(argv=None):
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--shape", default="s0")
-    ap.add_argument("--json", default=None)
-    ap.add_argument("--variant", default=None, help="被测变体；缺省用 ref-heavy 自检")
-    a = ap.parse_args(argv)
-    C = _load_common()
-    key, params = _params(a.shape)
-    try:
-        inp = C.build_inputs(params, seed=0, device="cpu")
-    except TypeError:
-        inp = C.build_inputs(params, seed=0)
-    args = inp[:-1] if (inp and isinstance(inp[-1], dict)) else inp
-    ref = C.reference(*args, params=params) if hasattr(C, "reference") else None
-    if ref is None:
-        raise SystemExit("卡片没有 reference()，judge 无法校准")
-    ref = ref[0] if isinstance(ref, tuple) else ref
-    if a.variant:
-        runner = C.get_runner(a.variant, **(C.runner_kwargs(params)
-                                            if hasattr(C, "runner_kwargs") else {{}}))
-        got = runner(*args)
-    else:
-        got = ref
-    got = got[0] if isinstance(got, tuple) else got
-    nonfinite = int((~torch.isfinite(got)).sum().item())
-    d = {{"shape": key,
-         "max_ulp": 0.0 if got is ref else _ulp(got, ref),
-         "cosine": 1.0 if got is ref else _cos(got, ref),
-         "nonfinite": nonfinite,
-         "ref_absmax": float(ref.abs().max().item()) if ref.numel() else 0.0,
-         "evidence_kind": r"{evidence}"}}
-    if a.json:
-        Path(a.json).parent.mkdir(parents=True, exist_ok=True)
-        Path(a.json).write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
-    print(json.dumps(d, ensure_ascii=False))
-    return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())
-'''
+from instrument import command, render  # noqa: E402
 
 
 def _sha256_normalized(obj: dict) -> str:
@@ -234,10 +141,10 @@ def generate(card: Path, out: Path) -> int:
     evidence = _evidence_kind(card)
     out.mkdir(parents=True, exist_ok=True)
     judge_py = out / "judge.py"
-    judge_py.write_text(_JUDGE_TMPL.format(
-        card=str(card), repo=str(Path(__file__).resolve().parents[3]),
-        engine=str(Path(__file__).resolve().parent),
-        evidence=evidence), encoding="utf-8")
+    # 生成物源码在 `instrument/prompts/judge_runner.py`（对外契约，不在代码里拼）
+    judge_py.write_text(render(
+        "judge_runner.py", card=str(card), repo=str(_REPO_ROOT),
+        engine=str(_ENGINE_DIR), evidence=evidence), encoding="utf-8")
     judge_py.chmod(0o755)
 
     tol = {
@@ -250,24 +157,20 @@ def generate(card: Path, out: Path) -> int:
         # 校准覆盖的形状：目前只对最小形状做参考自检，明确写出来，
         # 避免下游误以为所有形状都校准过（lead 2026-11-28 遗留项 2）。
         "shapes": [shape],
-        "calibration_cmd": ("python3 -I %s generate --card %s --out %s"
-                            % (Path(__file__).resolve(), card, out)),
+        # 展示命令走 playbook（commands.yaml），改一处全对
+        "calibration_cmd": command("judge_generate", judge=Path(__file__).resolve(),
+                                   card=card, out=out),
     }
     tol["sha256"] = _sha256_normalized(tol)
     (out / "tolerance.json").write_text(
         json.dumps(tol, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     cal = out / "CALIBRATION.md"
-    cal.write_text(
-        "# 校准记录\n\n"
-        "- 卡片：`%s`\n- 形状：`%s`\n- 证据种类：`%s`\n"
-        "- 生成时间：%s\n- 命令：`%s`\n\n"
-        "%s\n"
-        % (card, shape, evidence, tol["calibrated_at"], tol["calibration_cmd"],
-           "> **无独立核验**：只有卡片自身的参考实现。`claim` 会判 FAIL，"
-           "不能声称数值正确。\n" if evidence == "self-consistent-only"
-           else "> 有独立核验（vendor/独立实现），`claim` 可放行数值正确。\n"),
-        encoding="utf-8")
+    cal.write_text(render(
+        "calibration", card=str(card), shape=shape, evidence=evidence,
+        calibrated_at=tol["calibrated_at"], calibration_cmd=tol["calibration_cmd"],
+        # 结论句也按证据种类分模板（`calibration_note_<kind>.md`）
+        note=render("calibration_note_" + evidence)), encoding="utf-8")
 
     print("✓ judge 生成：%s" % out)
     print("  evidence_kind=%s  shape=%s" % (evidence, shape))

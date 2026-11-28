@@ -45,6 +45,8 @@ def command(name: str, **ctx) -> str:
 
 
 def render(name: str, **ctx) -> str:
-    """读 `prompts/<name>.md`，把 `{{key}}` 替换成 ctx[key]（缺失 → 空串）。"""
-    tpl = (_DIR / ("%s.md" % name)).read_text(encoding="utf-8")
+    """读 `prompts/<name>.md`（带了后缀就按原名，如生成物源码 `.py`），
+    把 `{{key}}` 替换成 ctx[key]（缺失 → 空串）。"""
+    fname = name if Path(name).suffix else "%s.md" % name
+    tpl = (_DIR / fname).read_text(encoding="utf-8")
     return _PLACEHOLDER.sub(lambda m: str(ctx.get(m.group(1), "")), tpl)

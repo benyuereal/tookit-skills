@@ -11,7 +11,7 @@ REPO = Path(__file__).resolve().parents[3]
 
 def _load():
     spec = importlib.util.spec_from_file_location(
-        "_instr_cmd", str(REPO / "Plugins/ops/engine/instrument/__init__.py"))
+        "_instr_cmd", str(REPO / "Plugins/ops/instrument/__init__.py"))
     mod = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = mod
     spec.loader.exec_module(mod)

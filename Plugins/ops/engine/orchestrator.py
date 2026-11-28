@@ -27,10 +27,10 @@ from contract import (  # noqa: E402
     noise_floor_from,
 )
 from prompt import render_student_prompt  # noqa: E402
-from backends import FakeBackend, RealBackend  # noqa: E402,F401  (re-export)
+from backends import EngineEvaluator, FakeBackend, RealBackend  # noqa: E402  (re-export)
 
 __all__ = [
-    "Backend", "IterationRecord", "FakeBackend", "RealBackend",
+    "Backend", "IterationRecord", "EngineEvaluator", "FakeBackend", "RealBackend",
     "agent_changes", "correctness_of_decision", "decide_verdict", "noise_floor_from",
     "render_student_prompt", "iterate", "repo_records_dir", "main",
 ]
@@ -66,13 +66,15 @@ def iterate(backend: Backend, rounds: int, card: str = "",
     impl_fails = 0
     noops = 0
     green = False
+    # 本次运行里已经派过的候选 id：同一个候选不许连派（HEALTHCHECK P1-4）。
+    seen: set[str] = set()
 
     for i in range(1, rounds + 1):
         # P0-2：队列里没有"未实现的 pending 候选"时，**不要叫 agent**（它会空转 20 分钟）。
         # NO_WORK 不计入 noop/impl_fails，直接以 queue_empty 收口。
         round_cand = candidate
         if hasattr(backend, "next_candidate"):
-            round_cand = backend.next_candidate()
+            round_cand = backend.next_candidate(exclude=seen)
             if round_cand is None:
                 rec = IterationRecord(
                     iter=i, round_id="r%d" % i,
@@ -84,6 +86,9 @@ def iterate(backend: Backend, rounds: int, card: str = "",
                 if on_round is not None:
                     on_round(rec)
                 break
+        cand_id = str((round_cand or {}).get("id") or "")
+        if cand_id:
+            seen.add(cand_id)
         prompt = render_student_prompt(records, card, round_cand)
         change = backend.run_agent(prompt, role="student")
         commit = backend.commit(change or ("round %d" % i))
@@ -94,7 +99,8 @@ def iterate(backend: Backend, rounds: int, card: str = "",
         if tampered:
             backend.reset_to(head)
             rec = IterationRecord(
-                iter=i, round_id="r%d" % i, change=change or "",
+                iter=i, round_id="r%d" % i, candidate=cand_id,
+                change=change or "",
                 changed_files=list(files), workspace_commit=commit,
                 verdict="TAMPERED", claim="",
                 stop_reason="tampered",
@@ -140,7 +146,8 @@ def iterate(backend: Backend, rounds: int, card: str = "",
 
         plateau = plateau + 1 if verdict != "KEEP" else 0
         rec = IterationRecord(
-            iter=i, round_id="r%d" % i, change=change or "",
+            iter=i, round_id="r%d" % i, candidate=cand_id,
+            change=change or "",
             changed_files=list(files),
             workspace_commit=commit, correctness=correctness, verdict=verdict,
             base_ms=base_ms, cand_ms=cand_ms,

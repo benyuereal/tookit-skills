@@ -11,7 +11,8 @@ import json
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # Plugins/ops
+sys.path.insert(0, str(Path(__file__).resolve().parent))       # engine/
 
 from contract import IterationRecord  # noqa: E402
 from instrument import render          # noqa: E402

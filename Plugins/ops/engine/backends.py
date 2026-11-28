@@ -29,7 +29,8 @@ class FakeBackend:
     def __init__(self, flat: bool = False, evidence: str = "vendor_library",
                  fail_every: int = 0, times=None, green_from: int = 1,
                  noop: bool = False, noise: float | None = None,
-                 tamper: bool = False, work: bool = True):
+                 tamper: bool = False, work: bool = True,
+                 queue: int | None = None):
         self.flat = flat
         self.evidence = evidence
         self.fail_every = fail_every
@@ -38,6 +39,8 @@ class FakeBackend:
         self.noise = noise
         self.tamper = tamper
         self.work = work
+        self.queue = queue          # None = 无限候选；N = 队列里只有 N 条
+        self.issued: list[str] = []
         if tamper:
             self._changed = ["Plugins/ops/engine/loop.py"]
         else:
@@ -62,9 +65,21 @@ class FakeBackend:
     def changed_files(self) -> list[str]:
         return list(self._changed)
 
-    def next_candidate(self):
-        """P0-2：fake 里模拟"队列还有/没有未实现候选"。"""
-        return {"id": "fake", "variant": "fake-v"} if self.work else None
+    def next_candidate(self, exclude=()):
+        """P0-2：fake 里模拟"队列还有/没有未实现候选"。
+
+        每个候选 id 只发一次（`fake-1`、`fake-2`…），与真 backend 一样把
+        派过的 id 记在 `exclude` 里；`queue=N` 时第 N+1 轮返回 None → NO_WORK。
+        """
+        if not self.work:
+            return None
+        if self.queue is not None and len(self.issued) >= self.queue:
+            return None
+        cid = "fake-%d" % (len(self.issued) + 1)
+        if cid in exclude:
+            return None
+        self.issued.append(cid)
+        return {"id": cid, "variant": "fake-v-%d" % len(self.issued)}
 
     def reset_to(self, commit: str) -> None:
         self.reset_calls.append(commit)
@@ -213,6 +228,7 @@ class EngineEvaluator:
             cwd=str(self.ws), env=self.env, capture_output=True)
 
     def _read_repeat_record(self) -> dict:
+        """旧版 loop.py 的回落：glob 本次 artifact 目录的账本。"""
         run_dir = self._artifact_root() / "runs" / "loop"
         recs = []
         for f in sorted(run_dir.glob("*.jsonl")):
@@ -247,17 +263,40 @@ class EngineEvaluator:
             return "FAIL:caliber"
         return "FAIL:claim"
 
+    @staticmethod
+    def _parse_run_json(text: str) -> dict:
+        """只读 `run --json` 的末行（S2：不解析中文、不 glob 账本）。"""
+        for line in reversed((text or "").splitlines()):
+            line = line.strip()
+            if not line.startswith("{"):
+                continue
+            try:
+                d = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(d, dict) and "records" in d:
+                return d
+        return {}
+
     def evaluate(self, tag: str | None = None) -> dict:
         tag = str(tag or self.tag)
         self.ensure_judge()
         bench = self.ws / "results" / "bench_std.json"
         rep = os.environ.get("OPS_REPEAT", "3")
-        r = self._loop("run", tag, "--bench-std", str(bench), "--repeat", str(rep))
+        r = self._loop("run", tag, "--bench-std", str(bench), "--repeat", str(rep),
+                       "--json")
         if r.returncode == 2:
             return {"correctness": False, "claim": "FAIL:run_rejected",
                     "cand_ms": None, "base_ms": None,
                     "refuted_directions": []}
-        self._rec = self._read_repeat_record()
+        doc = self._parse_run_json(r.stdout)
+        if not doc and r.returncode != 0 and "--json" in (r.stderr or ""):
+            # 旧版 loop.py 不认识 --json：去掉它重试一次（兼容装好的引擎树）
+            r = self._loop("run", tag, "--bench-std", str(bench), "--repeat", str(rep))
+            doc = self._parse_run_json(r.stdout)
+        recs = (doc.get("records") or {}) if doc else {}
+        self._rec = recs.get(tag) or (next(iter(recs.values())) if recs else {}) \
+            or self._read_repeat_record()
         variant = ""
         try:
             import yaml
@@ -293,7 +332,7 @@ class RealBackend:
         # 全局「实现者契约」：由库存 wrapper 通过 --append-system-prompt 注入
         _sys = (system_prompt_file
                 or os.environ.get("OPS_SYSTEM_PROMPT_FILE")
-                or str(Path(__file__).resolve().parent
+                or str(Path(__file__).resolve().parents[1]
                        / "instrument" / "prompts" / "system_student.md"))
         self.env = dict(os.environ,
                         OPS_GPU=str(gpu), HIP_VISIBLE_DEVICES=str(gpu),
@@ -356,10 +395,15 @@ class RealBackend:
             got |= {p.stem for p in forged.glob("*.py")}
         return got
 
-    def next_candidate(self):
+    def next_candidate(self, exclude=()):
         """下一个**未实现**的 pending 候选；没有就返回 None（→ NO_WORK）。
 
         这样队列耗尽时不再把 agent 叫起来空转 20 分钟（lead 2026-11-28）。
+
+        `exclude`：本次运行里**已经派过**的候选 id。引擎不往 candidates.yaml
+        写 `status: done`（那是人维护的活文档，重写会丢注释；引擎的写范围只到
+        runs/），所以"派过就别再派"的状态由 driver 在本次运行内持有 ——
+        同一个候选连派 3 轮，每轮白等 20 分钟（HEALTHCHECK P1-4 实测）。
         """
         try:
             import yaml
@@ -368,10 +412,13 @@ class RealBackend:
         except Exception:                                    # noqa: BLE001
             return None
         impl = self._implemented_variants()
+        skip = {str(x) for x in (exclude or ())}
         for c in cd.get("candidates") or []:
             if not isinstance(c, dict):
                 continue
             if str(c.get("status") or "") in ("done", "implemented"):
+                continue
+            if str(c.get("id") or "") in skip:
                 continue
             v = str(c.get("variant") or "")
             if v and v not in impl:

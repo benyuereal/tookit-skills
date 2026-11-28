@@ -23,6 +23,8 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+# instrument/（模板与渲染器）在 Plugins/ops/ 下，不在 engine/ 下
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from instrument import render as _render_template  # noqa: E402

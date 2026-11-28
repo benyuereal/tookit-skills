@@ -2,6 +2,7 @@
 # -*- coding: utf-8 -*-
 """P3.1：用 fake backend 单测 driver 控制流（不碰 GPU、不调 claude）。"""
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -148,6 +149,39 @@ def test_queue_empty_is_no_work_without_spawning_agent():
     assert recs[0].verdict == "NO_WORK"
     assert recs[0].stop_reason == "queue_empty"
     assert be.agent_calls == [], "队列空时不许起 agent 子进程"
+
+
+def test_same_candidate_is_never_dispatched_twice():
+    """HEALTHCHECK P1-4：队列只有 1 条候选时，第 2 轮必须 NO_WORK。
+
+    实测症状：候选的 `variant` 与 agent 新起的变体名不同 → `next_candidate`
+    永远返回同一条 → 第 2/3 轮叫 agent 空转 20 分钟。修法是 driver 持有
+    "派过的 id" 并传给 backend（`exclude`）。
+    """
+    be = D.FakeBackend(queue=1)
+    recs = D.iterate(be, 3, card="fake")
+    assert len(be.agent_calls) == 1, "同一个候选不许派第二轮"
+    assert len(recs) == 2
+    assert recs[0].candidate == "fake-1"
+    assert recs[1].verdict == "NO_WORK"
+    assert recs[1].stop_reason == "queue_empty"
+
+
+def test_records_carry_candidate_id():
+    be = D.FakeBackend(queue=2)
+    recs = D.iterate(be, 2, card="fake")
+    assert [r.candidate for r in recs] == ["fake-1", "fake-2"]
+
+
+def test_run_json_is_the_machine_contract():
+    """S2：驱动方只读 `run --json` 的末行，不解析中文文案、不 glob 账本。"""
+    out = ("合计判定：ACCEPTED_BITEXACT（可声称）\n"
+           "下一步：先给候选补 done_when\n"
+           + json.dumps({"records": {"fa-rms-mr2": {"cand_ms": 0.14}},
+                         "worst": "ACCEPTED_BITEXACT"}))
+    d = D.EngineEvaluator._parse_run_json(out)
+    assert d["records"]["fa-rms-mr2"]["cand_ms"] == 0.14
+    assert D.EngineEvaluator._parse_run_json("只有中文，没有 JSON") == {}
 
 
 def test_realbackend_exposes_system_prompt_contract(tmp_path):

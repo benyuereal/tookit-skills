@@ -39,7 +39,8 @@ class IterationRecord:
 
     iter: int
     round_id: str
-    change: str                       # agent 自述「改了什么」，不含数字
+    candidate: str = ""               # 本轮派的候选 id（candidates.yaml 的 id）
+    change: str = ""                  # agent 自述「改了什么」，不含数字
     changed_files: list[str] = field(default_factory=list)
     workspace_commit: str = ""
     correctness: bool | None = None

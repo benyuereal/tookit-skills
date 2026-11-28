@@ -40,7 +40,8 @@ import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # Plugins/ops
+sys.path.insert(0, str(Path(__file__).resolve().parent))       # engine/
 from instrument import command as _command  # noqa: E402
 from _loader import load_module as _load_module  # noqa: E402
 
@@ -408,7 +409,7 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
               _command("explore", repo=_REPO, card=card))
 
 
-_TEMPLATE = (Path(__file__).resolve().parent
+_TEMPLATE = (Path(__file__).resolve().parents[1]
              / "instrument" / "prompts" / "next_step.md")
 _FRAGMENT_RE = re.compile(r"^<!-- (\w+) -->\n(.*?)(?=^<!-- \w+ -->|\Z)",
                           re.M | re.S)
