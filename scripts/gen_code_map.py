@@ -130,6 +130,7 @@ GROUPS = [
         ("scripts/gen_code_map.py", "生成 docs/CODE_MAP.md 本身（按角色分组；由测试守护，不许腐烂）"),
         ("scripts/template_render.py", "scripts 侧的模板渲染器（{{key}} 占位；与 Plugins/ops/instrument 同语义）"),
         ("scripts/backfill_atlas_comparison.py", "一次性回填：已有 event_isolated 实测 → atlas last_verdict.comparison（D3）"),
+        ("scripts/check_closed_loop.py", "闭环四查：prompt 携带记录 / KEEP 落点 / 交付可追溯 / 自量 vs 引擎同变体差"),
     ]),
 ]
 

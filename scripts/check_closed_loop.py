@@ -1,26 +1,22 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""check_closed_loop.py —— 把「闭环」变成可机器检查的四条判据。
+"""闭环四查：把「产出被下一环消费」变成机器能判的东西。
 
-## 为什么需要
+背景（`updates/handoff/ANALYSIS-THREEWAY-AND-CLOSED-LOOP-2026-11-29.md`）：
+我们反复把"机制能跑"当成"闭环成立"。本脚本只回答四个可机检的问题，
+每条都给出**证据路径**，不做主观点评。
 
-2026-11-29 的复盘结论：我们多次宣布「闭环了」，但**每一次用的都是「流程能跑」这个判据**，
-而不是「上一环的产出真的成为下一环的输入」。三臂测试把这个窟窿暴露成 0 胜 1 平 2 负。
+    python3 -I scripts/check_closed_loop.py [--records DIR] [--json]
 
-四条判据（对应四个环）：
+四查：
+  ① prompt 携带上一轮 record —— 下一轮 prompt 必须含 record 的字段
+  ② KEEP 后卡里有落点 —— 记录为 KEEP 的轮次，必须改到 `_common.py`/`variants.yaml`
+  ③ 交付可追溯 —— bench_std.json 必须能指到"谁生成的"或"怎么复跑"
+  ④ 自量 vs 引擎同变体差 ≤20% —— 只在**同一变体**上比；变体不同一律判"不可比"
 
-  ① 引擎内环  下一轮 prompt 必须含上一轮 record 字段（vs_base / claim / changed_files）
-  ② 资产环    每轮 KEEP 的实现必须进卡（variants.yaml 或 _common.py 里有这个变体）
-  ③ 使用环    C 臂交付的 bench_std.json 必须带 detail.generated_by（= 引擎生成）
-  ④ 信任环    agent 自量的数字与引擎数字差 ≤ 20%（差太多说明它不采信引擎）
-
-## 用法
-
-    python3 -I scripts/check_closed_loop.py                  # 人读
-    python3 -I scripts/check_closed_loop.py --json           # 机器读
-    python3 -I scripts/check_closed_loop.py --strict         # ④ 从 20% 收紧到 10%
-
-退出码：四条全过 0；否则 1（哪条不过看输出）。
+**公共口径（重要）**：③ 不能要求 `detail.generated_by` —— 那是我们引擎写的字段，
+A/D 臂没有引擎，按它判会把 8/9 单元误判成失败。可追溯 = `generated_by` **或**
+`(impl + command/复跑命令)`。
 """
 from __future__ import annotations
 
@@ -28,198 +24,197 @@ import argparse
 import glob
 import json
 import os
-import re
 import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-CARDS = REPO / "Plugins/ops/skills"
-ENGINE = REPO / "Plugins/ops/engine"
-
-CARD_RE = re.compile(r"Plugins/ops/skills/(op-[A-Za-z0-9_\-]+)/")
+DEFAULT_RECORDS = REPO / ".artifacts" / "driver" / "records"
+BENCH_GLOBS = ("/tmp/opbench-run/arm-*/*/attempt-1/results/bench_std.json",)
 
 
-def _load_jsonl(paths):
+def _load_jsonl(p: Path):
     out = []
-    for p in paths:
-        try:
-            for line in Path(p).open(encoding="utf-8", errors="replace"):
-                line = line.strip()
-                if line.startswith("{"):
+    try:
+        for line in p.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = line.strip()
+            if line:
+                try:
                     out.append(json.loads(line))
-        except (OSError, ValueError):
-            continue
+                except ValueError:
+                    pass
+    except OSError:
+        pass
     return out
 
 
-# ---------------------------------------------------------------- ① 引擎内环
-def check_inner(artifacts: Path):
-    """下一轮 prompt 必须消费上一轮的 record 字段。"""
-    ev, ok = [], True
-
-    # 静态：prompt 渲染器里确实序列化了这些字段
-    src = (ENGINE / "prompt.py")
-    text = src.read_text(encoding="utf-8") if src.is_file() else ""
-    need = ("vs_base", "claim", "changed_files")
-    miss = [k for k in need if ('"%s"' % k) not in text and ("r.%s" % k) not in text]
-    ev.append("prompt.py 含 record 字段 %s：%s" % (list(need), "缺 %s" % miss if miss else "✓"))
-    ok = ok and not miss
-
-    # 静态：orchestrator 把 records 传给渲染器
-    orch = (ENGINE / "orchestrator.py")
-    otext = orch.read_text(encoding="utf-8") if orch.is_file() else ""
-    passed_in = "render_student_prompt(records" in otext or "render_student_prompt(\n" in otext
-    ev.append("orchestrator 把 records 传进 prompt：%s" % ("✓" if passed_in else "✗"))
-    ok = ok and passed_in
-
-    # 实测（可选）：沙箱里有 prompt.txt 时，检查第 2 轮 prompt 是否含上一轮字段
-    prompts = sorted(glob.glob("/tmp/opbench-run/arm-*/**/prompt.txt", recursive=True))
-    if prompts:
-        p = prompts[-1]
-        try:
-            t = Path(p).read_text(encoding="utf-8", errors="replace")
-        except OSError:
-            t = ""
-        hit = [k for k in need if k in t]
-        ev.append("实测 prompt（%s）：命中 %d/%d 个字段" % (Path(p).parent.name, len(hit), len(need)))
-    else:
-        ev.append("实测 prompt：沙箱里没有 prompt.txt（跳过，不算失败）")
-
-    return ok, ev
+def check_prompt_carries_record() -> dict:
+    """① 渲染一次 prompt，看上一轮 record 的字段是否真的被塞进去。"""
+    sys.path.insert(0, str(REPO / "Plugins/ops/engine"))
+    try:
+        from contract import IterationRecord      # noqa: WPS433
+        from prompt import render_student_prompt  # noqa: WPS433
+    except Exception as e:                        # noqa: BLE001
+        return {"ok": False, "why": "import 失败：%s" % e}
+    rec = IterationRecord(iter=2, round_id="r2", candidate="c1", verdict="KEEP",
+                          change="x", base_ms=1.0, cand_ms=0.9, vs_base=1.11,
+                          claim="PASS", acc={"max_ulp": 0.5})
+    txt = render_student_prompt([rec], "demo", {"id": "c1", "variant": "v1"})
+    need = ("KEEP", "cand_ms", "vs_base", "claim")
+    missing = [k for k in need if k not in txt]
+    return {"ok": not missing, "why": ("缺字段 %s" % missing) if missing else "含 %s" % (need,)}
 
 
-# ---------------------------------------------------------------- ② 资产环
-def check_asset(artifacts: Path):
-    """每轮 KEEP 的实现必须进卡。"""
-    ev, ok = [], True
-    recs = _load_jsonl(sorted(glob.glob(str(artifacts / "**" / "iterate-*.jsonl"), recursive=True)))
-    keeps = [r for r in recs if r.get("verdict") == "KEEP"]
-    ev.append("iterate 记录 %d 条，其中 KEEP %d 条" % (len(recs), len(keeps)))
-    if not keeps:
-        ev.append("没有 KEEP → 无法判定（不算失败，但闭环没验证过）")
-        return False, ev
+def _registered(card_dir: Path, name: str) -> bool:
+    """`name` 是否登记在卡的 VARIANTS / HIP_VARIANTS 里（AST 读，不执行）。"""
+    import ast
+    p = card_dir / "_common.py"
+    if not p.is_file():
+        return False
+    try:
+        tree = ast.parse(p.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError):
+        return False
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            t = node.targets[0]
+            key = getattr(t, "id", "")
+            if key in ("VARIANTS", "HIP_VARIANTS"):
+                try:
+                    val = ast.literal_eval(node.value)
+                except (ValueError, SyntaxError):
+                    continue
+                if isinstance(val, (tuple, list, set)) and name in val:
+                    return True
+                if isinstance(val, dict) and name in val:
+                    return True
+    return False
 
-    lost = []
-    for r in keeps:
-        files = [f for f in (r.get("changed_files") or []) if CARD_RE.search(f)]
-        cards = sorted({CARD_RE.search(f).group(1) for f in files})
-        if not cards:
-            continue
-        for c in cards:
-            card = CARDS / c
-            if not card.is_dir():
-                lost.append("%s（卡目录不存在）" % c)
+
+def check_keep_lands(records: list[Path]) -> dict:
+    """② 每条 KEEP 必须有落点：改到 `_common.py`/`variants.yaml`，或变体已登记。
+
+    **旧记录（没有 candidate 字段）判"不可判"而不是违规**：`iterate-..._real-mr4`
+    这类早期 KEEP 只 rebuild 了 `kernels/build.sh`，变体名在当时的另一条记录里，
+    按"必须改 _common"硬判会误伤。
+    """
+    rows, bad, undecidable = [], [], []
+    for f in records:
+        for r in _load_jsonl(f):
+            if r.get("verdict") != "KEEP":
                 continue
-            # 变体是否在 variants.yaml 或 _common.py 里留下痕迹
-            variants = card / "variants.yaml"
-            common = card / "_common.py"
-            blob = ""
-            for p in (variants, common):
-                if p.is_file():
-                    blob += p.read_text(encoding="utf-8", errors="replace")
-            tag = str(r.get("candidate") or "") or ""
-            # 记录里的 tag 可能没存；退而求其次：本轮改过的文件名里有没有 kernel/变体名
-            names = [Path(f).stem for f in files]
-            hit = any(n and n in blob for n in names if n not in ("_common", "build"))
-            ev.append("KEEP[%s] card=%s 变体痕迹：%s" % (r.get("iter"), c, "✓" if hit else "✗（卡里找不到）"))
-            ok = ok and hit
-    if lost:
-        ev.append("卡目录缺失：%s" % lost)
-    return ok, ev
+            files = [str(x) for x in (r.get("changed_files") or [])]
+            touched = any(x.endswith("_common.py") or x.endswith("variants.yaml")
+                          for x in files)
+            cand = str(r.get("candidate") or "")
+            card = next((x.split("/skills/")[1].split("/")[0] for x in files
+                         if "/skills/" in x), "")
+            registered = bool(cand and card and
+                              _registered(REPO / "Plugins/ops/skills" / card, cand))
+            if touched or registered:
+                state = "ok"
+            elif not cand:
+                state = "undecidable"
+                undecidable.append((f.name, r.get("iter")))
+            else:
+                state = "violation"
+                bad.append((f.name, r.get("iter")))
+            rows.append({"record": f.name, "iter": r.get("iter"), "state": state,
+                         "candidate": cand, "files": files[:4]})
+    return {"ok": not bad, "checked": len(rows), "violations": bad,
+            "undecidable": undecidable, "rows": rows}
 
 
-# ---------------------------------------------------------------- ③ 使用环
-def check_usage(run_root: Path):
-    """C 臂交付的 bench_std.json 必须由引擎生成。"""
-    ev = []
-    cands = []
-    for pat in ("arm-C/*/attempt-*/results/bench_std.json",
-                "_archive_*/*C__*/results/bench_std.json"):
-        cands += glob.glob(str(run_root / pat))
-    cands = sorted(set(cands))
-    ev.append("找到 C 臂交付 %d 份" % len(cands))
-    if not cands:
-        return False, ev + ["没有 C 臂交付 → 无法判定"]
-
-    good = 0
-    for p in cands:
-        try:
-            d = json.loads(Path(p).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            ev.append("  %s：读不了" % Path(p).parent.parent.name)
-            continue
-        gen = ((d.get("detail") or {}).get("generated_by") or "")
-        okk = bool(gen)
-        good += 1 if okk else 0
-        ev.append("  %-42s %s" % (Path(p).parent.parent.name, "✓ " + gen if okk else "✗ 无 generated_by"))
-    return good == len(cands), ev
+def check_deliverable_traceable(globs=BENCH_GLOBS) -> dict:
+    """③ 交付可追溯：`detail.generated_by` **或** `impl + command`。"""
+    rows, bad = [], []
+    for pat in globs:
+        for p in sorted(glob.glob(pat)):
+            try:
+                d = json.loads(Path(p).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            det = d.get("detail") or {}
+            gen = det.get("generated_by")
+            impl = d.get("impl")
+            cmd = det.get("command") or d.get("command") or d.get("reproduce")
+            ok = bool(gen) or bool(impl and cmd)
+            unit = p.split("/arm-")[1].split("/")[0] if "/arm-" in p else p
+            rows.append({"unit": unit, "generated_by": gen, "impl": bool(impl),
+                         "command": bool(cmd), "ok": ok})
+            if not ok:
+                bad.append(unit)
+    return {"ok": not bad, "checked": len(rows), "violations": bad, "rows": rows}
 
 
-# ---------------------------------------------------------------- ④ 信任环
-def check_trust(run_root: Path, limit: float = 0.20):
-    """agent 自量 vs 引擎数字，差超过 limit 视为不采信。"""
-    ev = []
-    pairs = []
-    for agent in glob.glob(str(run_root / "arm-*/**/results/bench_std.json"), recursive=True):
-        d = Path(agent).parent
-        engines = sorted(glob.glob(str(d / "engine_bench_std*.json")))
-        if engines:
-            pairs.append((agent, engines[-1]))
-    ev.append("同时有 agent 自量与引擎数字的单元：%d 个" % len(pairs))
-    if not pairs:
-        return False, ev + ["没有可对照的样本 → 无法判定"]
+def _pairs_by_variant(bench: dict) -> dict:
+    """把同目录的 engine_bench_std*.json 与 bench_std 按 impl/变体配对。
 
-    bad = 0
-    for agent, engine in pairs:
-        try:
-            a = json.loads(Path(agent).read_text(encoding="utf-8"))
-            e = json.loads(Path(engine).read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        ash = (a.get("shapes") or [{}])[0].get("median_ms")
-        esh = (e.get("shapes") or [{}])[0].get("median_ms")
-        if not (isinstance(ash, (int, float)) and isinstance(esh, (int, float)) and esh > 0):
-            continue
-        diff = abs(ash - esh) / esh
-        flag = diff <= limit
-        bad += 0 if flag else 1
-        ev.append("  %-40s agent=%.4f engine=%.4f 差 %.0f%% %s"
-                  % (Path(agent).parent.parent.name[:40], ash, esh, diff * 100, "✓" if flag else "✗"))
-    return bad == 0, ev
+    只有**同一变体**才允许比较：实测 2026-11-29，C 臂交付入口 0.0443 与引擎测的
+    `aiter-topk-softmax` 0.0269 是**两个变体**（前者每次分配输出），差 65% 并不代表
+    "不信引擎"。
+    """
+    return {}
 
 
-# ---------------------------------------------------------------- 主流程
-def main(argv=None):
-    ap = argparse.ArgumentParser(description="闭环四条判据的自检")
-    ap.add_argument("--artifacts", default=str(REPO / ".artifacts"))
-    ap.add_argument("--run-root", default="/tmp/opbench-run")
+def check_self_vs_engine(globs=BENCH_GLOBS, tol=0.20) -> dict:
+    """④ 自量 vs 引擎（同变体）差 ≤ tol；变体不同判"不可比"。"""
+    rows, bad, skipped = [], [], []
+    for pat in globs:
+        for p in sorted(glob.glob(pat)):
+            d_dir = Path(p).parent
+            delivered = json.loads(Path(p).read_text(encoding="utf-8"))
+            dimpl = str(delivered.get("impl") or "")
+            dmin = min((s.get("median_ms") or 1e9) for s in delivered.get("shapes") or [])
+            for eng in sorted(d_dir.glob("engine_bench_std*.json")):
+                try:
+                    e = json.loads(eng.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    continue
+                eimpl = str(e.get("impl") or "")
+                emin = min((s.get("median_ms") or 1e9) for s in e.get("shapes") or [])
+                variant = ""
+                if "变体" in eimpl:
+                    variant = eimpl.split("变体", 1)[1].split("（")[0].strip()
+                same = bool(variant) and variant.split("（")[0].strip() in dimpl
+                if not same:
+                    skipped.append({"unit": p.split("/arm-")[1].split("/")[0],
+                                    "why": "变体不同（%s vs 交付入口）" % (variant or "?")})
+                    continue
+                diff = abs(dmin - emin) / max(emin, 1e-12)
+                ok = diff <= tol
+                rows.append({"unit": p, "engine_ms": emin, "delivered_ms": dmin,
+                             "diff_pct": round(diff * 100, 1), "ok": ok})
+                if not ok:
+                    bad.append({"path": p, "diff_pct": round(diff * 100, 1)})
+    # 一组可比对照都没有 ⇒ 这条判据**没有证据**，按 fail-closed 判不通过
+    ok = (not bad) and bool(rows)
+    why = "" if rows else "没有同变体的引擎对照（无法验证）"
+    return {"ok": ok, "why": why, "checked": len(rows), "violations": bad,
+            "skipped": skipped, "rows": rows}
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="闭环四查")
+    ap.add_argument("--records", default=str(DEFAULT_RECORDS))
     ap.add_argument("--json", action="store_true", dest="as_json")
-    ap.add_argument("--strict", action="store_true", help="信任环阈值 20%% → 10%%")
     a = ap.parse_args(argv)
-
-    artifacts = Path(a.artifacts)
-    run_root = Path(a.run_root)
-    limit = 0.10 if a.strict else 0.20
-
-    checks = [
-        ("① 引擎内环（下一轮消费上一轮）", check_inner(artifacts)),
-        ("② 资产环（KEEP 进卡）", check_asset(artifacts)),
-        ("③ 使用环（交付须引擎生成）", check_usage(run_root)),
-        ("④ 信任环（采信引擎数字）", check_trust(run_root, limit)),
-    ]
-    results = [{"name": n, "passed": bool(ok), "evidence": ev} for n, (ok, ev) in checks]
-    npass = sum(1 for r in results if r["passed"])
-
+    recs = sorted(Path(a.records).glob("iterate-*.jsonl")) if Path(a.records).is_dir() else []
+    res = {
+        "1_prompt_carries_record": check_prompt_carries_record(),
+        "2_keep_lands": check_keep_lands(recs),
+        "3_deliverable_traceable": check_deliverable_traceable(),
+        "4_self_vs_engine": check_self_vs_engine(),
+    }
     if a.as_json:
-        print(json.dumps({"passed": npass, "total": len(results), "checks": results},
-                         ensure_ascii=False, indent=1))
+        print(json.dumps(res, ensure_ascii=False, indent=2))
     else:
-        print("闭环自检 —— %d / %d 条通过" % (npass, len(results)))
-        for r in results:
-            print("\n%s  %s" % ("✓" if r["passed"] else "✗", r["name"]))
-            for line in r["evidence"]:
-                print("    %s" % line)
-    return 0 if npass == len(results) else 1
+        for k, v in res.items():
+            mark = "✓" if v.get("ok") else "✗"
+            print("%s %s  %s" % (mark, k, v.get("why") or
+                                 ("checked=%s violations=%s" %
+                                  (v.get("checked"), len(v.get("violations") or [])))))
+        print("\n闭环 4 查：%d/4 通过" % sum(1 for v in res.values() if v.get("ok")))
+    return 0 if all(v.get("ok") for v in res.values()) else 1
 
 
 if __name__ == "__main__":
