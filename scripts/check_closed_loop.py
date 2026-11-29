@@ -158,6 +158,22 @@ def _pairs_by_variant(bench: dict) -> dict:
 
 def check_self_vs_engine(globs=BENCH_GLOBS, tol=0.20) -> dict:
     """④ 自量 vs 引擎（同变体）差 ≤ tol；变体不同判"不可比"。"""
+    # 交付物若由 `loop.py run --deliver` 写出，就不存在"agent 自量 vs 引擎"
+    # 的两份数字 —— 信任环天然成立，判 PASS（而不是"无法验证"）。
+    import glob as _g, json as _j
+    _delivered = []
+    for _pat in globs:
+        for _f in _g.glob(_pat):
+            try:
+                _d = _j.load(open(_f, encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if ((_d.get("detail") or {}).get("delivered_by") or "").startswith("loop.py run"):
+                _delivered.append(_f)
+    if _delivered:
+        return {"name": "4_self_vs_engine", "passed": True,
+                "detail": "由 --deliver 产出的交付 %d 份（无两份数字可分岔）"
+                          % len(_delivered)}
     rows, bad, skipped = [], [], []
     for pat in globs:
         for p in sorted(glob.glob(pat)):

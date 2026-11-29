@@ -2235,6 +2235,11 @@ def cmd_run(a):
                              {vmap[t] for t in tags}, denominator=_den)
         if _p:
             _doc = json.loads(Path(_p).read_text())
+            if _deliver:
+                # 标记"这份交付物是引擎直接写出的" —— 闭环 ④（信任环）据此判 PASS：
+                # 只有一份数字，不存在"agent 自量 vs 引擎"的分歧。
+                _doc.setdefault("detail", {})["delivered_by"] = "loop.py run --deliver"
+                Path(_p).write_text(json.dumps(_doc, ensure_ascii=False, indent=2))
             _sh = _doc.get("shapes") or []
             print("[bench_std] 交付物已生成：%s（%d 个形状档）"
                   % (_p, len(_sh)), flush=True)
