@@ -1,7 +1,7 @@
 ---
 name: op-bench
 description: "算子微基准的口径与判据：先答口径三问（测什么/含不含分配/冷还是热），再按六条判据做（生产布局复现、跨卡比 ratio、有效量折算、MAD 显著性、地板判定、冷热两轮）。配套 scripts/opbench.py 提供计时/统计/门控，计时统一走 `opbench.timeit`，别手搓 time.time()。触发场景：给算子卡写 bench/bench.py、A/B 两次改动、判断「快了」是不是噪声、宣布 at_floor 前复核。不适用：契约字段怎么填走 op-contract；PMC 读数与瓶颈归因走 op-profiling；整模型推理链路缺 kernel 级 profile 走 dcu-kernel-layer-microbench（算子卡的 A/B 与噪声判定一律在本 skill）。"
-version: 1.0.1
+version: 1.1.0
 author: DCU Toolkit Contributors
 license: MIT
 kind: knowledge
@@ -18,6 +18,27 @@ kind: knowledge
 | **冷还是热** | 首轮（含 JIT/编译/预热）vs 稳定态 | 首轮绝不能进结论；JIT 算子（tilelang/triton）首次 20~30s |
 
 结论必须在报告头写明三问的答案，否则视为无效数据。
+
+### 判据 0：单调用口径下，**分配与派发就是被测对象**（2026-11-29 三臂实测）
+
+同一题（moe-gating：E=64, K=8, fp32；event 对包一次调用 + 32 MiB L2 flush）：
+
+| 实现 | 差别 | decode-128 | prefill-8192 |
+|---|---|---|---|
+| 裸 CC | `aiter.topk_softmax`，**输出 buffer 缓存复用** | 22.2 µs | 23.5 µs |
+| 本 skill | **同一个 aiter kernel**，但每次调用 `torch.empty` 两个输出 | 44.3 µs | 44.2 µs |
+| SkillHub | Triton + **预绑定 launcher** + 按 M 选 top-k 算法 | **9.3 µs** | 21.8 µs |
+
+拆解实测（同机同口径）：预分配调 aiter 25.1 µs；多两次 `torch.empty` → 44.6 µs（**+19.5 µs**）；
+裸 Triton `kernel[grid](...)` 派发 ~21.6 µs，**预绑定 launcher 只要 5.9–7.3 µs**。
+
+> **判据**：只要口径是「一次调用」，`torch.empty`、tensor `.item()`、一次 Python op
+> 都按 **4–20 µs 直接计价**。报告头必须写「分配是否在计时窗口内、launch 是否预绑定」，
+> 否则两个"kernel 一样快"的实现会差 2×。
+>
+> **做法**：① 输出 buffer 按 (M, device) 缓存复用（调用方约定好）；② Triton 用预绑定 launcher；
+> ③ 小 M 时先量 `launch_us / t_actual`，> 0.3 就别再优化 kernel（见 `op-optimize` §5.1 第 4 步）。
+> 细节与三臂完整数据：[`references/launch-bound.md`](references/launch-bound.md)。
 
 ## 二、六条判据（每条都对应一次真实误判）
 

@@ -52,7 +52,7 @@ kind: tool
 | ② 复现基线 | 基线数字 **现测**（不引用历史） | 与历史差 >5% 先查环境（频率/空闲卡）再继续 |
 | ③ 定位瓶颈 | 一句话：「卡在 X，证据是 Y」 | 证据要能**区分**：换了它结果会变，不换不变 |
 | ④ 列候选 | `candidates.yaml` 的 pending 队列，带 `direction` + priority | 每个候选写 `direction`（挂到哪条攻击面）和 `expect`（预期幅度）；缺 `direction` 脚本拒跑 |
-| ⑤ 单实验 | `runs/loop/<日期>.jsonl` 一条记录 | **一次只跑一个假设**，判定由 `loop.py` 算 |
+| ⑤ 单实验 | `runs/loop/<日期>.jsonl` 一条记录 | **一次只跑一个假设**；先交一条可 claim 的数字，再谈归因 |
 | ⑥ 记账 | ledger 一行 + candidates 状态更新 | 证伪要写**机制**，不写「试过，慢」 |
 
 **收敛条件**（满足任一即停）：所有候选都判过且没有 ACCEPTED；剩下候选都需要「重构级」改动（先交付结论，再开新轮）；连续 3 个候选落在同一机制上 —— 说明瓶颈描述错了，回 ③。
@@ -71,13 +71,13 @@ kind: tool
 
 配套的三条行为判据：
 
+0. **先交数字，再谈归因**：预算内先产出「一条能被 `loop.py` 判定的记录 + 一个可交付实现」，归因/消融/更漂亮的报告排在它后面。实测（2026-11-29 三臂）：把 90 分钟花在归因脚本上的实现，输给同期只做「缓存输出 buffer + 预绑定 launch」的实现 2×（见 `op-bench` 判据 0）。
+
 1. **一次一个实验，跑完立刻记账。** 不要攒着「等全部跑完一起看」——中途上下文一压缩，攒的东西全丢。
 2. **每 3 个实验回写一次 ledger。** ledger 是给「下一个模型」看的，不是给自己看的。
 3. **想不出下一个候选时，回 ③ 补一个区分性实验**，不是把已有候选重跑一遍等奇迹。
 
-## 四·五、开跑前先写作战宪章
-
-任何一轮优化开始前，按 [`references/charter.md`](references/charter.md) 填六项（口径 / 预算 / 停止条件 / 升级契约 / 记录纪律 / 开场检查清单）。宪章把「问人」提前到开场一次，之后不再打断；没有宪章的循环会无限试错——本项目一轮做过 43 条判死只落地 1 个已知收益。
+**开跑前先写作战宪章**：按 [`references/charter.md`](references/charter.md) 填六项（口径 / 预算 / 停止条件 / 升级契约 / 记录纪律 / 开场检查清单）。宪章把「问人」提前到开场一次；没有宪章的循环会无限试错（本项目一轮做过 43 条判死只落地 1 个收益）。
 
 ## 五、候选从哪来
 
@@ -86,9 +86,8 @@ kind: tool
 
 ### 5.1 实现路线必须先分流（不要默认从 Triton 起步）
 
-> 依据：opbench 三臂对照（2026-11-25）——裸 CC / 本 skill / SkillHub **三臂都没写过一行 HIP**，
-> 而本仓 `op-rmsnorm-fused/runs/forged/` 下已有 4 个实测更快的现成 HIP kernel。
-> 缺的不是能力，是**没有任何一条规则说「什么时候该考虑 HIP」**。
+> 依据：opbench 三臂（2026-11-25）——裸 CC / 本 skill / SkillHub **都没写过一行 HIP**，
+> 而本仓 `op-rmsnorm-fused/runs/forged/` 已有 4 个实测更快的 HIP kernel：缺的是**规则**，不是能力。
 
 按这个顺序排除，**不要跳步**：
 
@@ -97,7 +96,7 @@ kind: tool
 | 1 | 现成库实现已达 **>90%** 地板带宽/算力 | 用它。别写 kernel |
 | 2 | 未达 90%，且 roofline 显示 **>1.2×** 空间 | **先评估手写 HIP**，再考虑 Triton |
 | 3 | Triton 已试且未达标 | 走 `op-hip-compile` 调编译选项 |
-| 4 | 被 launch 地板支配（`launch_us / t_actual > 0.30`） | 别优化 kernel，做融合/减 launch |
+| 4 | 被 launch 地板支配（`launch_us / t_actual > 0.30`） | 别优化 kernel：预绑定 launcher、输出 buffer 缓存复用（`op-bench` 判据 0） |
 
 **为什么 2 排在 Triton 前面**：Triton 的优势是快速迭代，劣势是寄存器/向量化控制不如手写。
 访存受限的 elementwise/归约类算子，手写 HIP 通常能多拿 15~25% 带宽
@@ -175,11 +174,7 @@ python3 loop.py -C <卡> run <tag> [--skv ...] [--force]
 完整判据、上限、`candidates.yaml` schema 与 `why` 写法见 [`references/failure-taxonomy.md`](references/failure-taxonomy.md)。
 
 ### 九·五、坏了先归位
-**先定位，再记账**。出现「崩了 / 算错了 / 改了没效果」时，按
-[`references/failure-surfaces.yaml`](references/failure-surfaces.yaml) 的 6 条
-按序过（每条带可跑 `minimal_repro` + 判据 + D 编号）。选库前先查
-[`references/libraries-bounds.md`](references/libraries-bounds.md)（哪里不能用），
-**不要凭「它应该支持」下结论**。
+**先定位，再记账**。出现「崩了 / 算错了 / 改了没效果」时，按 [`references/failure-surfaces.yaml`](references/failure-surfaces.yaml) 的 6 条按序过（每条带可跑 `minimal_repro` + 判据 + D 编号）；选库前先查 [`references/libraries-bounds.md`](references/libraries-bounds.md)，**不要凭「它应该支持」下结论**。
 
 ## 十、交付件格式
 
