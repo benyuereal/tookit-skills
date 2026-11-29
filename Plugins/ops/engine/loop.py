@@ -2704,6 +2704,113 @@ def _probe_floor(card, shape):
         return None
 
 
+# ab.py 表达「这个变体我不测」的通用行：`variant=<name> 跳过: <reason>`
+# （24 张卡的 bench/ab.py 都是这一行）。reason 原样带出，不改写。
+_PROBE_SKIP_LINE_RE = re.compile(
+    r"variant=(?P<name>[^\s:：,]+)\s*跳过[:：]\s*(?P<reason>.+?)\s*$")
+
+
+def _probe_skip_notes(raw, stderr):
+    """收集 ab.py **主动声明**的跳过说明，返回 {变体名: 原因}。
+
+    两个来源：JSON 里的 `skipped` 字段（顶层或每个 run），以及 stderr 的
+    `variant=<name> 跳过: <reason>` 行。取不到就留空，由调用方再按 .so 判定。
+    """
+    notes = {}
+
+    def _add(name, reason):
+        name = str(name or "").strip()
+        reason = str(reason or "").strip()
+        if name and reason and name not in notes:
+            notes[name] = reason
+
+    def _take(items):
+        for it in items or []:
+            if isinstance(it, dict):
+                _add(it.get("name") or it.get("tag") or it.get("variant"),
+                     it.get("reason") or it.get("why") or it.get("message"))
+            elif isinstance(it, str):
+                m = re.match(r"^\s*(.+?)\s*(?:[:：]|——)\s*(.+)$", it)
+                if m:
+                    _add(m.group(1), m.group(2))
+                else:
+                    _add(it, "ab.py 报告该变体被跳过（未给原因）")
+
+    if isinstance(raw, dict):
+        _take(raw.get("skipped"))
+        for run in raw.get("runs") or []:
+            if isinstance(run, dict):
+                _take(run.get("skipped"))
+    for line in (stderr or "").splitlines():
+        m = _PROBE_SKIP_LINE_RE.search(line)
+        if m:
+            _add(m.group("name"), m.group("reason"))
+    return notes
+
+
+def _probe_hip_variants(card):
+    """AST 读 <卡>/_common.py 的 `HIP_VARIANTS`：{变体名: .so 文件名}。
+
+    只读字面量，**不执行卡片代码**（执行会 import torch / 加载 .so）。
+    读不出返回空 dict（调用方退回「未返回该变体」）。
+    """
+    import ast
+    common = Path(str(card)) / "_common.py"
+    try:
+        tree = ast.parse(common.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, SyntaxError, ValueError):
+        return {}
+    got = {}
+    for node in tree.body:
+        if not isinstance(node, ast.Assign):
+            continue
+        names = {getattr(t, "id", None) for t in node.targets}
+        if "HIP_VARIANTS" not in names or not isinstance(node.value, ast.Dict):
+            continue
+        for k, v in zip(node.value.keys, node.value.values):
+            try:
+                key = str(ast.literal_eval(k))
+            except (ValueError, SyntaxError):
+                continue
+            so = None
+            if isinstance(v, (ast.Tuple, ast.List)) and v.elts:
+                try:
+                    so = ast.literal_eval(v.elts[0])
+                except (ValueError, SyntaxError):
+                    so = None
+            if isinstance(so, str):
+                got[key] = so
+    return got
+
+
+def _probe_skipped(card, variants, found, notes):
+    """`请求集合 − 返回集合`，逐个给出**具体、可执行**的原因。
+
+    判定顺序（不猜）：ab.py 自己的跳过说明 → kernels/<x>.so 是否缺失 →
+    兜底「ab.py 未返回」。返回顺序与 `--variants` 一致。
+    """
+    hip_sos = _probe_hip_variants(card)
+    out = []
+    for t in variants:
+        if t in found:
+            continue
+        reason = notes.get(t)
+        if not reason:
+            so = hip_sos.get(t)
+            if so is None:
+                # 变体名后缀（fa-rms-mr4 → mr4）只在卡里真有同名 .hip 源时才算数，
+                # 免得把库变体（lightop-*）误报成「缺 .so」。
+                suffix = t.rsplit("-", 1)[-1]
+                if (Path(str(card)) / "kernels" / ("%s.hip" % suffix)).is_file():
+                    so = "%s.so" % suffix
+            if so and not (Path(str(card)) / "kernels" / so).is_file():
+                reason = "kernels/%s 不存在（需先编译）" % so
+        if not reason:
+            reason = "ab.py 未返回该变体（可能未实现/编译失败，看 stderr）"
+        out.append({"name": t, "reason": reason})
+    return out
+
+
 def cmd_probe(a):
     """探索性测量：一次 bench 出数，**不进账本、不走六道门、永不可 claim**。
 
@@ -2764,7 +2871,7 @@ def cmd_probe(a):
             if stream and stream.strip():
                 _probe_log(stream.rstrip())
         rc = proc.returncode
-        if rc != 0 or not ab_json.exists():
+        if not ab_json.exists():
             _probe_log("probe 失败：ab.py rc=%d（未产出 %s）" % (rc, ab_json))
             return 1
         try:
@@ -2772,6 +2879,11 @@ def cmd_probe(a):
         except (OSError, json.JSONDecodeError) as e:
             _probe_log("probe 失败：读不懂 ab.py 的 JSON：%s: %s" % (type(e).__name__, e))
             return 1
+        # 真 ab.py 在「一个变体都没测到」时就是 rc=1，但 JSON 照样写全。
+        # 不能仅凭 rc 判失败——那等于又一次静默丢变体。继续解析，rc 由结果裁决。
+        if rc != 0:
+            _probe_log("probe 注意：ab.py rc=%d，但已产出 JSON，按其中结果继续" % rc)
+        ab_stderr = proc.stderr or ""
 
     # ab.py 输出契约：{"caliber": {..., "rounds": N}, "measure_mode": ...,
     #                   "runs": [{"variants": [{"tag","ms","mad",...}]}]}
@@ -2786,6 +2898,9 @@ def cmd_probe(a):
                     or ("event_isolated" if "event_isolated" in bench_args
                         else "back_to_back"))
     floor_us = _probe_floor(card, a.shape)
+    # **薄不能丢信息**：请求了 N 个、只回来 M 个，剩下 N−M 个必须逐个说明
+    # 为什么没回来（判定见 _probe_skipped，不靠猜）。
+    skipped = _probe_skipped(card, variants, found, _probe_skip_notes(raw, ab_stderr))
 
     out = {
         "card": card.name,
@@ -2798,6 +2913,7 @@ def cmd_probe(a):
              "iters": iters}
             for t in variants if t in found
         ],
+        "skipped": skipped,
         "floor_us": floor_us,
     }
 
@@ -2812,15 +2928,25 @@ def cmd_probe(a):
                   % (v["name"], float(v["ms"]),
                      float(v["mad"]) if v["mad"] is not None else float("nan"),
                      v["iters"]))
+        if skipped:
+            if len(skipped) == 1:
+                print("跳过 1 个：%s —— %s"
+                      % (skipped[0]["name"], skipped[0]["reason"]))
+            else:
+                print("跳过 %d 个：%s"
+                      % (len(skipped),
+                         "；".join("%s —— %s" % (s["name"], s["reason"])
+                                   for s in skipped)))
         print("  floor: %s"
               % ("%.1f µs" % floor_us if floor_us is not None else "算不出（null）"))
         print("  note: %s" % PROBE_NOTE)
 
-    if len(out["variants"]) != len(variants):
-        missing = [t for t in variants if t not in found]
-        _probe_log("probe 注意：以下变体没有实测结果（ab.py 跳过/未实现）：%s"
-                   % ", ".join(missing))
-    return 0 if out["variants"] else 1
+    if not out["variants"]:
+        _probe_log("probe 一个都没测到：%s"
+                   % "；".join("%s（%s）" % (s["name"], s["reason"])
+                               for s in skipped))
+        return 2
+    return 0
 
 
 def cmd_record(a):
