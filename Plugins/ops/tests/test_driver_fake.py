@@ -252,3 +252,43 @@ def test_queue_summary_honors_exclude():
     assert recs[1].verdict == "NO_WORK"
     assert B.calls and B.calls[-1] == {"fake-1"}, B.calls
     assert "本次已派 1" in recs[1].change
+
+
+def test_ledger_written_only_for_real_cards(tmp_path):
+    """D4 的账：有 card 目录（真 backend）才写；假 backend 绝不写。
+
+    写进真卡的假轮次会被 scorecard 当轮次计数 —— 那是造假。
+    """
+    card = tmp_path / "op-fake"
+    card.mkdir()
+
+    class Realish(D.FakeBackend):
+        def __init__(self):
+            super().__init__()
+            self.card = card
+
+    D.iterate(Realish(), 2, card="op-fake")
+    text = (card / "ledger.md").read_text(encoding="utf-8")
+    assert text.count("### 轮 ") == 2
+    assert text.count("adopt") >= 2          # 两轮 KEEP → adopt
+    assert "##" not in text.split("\n### ")[0].split("迭代台账")[0]  # 标题层级不混淆
+
+    # FakeBackend 没有 .card → 不写
+    plain = D.FakeBackend()
+    D.iterate(plain, 2, card="demo")
+    assert not (tmp_path / "ledger.md").exists()
+
+
+def test_ledger_marks_no_work_as_stalled(tmp_path):
+    card = tmp_path / "op-fake"
+    card.mkdir()
+
+    class Realish(D.FakeBackend):
+        def __init__(self):
+            super().__init__(work=False)
+            self.card = card
+
+    D.iterate(Realish(), 3, card="op-fake")
+    text = (card / "ledger.md").read_text(encoding="utf-8")
+    assert "stalled" in text and "adopt" not in text
+    assert text.count("### 轮 ") == 1

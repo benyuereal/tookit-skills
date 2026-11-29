@@ -129,3 +129,24 @@ cand 140.0 µs ⇒ **ratio 0.549，显著加速 45.1%**，判定 `ACCEPTED_NUMER
 **同时纠正一个判据错误**：给本卡加归约折扣 0.81 会算出 utilization=118.8%
 （突破物理）。因为 1730 GB/s 是**同机同窗口含归约的实测上限**，不是纯 copy 换算。
 不加折扣才对：1664/1730 = 96.2%。
+
+### 轮 1（KEEP）
+- 判定：**adopt**（KEEP）
+- 候选：`—`
+- 改动：.scratch/r1/check.py, .scratch/r1/yamlcheck.py, .scratch/r1/yamlcheck2.py
+- 测量：cand=0.14448000490665436 ms / base=0.2566399872303009 ms / vs_base=0.5629676281779207
+- claim：PASS；噪声底 0.015
+
+### 轮 2（NEUTRAL）
+- 判定：**stalled**（NEUTRAL）
+- 候选：`—`
+- 改动：.scratch/r2/check.py, Plugins/ops/skills/op-fused-add-rmsnorm/_common.py, Plugins/ops/skills/op-fused-add-rmsnorm/kernels/build.sh
+- 测量：cand=0.1446399986743927 ms / base=0.14239999651908875 ms / vs_base=1.0157303525987353
+- claim：PASS；噪声底 0.015
+
+### 轮 3（NEUTRAL）
+- 判定：**stalled**（NEUTRAL）
+- 候选：`—`
+- 改动：.scratch/r3/fa-rms-r3.hip, Plugins/ops/skills/op-fused-add-rmsnorm/_common.py, Plugins/ops/skills/op-fused-add-rmsnorm/kernels/build.sh
+- 测量：cand=0.16064000129699707 ms / base=0.1422400027513504 ms / vs_base=1.1293588174193985
+- claim：PASS；噪声底 0.015

@@ -48,6 +48,64 @@ def repo_records_dir(ws) -> Path:
     return Path(__file__).resolve().parents[3] / ".artifacts" / "driver" / "records"
 
 
+#: 轮次判定 → 计分器认识的决策词（scorecard.py:DECISION_WORDS）。
+#: NO_WORK / INVALID_NOOP 记 stalled：它们不动账，但"这一轮发生过"要留痕；
+#: **绝不能记 adopt**（那会把"没干活"算成采纳）。
+_DECISION = {"KEEP": "adopt", "REVERT": "refute", "NEUTRAL": "stalled",
+             "NO_WORK": "stalled", "INVALID_NOOP": "stalled",
+             "TAMPERED": "refute", "REFUTED": "refute"}
+
+
+def ledger_target(backend, card: str = ""):
+    """这一轮的 ledger.md 写哪张卡：只认真实 backend 的卡目录。
+
+    FakeBackend（--demo）**不写** —— 它跑的是假测量，写进真卡等于把假轮次
+    算进 D4（scorecard 只数 `<卡>/ledger.md` 的标题与决策词），那是造假。
+    """
+    c = getattr(backend, "card", None)
+    if c is None:
+        return None
+    p = Path(str(c))
+    return p if p.is_dir() else None
+
+
+def append_ledger(card_dir, rec) -> None:
+    """把一轮写进 `<卡>/ledger.md` —— scorecard.py 的 D4 只认这个文件。
+
+    格式是契约（`scorecard.py::ledger_rounds`）：`### 轮 N` 标题 + 正文出现
+    adopt / refute / stalled 之一，两者取小才是轮次数。只追加，不改历史。
+    写失败只告警，不让它拖垮整次运行（账本坏了不该丢实验）。
+    """
+    if card_dir is None:
+        return
+    p = Path(card_dir) / "ledger.md"
+    try:
+        header = ""
+        if not p.is_file():
+            # 表头**不写**决策词：scorecard 统计全文出现次数，表头写成
+            # "adopt/refute/stalled 都在这"会让每个 ledger 白送 3 个决策词，
+            # 于是「有标题没结论」的卡也会被判成有轮次（min(标题,词) 失效）。
+            header = ("# %s 迭代台账\n\n"
+                      "> 由 orchestrator 自动追加；每轮结论行必须带决策词，"
+                      "计分器只认这一行。请勿改写历史轮次。\n"
+                      % Path(card_dir).name)
+        with p.open("a", encoding="utf-8") as f:
+            if header:
+                f.write(header)
+            f.write("\n### 轮 %d（%s）\n" % (rec.iter, rec.verdict))
+            f.write("- 判定：**%s**（%s）\n"
+                    % (_DECISION.get(rec.verdict, "stalled"), rec.verdict))
+            f.write("- 候选：`%s`\n" % (rec.candidate or "—"))
+            f.write("- 改动：%s\n"
+                    % (", ".join(rec.changed_files[:3]) or "无"))
+            f.write("- 测量：cand=%s ms / base=%s ms / vs_base=%s\n"
+                    % (rec.cand_ms, rec.base_ms, rec.vs_base))
+            f.write("- claim：%s；噪声底 %s\n" % (rec.claim or "—", rec.noise_floor))
+    except OSError as e:
+        print("[ledger] 写入失败（不影响本次运行）：%s: %s"
+              % (type(e).__name__, e), file=sys.stderr)
+
+
 def iterate(backend: Backend, rounds: int, card: str = "",
             noise_floor: float = NOISE_FLOOR, max_plateau: int = MAX_PLATEAU,
             max_impl_fails: int | None = None,
@@ -92,6 +150,7 @@ def iterate(backend: Backend, rounds: int, card: str = "",
                 records.append(rec)
                 if on_round is not None:
                     on_round(rec)
+                append_ledger(ledger_target(backend, card), rec)
                 break
         cand_id = str((round_cand or {}).get("id") or "")
         if cand_id:
@@ -184,6 +243,8 @@ def iterate(backend: Backend, rounds: int, card: str = "",
         if on_round is not None:
             # 每轮立即落盘：崩溃/超时最多丢当前这一轮，不会丢整次运行
             on_round(rec)
+        # D4 的账：real backend 才写（FakeBackend 的假轮次不许进真卡）
+        append_ledger(ledger_target(backend, card), rec)
         if delta is not None:
             ratios.append(1.0 + delta)
         if stop:
