@@ -42,60 +42,37 @@ kind: knowledge
 
 ## 二、六条判据（每条都对应一次真实误判）
 
+> 判据 1–6 的「实测故事」原文见 [`references/judgments.md`](references/judgments.md)；下面每条只留判据 + 做法一行。
+
 ### 判据 1：微基准输入布局必须与生产 kernel 输出布局一致
-做过 topk「量化版」，微基准 bit-identical 且更快，上生产掉分——生产 warmup 后的输入布局与微基准构造的不同，砍掉的其实是有效区。
-> **做法**：从**生产路径 dump 的真实张量**入参，或至少用生产 kernel 的输出形状/步长构造；不要用「看起来一样」的 `randn`。
+从**生产路径 dump 的真实张量**入参，或至少用生产 kernel 的输出形状/步长构造；不要用「看起来一样」的 `randn`。（翻车实例见 [`references/judgments.md`](references/judgments.md) 判据 1。）
 
 ### 判据 2：跨卡只比 ratio，不比绝对 µs
-卡 0–5 曾钉 600MHz，卡 6–9 跑 1150MHz；把两边绝对耗时相减，得到过 1.5× 的假收益。
-> **做法**：每个变体都在**同一张卡、同一进程、交替执行**（interleaved），报 ratio；跨卡只做 sanity check。
+每个变体都在**同一张卡、同一进程、交替执行**（interleaved），报 ratio；跨卡只做 sanity check。（绝对 µs 相减的 1.5× 假收益见 [`references/judgments.md`](references/judgments.md) 判据 2。）
 
-#### 判据 2 的补充：**对标比值本身也不稳**（2026-11-13 实测）
-
-**现象**：同一个 kernel、同一张卡、同一天，S=128 的「我们 / flash_mla」比值在 **0.97 ~ 1.07** 之间漂；跨会话 ±10%，跨卡另测到 0.97 / 0.98 / 1.073。组内 MAD 可以小到 0.1%。
-**机制**：sclk 未锁、频率在 1300MHz 上下漂，而两个实现（或两次会话）对频率的敏感度不同，把比值从 0.97 推到 1.07。**组内 MAD 小只说明同一进程内噪声小，不说明两次会话的条件相同**——所以「MAD 0.1%」不能拿来做跨会话的可信度证明。
-**判据**：跨实现站位满足其一——① **锁频**；② **同进程 ABBA**（A/B 交替，比值在同一时间窗内取）；③ **报区间**并注明「未锁频」。单独一次的绝对值不当结论；写「领先/落后 x 倍」时必须带区间与上述条件之一。
+#### 判据 2 的补充：**对标比值本身也不稳**
+跨实现站位满足其一——① **锁频**；② **同进程 ABBA**（A/B 交替，比值在同一时间窗内取）；③ **报区间**并注明「未锁频」。单独一次的绝对值不当结论；写「领先/落后 x 倍」时必须带区间与上述条件之一。（机制见 [`references/judgments.md`](references/judgments.md) 判据 2。）
 
 ### 判据 3：折算有效量，不按名义量算吞吐
-稀疏算子带 `-1` padding、MoE 带未激活 expert、attention 带 causal 遮蔽；名义 topk=2048 时实际可能只算 1200 个。
-> **做法**：报告同时给「名义 / 有效 TFLOPS·带宽」与有效率（`mean(indices>=0)/topk`）。
+报告同时给「名义 / 有效 TFLOPS·带宽」与有效率（`mean(indices>=0)/topk`）。（padding/未激活 expert/causal 遮蔽的实例见 [`references/judgments.md`](references/judgments.md) 判据 3。）
 
 ### 判据 4：显著性用 MAD，不用「跑两次看着差不多」
 DCU 上同一 kernel 的抖动可达 5%。跑 3 次取中位数，用 `|Δ| > k × MAD`（k 默认 3）判定；过不了门的结论标 `INCONCLUSIVE`，写成「在噪声内」，不写成「快了 x%」。
 
 ### 判据 5：地板必须按带宽/算力模型算，不按直觉
-「只用了 45% 带宽」经常是假象——激活 expert 数变化时带宽随激活线性，gfx938 实测已到 88.8%（其他 gfx 未验证）。
-> **做法**：先写 `floor.basis` 算式（见 `op-contract` §五），再算达成率；`≥85%` 才允许标 `at_floor`。
->
-> **达成率 >100% = 记账错，不是机器变异。** `floor_status()` 对此返回 `impossible`，
-> 必须当错误处理，不许当「达成率很高」继续写报告。三处真实踩坑：
-> case 004 varlen 张量没有 batch 维、多乘 B=4（算出 1.8× bf16 峰值）；
-> case 006 轮 2 循环变量 `B` 残留成 32、字节数用 B=32 而耗时用 B=8（1666 > 1584 GB/s）；
-> constants.yaml 的 bf16 峰值 185 是把小形状当峰值反推（见 `op-roofline/tools/calibrate_bf16_peak.py`）。
-> **先查分子（FLOPs/字节数）与分母（峰值口径），再怀疑机器。**
+先写 `floor.basis` 算式（见 `op-contract` §五），再算达成率；`≥85%` 才允许标 `at_floor`。
+**达成率 >100% = 记账错，不是机器变异**：`floor_status()` 返回 `impossible`，必须当错误处理。**先查分子（FLOPs/字节数）与分母（峰值口径），再怀疑机器。**（三处真实踩坑见 [`references/judgments.md`](references/judgments.md) 判据 5。）
 
 ### 判据 5b：主指标是「对基线的跨 shape 几何平均加速比」，达成率降为诊断量
-
-**为什么改**：达成率有两个毛病，我们各吃过一次苦头。
-1. **它会饱和**——优化到 80% 以后每一点进步在分数上几乎看不出来，奖励信号消失。
-   CompoundingKernel 因此明确不用 SOL 分做奖励，理由就是「在高加速比处会趋平」。
-2. **它依赖「峰值」这个分母，而分母容易错。** 我们刚因为把
-   aiter 的 fp8 实现值 49.8 TF 当成 fp8 峰值，「还有 11 倍空间」被读成「8.9%，已到顶」。
-   「相对基线的比值」不需要峰值，少一个能出错的地方。
-
-**几何平均还防「挑一个好看的形状报数」**：算术平均会被一个 10× 的形状拉高，几何平均不会。
-
-> **做法**：用 `scripts/geomean.py`。跨 shape 的 `speedup = base_ms / cand_ms`，
-> 几何平均 = 各比值连乘开 n 次方。
-> - **少于 2 个 shape 不许当主结论**（单形状的几何平均就是那个比值，防不了挑数）
-> - **缺形状不插值、不跳过**，必须报覆盖率（`n/m`）
-> - 卡片 `last_verdict.geomean` 必须带 `shapes` 与 `gate`，`gate=False` 不许进卡（E22）
+用 `scripts/geomean.py`。跨 shape 的 `speedup = base_ms / cand_ms`，几何平均 = 各比值连乘开 n 次方。
+- **少于 2 个 shape 不许当主结论**（单形状的几何平均就是那个比值，防不了挑数）
+- **缺形状不插值、不跳过**，必须报覆盖率（`n/m`）
+- 卡片 `last_verdict.geomean` 必须带 `shapes` 与 `gate`，`gate=False` 不许进卡（E22）
+「为什么改」见 [`references/judgments.md`](references/judgments.md) 判据 5b。
 
 ### 判据 5d：`ratio.value` 必须声明量纲（kind + unit）
 
-`ratio.value` 曾经混着四种量纲：加速比 7 / 达成率 5 / 绝对吞吐 10 / 非收益比值 2。
-`2.39`（倍）与 `887`（GB/s）放在同一列，**任何跨卡聚合都会错**——
-算不出全仓几何平均，也排不出「哪张卡优化得最好」。
+`ratio.value` 的四种量纲不可混列——**任何跨卡聚合都会错**：
 
 | kind | 含义 | 能不能算几何平均 |
 |---|---|---|
@@ -104,20 +81,11 @@ DCU 上同一 kernel 的抖动可达 5%。跑 3 次取中位数，用 `|Δ| > k 
 | `throughput` | 绝对吞吐 GB/s / TFLOPS | 不能，且不同 unit 不可合并 |
 | `ratio_other` | 非收益比值（如「M=128 与 M=1024 的耗时比」） | 不能，它回答的不是「快了多少」 |
 
-> **做法**：E24 强制 `kind` + `unit`；`kind=utilization` 的 value 不许 >1.5
-> （达成率超 150% 是分母口径错）。
-> 聚合用 `scripts/aggregate.py`：几何平均只在 `speedup` 上算，
-> 且**按 layer 分开**——engine 与 kernel 不可同表比
-> （moe-pipeline-fusion 的 1.69 是引擎层端到端，混进 kernel 会抬高整个家族）。
+E24 强制 `kind` + `unit`；`kind=utilization` 的 value 不许 >1.5（达成率超 150% 是分母口径错）。聚合用 `scripts/aggregate.py`：几何平均只在 `speedup` 上算，且**按 layer 分开**（engine 与 kernel 不可同表比）。（量纲混杂的由来与 moe-pipeline 实例见 [`references/judgments.md`](references/judgments.md) 判据 5d。）
 
 ### 判据 5c：每次测量记 clock_mhz 与 timestamp
 
-同形状在 1200 与 1350 MHz 下能差 12.5%——我们的 bf16 峰值在同一小时内
-先报 310、后确认 279，根因就是**没锁时钟也没记时钟**。
-
-> **做法**：`opbench.bench_fn()` 的返回已带 `clock_mhz` 与 `ts`，别丢掉。
-> 两个数放一起比之前，先用 `evalrate.clock_consistent()` 确认时钟同口径（默认 5% 容差）；
-> 任一侧缺时钟一律判不可比，**不许默认相等**。
+`opbench.bench_fn()` 的返回已带 `clock_mhz` 与 `ts`，别丢掉。两个数放一起比之前，先用 `evalrate.clock_consistent()` 确认时钟同口径（默认 5% 容差）；任一侧缺时钟一律判不可比，**不许默认相等**。（bf16 峰值 310→279 的时钟事故见 [`references/judgments.md`](references/judgments.md) 判据 5c。）
 
 ### 判据 6：冷/热两轮，跨轮不可混用
 首轮含首次 host→device 拷贝、JIT、warmup 缓存；热轮才是稳态。两轮都跑，但**结论只用热轮**，冷轮只用来暴露「冷启动问题」。
@@ -131,13 +99,7 @@ DCU 上同一 kernel 的抖动可达 5%。跑 3 次取中位数，用 `|Δ| > k 
 | `repeats` | 3 轮 | 每轮独立重新取中位数，最后取三轮中位数 |
 | `graph` | 先 eager，再试 graph | 含分配的 wrapper 会失败；失败要记录，不静默跳过 |
 
-GPU 侧计时用 CUDA/HIP event，不用 `time.time()`（异步 queue 会让它只量到 launch）。报告必须同时出人读与机读两份，机读直接喂 `scripts/opverify.py --run`：
-
-```
-METRIC op=sparse_mla variant=tilelang shape=decode-m32 ms=0.842 ideff=0.73 tflops=182.4 bw_gbs=498.1 status=ok
-{"op":"...","variant":"...","shape":"...","caliber":{"what":"op_call","alloc":true,"state":"hot"},
- "metrics":{"ms":0.842,"mad":0.011,"tflops":182.4,"bw_gbs":498.1,"effective_ratio":0.73},"env":{"gfx":"gfx938"},"date":"..."}
-```
+GPU 侧计时用 CUDA/HIP event，不用 `time.time()`（异步 queue 会让它只量到 launch）。报告必须同时出人读与机读两份，机读直接喂 `scripts/opverify.py --run`；两份格式与示例见 [`references/judgments.md`](references/judgments.md) 报告格式。
 
 ## 四、用 `scripts/opbench.py`，不要手搓
 
