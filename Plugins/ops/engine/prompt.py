@@ -53,8 +53,13 @@ def _refuted_block(records: list[IterationRecord]) -> str:
 def render_student_prompt(records: list[IterationRecord], card: str = "",
                           candidate: dict | None = None,
                           extra_task_lines: list[str] | None = None,
-                          round_instruction: str | None = None) -> str:
-    """下一轮 prompt。段落由 block 生成；文本在 student.md 模板里。"""
+                          round_instruction: str | None = None,
+                          task_block: str = "") -> str:
+    """下一轮 prompt。段落由 block 生成；文本在 student.md 模板里。
+
+    `task_block`（D2）：本轮**唯一**的一件事（由 `task_split.next_task` 生成）。
+    空串时模板里的 `{{task_block}}` 渲染成空，这一段自然消失。
+    """
     task_lines = ["- 卡目录：`%s`" % card] if card else []
     task_lines += [str(x) for x in (extra_task_lines or [])]
     tag = (candidate or {}).get("id") or "<见 --tag>"
@@ -63,6 +68,7 @@ def render_student_prompt(records: list[IterationRecord], card: str = "",
         card_suffix=("：" + Path(card).name) if card else "",
         task_lines="\n".join(task_lines),
         candidate_block=_candidate_block(candidate),
+        task_block=task_block,
         feedback_block=_feedback_block(records),
         refuted_block=_refuted_block(records),
         round_block=(round_instruction

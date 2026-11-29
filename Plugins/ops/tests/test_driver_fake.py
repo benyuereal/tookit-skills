@@ -13,6 +13,34 @@ D = importlib.util.module_from_spec(_spec)
 sys.modules["_driver_test"] = D
 _spec.loader.exec_module(D)
 
+_isp = importlib.util.spec_from_file_location(
+    "_iterate_test", str(ROOT / "Plugins/ops/engine/iterate.py"))
+I = importlib.util.module_from_spec(_isp)
+sys.modules["_iterate_test"] = I
+_isp.loader.exec_module(I)
+
+
+def test_iterate_default_max_rounds_is_eight():
+    """D1：`--max-rounds` 默认 8（目标值），0 = 跑到自然停（硬上限 100）。"""
+    p = I.build_parser()
+    a = p.parse_args(["-C", "Plugins/ops/skills/op-silu-mul", "iterate",
+                      "--agent-cmd", "true"])
+    assert a.max_rounds == I.DEFAULT_MAX_ROUNDS == 8
+    a0 = p.parse_args(["-C", "x", "iterate", "--agent-cmd", "true",
+                       "--max-rounds", "0"])
+    assert a0.max_rounds == 0
+    assert I.rounds_budget(0) == I.MAX_ROUNDS_HARD_CAP == 100
+    assert I.rounds_budget(5) == 5
+    assert I.is_plateau(["NEUTRAL", "NEUTRAL", "NO_WORK"])
+    assert not I.is_plateau(["NEUTRAL", "KEEP", "NEUTRAL"])
+
+
+def test_real_mode_defaults_to_eight_rounds_but_fake_keeps_zero():
+    """D1：--real 没给 --demo → 8；fake 分支的 0（打印 help）不许被改。"""
+    assert D.real_rounds(None) == 8
+    assert D.real_rounds(3) == 3
+    assert D.main([]) == 0, "无参数仍打印 help（--demo 默认 None 没破坏它）"
+
 
 def test_three_rounds_produce_complete_records():
     be = D.FakeBackend()

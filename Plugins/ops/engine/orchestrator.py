@@ -32,7 +32,7 @@ from backends import EngineEvaluator, FakeBackend, RealBackend  # noqa: E402  (r
 __all__ = [
     "Backend", "IterationRecord", "EngineEvaluator", "FakeBackend", "RealBackend",
     "agent_changes", "correctness_of_decision", "decide_verdict", "noise_floor_from",
-    "render_student_prompt", "iterate", "repo_records_dir", "main",
+    "render_student_prompt", "iterate", "real_rounds", "repo_records_dir", "main",
 ]
 
 
@@ -106,6 +106,32 @@ def append_ledger(card_dir, rec) -> None:
               % (type(e).__name__, e), file=sys.stderr)
 
 
+def real_rounds(demo) -> int:
+    """`--real` 分支的轮数：没显式给 `--demo` 就用目标值 8（D1）。
+
+    `--demo` 在 fake 分支是「跑几轮假测量」，默认 0 表示「不跑、打印 help」；
+    把这个默认改成 8 会让无参数调用不再打印 help。所以默认值保持 None，
+    只在 real 分支解释「没给」为 8。
+    """
+    return 8 if demo is None else demo
+
+
+def _task_block(backend, card: str, round_cand: dict | None, round_no: int,
+                records: list) -> str:
+    """D2：本轮只装一件事。拆分失败**绝不拖垮整轮**（返回空串）。"""
+    if not round_cand:
+        return ""
+    try:
+        import task_split
+        card_dir = getattr(backend, "card", None) or card
+        return task_split.next_task(card_dir, round_no, records,
+                                    candidate=round_cand).get("prompt_block") or ""
+    except Exception as e:                                  # noqa: BLE001
+        print("[task_split] 拆分失败，本轮不带单一任务块：%s: %s"
+              % (type(e).__name__, e), file=sys.stderr)
+        return ""
+
+
 def iterate(backend: Backend, rounds: int, card: str = "",
             noise_floor: float = NOISE_FLOOR, max_plateau: int = MAX_PLATEAU,
             max_impl_fails: int | None = None,
@@ -155,7 +181,9 @@ def iterate(backend: Backend, rounds: int, card: str = "",
         cand_id = str((round_cand or {}).get("id") or "")
         if cand_id:
             seen.add(cand_id)
-        prompt = render_student_prompt(records, card, round_cand)
+        prompt = render_student_prompt(
+            records, card, round_cand,
+            task_block=_task_block(backend, card, round_cand, i, records))
         change = backend.run_agent(prompt, role="student")
         commit = backend.commit(change or ("round %d" % i))
         files = list(getattr(backend, "changed_files", []) or [])
@@ -275,7 +303,9 @@ def _selfcheck() -> int:
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="driver", description="P3 driver（控制流 + backend）")
     p.add_argument("--selfcheck", action="store_true")
-    p.add_argument("--demo", type=int, default=0)
+    p.add_argument("--demo", type=int, default=None,
+                   help="轮数。fake 模式：跑 N 轮假测量（缺省 0 = 打印 help）；"
+                        "--real：不写则用 8 轮")
     p.add_argument("--fake-flat", action="store_true")
     p.add_argument("--fake-fail-every", type=int, default=0)
     p.add_argument("--out", default=None)
@@ -352,7 +382,7 @@ def main(argv=None) -> int:
             with out.open("a", encoding="utf-8") as f:
                 f.write(rec.to_json() + "\n")
 
-        recs = iterate(be, a.demo or 2, card=a.card_rel, candidate=cand,
+        recs = iterate(be, real_rounds(a.demo), card=a.card_rel, candidate=cand,
                        on_round=_append)
         for r in recs:
             print("r%-2d %-12s cand=%s base=%s claim=%s%s"

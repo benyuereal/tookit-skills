@@ -53,6 +53,24 @@ LOOP = ENGINE_DIR / "loop.py"
 KEEP_DELTA = -0.015
 DEFAULT_TIMEOUT = 1800
 MAX_CONSECUTIVE_FAILURES = 3
+
+#: D1（PLAN-THIN-AND-DEEP §3）：默认 8 轮 = 「连续 8 轮无人工介入」的目标值。
+#: `--max-rounds 0` = 跑到自然停（plateau / NO_WORK / impl_fails），
+#: 用一个硬上限防死循环（真停了的状态不会跑到这里，这里只兜底）。
+DEFAULT_MAX_ROUNDS = 8
+MAX_ROUNDS_HARD_CAP = 100
+PLATEAU_ROUNDS = 3
+
+
+def rounds_budget(n: int) -> int:
+    """`--max-rounds N`（N<=0 表示自然停）→ 本轮最多跑几轮。"""
+    return n if n > 0 else MAX_ROUNDS_HARD_CAP
+
+
+def is_plateau(verdicts) -> bool:
+    """连续 PLATEAU_ROUNDS 轮没有 KEEP ⇒ 平台期（NO_WORK 也计入非 KEEP）。"""
+    tail = list(verdicts)[-PLATEAU_ROUNDS:]
+    return len(tail) >= PLATEAU_ROUNDS and all(v != "KEEP" for v in tail)
 ACCURACY_MARKERS = ("有精度证据", "evidence_kind", "accuracy", "evidence")
 
 #: 结构化反馈块里**只放**这些字段（路线图 3.3）。顺序即渲染顺序。
@@ -557,12 +575,17 @@ def dry_run(a, card, cand, run_root, record_dir):
     print("bench_std : %s" % bench_std)
     print("agent cmd : %s   (cwd=%s, stdin=prompt, timeout=%ss)"
           % (a.agent_cmd, Path(run_root), a.timeout))
-    print("max rounds: %d" % a.max_rounds)
+    if a.max_rounds <= 0:
+        print("max rounds: 自然停（plateau/NO_WORK/impl_fails），硬上限 %d；"
+              "下面只展示前 %d 轮" % (MAX_ROUNDS_HARD_CAP, DEFAULT_MAX_ROUNDS))
+    else:
+        print("max rounds: %d" % a.max_rounds)
     print("prev iter : %s" % ("round %s / %s" % (prev.get("round"), prev.get("verdict"))
                               if prev else "none"))
     print("refuted   : %s" % (", ".join(refuted) if refuted else "(none)"))
     print()
-    for r in range(1, a.max_rounds + 1):
+    shown = a.max_rounds if a.max_rounds > 0 else DEFAULT_MAX_ROUNDS
+    for r in range(1, shown + 1):
         fb = feedback_from(prev) if r == 1 else _placeholder_feedback(r)
         prompt = render_prompt(card, cand, run_root, r, fb, refuted,
                                what_changed=(prev or {}).get("what_changed"))
@@ -621,16 +644,22 @@ def cmd_iterate(a):
     record_dir.mkdir(parents=True, exist_ok=True)
     filename = "iterate-%s.jsonl" % time.strftime("%Y%m%dT%H%M%S")
 
-    print("iterate：card=%s candidate=%s variant=%s rounds=%d"
-          % (card.name, cand.get("id"), cand.get("variant"), a.max_rounds), flush=True)
+    print("iterate：card=%s candidate=%s variant=%s rounds=%s"
+          % (card.name, cand.get("id"), cand.get("variant"),
+             "natural (硬上限 %d)" % MAX_ROUNDS_HARD_CAP if a.max_rounds <= 0
+             else a.max_rounds), flush=True)
     print("agent=%s cwd=%s timeout=%ss records=%s"
           % (a.agent_cmd, run_root, a.timeout, record_dir / filename), flush=True)
 
     consecutive_failures = 0
+    verdicts = []
+    natural = a.max_rounds <= 0
+    budget = rounds_budget(a.max_rounds)
     prev = read_prev_iteration(record_dir)
-    for r in range(1, a.max_rounds + 1):
+    for r in range(1, budget + 1):
         rec, ok = do_round(a, card, cand, run_root, record_dir, filename, r, prev)
         prev = rec
+        verdicts.append(rec.get("verdict"))
         if ok:
             consecutive_failures = 0
         else:
@@ -639,11 +668,18 @@ def cmd_iterate(a):
                 print("连续 %d 次失败，停止（fail-closed）。记录：%s"
                       % (consecutive_failures, record_dir / filename), flush=True)
                 return 1
-    print("完成 %d 轮。记录：%s" % (a.max_rounds, record_dir / filename), flush=True)
+        # `--max-rounds 0`：跑到自然停。NO_WORK 不是 KEEP，落在 plateau 里；
+        # impl_fails 由上面的连续失败计数覆盖。
+        if natural and (is_plateau(verdicts) or rec.get("verdict") == "NO_WORK"):
+            print("自然停（%s），共 %d 轮。记录：%s"
+                  % (rec.get("verdict") if rec.get("verdict") == "NO_WORK"
+                     else "plateau", len(verdicts), record_dir / filename), flush=True)
+            return 0
+    print("完成 %d 轮。记录：%s" % (len(verdicts), record_dir / filename), flush=True)
     return 0
 
 
-def main(argv=None):
+def build_parser():
     ap = argparse.ArgumentParser(
         prog="iterate.py",
         description="工作流反转 driver：agent 写实现，引擎测量/判定/记账（P3.2/P3.3）。")
@@ -652,8 +688,8 @@ def main(argv=None):
     sub = ap.add_subparsers(dest="cmd", required=True)
     it = sub.add_parser(
         "iterate", help="多轮：agent 改实现 -> 引擎 run -> claim -> 判定 -> 写记录")
-    it.add_argument("--max-rounds", type=int, required=True, metavar="N",
-                    help="最多跑 N 轮")
+    it.add_argument("--max-rounds", type=int, default=8, metavar="N",
+                    help="最多跑 N 轮；默认 8（目标值）；0 = 跑到平台期为止")
     it.add_argument("--agent-cmd", required=True, metavar="CMD",
                     help="agent 子进程命令（prompt 从 stdin 喂入，stdout 只留痕）")
     it.add_argument("--tag", default=None,
@@ -665,6 +701,11 @@ def main(argv=None):
                          "bench_std 写 <ROOT>/results/bench_std.json")
     it.add_argument("--timeout", type=int, default=DEFAULT_TIMEOUT, metavar="S",
                     help="单轮 agent 超时秒数（默认 %d）" % DEFAULT_TIMEOUT)
+    return ap
+
+
+def main(argv=None):
+    ap = build_parser()
     a = ap.parse_args(argv)
     if a.cmd == "iterate":
         return cmd_iterate(a)

@@ -48,6 +48,7 @@ GROUPS = [
         ("Plugins/ops/engine/driver.py", "兼容 shim：转发到 orchestrator（旧命令/测试仍可用）"),
         ("Plugins/ops/engine/contract.py", "迭代契约：IterationRecord / Backend 接缝 / 判定与噪声策略"),
         ("Plugins/ops/engine/prompt.py", "给 agent 的结构化 prompt（反馈块 + 落卡硬约束）"),
+        ("Plugins/ops/engine/task_split.py", "任务拆小：下一个候选 → 一件 20 分钟能做完的事（register/implement/tune/ablate），文本在 instrument/prompts/task.md"),
         ("Plugins/ops/engine/backends.py", "三类 backend：Fake / WorkspaceGit / ClaudeAgent / EngineEvaluator 的组合门面"),
         ("Plugins/ops/engine/iterate.py", "工作流反转的 CLI：agent 只交实现，测量/判定/记账由引擎做"),
         ("scripts/coordinate.py", "进程级协调者：在不依赖模型自觉性时验证引擎能否闭环（非产品主路）"),
@@ -109,6 +110,7 @@ GROUPS = [
     ]),
     ("⑧ 登记 / 检索 / 索引", [
         ("scripts/card_sync.py", "一张卡要登记的 5 个位置，一个入口全管"),
+        ("scripts/gen_card_index.py", "每张卡根目录的 `INDEX.md`（agent 只读这一页）"),
         ("scripts/gen_gaps.py", "生成 op-atlas/gaps.md：已知未覆盖 + 证据缺口"),
         ("scripts/gen_tool_registry.py", "由 tool_probe 的**实跑结果**生成工具注册表"),
         ("scripts/atlas_query.py", "图谱的两个交付物：在哪（where）与用哪个（select）"),
@@ -184,7 +186,7 @@ def main():
     L.append("")
     L.append("| 位置 | 是什么 | 规矩 |")
     L.append("|---|---|---|")
-    L.append("| `Plugins/ops/engine/` | **库** | 无 CLI（`loop.py` 例外：它本身是驱动器）。不做 IO 之外的副作用 |")
+    L.append("| `Plugins/ops/engine/` | **库** | 少数自带 CLI（`loop.py`/`iterate.py`/`orchestrator.py`/`task_split.py`，都是可运行工具）；其余只做实现，不做 IO 之外的副作用 |")
     L.append("| `scripts/` | **CLI / 一次性工具** | 薄，负责 argparse + 打印 + 退出码；实现尽量沉到 engine/ |")
     L.append("| `Plugins/ops/skills/op-*/` | **卡**（数据 + 该卡的 bench 适配器） | 卡里只放这一张卡独有的东西：contract / shapes / candidates / bench/ |")
     L.append("| `Plugins/ops/tests/` | **契约测试** | 每条测试对应一条纪律，不是覆盖率 |")

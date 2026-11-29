@@ -43,6 +43,7 @@ import os
 import re
 import subprocess
 import sys
+import traceback
 import tempfile
 import time
 from pathlib import Path
@@ -247,6 +248,47 @@ measure_mode = _load_measure_mode()
 
 def _c(s, color):
     return s if not sys.stdout.isatty() else color + s + "\033[0m"
+
+
+# ---------------------------------------------------------------- --json 契约
+# 约定：带 `--json` 时 **stdout 只放机器可读的 JSON**，人读日志一律走 stderr。
+# 这样 `... --json | python3 -m json.tool` 永远能直接吃（L3「输出默认机器可读」）。
+#
+# 实现：main() 在 json 模式下把 sys.stdout 临时指向 stderr，并在这里记下真正的
+# stdout；命令里所有 `print(...)` 因此自动变成日志（stderr），只有显式走
+# `_json_line(...)` 的那一行会回到 stdout。默认（不带 --json）行为完全不变。
+_REAL_STDOUT = None
+_JSON_EMITTED = False
+_JSON_MODE = False
+
+
+def _want_json(a):
+    """命令行是 dest=json_out，少数老调用方/测试用 json= —— 两者都认。"""
+    return bool(getattr(a, "json_out", False) or getattr(a, "json", False))
+
+
+def _json_line(obj):
+    """把一段已序列化的 JSON 写到真正的 stdout，并标记「本命令已给过契约行」。"""
+    global _JSON_EMITTED
+    print(obj, file=(_REAL_STDOUT if _REAL_STDOUT is not None else sys.stdout))
+    _JSON_EMITTED = True
+
+
+def _json_child_stdio():
+    """--json 模式下把**子进程**的 stdout 也挪到 stderr。
+
+    `run` 的 bench / acc 子进程是直接继承 fd 1 的，不会经过上面的 sys.stdout
+    重定向；不处理的话它们的日志会混进 stdout，破坏「stdout 只有 JSON」。
+    测量本身不受影响：子进程的输出本来就是日志，结果写的是文件。
+    """
+    if not _JSON_MODE:
+        return {}
+    try:
+        sys.stderr.fileno()
+        err = sys.stderr
+    except (AttributeError, OSError, ValueError):
+        err = 2                              # 测试里的 StringIO：退回进程 fd 2
+    return {"stdout": err, "stderr": err}
 
 
 # ---------------------------------------------------------------- 卡片读取
@@ -557,7 +599,9 @@ def artifact_dir(card):
     `OPS_ARTIFACTS_LEGACY=1` 可退回旧的 `<card>/runs/loop`（迁移期兜底）。
     """
     if os.environ.get("OPS_ARTIFACTS_LEGACY") == "1":
-        return card / "runs"
+        # 返回**卡目录**：db_dir 会再拼 "runs"/"loop"，这里再给 "runs" 就成了
+        # `<卡>/runs/runs/loop`（2026-11-30 实测 record --json 的 path 露出来）
+        return card
     arm = os.environ.get("OPS_ARM")
     run = os.environ.get("OPS_RUN_ID")
     if not arm or not run:
@@ -580,7 +624,7 @@ def artifact_dir(card):
     except (AttributeError, ValueError, OSError):
         inside = str(card).startswith(str(REPO_ROOT))
     if not inside:
-        return card / "runs"
+        return card
     root = Path(os.environ.get("OPS_ARTIFACTS") or (REPO_ROOT / ".artifacts"))
     return root / arm / ("%s_%s" % (card.name, run))
 
@@ -614,7 +658,7 @@ def run_repeated(cmd, ab_json, card, reps, env):
     for r in range(max(1, int(reps or 1))):
         out = ab_json if r == 0 else db_dir(card) / ("_ab_r%d.json" % r)
         cmd_r = [x if x != str(ab_json) else str(out) for x in cmd]
-        rc = subprocess.call(cmd_r, env=env)
+        rc = subprocess.call(cmd_r, env=env, **_json_child_stdio())
         if rc != 0 or not out.exists():
             print(_c("A/B 失败（rc=%d，第 %d/%d 次），没有记录" % (rc, r + 1, reps), WARN))
             return None
@@ -922,6 +966,15 @@ def append_record(card, rec):
                 fh.write(json.dumps(dict(rec, card=card.name), ensure_ascii=False) + "\n")
         except OSError:
             pass        # memory 是索引不是权威：写不进去不该让实验失败
+    return f
+
+
+def _rel_to_card(path, card):
+    """机器读输出里的相对路径：能相对卡目录就相对，退不回则原样给绝对路径。"""
+    try:
+        return os.path.relpath(str(path), str(card))
+    except (OSError, ValueError):
+        return str(path)
 
 
 # ---------------------------------------------------------------- 主张门（薄约束的核心）
@@ -1275,6 +1328,59 @@ def load_scenarios():
     return [s for s in (d.get("scenarios") or []) if isinstance(s, dict) and s.get("id")]
 
 
+def _surface_json_rows(rows, table):
+    """把 enumerate 的人读行翻成机器读的攻击面列表。
+
+    字段**只取 cmd_enumerate 实际算出来的东西**（id/class/cost/law/statement/
+    state/note + 方向预算的 refutes），不额外发明数据。
+    """
+    out = []
+    for state, sid, cls, cost, law, stmt, note in rows:
+        info = table.get(sid) or {}
+        out.append({
+            "id": sid,
+            "statement": stmt,
+            "class": cls,
+            "cost": cost,
+            "law": law,
+            "status": state,
+            "sealed": state == "SEALED",
+            "dead_end": state == "DEAD_END",
+            "refutes": int(info.get("refutes") or 0),
+            "note": note,
+        })
+    return out
+
+
+def _scenarios_json(table):
+    """scenarios.yaml 的机读形态。`priority` = 场景内给定的优先序（第几条先试）。"""
+    out = []
+    for s in load_scenarios():
+        surfaces = []
+        for i, item in enumerate(s.get("surfaces") or [], 1):
+            sid = item.get("id")
+            info = table.get(sid) or {}
+            sealed = bool(info.get("exhausted"))
+            surfaces.append({
+                "id": sid,
+                "priority": i,
+                "status": "SEALED" if sealed else "OPEN",
+                "sealed": sealed,
+                "refutes": int(info.get("refutes") or 0),
+                "why": item.get("why"),
+                "check": item.get("check"),
+            })
+        entry = {"id": s.get("id"), "statement": s.get("statement"),
+                 "detect": s.get("detect"), "bound": s.get("bound"),
+                 "surfaces": surfaces}
+        if s.get("engine_ref"):
+            entry["engine_ref"] = s["engine_ref"]
+        if s.get("dead_ends"):
+            entry["dead_ends"] = list(s["dead_ends"])
+        out.append(entry)
+    return out
+
+
 def cmd_enumerate(a):
     """列出可用攻击面，并标出「已被方向预算封掉」的那些。
 
@@ -1284,14 +1390,26 @@ def cmd_enumerate(a):
     --new 只打印可以填进 candidates.yaml 的 YAML 片段。
     --scenario <id> 按场景给**优先序**（这是「该先试哪几条」的答案）。
     --list-scenarios 列出所有场景。
+    --json 末行输出 `{card, surfaces:[...], scenarios:[...]}`（出题/编排侧取数用）。
     """
     if getattr(a, "list_scenarios", False):
         scs = load_scenarios()
         if not scs:
-            print("没有 scenarios.yaml")
+            if _want_json(a):
+                _json_line(json.dumps({"ok": False, "why": "没有 scenarios.yaml"},
+                                      ensure_ascii=False))
+            else:
+                print("没有 scenarios.yaml")
             return 2
         for s in scs:
             print("%-22s %s" % (s["id"], s.get("statement", "")))
+        if _want_json(a):
+            _json_line(json.dumps({
+                "card": a.card.name,
+                "scenarios": [{"id": s.get("id"), "statement": s.get("statement"),
+                               "detect": s.get("detect"), "bound": s.get("bound")}
+                              for s in scs],
+            }, ensure_ascii=False))
         return 0
 
     if getattr(a, "scenario", None):
@@ -1300,6 +1418,10 @@ def cmd_enumerate(a):
     surfaces = load_surfaces()
     if not surfaces:
         print(_c("找不到 %s" % SURFACES_PATH, WARN), file=sys.stderr)
+        if _want_json(a):
+            _json_line(json.dumps({"ok": False,
+                                   "why": "找不到 %s" % SURFACES_PATH},
+                                  ensure_ascii=False))
         return 2
 
     cands = load_candidates(a.card)
@@ -1334,12 +1456,17 @@ def cmd_enumerate(a):
                      s.get("law", ""), s.get("statement", ""), note))
 
     if a.new:
+        snippets = []
         for state, sid, cls, cost, law, stmt, _ in rows:
             if state.startswith("OPEN"):
                 print("- id: %s" % sid)
                 print("  direction: %s" % sid)
                 print("  status: pending")
                 print("  # %s（%s/%s  %s）" % (stmt, cls, cost, law))
+                snippets.append({"id": sid, "direction": sid, "status": "pending"})
+        if _want_json(a):
+            _json_line(json.dumps({"card": a.card.name, "new": snippets},
+                                  ensure_ascii=False))
         return 0
 
     print("%-7s %-18s %-12s %-4s %-4s %s" %
@@ -1355,6 +1482,12 @@ def cmd_enumerate(a):
     print("\n可挑 %d 条 / 共 %d 条；已封 %d 条。"
           % (open_n, len(rows), sum(1 for r in rows if r[0] == "SEALED")))
     print("下一步：把选中的 id 填进 candidates.yaml 的 direction（可加 --new 直接出片段）")
+    if _want_json(a):
+        _json_line(json.dumps({
+            "card": a.card.name,
+            "surfaces": _surface_json_rows(rows, table),
+            "scenarios": _scenarios_json(table),
+        }, ensure_ascii=False))
     return 0
 
 
@@ -1436,10 +1569,10 @@ def cmd_resume(a):
     counts = {"pending": len(pending), "refuted": len(cands["refuted"]),
               "next": len(nxt), "blocked": len(blocked), "held": len(held)}
 
-    if a.json:
-        print(json.dumps({"next": nxt, "blocked": blocked, "held": held,
-                          "bench_ready": bench_ok,
-                          "counts": counts}, ensure_ascii=False, indent=2))
+    if _want_json(a):
+        _json_line(json.dumps({"next": nxt, "blocked": blocked, "held": held,
+                               "bench_ready": bench_ok,
+                               "counts": counts}, ensure_ascii=False))
         return 0
 
     print("下一个该跑谁（全部从落盘状态算出，不依赖记忆）\n")
@@ -1481,6 +1614,10 @@ def _enumerate_by_scenario(a):
     s = scs.get(a.scenario)
     if s is None:
         print(_c("未知场景 %r；可用：%s" % (a.scenario, sorted(scs)), WARN))
+        if _want_json(a):
+            _json_line(json.dumps({"ok": False, "why": "unknown scenario",
+                                   "scenario": a.scenario,
+                                   "available": sorted(scs)}, ensure_ascii=False))
         return 2
 
     cands = load_candidates(a.card)
@@ -1516,6 +1653,30 @@ def _enumerate_by_scenario(a):
         for d in s["dead_ends"]:
             print("  ✗ %s" % d)
     print("\n下一步：把选中的 surface id 填进 candidates.yaml 的 direction")
+    if _want_json(a):
+        ordered = []
+        for i, item in enumerate(s.get("surfaces") or [], 1):
+            sid = item.get("id")
+            info = table.get(sid) or {}
+            sealed = bool(info.get("exhausted"))
+            ordered.append({
+                "id": sid,
+                "priority": i,
+                "status": "SEALED" if sealed else "OPEN",
+                "sealed": sealed,
+                "refutes": int(info.get("refutes") or 0),
+                "why": item.get("why"),
+                "check": item.get("check"),
+            })
+        out = {"card": a.card.name,
+               "scenario": {"id": s.get("id"), "statement": s.get("statement"),
+                            "detect": s.get("detect"), "bound": s.get("bound")},
+               "surfaces": ordered}
+        if s.get("engine_ref"):
+            out["engine_ref"] = s["engine_ref"]
+        if s.get("dead_ends"):
+            out["dead_ends"] = list(s["dead_ends"])
+        _json_line(json.dumps(out, ensure_ascii=False))
     return 0
 
 
@@ -1605,8 +1766,9 @@ def cmd_next(a):
     """打印「下一步做什么」—— 给 agent 和人都只用读这几行。"""
     ns = _nextstep()
     plan = ns.plan_next(a.card)
-    if getattr(a, "json", False):
-        print(json.dumps(plan, ensure_ascii=False, indent=2))
+    if _want_json(a):
+        # 单行：调用方常用 `| tail -1 | json.tool` 取契约行。
+        _json_line(json.dumps(plan, ensure_ascii=False))
     else:
         print(ns.render(plan))
     # 退出码：能推进=0，已收敛/需收尾=1。脚本化调用靠它判断是否继续。
@@ -1672,9 +1834,9 @@ def cmd_status(a):
         hint, _needs_forge = next_step_hint(cands, runnable, card.name)
         if hint:
             print(hint)
-    if getattr(a, "json_out", False):
+    if _want_json(a):
         # 机器读的摘要：调 status 的人（driver/CI）不用解析上面那些中文行。
-        print(json.dumps({
+        _json_line(json.dumps({
             "card": card.name,
             "next": ({"action": _plan.get("action"), "why": _plan.get("why"),
                       "cmd": _plan.get("cmd")} if _plan else None),
@@ -1737,11 +1899,11 @@ def cmd_queue(a):
         print()
         for prob in probs:
             print(_c("caveat " + prob, WARN))
-        if getattr(a, "json_out", False):
-            print(json.dumps(_queue_json(d, done), ensure_ascii=False))
+        if _want_json(a):
+            _json_line(json.dumps(_queue_json(d, done), ensure_ascii=False))
         return 2
-    if getattr(a, "json_out", False):
-        print(json.dumps(_queue_json(d, done), ensure_ascii=False))
+    if _want_json(a):
+        _json_line(json.dumps(_queue_json(d, done), ensure_ascii=False))
     return 0
 
 
@@ -2282,7 +2444,7 @@ def cmd_run(a):
         cmd = [sys.executable, str(card / acc_adapter), *acc_tags,
                "--json", str(acc_json), *acc_args]
         print("$ " + " ".join(cmd), flush=True)
-        if subprocess.call(cmd) == 0 and acc_json.exists():
+        if subprocess.call(cmd, **_json_child_stdio()) == 0 and acc_json.exists():
             raw = json.loads(acc_json.read_text())
             for qs, node in (raw.get("qscale") or {}).items():
                 for row in node.get("rows", []):
@@ -2450,8 +2612,8 @@ def cmd_run(a):
               "然后把它落进生产文件并复测。")
     # S2：机器读的结论走 JSON，驱动方不再解析中文文案、也不 glob 账本目录。
     # 放在**最后一行**：前面的中文输出是给人看的，这一行是契约。
-    if getattr(a, "json_out", False):
-        print(json.dumps({
+    if _want_json(a):
+        _json_line(json.dumps({
             "card": card.name,
             "worst": worst,
             "ledger_dir": str(db_dir(card)),
@@ -2482,6 +2644,185 @@ def _env_fingerprint():
     return fp
 
 
+PROBE_NOTE = "probe 数字只用于探索；要下结论请用 run + claim"
+
+
+def _probe_log(msg):
+    """probe 的日志一律走 stderr：`--json` 时 stdout 必须只有一段 JSON。"""
+    print(msg, file=sys.stderr)
+
+
+def _probe_set_opt(args, opt, value):
+    """把 `--opt value` 写进 argv 列表：有就替换值，没有就追加。"""
+    if opt in args:
+        i = args.index(opt)
+        if i + 1 < len(args):
+            args[i + 1] = value
+        else:
+            args.append(value)
+    else:
+        args += [opt, value]
+    return args
+
+
+def _probe_drop_opt(args, opt):
+    """从 argv 列表里摘掉 `--opt value`（probe 自己决定 json/rounds）。"""
+    out = []
+    i = 0
+    while i < len(args):
+        if args[i] == opt:
+            i += 2
+            continue
+        out.append(args[i])
+        i += 1
+    return out
+
+
+def _probe_env(defaults):
+    """选卡环境（与 cmd_run 同一套优先级，但不改 cmd_run）。
+
+    优先级：OPS_GPU 环境变量 > 卡的 defaults.gpu > 7；外层若已用
+    HIP_VISIBLE_DEVICES 限制进程，则把逻辑索引映射回物理卡号。
+    """
+    req = str(os.environ.get("OPS_GPU") or defaults.get("gpu", "7"))
+    vis = (os.environ.get("HIP_VISIBLE_DEVICES")
+           or os.environ.get("CUDA_VISIBLE_DEVICES"))
+    if vis and req.isdigit():
+        ids = [x.strip() for x in vis.split(",") if x.strip()]
+        if int(req) < len(ids):
+            req = ids[int(req)]
+    return dict(os.environ, HIP_VISIBLE_DEVICES=str(req))
+
+
+def _probe_floor(card, shape):
+    """尝试算地板；算不出返回 None（**不编**）。"""
+    try:
+        f = _load_floor().resolve(card, shape=shape)
+        v = getattr(f, "t_floor_us", None)
+        return float(v) if v is not None else None
+    except Exception:                        # noqa: BLE001
+        return None
+
+
+def cmd_probe(a):
+    """探索性测量：一次 bench 出数，**不进账本、不走六道门、永不可 claim**。
+
+    与 `run`（正式测量）的区别：
+
+    ==========  ==============================  =============================
+                run                             probe
+    ==========  ==============================  =============================
+    进账本      是（runs/loop/*.jsonl）          否（本命令不写账本）
+    六道门      全走                            不走（不查候选登记/方向预算/
+                                                base role/done_when/天花板）
+    可 claim    可以                            永不（输出 claimable=false）
+    用途        要下结论/进报告                 探索、选型、试参数
+    耗时        数十秒 + 流程                   一次 bench，秒级
+    ==========  ==============================  =============================
+
+    测量仍复用卡自己的 `bench/ab.py`（与 run 相同的 argv 构造），只是把
+    `--rounds` 设小（默认 3）。`--json` 时 stdout 只有一段 JSON，日志走 stderr。
+    """
+    card = a.card
+    variants = [v.strip() for v in (a.variants or "").split(",") if v.strip()]
+    if not variants:
+        _probe_log("probe 需要 --variants（逗号分隔的变体名，例如 --variants a,b）")
+        return 2
+    if not a.shape:
+        _probe_log("probe 的 --shape 不能为空（shapes.yaml 里的档位名）")
+        return 2
+
+    cands = load_candidates(card)
+    d = dict(cands.get("defaults") or {})
+    bench = card / d.get("bench", "bench/ab.py")
+    if not bench.exists():
+        _probe_log("probe 拒绝：本卡没有 A/B 适配器 %s" % bench)
+        return 2
+
+    # 复用 run 的 argv 构造：卡片自己声明 bench_args（形状/base/口径），
+    # probe 只覆盖本次要测的 variants 与 shape，并把 rounds 设小。
+    bench_args = [str(x) for x in (d.get("bench_args") or [])]
+    # 输出路径与轮数由 probe 掌控：卡片 bench_args 里若也写了，摘掉免得覆盖。
+    bench_args = _probe_drop_opt(bench_args, "--json")
+    bench_args = _probe_drop_opt(bench_args, "--rounds")
+    _probe_set_opt(bench_args, "--shape", str(a.shape))
+    _probe_set_opt(bench_args, "--variants", ",".join(variants))
+    env = _probe_env(d)
+
+    # ab.py 的中间产物放临时目录：**不碰 runs/loop/**（那会让 probe 污染账本）。
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="loop-probe-") as td:
+        ab_json = Path(td) / "_ab.json"
+        cmd = [sys.executable, str(bench), "--json", str(ab_json),
+               "--rounds", str(int(a.rounds or 3)), *bench_args]
+        _probe_log("$ HIP_VISIBLE_DEVICES=%s %s"
+                   % (env.get("HIP_VISIBLE_DEVICES"), " ".join(cmd)))
+        # ab.py 自己也会往 stdout/stderr 打进度。probe 的 stdout 只能是那段
+        # JSON，所以整份子进程输出都转过去给 stderr。
+        proc = subprocess.run(cmd, env=env, capture_output=True, text=True)
+        for stream in (proc.stdout, proc.stderr):
+            if stream and stream.strip():
+                _probe_log(stream.rstrip())
+        rc = proc.returncode
+        if rc != 0 or not ab_json.exists():
+            _probe_log("probe 失败：ab.py rc=%d（未产出 %s）" % (rc, ab_json))
+            return 1
+        try:
+            raw = json.loads(ab_json.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError) as e:
+            _probe_log("probe 失败：读不懂 ab.py 的 JSON：%s: %s" % (type(e).__name__, e))
+            return 1
+
+    # ab.py 输出契约：{"caliber": {..., "rounds": N}, "measure_mode": ...,
+    #                   "runs": [{"variants": [{"tag","ms","mad",...}]}]}
+    found = {}
+    for run in raw.get("runs") or []:
+        for v in run.get("variants") or []:
+            tag = v.get("tag")
+            if tag in variants and tag not in found and v.get("ms") is not None:
+                found[tag] = v
+    iters = int((raw.get("caliber") or {}).get("rounds") or a.rounds or 1)
+    measure_mode = (raw.get("measure_mode")
+                    or ("event_isolated" if "event_isolated" in bench_args
+                        else "back_to_back"))
+    floor_us = _probe_floor(card, a.shape)
+
+    out = {
+        "card": card.name,
+        "shape": a.shape,
+        "measure_mode": measure_mode,
+        "claimable": False,
+        "note": PROBE_NOTE,
+        "variants": [
+            {"name": t, "ms": found[t].get("ms"), "mad": found[t].get("mad"),
+             "iters": iters}
+            for t in variants if t in found
+        ],
+        "floor_us": floor_us,
+    }
+
+    if _want_json(a):
+        _json_line(json.dumps(out, ensure_ascii=False))
+    else:
+        print("probe · %s · shape=%s · mode=%s · claimable=false"
+              % (out["card"], out["shape"], out["measure_mode"]))
+        print("  %-28s %12s %12s %6s" % ("variant", "ms", "mad", "iters"))
+        for v in out["variants"]:
+            print("  %-28s %12.6f %12.6f %6d"
+                  % (v["name"], float(v["ms"]),
+                     float(v["mad"]) if v["mad"] is not None else float("nan"),
+                     v["iters"]))
+        print("  floor: %s"
+              % ("%.1f µs" % floor_us if floor_us is not None else "算不出（null）"))
+        print("  note: %s" % PROBE_NOTE)
+
+    if len(out["variants"]) != len(variants):
+        missing = [t for t in variants if t not in found]
+        _probe_log("probe 注意：以下变体没有实测结果（ab.py 跳过/未实现）：%s"
+                   % ", ".join(missing))
+    return 0 if out["variants"] else 1
+
+
 def cmd_record(a):
     """把**agent 自己做的**实验记进账本。不判定快慢，只保证可审计。
 
@@ -2489,19 +2830,22 @@ def cmd_record(a):
     但要想让结论成立，必须能通过 `claim` 的五项审计。
     """
     card = a.card
+
+    def _fail(why):
+        print(_c(why, WARN))
+        if _want_json(a):
+            _json_line(json.dumps({"ok": False, "why": why}, ensure_ascii=False))
+        return 2
+
     if not a.command:
-        print(_c("拒绝记录：缺 --command（复跑命令）。没有复跑方式的结果不可复现，"
-                 "不能进账本。", WARN))
-        return 2
+        return _fail("拒绝记录：缺 --command（复跑命令）。没有复跑方式的结果不可复现，"
+                     "不能进账本。")
     if not a.impl:
-        print(_c("拒绝记录：缺 --impl（`<文件>:<入口>`）。复测方靠它找到实现。", WARN))
-        return 2
+        return _fail("拒绝记录：缺 --impl（`<文件>:<入口>`）。复测方靠它找到实现。")
     if a.mode not in ("event_isolated", "end_to_end", "back_to_back"):
-        print(_c("拒绝记录：--mode 必须是 event_isolated / end_to_end / back_to_back。", WARN))
-        return 2
+        return _fail("拒绝记录：--mode 必须是 event_isolated / end_to_end / back_to_back。")
     if a.ms is None or a.ms <= 0:
-        print(_c("拒绝记录：缺 --ms（实测中位耗时，毫秒）。", WARN))
-        return 2
+        return _fail("拒绝记录：缺 --ms（实测中位耗时，毫秒）。")
     delta = None
     if a.base_ms:
         delta = (a.ms - a.base_ms) / a.base_ms * 100.0
@@ -2527,9 +2871,16 @@ def cmd_record(a):
         "notes": a.notes,
         "recorded_by": "agent",
     }
-    append_record(card, rec)
+    written = append_record(card, rec)
     print("已记账：%s / %s  %.4f ms（口径 %s）" % (card.name, a.tag, a.ms, a.mode))
     print("下一步：`loop.py -C %s claim --tag %s` 审计五项性质" % (card, a.tag))
+    if _want_json(a):
+        _json_line(json.dumps({
+            "ok": True,
+            "tag": a.tag,
+            "path": _rel_to_card(written, card),
+            "decision": "RECORDED_EXTERNAL",
+        }, ensure_ascii=False))
     return 0
 
 
@@ -2566,13 +2917,13 @@ def cmd_claim(a):
     `--json` 输出 `{tag, found, verdict, exit_code, checks:[{key,name,passed,why}],
     reasons:[key...]}` —— 会话控制流（driver/iterate）只许读它，不再解析中文文案。
     """
-    want_json = bool(getattr(a, "json", False))
+    want_json = _want_json(a)
     recs = [r for r in read_records(a.card) if r.get("tag") == a.tag]
     if not recs:
         if want_json:
-            print(json.dumps({"tag": a.tag, "found": False, "verdict": "NO_RECORD",
-                              "exit_code": 1, "checks": [], "reasons": ["no_record"]},
-                             ensure_ascii=False))
+            _json_line(json.dumps({"tag": a.tag, "found": False, "verdict": "NO_RECORD",
+                                   "exit_code": 1, "checks": [], "reasons": ["no_record"]},
+                                  ensure_ascii=False))
         else:
             print(_c("没有 tag=%r 的记录 —— 先 run 或 record" % a.tag, WARN))
         return 1
@@ -2589,11 +2940,11 @@ def cmd_claim(a):
             reasons.append(key)
             ok = False
     if want_json:
-        print(json.dumps({"tag": a.tag, "found": True,
-                          "verdict": "PASS" if ok else "FAIL",
-                          "exit_code": 0 if ok else 1,
-                          "checks": checks, "reasons": reasons},
-                         ensure_ascii=False))
+        _json_line(json.dumps({"tag": a.tag, "found": True,
+                               "verdict": "PASS" if ok else "FAIL",
+                               "exit_code": 0 if ok else 1,
+                               "checks": checks, "reasons": reasons},
+                              ensure_ascii=False))
         return 0 if ok else 1
     print("审计 %s / %s（记录时间 %s）" % (a.card.name, a.tag, rec.get("ts")))
     print("")
@@ -2613,8 +2964,8 @@ def cmd_report(a):
     frags = _report_fragments()
     if not recs:
         print(_report_fill(frags["cr_empty"]))
-        if getattr(a, "json_out", False):
-            print(json.dumps({"rows": [], "held": []}, ensure_ascii=False))
+        if _want_json(a):
+            _json_line(json.dumps({"rows": [], "held": []}, ensure_ascii=False))
         return 1
     best = {}
     for r in recs:
@@ -2646,15 +2997,15 @@ def cmd_report(a):
             print(_report_fill(frags["cr_held_item"],
                                tag=tag, skv=skv, reasons=", ".join(reasons)))
         print(_report_fill(frags["cr_help"]))
-    if getattr(a, "json_out", False):
+    if _want_json(a):
         def _row(t):
             skv, tag, r, reasons = t
             return {"skv": skv, "tag": tag, "decision": r.get("decision"),
                     "base_ms": r.get("base_ms"), "cand_ms": r.get("cand_ms"),
                     "delta_pct": r.get("delta_pct"), "measure_mode": r.get("measure_mode"),
                     "acc_ok": r.get("acc_ok"), "held": list(reasons or [])}
-        print(json.dumps({"rows": [_row(t) for t in rows],
-                          "held": [_row(t) for t in held]}, ensure_ascii=False))
+        _json_line(json.dumps({"rows": [_row(t) for t in rows],
+                               "held": [_row(t) for t in held]}, ensure_ascii=False))
     return 0
 
 
@@ -3111,9 +3462,11 @@ def main():
     e.add_argument("--new", action="store_true", help="只打印可用的 candidates.yaml 片段")
     e.add_argument("--scenario", default=None, help="按场景给攻击面优先序")
     e.add_argument("--list-scenarios", action="store_true", help="列出所有场景")
+    e.add_argument("--json", action="store_true", dest="json_out",
+                   help="末行输出 {card, surfaces, scenarios}（出题/编排侧取数用）")
 
     rs = sub.add_parser("resume", help="上下文丢了以后：下一个该跑谁")
-    rs.add_argument("--json", action="store_true", help="机器可读输出")
+    rs.add_argument("--json", action="store_true", dest="json_out", help="机器可读输出")
 
     rd = sub.add_parser("record", help="把 agent 自己测的实验记进账本（带口径/命令/环境）")
     rd.add_argument("--tag", required=True)
@@ -3131,14 +3484,18 @@ def main():
     rd.add_argument("--skv", type=int, default=None)
     rd.add_argument("--direction", default=None)
     rd.add_argument("--notes", default=None)
+    rd.add_argument("--json", action="store_true", dest="json_out",
+                    help="末行输出 {ok,tag,path,decision}（失败时为 {ok:false,why}）")
 
     cl = sub.add_parser("claim", help="审计一条记录是否满足五项性质")
-    cl.add_argument("--tag", required=True)
-    cl.add_argument("--json", action="store_true",
+    # 不给 --tag 时也允许进入（--json 下输出 NO_RECORD 契约行）；
+    # 人读路径仍会明说「没有 tag=None 的记录」。
+    cl.add_argument("--tag", default=None)
+    cl.add_argument("--json", action="store_true", dest="json_out",
                     help="机器可读输出（{tag,found,verdict,exit_code,checks,reasons}）")
 
     nx = sub.add_parser("next", help="下一步做什么（给 agent 的决策参考，不是命令）")
-    nx.add_argument("--json", action="store_true", help="机器可读输出")
+    nx.add_argument("--json", action="store_true", dest="json_out", help="机器可读输出")
 
     r = sub.add_parser("run", help="跑一个实验并判定")
     r.add_argument("tags", nargs="+")
@@ -3171,14 +3528,30 @@ def main():
                    help="末行输出本次记录的结构化 JSON（驱动方只读它，"
                         "不再 glob runs/loop/*.jsonl —— AUDIT-STRUCTURE S2）")
 
+    pb = sub.add_parser(
+        "probe",
+        help="探索性测量：一次 bench 出数，不进账本、不走六道门、永不可 claim")
+    pb.add_argument("--variants", default=None, metavar="A,B",
+                    help="逗号分隔的变体名（必填）")
+    pb.add_argument("--shape", default="s0", metavar="S",
+                    help="shapes.yaml 档位名（默认 s0）")
+    pb.add_argument("--rounds", type=int, default=3,
+                    help="每变体测量轮数（默认 3；probe 只要秒级）")
+    pb.add_argument("--json", action="store_true", dest="json_out",
+                    help="stdout 只输出一段 JSON（日志走 stderr）")
+
     i = sub.add_parser("impl-broken", help="实现级失败：修实现，不耗方向预算")
     i.add_argument("tag")
     i.add_argument("--why", required=True)
+    i.add_argument("--json", action="store_true", dest="json_out",
+                   help="末行输出 {ok,action,tag,why}")
 
     d = sub.add_parser("direction-refuted", help="方向级失败：回 constrain 重定约束")
     d.add_argument("tag", nargs="?")
     d.add_argument("--direction", help="直接点名方向（候选已不在队列里时用）")
     d.add_argument("--why", required=True)
+    d.add_argument("--json", action="store_true", dest="json_out",
+                   help="末行输出 {ok,action,tag,why}")
 
     st = sub.add_parser("stalled",
                         help="变慢但结构变了：留作父代，不计方向预算、不封方向")
@@ -3188,30 +3561,66 @@ def main():
                     help="结构上变了什么（父代复用要看这个）")
     st.add_argument("--ratio", help="相对 parent 的耗时比（>1 表示更慢），有就写")
     st.add_argument("--direction", help="候选已不在队列里时直接点名方向")
+    st.add_argument("--json", action="store_true", dest="json_out",
+                    help="末行输出 {ok,action,tag,why}")
 
     f = sub.add_parser("refute", help=argparse.SUPPRESS)   # 已拆分，保留只为给出迁移提示
     f.add_argument("tag", nargs="?")
     f.add_argument("--why")
+    f.add_argument("--json", action="store_true", dest="json_out",
+                   help="末行输出 {ok,action,tag,why}")
 
     v = sub.add_parser("verify", help="跑候选的 done_when；rc=0 才允许 adopted")
     v.add_argument("--tag", required=True)
     v.add_argument("--allow-no-record", action="store_true",
                    help="允许没有 run 记录也 verify（仅用于纯构建/契约类候选）")
+    v.add_argument("--json", action="store_true", dest="json_out",
+                   help="末行输出 {ok,action,tag,why}")
 
     a2 = sub.add_parser("adopt", help="旧名，等价于 verify（完成判定由命令裁决）")
     a2.add_argument("tag")
+    a2.add_argument("--json", action="store_true", dest="json_out",
+                    help="末行输出 {ok,action,tag,why}")
 
     a = ap.parse_args()
     a.card = Path(a.card).resolve()
-    return {"status": cmd_status, "next": cmd_next, "record": cmd_record,
-            "claim": cmd_claim, "queue": cmd_queue, "run": cmd_run,
-            "report": cmd_report, "enumerate": cmd_enumerate,
-            "resume": cmd_resume,
-            "impl-broken": cmd_impl_broken,
-            "direction-refuted": cmd_direction_refuted,
-            "stalled": cmd_stalled,
-            "refute": cmd_refute, "verify": cmd_verify,
-            "adopt": cmd_adopt}[a.cmd](a) or 0
+    # claim 的 --tag 在 --json 下可以缺省（输出 NO_RECORD 契约行）；人读路径
+    # 仍按原来的必填处理（argparse 式报错、rc=2），默认行为不变。
+    if a.cmd == "claim" and a.tag is None and not _want_json(a):
+        ap.error("the following arguments are required: --tag")
+    handler = {"status": cmd_status, "next": cmd_next, "record": cmd_record,
+               "claim": cmd_claim, "queue": cmd_queue, "run": cmd_run,
+               "probe": cmd_probe,
+               "report": cmd_report, "enumerate": cmd_enumerate,
+               "resume": cmd_resume,
+               "impl-broken": cmd_impl_broken,
+               "direction-refuted": cmd_direction_refuted,
+               "stalled": cmd_stalled,
+               "refute": cmd_refute, "verify": cmd_verify,
+               "adopt": cmd_adopt}[a.cmd]
+    if not _want_json(a):
+        return handler(a) or 0
+    # --json 契约：日志走 stderr，stdout 只留契约行。命令自己没给契约行时，
+    # 兜底给一条 `{ok,action,tag,why}`（写命令的失败路径就是这么来的）。
+    global _REAL_STDOUT, _JSON_EMITTED, _JSON_MODE
+    real, _REAL_STDOUT, _JSON_EMITTED, _JSON_MODE = sys.stdout, sys.stdout, False, True
+    sys.stdout = sys.stderr
+    rc, why = 0, ""
+    try:
+        rc = handler(a) or 0
+    except Exception as exc:                     # noqa: BLE001
+        # 命令内部炸了也要守住契约：traceback 走 stderr，stdout 末行仍是结构化失败。
+        traceback.print_exc(file=sys.stderr)
+        rc, why = 1, "%s: %s" % (type(exc).__name__, exc)
+    finally:
+        if not _JSON_EMITTED:
+            _json_line(json.dumps({"ok": rc == 0, "action": a.cmd,
+                                   "tag": getattr(a, "tag", None), "why": why},
+                                  ensure_ascii=False))
+        sys.stdout = real
+        _REAL_STDOUT = None
+        _JSON_MODE = False
+    return rc
 
 
 if __name__ == "__main__":

@@ -52,6 +52,7 @@
   写错模式会让分母错，而分母错 → 结论方向反（本仓已复现多次）。
 """
 import argparse
+import importlib.util
 import json
 import re
 import subprocess
@@ -850,6 +851,27 @@ def register(card, skill_variants=None, registry=None, entry=None, atlas=None):
     return probs
 
 
+def write_card_index(card_dir):
+    """给新建卡生成 `INDEX.md` —— 与 `scripts/gen_card_index.py` 同一实现。
+
+    薄不薄的关键一环：新卡若没有 INDEX.md，下一个 agent 只能通读 SKILL.md，
+    建卡时顺手生成才不会在冷启动处重新长出「知识层重」。
+    生成失败不阻塞建卡（卡片先落地），错误写进返回值由调用方报告。
+    """
+    path = Path(__file__).resolve().parent / "gen_card_index.py"
+    key = "_op_gen_card_index"
+    try:
+        mod = sys.modules.get(key)
+        if mod is None:
+            spec = importlib.util.spec_from_file_location(key, str(path))
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[key] = mod
+            spec.loader.exec_module(mod)
+        return mod.generate_index(card_dir, write=True)
+    except Exception as exc:                 # 不因索引失败丢掉整张卡
+        return {"path": None, "error": "%s: %s" % (type(exc).__name__, exc)}
+
+
 def generate(name, title, family, math, shape_text, inputs_text,
              outputs_text, pattern, write=True, do_register=True):
     """完整一步：算 bytes → 建卡 → 建 contract → 建 _common → 算 floor。
@@ -962,6 +984,14 @@ def generate(name, title, family, math, shape_text, inputs_text,
         ap = bd / "acc_probe.py"
         ap.write_text(build_acc_probe().replace("__OP__", name), encoding="utf-8")
         out["written"].append(str(ap))
+
+        # 卡内索引（≤20 行）：agent 进卡只读这一页，不再通读 SKILL.md。
+        # 与 scripts/gen_card_index.py 同一实现，幂等（内容没变不重写）。
+        idx = write_card_index(sd)
+        if idx.get("path"):
+            out["written"].append(str(idx["path"]))
+        elif idx.get("error"):
+            out["index_error"] = idx["error"]
 
         # ---- 登记进仓库（2026-11-27 补）----
         # 之前到这里就结束了：卡能进 `loop.py status`，但**仓库不认它** ——
@@ -1103,6 +1133,7 @@ def main(argv=None):
                       "floor_note": r.get("floor_note"),
                       "registered": r.get("registered"),
                       "register_problems": r.get("register_problems"),
+                      "index_error": r.get("index_error"),
                       "gaps_note": r.get("gaps_note")},
                      ensure_ascii=False, indent=2))
     return 0

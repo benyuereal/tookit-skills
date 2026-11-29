@@ -17,6 +17,7 @@
 {{task_lines}}
 
 {{candidate_block}}
+{{task_block}}
 {{feedback_block}}
 {{refuted_block}}
 {{round_block}}

@@ -86,8 +86,9 @@ def test_engine_layer_has_no_cli_entry_except_loop():
     #   orchestrator.py —— 迭代循环拥有者（--selfcheck / --demo / --real）
     #   driver.py  —— 兼容 shim（转发到 orchestrator）
     #   iterate.py —— 工作流反转入口
+    #   task_split.py —— D2 拆分结果的机器可读验收（`--card <卡> --json`）
     CLI_OK = {"__init__.py", "loop.py", "cli.py", "judge.py", "driver.py",
-              "orchestrator.py", "iterate.py"}
+              "orchestrator.py", "iterate.py", "task_split.py"}
     offenders = []
     for p in sorted(ENGINE.glob("*.py")):
         if p.name in CLI_OK:
