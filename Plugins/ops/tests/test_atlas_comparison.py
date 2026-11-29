@@ -148,3 +148,32 @@ class TestAtlasComparison(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestNoOverwrite(unittest.TestCase):
+    """已有 comparison 的卡不许覆盖（atlas 是人策展的，可能含块标量与多字段）。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.m = _load_loop()
+
+    def test_existing_comparison_is_not_overwritten(self):
+        import tempfile, shutil
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: shutil.rmtree(tmp, ignore_errors=True))
+        card = _card(tmp, [{"name": "lightop-x", "role": "competitor"}])
+        adir = tmp / "atlas"; adir.mkdir()
+        curated = {"last_verdict": {"comparison": {
+            "baseline": "lightop-x", "baseline_role": "competitor",
+            "baseline_impl": "curated_impl", "cand_us": 180.5, "base_us": 201.9,
+            "ratio": 0.894, "reproduce_note": "人写的复现说明"}}}
+        (adir / "demo.yaml").write_text(
+            yaml.safe_dump(curated, allow_unicode=True, sort_keys=False),
+            encoding="utf-8")
+        ok, why = self.m.sync_atlas_comparison(card, dict(REC), atlas_dir=adir)
+        self.assertFalse(ok)
+        self.assertIn("不覆盖", why)
+        comp = yaml.safe_load((adir / "demo.yaml").read_text(encoding="utf-8"))[
+            "last_verdict"]["comparison"]
+        self.assertEqual(comp["baseline_impl"], "curated_impl")
+        self.assertEqual(comp["ratio"], 0.894)

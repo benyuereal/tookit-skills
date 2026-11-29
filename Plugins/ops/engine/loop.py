@@ -815,6 +815,13 @@ def sync_atlas_comparison(card, rec, atlas_dir=None):
     import yaml
     d = _CARD.read_yaml(f, {})
     d["last_verdict"] = dict(d.get("last_verdict") or {})
+    # **不覆盖已有 comparison**：atlas 卡是人策展的（含 baseline_impl /
+    # reproduce_note / 结论文本，有的还是 `|` 块标量）。整文件 safe_dump
+    # 会把块标量拉成一行、丢掉注释与字段 —— 实测 2026-11-29 回填时把
+    # rmsnorm-fused 的 comparison 从 0.894 覆盖成 1.1591（更差的一次），
+    # 那是篡改策展数据。这里只补"从来没有 comparison"的卡。
+    if d["last_verdict"].get("comparison"):
+        return False, "已有 comparison（策展数据），不覆盖"
     d["last_verdict"]["comparison"] = {
         "baseline": name,
         "baseline_role": role,
