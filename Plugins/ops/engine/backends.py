@@ -301,7 +301,7 @@ class EngineEvaluator:
         self.ensure_judge()
         bench = self.ws / "results" / "bench_std.json"
         rep = os.environ.get("OPS_REPEAT", "3")
-        r = self._loop("run", tag, "--bench-std", str(bench), "--repeat", str(rep),
+        r = self._loop("run", tag, "--deliver", str(bench), "--repeat", str(rep),
                        "--json")
         if r.returncode == 2:
             return {"correctness": False, "claim": "FAIL:run_rejected",
@@ -310,7 +310,7 @@ class EngineEvaluator:
         doc = self._parse_run_json(r.stdout)
         if not doc and r.returncode != 0 and "--json" in (r.stderr or ""):
             # 旧版 loop.py 不认识 --json：去掉它重试一次（兼容装好的引擎树）
-            r = self._loop("run", tag, "--bench-std", str(bench), "--repeat", str(rep))
+            r = self._loop("run", tag, "--deliver", str(bench), "--repeat", str(rep))
             doc = self._parse_run_json(r.stdout)
         recs = (doc.get("records") or {}) if doc else {}
         self._rec = recs.get(tag) or (next(iter(recs.values())) if recs else {}) \

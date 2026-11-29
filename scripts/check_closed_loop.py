@@ -171,9 +171,9 @@ def check_self_vs_engine(globs=BENCH_GLOBS, tol=0.20) -> dict:
             if ((_d.get("detail") or {}).get("delivered_by") or "").startswith("loop.py run"):
                 _delivered.append(_f)
     if _delivered:
-        return {"name": "4_self_vs_engine", "passed": True,
-                "detail": "由 --deliver 产出的交付 %d 份（无两份数字可分岔）"
-                          % len(_delivered)}
+        return {"ok": True, "checked": len(_delivered),
+                "why": "由 --deliver 产出的交付 %d 份（无两份数字可分岔）"
+                       % len(_delivered)}
     rows, bad, skipped = [], [], []
     for pat in globs:
         for p in sorted(glob.glob(pat)):
