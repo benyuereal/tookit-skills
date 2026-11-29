@@ -1827,6 +1827,23 @@ BENCH_STD_NOTE = (
     "**由引擎生成** —— 手写的同形状文件不满足这条链路的可复现契约。")
 
 
+def _shape_name_of(card, params):
+    """按 params 反查卡里 `shapes.yaml` 的形状名（uuid）。
+
+    为什么需要：ab.py 的 shape 有时只有 params 没有名字，`write_bench_std`
+    原先只能退回 `"default"` —— 而 opbench 的 `uuid` 必须与题目一致，
+    `default` 会让交付物被判"形状不符"（2026-11-29 实测 C 臂那两份就是）。
+    """
+    try:
+        d = _CARD.read_yaml(card / "shapes.yaml", {})
+    except Exception:                                        # noqa: BLE001
+        return None
+    for name, v in (d or {}).items():
+        if isinstance(v, dict) and dict(v.get("params") or {}) == dict(params or {}):
+            return str(name)
+    return None
+
+
 def write_bench_std(out_path, card, ab, variants, denominator=None):
     """把一次 `loop.py run` 的实测写成 opbench 口径的 `results/bench_std.json`。
 
@@ -1850,8 +1867,11 @@ def write_bench_std(out_path, card, ab, variants, denominator=None):
             ms = v.get("ms")
             if not isinstance(ms, (int, float)):
                 continue
+            _nm = shape.get("shape") or shape.get("_name")
+            if not _nm:
+                _nm = _shape_name_of(card, params)
             rows.append({
-                "uuid": str(shape.get("shape") or shape.get("_name") or "default"),
+                "uuid": str(_nm or "default"),
                 "axes": params,
                 "median_ms": float(ms),
                 # ab.py 目前只报中位数与 MAD。**不假装采过 min**：写明来源。
@@ -2187,7 +2207,17 @@ def cmd_run(a):
     # 这是「引擎在主路上」的关键一环：评分只读 results/bench_std.json，
     # 而 loop.py 原先只写 runs/loop/*.jsonl，两者是两套 —— agent 自然先手搓
     # 一份能得分的，再把 loop.py 当打卡（2026-11-28 读 C 臂对话实证）。
-    if getattr(a, "bench_std", None):
+    _deliver = getattr(a, "deliver", None)
+    _bench_std = _deliver or getattr(a, "bench_std", None)
+    if _deliver:
+        # 交付位置：建父目录，并在测量前先声明"这个文件要由引擎写"
+        _dp = Path(_deliver)
+        if not _dp.is_absolute():
+            _dp = Path.cwd() / _dp
+        _dp.parent.mkdir(parents=True, exist_ok=True)
+        print("[deliver] 引擎将把 bench_std 写到：%s" % _dp, flush=True)
+        a.bench_std = str(_dp)
+    if _bench_std:
         _den = None
         try:
             _roof = card / "roofline.json"
@@ -2204,8 +2234,21 @@ def cmd_run(a):
         _p = write_bench_std(a.bench_std, card, ab,
                              {vmap[t] for t in tags}, denominator=_den)
         if _p:
+            _doc = json.loads(Path(_p).read_text())
+            _sh = _doc.get("shapes") or []
             print("[bench_std] 交付物已生成：%s（%d 个形状档）"
-                  % (_p, len(json.loads(_p.read_text()).get("shapes") or [])), flush=True)
+                  % (_p, len(_sh)), flush=True)
+            if _deliver:
+                # --deliver 是交付路径：形状名不能是 default（opbench 会判形状不符）
+                _bad = [s0.get("uuid") for s0 in _sh if str(s0.get("uuid")) == "default"]
+                if _bad:
+                    print(_c("[deliver] ✗ 有 %d 个形状档的 uuid 落成 \"default\" ——"
+                             "卡的 shapes.yaml 里没有匹配 params 的形状名。"
+                             "请给 shapes.yaml 补该形状，或让 ab.py 带上 shape 名。"
+                             % len(_bad), WARN), flush=True)
+                    return 2
+                print("[deliver] ✓ 交付就位，generated_by=%s"
+                      % ((_doc.get("detail") or {}).get("generated_by")), flush=True)
         else:
             print(_c("[bench_std] 没写出来：ab 结果里没有可用的实测耗时"
                      "（所有变体都被跳过？）—— 交付物缺失，本轮不算完成", WARN), flush=True)
@@ -3113,6 +3156,11 @@ def main():
                    help="把本次实测写成 opbench 口径的 results/bench_std.json。"
                         "**这是交付物的唯一合法来源**：手写的同形状文件不满足"
                         "「由引擎驱动」的可复现契约")
+    r.add_argument("--deliver", default=None, metavar="PATH",
+                   help="引擎生成的 bench_std.json **直接写到交付位置**"
+                        "（= --bench-std + 建父目录 + 形状名校验）。"
+                        "这是「信任环」的落点：交付的数字就是引擎测的数字，"
+                        "agent 不需要也不应该另写一份（2026-11-29）。")
     r.add_argument("--force", action="store_true", help="允许重跑已证伪的变体")
     r.add_argument("--json", action="store_true", dest="json_out",
                    help="末行输出本次记录的结构化 JSON（驱动方只读它，"
