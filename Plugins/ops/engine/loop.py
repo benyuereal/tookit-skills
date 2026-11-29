@@ -842,6 +842,35 @@ def sync_atlas_comparison(card, rec, atlas_dir=None):
     return True, "写 comparison: %s（%s）" % (name, role)
 
 
+def _mirror_ledger(card, rec, main_path):
+    """把权威记录双写一份到 `<卡>/runs/loop/<date>.jsonl`（**兼容副本**）。
+
+    为什么双写（DISPATCH-5）：主账本 P2 之后在
+    `.artifacts/<arm>/<op>_<attempt>/runs/loop/`，而旧消费者（评测侧
+    `_loop_evidence`、老工具、CLAUDE.md 里的指引）都找 `<卡>/runs/loop/`。
+    只留一处就会把"跑了引擎"误判成"没跑"——2026-11-29 实测 C 臂三题全被判
+    `invalid:no_loop_evidence`，而账本真实存在（藏在 .artifacts 里，glob 不进隐藏目录）。
+
+    `runs/` 在 `.gitignore`（`**/runs/`）且三臂 copytree ignore 它，所以副本
+    不进仓库、也不会让 C 臂"凭空有 loop 证据"。
+    """
+    try:
+        d = Path(card) / "runs" / "loop"
+        # 单文件/仓库外部署时主账本本来就在 <卡>/runs/loop —— 不要再套一层 runs/
+        if Path(main_path).parent == d:
+            return
+        d.mkdir(parents=True, exist_ok=True)
+        try:
+            rel = str(Path(main_path).relative_to(REPO_ROOT))
+        except ValueError:
+            rel = str(main_path)
+        with (d / Path(main_path).name).open("a", encoding="utf-8") as fh:
+            fh.write(json.dumps(dict(rec, mirror_of=rel), ensure_ascii=False) + "\n")
+    except OSError as e:
+        print(_c("[ledger] 兼容副本写入失败（不影响主账本）：%s: %s"
+                 % (type(e).__name__, e), WARN), flush=True)
+
+
 def append_record(card, rec):
     """写流水。噪声记录进 `runs/loop/noise/`，不进权威流（`runs/loop/*.jsonl`）。
 
@@ -855,6 +884,9 @@ def append_record(card, rec):
     f = d / (time.strftime("%Y%m%d") + ".jsonl")
     with f.open("a") as fh:
         fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    # 兼容副本：旧消费者只找 <卡>/runs/loop/（噪声记录不双写：它被隔离了）
+    if not is_noise_record(rec):
+        _mirror_ledger(card, rec, f)
     # P0：实测写回 atlas 卡，让 floor.py 对**任意**算子都能算出地板。
     # 放在落盘之后：先用日志留痕，再改卡；卡写失败也不能让这一轮白跑。
     try:
