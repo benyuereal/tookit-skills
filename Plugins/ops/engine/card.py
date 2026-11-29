@@ -112,6 +112,11 @@ def normalize_candidates(d, path="<candidates>"):
             % (type(d).__name__, path))
     for key, ctor in _SECTIONS:
         d.setdefault(key, ctor())
+        # `candidates:` 写成空（YAML null）时 setdefault 不会补 —— 下游全是
+        # `for c in d["candidates"]`，None 会抛 TypeError（实测：所有候选被
+        # refuted、文件里留了 `candidates:` 的卡，`loop.py verify` 直接崩）。
+        if d[key] is None:
+            d[key] = ctor()
     return d
 
 
