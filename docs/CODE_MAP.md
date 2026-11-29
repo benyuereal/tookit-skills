@@ -44,7 +44,7 @@
 | 查「这个操作以前谁做过」 | `scripts/atlas_query.py` / `scripts/recall.py` | 图谱查询 / 跨卡检索 |
 | 算分：深度/覆盖/质量 | `scripts/scorecard.py` / `scripts/depth.py` | 三维可机检 |
 
-## 四、全量清单（按角色分组，共 87 个文件）
+## 四、全量清单（按角色分组，共 88 个文件）
 
 ### ① 驱动一次优化（入口）
 
@@ -177,6 +177,7 @@
 | `scripts/hygon-upstream-sync.py` | HYGON-AI GitHub 开源上游同步工具（dcu skills 用） |
 | `scripts/gen_code_map.py` | 生成 docs/CODE_MAP.md 本身（按角色分组；由测试守护，不许腐烂） |
 | `scripts/template_render.py` | scripts 侧的模板渲染器（{{key}} 占位；与 Plugins/ops/instrument 同语义） |
+| `scripts/backfill_atlas_comparison.py` | 一次性回填：已有 event_isolated 实测 → atlas last_verdict.comparison（D3） |
 
 ---
 
