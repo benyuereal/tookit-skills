@@ -222,7 +222,7 @@ def test_candidates_loader_accepts_bare_list(tmp_path):
 def test_no_work_record_carries_queue_diagnosis():
     """NO_WORK 的 change 要能回答"为什么没得派"，否则只能人去翻卡。"""
     class B(D.FakeBackend):
-        def queue_summary(self):
+        def queue_summary(self, exclude=()):
             return {"total": 3, "implemented": 1, "no_variant": 2,
                     "blocked": 0, "pending_runnable": 0}
 
@@ -231,3 +231,24 @@ def test_no_work_record_carries_queue_diagnosis():
     assert recs[0].verdict == "NO_WORK"
     assert "缺 variant 2" in recs[0].change, recs[0].change
     assert be.agent_calls == []
+
+
+def test_queue_summary_honors_exclude():
+    """NO_WORK 的诊断不能自相矛盾：本次已派过的候选不算"可派"。"""
+    class B(D.FakeBackend):
+        calls = []
+
+        def queue_summary(self, exclude=()):
+            B.calls.append(set(exclude))
+            return {"total": 2, "implemented": 1, "no_variant": 0,
+                    "blocked": 0, "pending_runnable": 0,
+                    "dispatched": len(exclude)}
+
+        def next_candidate(self, exclude=()):
+            return None if len(self.issued) >= 1 else super().next_candidate(exclude)
+
+    be = B()
+    recs = D.iterate(be, 3, card="fake")
+    assert recs[1].verdict == "NO_WORK"
+    assert B.calls and B.calls[-1] == {"fake-1"}, B.calls
+    assert "本次已派 1" in recs[1].change

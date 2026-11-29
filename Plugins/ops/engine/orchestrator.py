@@ -79,11 +79,12 @@ def iterate(backend: Backend, rounds: int, card: str = "",
                 why = ("无可派候选：队列里没有未实现的 pending 候选；"
                        "已建议 explore 出题后再派")
                 if hasattr(backend, "queue_summary"):
-                    qs = backend.queue_summary() or {}
+                    qs = backend.queue_summary(exclude=seen) or {}
                     if qs:
                         why += ("（队列 %(total)d 条：已实现 %(implemented)d / "
                                 "缺 variant %(no_variant)d / blocked %(blocked)d / "
-                                "可派 %(pending_runnable)d）" % qs)
+                                "本次已派 %(dispatched)d / 可派 %(pending_runnable)d）"
+                                % dict({"dispatched": 0}, **qs))
                 rec = IterationRecord(
                     iter=i, round_id="r%d" % i, change=why,
                     verdict="NO_WORK", stop_reason="queue_empty",

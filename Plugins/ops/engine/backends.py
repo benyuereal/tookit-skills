@@ -439,8 +439,13 @@ class RealBackend:
                 return c
         return None
 
-    def queue_summary(self) -> dict:
-        """队列为什么没得派 —— 给 NO_WORK 的留痕用（不是判定）。"""
+    def queue_summary(self, exclude=()) -> dict:
+        """队列为什么没得派 —— 给 NO_WORK 的留痕用（不是判定）。
+
+        `exclude` 必须与 `next_candidate` 用同一份：否则"本次已派过"的候选会被
+        算成"可派"，NO_WORK 记录里就会出现自相矛盾的「可派 1」
+        （实测 2026-11-29 r2：明明 NO_WORK，诊断写可派 1）。
+        """
         try:
             cd = _load_candidates(self.card)
         except Exception:                                    # noqa: BLE001
@@ -458,6 +463,8 @@ class RealBackend:
                 out["implemented"] += 1
             elif st in ("blocked", "refuted"):
                 out["blocked"] += 1
+            elif str(c.get("id") or "") in {str(x) for x in (exclude or ())}:
+                out["dispatched"] = out.get("dispatched", 0) + 1
             elif not v:
                 out["no_variant"] += 1
             elif v in impl:
