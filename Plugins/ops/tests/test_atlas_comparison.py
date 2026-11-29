@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""D3 的账：`sync_atlas_comparison` 把实测写成 `last_verdict.comparison`。
+
+判据（PLAN-D-EXEC §2）：
+  · 只写 `event_isolated` 且有 base/cand 数的记录
+  · `baseline_role` **必须**来自 variants.yaml 的真实 role，不许硬编码
+  · role 是 `correctness_only` / 缺失 / 不认识 → 一律不写（fail-closed）
+  · 没有 atlas 卡 → 不写
+"""
+import importlib.util
+import sys
+import unittest
+from pathlib import Path
+
+import yaml
+
+REPO = Path(__file__).resolve().parents[3]
+
+
+def _load_loop():
+    spec = importlib.util.spec_from_file_location(
+        "_loop_atlas_cmp", str(REPO / "Plugins/ops/engine/loop.py"))
+    m = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = m
+    spec.loader.exec_module(m)
+    return m
+
+
+def _card(root: Path, variants, bench_args=None, name="op-demo") -> Path:
+    d = root / "skills" / name
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "variants.yaml").write_text(
+        yaml.safe_dump({"variants": variants}, allow_unicode=True), encoding="utf-8")
+    cand = {"defaults": {"bench_args": bench_args or ["--base", "lightop-x"]},
+            "candidates": [], "directions": [], "refuted": []}
+    (d / "candidates.yaml").write_text(
+        yaml.safe_dump(cand, allow_unicode=True), encoding="utf-8")
+    return d
+
+
+def _atlas(root: Path, cid="demo", extra=None) -> Path:
+    d = root / "atlas"
+    d.mkdir(parents=True, exist_ok=True)
+    doc = {"id": cid, "last_verdict": {"verdict": "adopt"}}
+    doc.update(extra or {})
+    (d / ("%s.yaml" % cid)).write_text(
+        yaml.safe_dump(doc, allow_unicode=True), encoding="utf-8")
+    return d
+
+
+REC = {"tag": "cand-1", "measure_mode": "event_isolated",
+       "base_ms": 0.2030, "cand_ms": 0.1210, "decision": "ACCEPTED_BITEXACT",
+       "significant": True, "ts": "2026-11-29T10:00:00"}
+
+
+class TestAtlasComparison(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.m = _load_loop()
+
+    def setUp(self):
+        import tempfile
+        self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
+
+    # ---- 正向
+    def test_writes_role_from_variants_not_hardcoded(self):
+        card = _card(self.tmp, [{"name": "lightop-x", "role": "competitor"}])
+        adir = _atlas(self.tmp)
+        ok, why = self.m.sync_atlas_comparison(card, dict(REC), atlas_dir=adir)
+        self.assertTrue(ok, why)
+        d = yaml.safe_load((adir / "demo.yaml").read_text(encoding="utf-8"))
+        comp = d["last_verdict"]["comparison"]
+        self.assertEqual(comp["baseline"], "lightop-x")
+        self.assertEqual(comp["baseline_role"], "competitor")
+        self.assertEqual(comp["cand_us"], 121.0)
+        self.assertEqual(comp["base_us"], 203.0)
+
+    def test_role_follows_variants_when_not_competitor(self):
+        card = _card(self.tmp, [{"name": "lightop-x", "role": "same_family"}])
+        adir = _atlas(self.tmp)
+        ok, why = self.m.sync_atlas_comparison(card, dict(REC), atlas_dir=adir)
+        self.assertTrue(ok, why)
+        comp = yaml.safe_load((adir / "demo.yaml").read_text(encoding="utf-8"))[
+            "last_verdict"]["comparison"]
+        self.assertEqual(comp["baseline_role"], "same_family")
+
+    def test_baseline_name_from_bench_args(self):
+        card = _card(self.tmp, [{"name": "aiter-norm", "role": "primary"}],
+                     bench_args=["--shape", "s0", "--base", "aiter-norm"])
+        adir = _atlas(self.tmp)
+        ok, _ = self.m.sync_atlas_comparison(card, dict(REC), atlas_dir=adir)
+        self.assertTrue(ok)
+        comp = yaml.safe_load((adir / "demo.yaml").read_text(encoding="utf-8"))[
+            "last_verdict"]["comparison"]
+        self.assertEqual(comp["baseline"], "aiter-norm")
+        self.assertEqual(comp["baseline_role"], "primary")
+
+    # ---- 反向（fail-closed）
+    def test_skips_non_event_isolated(self):
+        card = _card(self.tmp, [{"name": "lightop-x", "role": "competitor"}])
+        adir = _atlas(self.tmp)
+        rec = dict(REC, measure_mode="back_to_back")
+        ok, why = self.m.sync_atlas_comparison(card, rec, atlas_dir=adir)
+        self.assertFalse(ok)
+        self.assertIn("不可 claim", why)
+        self.assertNotIn("comparison",
+                         yaml.safe_load((adir / "demo.yaml").read_text(encoding="utf-8"))
+                         ["last_verdict"])
+
+    def test_skips_correctness_only_baseline(self):
+        card = _card(self.tmp, [{"name": "lightop-x", "role": "correctness_only"}])
+        adir = _atlas(self.tmp)
+        ok, why = self.m.sync_atlas_comparison(card, dict(REC), atlas_dir=adir)
+        self.assertFalse(ok)
+        self.assertIn("correctness_only", why)
+
+    def test_skips_unknown_role_instead_of_guessing(self):
+        card = _card(self.tmp, [{"name": "someone-else", "role": "competitor"}])
+        adir = _atlas(self.tmp)
+        ok, why = self.m.sync_atlas_comparison(card, dict(REC), atlas_dir=adir)
+        self.assertFalse(ok)
+        self.assertIn("role", why)
+
+    def test_skips_without_numbers(self):
+        card = _card(self.tmp, [{"name": "lightop-x", "role": "competitor"}])
+        adir = _atlas(self.tmp)
+        ok, why = self.m.sync_atlas_comparison(
+            card, dict(REC, cand_ms=None), atlas_dir=adir)
+        self.assertFalse(ok)
+        self.assertIn("base_ms/cand_ms", why)
+
+    def test_skips_without_atlas_card(self):
+        card = _card(self.tmp, [{"name": "lightop-x", "role": "competitor"}])
+        empty = self.tmp / "atlas-empty"
+        empty.mkdir()
+        ok, why = self.m.sync_atlas_comparison(card, dict(REC), atlas_dir=empty)
+        self.assertFalse(ok)
+        self.assertIn("没有 atlas 卡", why)
+
+    def test_atomic_write_leaves_no_tmp(self):
+        card = _card(self.tmp, [{"name": "lightop-x", "role": "competitor"}])
+        adir = _atlas(self.tmp)
+        self.m.sync_atlas_comparison(card, dict(REC), atlas_dir=adir)
+        self.assertEqual(list(adir.glob("*.tmp")), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -743,6 +743,98 @@ def sync_atlas_measurement(card, rec):
         cid, fi["t_actual_us"], who, "无" if old is None else old)
 
 
+# ---------------------------------------------------------------- atlas comparison
+
+#: depth.py 认得的 baseline_role（未知值会让它判 0，所以宁可跳过也不猜）。
+_COMPARISON_ROLES = ("competitor", "primary", "fallback", "same_family",
+                     "reference", "self")
+
+
+def _baseline_name(defaults):
+    """基线名：`defaults.base`，或 `bench_args` 里的 `--base <name>`。"""
+    base = str((defaults or {}).get("base") or "")
+    if base:
+        return base
+    ba = (defaults or {}).get("bench_args") or []
+    for i, a in enumerate(ba):
+        if a == "--base" and i + 1 < len(ba):
+            return str(ba[i + 1])
+    return ""
+
+
+def _baseline_info(card, rec=None):
+    """(基线名, role)。**role 只从 variants.yaml 真取**，取不到返回空串。"""
+    rec = rec or {}
+    d = load_candidates(card).get("defaults") or {}
+    name = str(rec.get("base") or rec.get("base_tag") or "") or _baseline_name(d)
+    roles = {}
+    for v in _CARD.load_variants(card):
+        if isinstance(v, dict):
+            tag = v.get("tag") or v.get("name") or v.get("id")
+            if tag:
+                roles[str(tag)] = str(v.get("role") or "")
+    role = str(rec.get("base_role") or roles.get(name) or "")
+    return name, role
+
+
+def sync_atlas_comparison(card, rec, atlas_dir=None):
+    """把一条实测写成 atlas 卡 `last_verdict.comparison` —— depth.py 的 D3 只认这个。
+
+    与 `sync_atlas_measurement` 分工：那个写 `floor_inputs`（算地板），
+    这个写「跟谁比」。三条 fail-closed（见 `PLAN-D-EXEC` §2）：
+
+      · 口径不是 `event_isolated` → 不写（不可 claim 的数不能进分母）
+      · 基线 role 取自 variants.yaml；取不到 / 是 correctness_only → 不写
+        （打赢未优化的参考实现没有工程意义，硬写等于把 D3 刷高）
+      · 没有 atlas 卡 → 不写（建卡是 op_bootstrap 的事）
+    """
+    if os.environ.get("OPS_NO_ATLAS_SYNC") in ("1", "true", "yes"):
+        return False, "OPS_NO_ATLAS_SYNC=1"
+    if atlas_dir is None and "pytest" in sys.modules:
+        return False, "pytest 环境不写真实卡"
+    if str(rec.get("measure_mode")) != "event_isolated":
+        return False, "口径 %r 不可 claim" % rec.get("measure_mode")
+    base_ms, cand_ms = rec.get("base_ms"), rec.get("cand_ms")
+    if not (isinstance(base_ms, (int, float)) and isinstance(cand_ms, (int, float))):
+        return False, "记录缺 base_ms/cand_ms"
+
+    name, role = _baseline_info(card, rec)
+    if not name:
+        return False, "基线不明（defaults.base 与 bench_args 都没有 --base）"
+    if role == "correctness_only":
+        return False, "基线 %r 是 correctness_only 参考实现，不写 comparison" % name
+    if role not in _COMPARISON_ROLES:
+        return False, "基线 %r 的 role=%r 不在 depth 认得的集合里，不写" % (name, role)
+
+    cid = card.name[3:] if card.name.startswith("op-") else card.name
+    adir = Path(atlas_dir) if atlas_dir is not None else ATLAS_CARDS
+    f = adir / ("%s.yaml" % cid)
+    if not f.is_file():
+        return False, "没有 atlas 卡 %s（不新建）" % f.name
+
+    import yaml
+    d = _CARD.read_yaml(f, {})
+    d["last_verdict"] = dict(d.get("last_verdict") or {})
+    d["last_verdict"]["comparison"] = {
+        "baseline": name,
+        "baseline_role": role,
+        "cand": str(rec.get("tag") or ""),
+        "cand_us": round(cand_ms * 1000.0, 1),
+        "base_us": round(base_ms * 1000.0, 1),
+        "ratio": round(cand_ms / base_ms, 4) if base_ms else None,
+        "significant": bool(rec.get("significant")),
+        "measure_mode": "event_isolated",
+        "verdict": str(rec.get("decision") or ""),
+        "ts": str(rec.get("ts") or ""),
+    }
+    # 原子写：半写文件会让 depth.py 读到坏 YAML，整卡从分母里消失
+    tmp = f.with_suffix(".yaml.tmp")
+    tmp.write_text(yaml.safe_dump(d, allow_unicode=True, sort_keys=False),
+                   encoding="utf-8")
+    tmp.replace(f)
+    return True, "写 comparison: %s（%s）" % (name, role)
+
+
 def append_record(card, rec):
     """写流水。噪声记录进 `runs/loop/noise/`，不进权威流（`runs/loop/*.jsonl`）。
 
@@ -764,6 +856,14 @@ def append_record(card, rec):
             print("[atlas] " + _why, flush=True)
     except Exception as _e:                     # noqa: BLE001
         print(_c("[atlas] 写回失败（不影响本轮记录）：%s: %s"
+                 % (type(_e).__name__, _e), WARN), flush=True)
+    # D3 的账：跟谁比（depth.py 只读 last_verdict.comparison）
+    try:
+        _ok, _why = sync_atlas_comparison(card, dict(rec))
+        if _ok:
+            print("[atlas] " + _why, flush=True)
+    except Exception as _e:                     # noqa: BLE001
+        print(_c("[atlas] comparison 写入失败（不影响本轮记录）：%s: %s"
                  % (type(_e).__name__, _e), WARN), flush=True)
     # **memory 索引**（ENGINE.md §二：memory/ 只由 engine 写）。
     # 只索引权威流水里的记录：噪声记录已被隔离，它们没形成决策，索引了会污染检索。
