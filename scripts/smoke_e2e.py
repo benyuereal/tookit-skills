@@ -123,13 +123,17 @@ def main(argv=None) -> int:
     sc = _run([PY, "-I", str(REPO / "scripts/scorecard.py"), "--json", "--no-pytest"],
               cwd=str(REPO))
     d4 = None
+    # scorecard --json 是**多行** pretty JSON；按单行解析会静默拿到 None
+    # （2026-11-30 实测：D4=4 却打印 None）。整段解析，失败再从第一个 { 截断。
     try:
-        for line in reversed(sc.stdout.splitlines()):
-            if line.strip().startswith("{"):
-                d4 = json.loads(line).get("raw", {}).get("D4")
-                break
+        d4 = (json.loads(sc.stdout).get("raw") or {}).get("D4")
     except ValueError:
-        pass
+        i = sc.stdout.find("{")
+        if i >= 0:
+            try:
+                d4 = (json.loads(sc.stdout[i:]).get("raw") or {}).get("D4")
+            except ValueError:
+                d4 = None
     # D4 只统计 atlas 里 status=measured 的卡；卡不在 atlas 时 D4 不会涨，
     # 但「该卡 ledger 有轮次」仍应成立 —— 两者分开断言，避免误报。
     mark("6 计分器可见（该卡 ≥1 轮）", rounds >= 1,
