@@ -58,6 +58,32 @@ def _measure(fn, inp, rounds, warmup_ms, rep_ms, mode):
 
     `min_ms` 单独采：median 受调度抖动影响，min 更接近真实可达（题面要求两者都记）。
     """
+    if mode == "event_batched":
+        # **与 opbench / harness/recheck 完全同协议**（2026-11-30 对齐）：
+        # 每轮一个 event 对；循环内**不同步**；L2 flush 在 event 对之外；
+        # 全部排完最后同步一次。这样量到的接近 GPU 时间，CPU 派发被排队掩盖。
+        # 对比：event_isolated 每次调用都 synchronize，会把 Python/pybind
+        # 派发（小算子上 15–25µs）算进区间，导致 38.6µs vs 9.3µs 这种假差距。
+        import torch
+        # 与 harness/recheck 一致：**50 次**、10 次预热 —— 迭代数太少时
+        # CPU 还没跑赢 GPU，量到的仍是派发间隙（实测 7 次 → 19µs，50 次 → 9µs）。
+        iters = max(50, rounds * 7)
+        flush = torch.empty(32 << 20, dtype=torch.uint8,
+                            device=(inp[0].device if hasattr(inp[0], "device") else "cuda"))
+        for _ in range(10):
+            _call(fn, inp)
+        torch.cuda.synchronize()
+        starts = [torch.cuda.Event(True) for _ in range(iters)]
+        ends = [torch.cuda.Event(True) for _ in range(iters)]
+        for i in range(iters):
+            flush.zero_()
+            starts[i].record()
+            _call(fn, inp)
+            ends[i].record()
+        torch.cuda.synchronize()
+        vals = [a.elapsed_time(b) for a, b in zip(starts, ends)]
+        return _median(vals), _mad(vals), min(vals)
+
     if mode == "event_isolated":
         import torch
 
@@ -108,7 +134,7 @@ def main(argv=None):
     p.add_argument("--warmup-ms", type=float, default=25.0)
     p.add_argument("--rep-ms", type=float, default=100.0)
     p.add_argument("--measure-mode", default="event_isolated", dest="measure_mode",
-                   choices=["back_to_back", "event_isolated", "end_to_end"])
+                   choices=["back_to_back", "event_isolated", "event_batched", "end_to_end"])
     p.add_argument("--skip-preflight", action="store_true",
                    dest="skip_preflight",
                    help="跳过环境前置检查（**只在已手工验过环境时用**）")

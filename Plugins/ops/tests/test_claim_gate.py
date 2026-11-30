@@ -213,3 +213,19 @@ class TestClaimJson(unittest.TestCase):
         self.assertEqual(rc, 1)
         self.assertFalse(out["found"])
         self.assertEqual(out["verdict"], "NO_RECORD")
+
+
+class TestCaliberAcceptsAlignedProtocol(unittest.TestCase):
+    """`event_batched`（与 opbench 同协议）也必须可 claim。
+
+    2026-11-30：我们的 ab.py 只有 event_isolated（每次调用同步），量到的是
+    Python 派发（38.6µs），而基准用 async 口径量到 9.3µs —— 两种数不可比。
+    新增 event_batched 后，caliber 门必须同时接受它，否则对齐了也 claim 不了。
+    """
+
+    def test_event_batched_is_claimable(self):
+        loop = _load_loop()
+        gate = dict((n, f) for n, f, _ in loop.CLAIM_CHECKS)["口径可 claim"]
+        self.assertTrue(gate({"measure_mode": "event_batched"}))
+        self.assertTrue(gate({"measure_mode": "event_isolated"}))
+        self.assertFalse(gate({"measure_mode": "back_to_back"}))

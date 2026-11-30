@@ -2984,8 +2984,8 @@ def cmd_record(a):
                      "不能进账本。")
     if not a.impl:
         return _fail("拒绝记录：缺 --impl（`<文件>:<入口>`）。复测方靠它找到实现。")
-    if a.mode not in ("event_isolated", "end_to_end", "back_to_back"):
-        return _fail("拒绝记录：--mode 必须是 event_isolated / end_to_end / back_to_back。")
+    if a.mode not in ("event_isolated", "event_batched", "end_to_end", "back_to_back"):
+        return _fail("拒绝记录：--mode 必须是 event_isolated / event_batched / end_to_end / back_to_back。")
     if a.ms is None or a.ms <= 0:
         return _fail("拒绝记录：缺 --ms（实测中位耗时，毫秒）。")
     delta = None
@@ -3037,8 +3037,12 @@ CLAIM_CHECK_KEYS = {
 }
 
 CLAIM_CHECKS = (
-    ("口径可 claim", lambda r: str(r.get("measure_mode")) == "event_isolated",
-     "measure_mode=event_isolated（back_to_back 永远不可 claim）"),
+    # `event_batched` = 与 opbench/harness 完全同协议（每轮 event、循环外同步、
+    # L2 flush 在 event 对之外）。它同样量的是 GPU 时间，可 claim；
+    # 而 event_isolated（每次调用同步）会把 Python 派发算进去，两者不可混比。
+    ("口径可 claim",
+     lambda r: str(r.get("measure_mode")) in ("event_isolated", "event_batched"),
+     "measure_mode=event_isolated / event_batched（back_to_back 永远不可 claim）"),
     ("可复现", lambda r: bool(r.get("command")),
      "记录里有完整复跑命令（--command）"),
     ("实现可定位", lambda r: bool(r.get("impl")),
