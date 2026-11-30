@@ -89,6 +89,42 @@ def _out_buf(x, K):
 
 _OUT_CACHE = {}
 
+# ---------------------------------------------------------------- 预绑定 runner
+# DISPATCH-20 §1：热路径里不再做属性查找 / str(device) / 建 materialize dict。
+# 只动调用路径 —— 语义（renormalize=False、原地写 w/idx、dtype、K 默认值）不变。
+_RUNNERS = {}          # (variant, M, E, K, dev.type, dev.index) -> callable(x) -> (w, idx)
+PREBOUND = ("skillhub-gating", "triton-fused")
+
+
+def _dev_key(x):
+    """device 的哈希键。单卡时 `index` 是 None ⇒ 必须 `or 0`（DISPATCH-20 §4.1）。"""
+    d = x.device
+    return (d.type, d.index if d.index is not None else 0)
+
+
+def _prebind(entry, M, K, dev, nargs):
+    """预绑定：输出缓冲、入口函数、参数顺序**只在建一次时**决定。
+
+    热路径只剩 `entry(x, w, idx[, False])` 一行。缓冲按 (M, K, dev) 复用 ——
+    与改造前一样，**不是**每轮新分配。
+    """
+    w = torch.empty((M, K), dtype=torch.float32, device=dev)
+    idx = torch.empty((M, K), dtype=torch.int32, device=dev)
+    if nargs == 4:
+        def run(x):
+            entry(x, w, idx, False)          # 位置参数：renormalize=False
+            return w, idx
+    else:
+        def run(x):
+            entry(x, w, idx)
+            return w, idx
+    return run
+
+
+def wrapper_kind(names):
+    """落盘用：本次比较的变体是否**全部**走预绑定（两方对等才算 prebound）。"""
+    return "prebound" if all(n in PREBOUND for n in names) else "as-is"
+
 
 def _ref_runner(x, params=None, **kw):
     return reference(x, params=params)
@@ -185,13 +221,16 @@ def _deliver_mod():
 def _triton_runner(x, params=None, **kw):
     """单 kernel 融合实现 —— 转发到交付入口 scripts/gating_topk_softmax.py。
 
-    输出缓冲按形状复用：每次 torch.empty 要 ~6.6µs，会盖过算子本体
-    （这段的 kernel 本体只有 2~6µs）。
+    输出缓冲按形状复用（每次 torch.empty 要 ~6.6µs，会盖过算子本体）。
+    **与 `_skillhub_runner` 同一套 `_prebind`**：两方对等，否则 A/B 比的是包装。
     """
     M, E, K = _dims_from(x, params, kw)
-    w, idx, _tei = _out_buf(x, K)
-    _deliver_mod().gating_topk_softmax(x, w, idx)
-    return w, idx
+    key = ("triton-fused", M, E, K) + _dev_key(x)
+    fn = _RUNNERS.get(key)
+    if fn is None:
+        fn = _RUNNERS[key] = _prebind(_deliver_mod().gating_topk_softmax,
+                                      M, K, x.device, 3)
+    return fn(x)
 
 
 def _empty_runner(x, params=None, **kw):
@@ -258,19 +297,14 @@ def _skillhub_runner(gating_output, params=None, **kw):
     —— 输入就是 logits，内部 softmax+topk，**不归一化**（renormalize=False，
     与题面「weights 是原始概率」一致）。本卡无需 GEMM，也不需要任何转换。
     """
-    import torch
-    m = _skillhub_mod()
     M, E = int(gating_output.shape[0]), int(gating_output.shape[1])
     K = int((params or {}).get("TOPK", 8))
-    key = (M, E, K, str(gating_output.device))
-    buf = _SH_OUT.get(key)
-    if buf is None:
-        buf = (torch.empty((M, K), dtype=torch.float32, device=gating_output.device),
-               torch.empty((M, K), dtype=torch.int32, device=gating_output.device))
-        _SH_OUT[key] = buf
-    w, idx = buf
-    m.gating_topk_softmax(gating_output, w, idx, renormalize=False)
-    return w, idx
+    key = ("skillhub-gating", M, E, K) + _dev_key(gating_output)
+    fn = _RUNNERS.get(key)
+    if fn is None:
+        fn = _RUNNERS[key] = _prebind(_skillhub_mod().gating_topk_softmax,
+                                      M, K, gating_output.device, 4)
+    return fn(gating_output)
 
 def get_runner(name, tilelang_root=None, **kwargs):
     if name not in VARIANTS:

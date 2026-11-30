@@ -39,26 +39,56 @@ def _median(xs):
     return med, mad
 
 
-def _call(fn, inp):
-    """本仓库的 build_inputs 约定：返回 (…输入, meta)。meta 不是张量就不传。"""
-    try:
-        import torch
-        if inp and isinstance(inp[-1], dict):
-            return fn(*inp[:-1])
-    except Exception:  # noqa: BLE001
-        pass
-    return fn(*inp)
+def _make_launcher(fn, inp):
+    """把 (fn, inp) 解析成零参可调用：参数拼装只在建一次时发生。"""
+    if inp and isinstance(inp[-1], dict):
+        args = tuple(inp[:-1])
+    else:
+        args = tuple(inp)
+    return lambda: fn(*args)
+
+
+BATCHED_ITERS = 50          # 与 opbench bench_std.py 一致（DISPATCH-20 §2）
+_LAST_ITERS = {"n": 0}
 
 
 def _measure(fn, inp, rounds, warmup_ms, rep_ms, mode):
-    """返回 (median_ms, mad_ms)。inp 的最后一项是输出/占位，不传进 fn。"""
+    """返回 (median_ms, mad_ms, min_ms)。inp 的最后一项是输出/占位，不传进 fn。
+
+    event_batched 的四条固定（DISPATCH-20 §2）：
+      flush 在 event 对**外**、循环内**不 sync**、末尾**一次** synchronize、
+      median 与 min 都落盘。
+    """
+    if mode == "event_batched":
+        import torch
+        iters = BATCHED_ITERS
+        _LAST_ITERS["n"] = iters
+        launch = _make_launcher(fn, inp)
+        flush = torch.empty(32 << 20, dtype=torch.uint8,
+                            device=(inp[0].device if hasattr(inp[0], "device") else "cuda"))
+        for _ in range(10):         # warmup
+            launch()
+        torch.cuda.synchronize()
+        starts = [torch.cuda.Event(True) for _ in range(iters)]
+        ends = [torch.cuda.Event(True) for _ in range(iters)]
+        for i in range(iters):
+            flush.zero_()          # 在 event 对之外
+            starts[i].record()
+            launch()
+            ends[i].record()
+        torch.cuda.synchronize()   # 循环内不同步，末尾一次
+        vals = [a.elapsed_time(b) for a, b in zip(starts, ends)]
+        med, mad = _median(vals)
+        return med, mad, min(vals)
+
     if mode == "event_isolated":
         import torch
+        launch = _make_launcher(fn, inp)
 
         def _timed():
             e1, e2 = torch.cuda.Event(True), torch.cuda.Event(True)
             e1.record()
-            _call(fn, inp)
+            launch()
             e2.record()
             torch.cuda.synchronize()
             return e1.elapsed_time(e2)
@@ -66,23 +96,26 @@ def _measure(fn, inp, rounds, warmup_ms, rep_ms, mode):
         for _ in range(5):          # warmup
             _timed()
         vals = [_timed() for _ in range(max(3, rounds * 7))]
-        return _median(vals)
+        med, mad = _median(vals)
+        return med, mad, min(vals)
 
     # back_to_back：连续调用取中位；仅筛方向，不可 claim
     import torch
+    launch = _make_launcher(fn, inp)
     for _ in range(5):
-        _call(fn, inp)
+        launch()
     torch.cuda.synchronize()
     vals = []
     for _ in range(max(3, rounds * 7)):
         e1, e2 = torch.cuda.Event(True), torch.cuda.Event(True)
         e1.record()
         for _ in range(3):
-            _call(fn, inp)
+            launch()
         e2.record()
         torch.cuda.synchronize()
         vals.append(e1.elapsed_time(e2) / 3.0)
-    return _median(vals)
+    med, mad = _median(vals)
+    return med, mad, min(vals)
 
 
 def main(argv=None):
@@ -97,8 +130,10 @@ def main(argv=None):
     p.add_argument("--warmup-ms", type=float, default=25.0)
     p.add_argument("--rep-ms", type=float, default=100.0)
     p.add_argument("--measure-mode", default="event_isolated", dest="measure_mode",
-                   choices=["back_to_back", "event_isolated", "end_to_end"])
+                   choices=["back_to_back", "event_isolated", "event_batched", "end_to_end"])
     a = p.parse_args(argv)
+    if a.rounds < 3:                     # DISPATCH-20 §2：rounds 下限 3
+        a.rounds = 3
 
     shape = C.load_shape(a.shape)
     params = dict(shape.get("params") or {})
@@ -107,17 +142,17 @@ def main(argv=None):
 
     row = {"skv": 0, "variants": []}
     try:
-        bmed, bmad = _measure(C.get_runner(a.base, **kw), inp, a.rounds,
-                              a.warmup_ms, a.rep_ms, a.measure_mode)
+        bmed, bmad, bmin = _measure(C.get_runner(a.base, **kw), inp, a.rounds,
+                                    a.warmup_ms, a.rep_ms, a.measure_mode)
     except Exception as e:  # noqa: BLE001
         print("base=%s 失败: %s: %s" % (a.base, type(e).__name__, e), file=sys.stderr)
         return 1
-    row["base_ms"], row["base_mad"] = bmed, bmad
+    row["base_ms"], row["base_mad"], row["base_min_ms"] = bmed, bmad, bmin
 
     for tag in [x.strip() for x in a.variants.split(",") if x.strip()]:
         try:
-            med, mad = _measure(C.get_runner(tag, **kw), inp, a.rounds,
-                                a.warmup_ms, a.rep_ms, a.measure_mode)
+            med, mad, vmin = _measure(C.get_runner(tag, **kw), inp, a.rounds,
+                                      a.warmup_ms, a.rep_ms, a.measure_mode)
         except Exception as e:  # noqa: BLE001
             print("variant=%s 跳过: %s: %s" % (tag, type(e).__name__, e),
                   file=sys.stderr)
@@ -126,7 +161,7 @@ def main(argv=None):
         # 显著性：沿用本仓库的 3×MAD 判据（与 op-bench 一致）
         sig = (bmed and mad + bmad > 0 and abs(bmed - med) > 3.0 * max(mad, bmad))
         row["variants"].append({
-            "tag": tag, "ms": med, "mad": mad, "delta_pct": delta,
+            "tag": tag, "ms": med, "mad": mad, "min_ms": vmin, "delta_pct": delta,
             "significant": bool(sig),
             "why": "Δ=%.2f%% vs base=%.4fms（3×MAD 判据）" % (delta or 0, bmed),
             "maxdiff": None, "rel": None,
@@ -137,7 +172,12 @@ def main(argv=None):
     out = {"shape": dict(shape, shape=a.shape),
            "measure_mode": a.measure_mode,
            "caliber": {"what": "op_call", "alloc": False, "state": "hot",
-                       "rounds": a.rounds, "timer": "hip_event"},
+                       "rounds": a.rounds, "timer": "hip_event",
+                       # 实际迭代数（引擎写 bench_std 用它，不写 rounds）
+                       "iters": (_LAST_ITERS["n"] if _LAST_ITERS["n"] else a.rounds),
+                       "wrapper": (C.wrapper_kind([a.base] + [x.strip() for x in
+                                    a.variants.split(",") if x.strip()])
+                                   if hasattr(C, "wrapper_kind") else "as-is")},
            "runs": [row]}
     if a.json:
         Path(a.json).parent.mkdir(parents=True, exist_ok=True)

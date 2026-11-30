@@ -239,6 +239,10 @@ def main(argv=None):
            "measure_mode": a.measure_mode,
            "caliber": {"what": "op_call", "alloc": False, "state": "hot",
                        "rounds": a.rounds, "timer": "hip_event",
+                       # DISPATCH-20 §1：两边是否都走预绑定。跨臂只比同档。
+                       "wrapper": (C.wrapper_kind([a.base] + [x.strip() for x in
+                                    a.variants.split(",") if x.strip()])
+                                   if hasattr(C, "wrapper_kind") else "as-is"),
                        # event_batched 的真实迭代数（rounds 只是 ab 的参数名，
                        # 引擎写 bench_std 时要用**实际** iters，别写 rounds）
                        "iters": (_LAST_ITERS["n"] if _LAST_ITERS["n"] else a.rounds)},
