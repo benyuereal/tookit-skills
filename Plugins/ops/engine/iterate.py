@@ -268,10 +268,17 @@ def render_prompt(card, cand, run_root, round_no, fb, refuted, what_changed=None
                          + "\n> ".join(str(what_changed).splitlines()) + "\n")
     ref_block = ("## 已证伪方向（refuted_directions，不要重复试）\n"
                  + ("\n".join("- `%s`" % x for x in refuted) if refuted else "（无）") + "\n")
+    # 每轮只装一件事（D2）：任务块由 task_split 生成；算不出来就留空，不拖垮整轮。
+    try:
+        from task_split import next_task
+        task_block = next_task(Path(card), round_no, [], candidate=cand).get("prompt_block", "")
+    except Exception:                                    # noqa: BLE001
+        task_block = ""
     return render(
         "student",
         card_suffix=("：" + Path(card).name) if card else "",
         task_lines="\n".join(task_lines),
+        task_block=task_block,
         candidate_block=_candidate_block(cand),
         feedback_block=fb_block,
         refuted_block=ref_block,
