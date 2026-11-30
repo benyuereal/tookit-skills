@@ -162,6 +162,61 @@ def engine_records_dir(card):
         return Path(card) / "runs" / "loop"             # 只装 loop.py 的旧布局兜底
 
 
+def _record_keys(card):
+    """当前账本记录的 (路径, 内容) 集合 —— 用于求"这一轮新增了哪些记录"。
+
+    不能用 `after[before:]` 位置切片：账本按文件名排序，引擎把新记录追加到
+    **已有的** `<date>.jsonl` 中段，而 iterate 自己的 `iterate-*.jsonl` 排在后面
+    —— 切片会漏掉引擎新记录（实测 2026-11-30：轮 3 的 -85% 记录被整条丢弃，
+    驱动报"引擎 run 没产出本候选的记录"）。
+    """
+    import json as _json
+    out = set()
+    for path, rec in read_loop_records(card):
+        try:
+            out.add((str(path), _json.dumps(rec, sort_keys=True, ensure_ascii=False)))
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _new_records(before_keys, card):
+    """(before 之后新增的 [(path, record)])。"""
+    return [(path, rec) for path, rec in read_loop_records(card)
+            if (str(path), __import__("json").dumps(rec, sort_keys=True, ensure_ascii=False))
+            not in before_keys]
+
+
+def _run_agent(cmd, prompt, timeout, cwd):
+    """跑 agent，并在超时时**杀掉整个进程组**。
+
+    `subprocess.run(timeout=)` 只杀直接子进程（`su`），孙进程 `claude` 会变成
+    孤儿继续改工作区 —— 实测 2026-11-30 轮 2：超时后 claude 又跑了 27 分钟、
+    改了 `_common.py`，把轮 3 的数字污染成"轮 2 的余功"。
+    """
+    import os as _os
+    import signal as _sig
+    import subprocess as _sp
+    p = _sp.Popen(cmd, shell=True, stdin=_sp.PIPE, stdout=_sp.PIPE,
+                  stderr=_sp.PIPE, text=True, cwd=str(cwd), start_new_session=True)
+    try:
+        out, err = p.communicate(prompt, timeout=timeout)
+        return p.returncode, out, err, False
+    except _sp.TimeoutExpired:
+        try:
+            _os.killpg(_os.getpgid(p.pid), _sig.SIGKILL)
+        except (ProcessLookupError, PermissionError, OSError):
+            try:
+                p.kill()
+            except OSError:
+                pass
+        try:
+            out, err = p.communicate(timeout=30)
+        except _sp.TimeoutExpired:
+            out, err = "", ""
+        return None, out, err, True
+
+
 def read_loop_records(card):
     """读引擎账本目录下的 `*.jsonl`（loop.py 的实验记录）。
 
@@ -439,10 +494,8 @@ def do_round(a, card, cand, run_root, record_dir, filename, round_no, prev):
     }
 
     # ---- 1) agent ----
-    try:
-        ap = subprocess.run(a.agent_cmd, shell=True, input=prompt, text=True,
-                            capture_output=True, timeout=a.timeout, cwd=str(run_root))
-    except subprocess.TimeoutExpired:
+    rc, a_out, a_err, timed_out = _run_agent(a.agent_cmd, prompt, a.timeout, run_root)
+    if timed_out:
         rec = dict(base, verdict="REVERT", cand_ms=None, base_ms=None,
                    vs_ref=None, utilization=None, gate=None, acc={},
                    claim="SKIPPED", what_changed=None,
@@ -453,31 +506,30 @@ def do_round(a, card, cand, run_root, record_dir, filename, round_no, prev):
         print("[round %d] REVERT  cand=- base=- claim=SKIPPED  (agent 超时 %ss)"
               % (round_no, a.timeout), flush=True)
         return rec, False
-    what_changed = ap.stdout or ""
-    if ap.returncode != 0:
+    what_changed = a_out or ""
+    if rc != 0:
         rec = dict(base, verdict="REVERT", cand_ms=None, base_ms=None,
                    vs_ref=None, utilization=None, gate=None, acc={},
                    claim="SKIPPED", what_changed=what_changed,
-                   agent={"cmd": a.agent_cmd, "rc": ap.returncode, "timed_out": False,
-                          "stderr_tail": _tail(ap.stderr)})
+                   agent={"cmd": a.agent_cmd, "rc": rc, "timed_out": False,
+                          "stderr_tail": _tail(a_err)})
         rec["record"] = None
-        rec["error"] = "agent exited rc=%d" % ap.returncode
+        rec["error"] = "agent exited rc=%d" % rc
         _append_record(record_dir, filename, rec)
         print("[round %d] REVERT  cand=- base=- claim=SKIPPED  (agent rc=%d)"
-              % (round_no, ap.returncode), flush=True)
-        if ap.stderr:
-            print("  stderr: " + _tail(ap.stderr, 5).replace("\n", "\n          "),
+              % (round_no, rc), flush=True)
+        if a_err:
+            print("  stderr: " + _tail(a_err, 5).replace("\n", "\n          "),
                   flush=True)
         return rec, False
 
     # ---- 2) 引擎测量 ----
-    before = len(read_loop_records(card))
+    before_keys = _record_keys(card)
     # 交付物按 opbench 契约放**调用者 cwd**（C 臂里就是 attempt 目录），
     # 不写卡目录 —— P2 要求卡目录不再出现运行时数据。
     bench_std = Path.cwd() / "results" / "bench_std.json"
     rc, run_out, run_cmd = run_engine(card, tag, bench_std)
-    after = read_loop_records(card)
-    new = after[before:] if len(after) >= before else []
+    new = _new_records(before_keys, card)
     match_set = {x for x in (tag, variant) if x}
     mine = [rec for _, rec in new if rec.get("tag") in match_set]
     rec_engine = mine[-1] if mine else None
@@ -487,8 +539,8 @@ def do_round(a, card, cand, run_root, record_dir, filename, round_no, prev):
         rec = dict(base, verdict="REVERT", cand_ms=None, base_ms=None,
                    vs_ref=None, utilization=None, gate=None, acc={},
                    claim="SKIPPED", what_changed=what_changed,
-                   agent={"cmd": a.agent_cmd, "rc": ap.returncode, "timed_out": False,
-                          "stderr_tail": _tail(ap.stderr)},
+                   agent={"cmd": a.agent_cmd, "rc": rc, "timed_out": False,
+                          "stderr_tail": _tail(a_err)},
                    record=None,
                    command=" ".join(shlex.quote(x) for x in run_cmd),
                    bench_std=str(bench_std),
@@ -516,7 +568,7 @@ def do_round(a, card, cand, run_root, record_dir, filename, round_no, prev):
                    utilization=util, gate=gate, acc=_primary_acc(rec_engine),
                    claim="FAIL", claim_reasons=[], claim_note="claim 找不到记录",
                    what_changed=what_changed,
-                   agent={"cmd": a.agent_cmd, "rc": ap.returncode, "timed_out": False,
+                   agent={"cmd": a.agent_cmd, "rc": rc, "timed_out": False,
                           "stderr_tail": ""},
                    record=_record_ref(path_of(new, rec_engine), rec_engine),
                    command=" ".join(shlex.quote(x) for x in run_cmd),
@@ -534,8 +586,8 @@ def do_round(a, card, cand, run_root, record_dir, filename, round_no, prev):
                utilization=util, gate=gate, acc=_primary_acc(rec_engine),
                claim=claim_status, claim_reasons=claim_fails,
                what_changed=what_changed,
-               agent={"cmd": a.agent_cmd, "rc": ap.returncode, "timed_out": False,
-                      "stderr_tail": _tail(ap.stderr)},
+               agent={"cmd": a.agent_cmd, "rc": rc, "timed_out": False,
+                      "stderr_tail": _tail(a_err)},
                record=_record_ref(path_of(new, rec_engine), rec_engine),
                command=" ".join(shlex.quote(x) for x in run_cmd),
                bench_std=str(bench_std), impl=rec_engine.get("impl"),
