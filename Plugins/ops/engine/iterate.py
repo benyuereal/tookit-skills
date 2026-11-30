@@ -14,7 +14,8 @@ P3.2（driver）与 P3.3（反馈通道）：
   3. 引擎测量：`loop.py run <tag> --bench-std <run根>/results/bench_std.json`；
   4. 引擎审计：`loop.py claim --tag ...`，解析 PASS/FAIL；
   5. 判定 KEEP / REVERT / NEUTRAL：
-       - 正确性失败（claim FAIL，且失败项是 accuracy/evidence_kind）→ REVERT
+       - 精度失败（claim FAIL，且失败项是 accuracy/精度类）→ REVERT；
+         证据缺失（evidence）→ NEUTRAL（卡的证据链缺陷，不是 agent 的错）
        - claim PASS 且 delta < -1.5% → KEEP
        - 其余 → NEUTRAL（包括「性能回退但结构变了」：不据此 REVERT）
   6. 追加一条 IterationRecord 到 `<run根>/runs/loop/iterate-<ts>.jsonl`。
@@ -71,7 +72,9 @@ def is_plateau(verdicts) -> bool:
     """连续 PLATEAU_ROUNDS 轮没有 KEEP ⇒ 平台期（NO_WORK 也计入非 KEEP）。"""
     tail = list(verdicts)[-PLATEAU_ROUNDS:]
     return len(tail) >= PLATEAU_ROUNDS and all(v != "KEEP" for v in tail)
-ACCURACY_MARKERS = ("有精度证据", "evidence_kind", "accuracy", "evidence")
+#: 只认**精度**类失败。`evidence` 曾经混进来 —— 把「卡没有 vendor 基线」
+#: 误判成「实现精度坏了」，好结果被回滚（DISPATCH-9 §2）。
+ACCURACY_MARKERS = ("accuracy", "精度", "maxdiff", "ulp")
 
 #: 结构化反馈块里**只放**这些字段（路线图 3.3）。顺序即渲染顺序。
 FEEDBACK_FIELDS = (
@@ -447,6 +450,34 @@ def _is_accuracy_failure(fails):
     return False
 
 
+def _report_ok(path: Path) -> bool:
+    try:
+        return path.is_file() and path.stat().st_size >= 200
+    except OSError:
+        return False
+
+
+def _render_report_skeleton(card, out_path: Path, rec: dict) -> bool:
+    """用引擎已有的 write_report 兜底生成 report.md 骨架（DISPATCH-9 §3.2）。
+
+    渲染失败不算致命：退化成「缺 report ⇒ KEEP 降 NEUTRAL」。
+    """
+    try:
+        import importlib.util
+        key = "_d9_loop"
+        m = sys.modules.get(key)
+        if m is None:
+            spec = importlib.util.spec_from_file_location(key, str(LOOP))
+            m = importlib.util.module_from_spec(spec)
+            sys.modules[key] = m
+            spec.loader.exec_module(m)
+        m.write_report(out_path, Path(card), rec, cmdline=" ".join(
+            shlex.quote(x) for x in (rec.get("command") or "").split()) or "")
+        return _report_ok(out_path)
+    except Exception:                                        # noqa: BLE001
+        return False
+
+
 def decide_verdict(delta_frac, claim_status, claim_fails):
     """路线图 3.2 第 4 步。**只按这三条，不加别的规则。**"""
     if claim_status == "FAIL" and _is_accuracy_failure(claim_fails):
@@ -580,6 +611,29 @@ def do_round(a, card, cand, run_root, record_dir, filename, round_no, prev):
         return rec, False
 
     verdict = decide_verdict(delta_frac, claim_status, claim_fails)
+
+    # ---- 4) 交付完整性（DISPATCH-9 §3）：report.md 与数字并列硬交付 ----
+    # 题面要求「报告」，只有数字没有报告不算完成。引擎先尝试用实测数据渲染
+    # 骨架兜底；仍缺就只把 KEEP 降成 NEUTRAL（不 REVERT —— 实现没坏）。
+    report_path = Path.cwd() / "report.md"
+    report_ok = _report_ok(report_path)
+    report_rendered = False
+    if not report_ok:
+        report_rendered = _render_report_skeleton(
+            card, report_path,
+            dict(base, verdict=verdict, cand_ms=cand_ms, base_ms=base_ms,
+                 command=" ".join(shlex.quote(x) for x in run_cmd),
+                 measure_mode=rec_engine.get("measure_mode"),
+                 significant=rec_engine.get("significant"),
+                 acc=_primary_acc(rec_engine), acc_ok=rec_engine.get("acc_ok"),
+                 tolerance=rec_engine.get("tolerance")))
+        report_ok = _report_ok(report_path)
+    if verdict == "KEEP" and not report_ok:
+        verdict = "NEUTRAL"
+        claim_note_suffix = ";NO_REPORT"
+    else:
+        claim_note_suffix = ""
+
     rec = dict(base, verdict=verdict, cand_ms=cand_ms, base_ms=base_ms,
                vs_ref=round(vs_ref, 4) if vs_ref else None,
                delta_pct=(round(delta_frac * 100.0, 2) if delta_frac is not None else None),
@@ -591,7 +645,14 @@ def do_round(a, card, cand, run_root, record_dir, filename, round_no, prev):
                record=_record_ref(path_of(new, rec_engine), rec_engine),
                command=" ".join(shlex.quote(x) for x in run_cmd),
                bench_std=str(bench_std), impl=rec_engine.get("impl"),
-               engine_decision=rec_engine.get("decision"))
+               engine_decision=rec_engine.get("decision"),
+               completeness={"report": bool(report_ok),
+                             "report_rendered": bool(report_rendered),
+                             "deliverable": cand_ms is not None})
+    if claim_note_suffix:
+        rec["claim_note"] = (rec.get("claim_note") or "") + claim_note_suffix
+        rec["note"] = ("性能达标但缺 report.md —— 按题面要求不算完成，"
+                       "KEEP 降为 NEUTRAL")
     _append_record(record_dir, filename, rec)
     suffix = ""
     if claim_status == "FAIL" and claim_fails:

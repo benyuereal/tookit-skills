@@ -102,13 +102,20 @@ def noise_floor_from(ratios, floor: float = NOISE_FLOOR) -> float:
 
 def decide_verdict(correctness: bool | None, delta: float | None, noise: float,
                    pre_green: bool, claim: str = "", changed_files=None) -> str:
-    """relaxed-revert：性能回退保留，只有正确性/证据破坏才 REVERT。"""
+    """relaxed-revert：只有**正确性破坏**才 REVERT。
+
+    证据缺失（`FAIL:evidence`）记 NEUTRAL —— 那是**卡的证据链缺陷**
+    （没有 vendor 基线可对照），不是 agent 实现错了。此前把它当 REVERT，
+    导致「实现快了 4–5×、精度也过」的轮次被回滚（DISPATCH-9 §2）。
+    """
     if not agent_changes(list(changed_files or [])):
         return "INVALID_NOOP"
     if correctness is False:
         return "REVERT"
-    if claim.startswith(("FAIL:accuracy", "FAIL:evidence")):
-        return "REVERT"
+    if claim.startswith("FAIL:accuracy"):
+        return "REVERT"          # 精度破坏 = 真失败，必须回滚
+    if claim.startswith("FAIL:evidence"):
+        return "NEUTRAL"         # 证据链缺陷不归 agent
     if pre_green or correctness is None:
         return "NEUTRAL"
     if delta is not None and delta < -noise:

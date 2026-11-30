@@ -403,7 +403,19 @@ class RealBackend:
                         if "VARIANTS" in names and isinstance(val, (ast.Tuple, ast.List)):
                             got |= {str(ast.literal_eval(e)) for e in val.elts}
                         elif "HIP_VARIANTS" in names and isinstance(val, ast.Dict):
-                            got |= {str(ast.literal_eval(k)) for k in val.keys}
+                            # **注册 ≠ 实现**：HIP 变体表是 name → (so, entry)，
+                            # .so 不在 kernels/ 里就还没编出来，不能算已实现
+                            # （否则预登记的新候选会被 next_candidate 全部跳过）。
+                            for k, v in zip(val.keys, val.values):
+                                name = str(ast.literal_eval(k))
+                                so = None
+                                if isinstance(v, (ast.Tuple, ast.List)) and v.elts:
+                                    try:
+                                        so = str(ast.literal_eval(v.elts[0]))
+                                    except (ValueError, SyntaxError):
+                                        so = None
+                                if so is None or (self.card / "kernels" / so).is_file():
+                                    got.add(name)
                     except (ValueError, SyntaxError):
                         continue
         forged = self.card / "runs" / "forged"

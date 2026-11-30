@@ -22,6 +22,16 @@ import torch
 # TODO(必填)：填真实实现名
 VARIANTS = ("ref-heavy",)
 
+#: 已**登记**、尚未实现的 HIP 变体（DISPATCH-9 §1.3）。
+#: 注册 ≠ 实现：`kernels/<so>` 不存在时引擎认为还没实现，候选仍可派；
+#: agent 每轮挑一条去写 kernel 并把它接进 `get_runner`。
+#: name → (so 文件名, 入口符号)
+HIP_VARIANTS = {
+    "silu-vec4": ("vec4.so", "silu_vec4_launch"),
+    "silu-lds": ("lds.so", "silu_lds_launch"),
+    "silu-approx": ("approx.so", "silu_approx_launch"),
+}
+
 INPUT_NAMES = ("x1", "x2",)
 
 
