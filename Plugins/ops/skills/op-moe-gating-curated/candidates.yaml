@@ -4,7 +4,7 @@
 # 不按「改哪个参数」排：这一段在 M=8192 上也才 2.4 MB 流量，
 # 结构上不存在能靠 tiling/融合再省一个数量级的空间。
 defaults:
-  base: torch-eager
+  base: skillhub-gating
   rounds: 5
   # 交付入口：题面要求 impl 能让人不看报告就知道跑哪一行代码（评审按它复测）。
   # 路径相对题目工作目录；函数名是脚本里真实定义的入口。
@@ -12,7 +12,7 @@ defaults:
   no_sweep: true
   bench_args:
   - --base
-  - torch-eager
+  - skillhub-gating
   - --measure-mode
   - event_isolated
   - --rounds
@@ -105,5 +105,16 @@ candidates:
   expect_basis: "纯粹是地板锚点，不声称收益"
   class: memory-path
   variant: empty-launch
+- id: skillhub-baseline
+  variant: skillhub-gating
+  direction: baseline
+  status: pending
+  priority: 5
+  action_class: reduce-bytes
+  class: residency
+  purpose: calibration
+  expect: 仅取基线（SkillHub 实现，与题面语义逐项一致）；不声称收益
+  expect_confidence: low
+  expect_basis: 业主 2026-11-30 指定为**新基线**；引擎实测作分母，不比它快就不算赢
 refuted: []
-note: 2026-11-30 建。五个候选分别是：两个校准基准、两个真实实现、一个地板锚点。
+note: 2026-11-30 建。候选：三个校准/基线（torch-eager、ref-heavy、skillhub-gating）、两个真实实现（aiter、triton）、一个地板锚点（empty-launch）。

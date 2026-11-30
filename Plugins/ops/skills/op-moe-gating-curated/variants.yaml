@@ -16,3 +16,13 @@ variants:
     traffic_passes: 2
     note: fp32 参考，只用于正确性对照，不是性能候选
   note: '**不得用于性能对比**：未优化的参考实现'
+
+- name: skillhub-gating
+  source: "SkillHub(D 臂) gate+topk-fused Triton 实现（逐字取自三臂产物）；与题面语义一致，不归一化"
+  role: competitor
+  status: baseline
+  applies_to:
+  - pub-decode-128
+  - pub-prefill-8192
+  mutates_inputs: false
+  note: "本卡新基线（业主 2026-11-30 指定）；E/K 从张量形状取"

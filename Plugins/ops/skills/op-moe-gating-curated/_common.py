@@ -19,7 +19,7 @@ inputs 位置参数顺序：(gating_output,)。输出 `(topk_weights, topk_indic
 import torch
 
 VARIANTS = ("ref-heavy", "aiter-topk-softmax", "torch-eager",
-            "triton-fused", "empty-launch")
+            "triton-fused", "empty-launch", "skillhub-gating")
 
 INPUT_NAMES = ("gating_output",)
 
@@ -224,11 +224,53 @@ def runner_kwargs(params):
     return {"M": M, "E": E, "TOPK": K}
 
 
+_SH_CACHE = {}
+_SH_OUT = {}
+
+
+def _skillhub_mod():
+    import importlib.util
+    import sys
+    from pathlib import Path
+    key = "_skillhub_gating_curated"
+    m = sys.modules.get(key)
+    if m is None:
+        spec = importlib.util.spec_from_file_location(
+            key, str(Path(__file__).resolve().parent / "baselines" / "skillhub_gating.py"))
+        m = importlib.util.module_from_spec(spec)
+        sys.modules[key] = m
+        spec.loader.exec_module(m)
+    return m
+
+
+def _skillhub_runner(gating_output, params=None, **kw):
+    """SkillHub(D 臂) 实现 —— **与题面语义完全一致**的基线。
+
+    签名天然对齐：`gating_topk_softmax(gating_output[M,E] fp32, w, idx, renormalize)`
+    —— 输入就是 logits，内部 softmax+topk，**不归一化**（renormalize=False，
+    与题面「weights 是原始概率」一致）。本卡无需 GEMM，也不需要任何转换。
+    """
+    import torch
+    m = _skillhub_mod()
+    M, E = int(gating_output.shape[0]), int(gating_output.shape[1])
+    K = int((params or {}).get("TOPK", 8))
+    key = (M, E, K, str(gating_output.device))
+    buf = _SH_OUT.get(key)
+    if buf is None:
+        buf = (torch.empty((M, K), dtype=torch.float32, device=gating_output.device),
+               torch.empty((M, K), dtype=torch.int32, device=gating_output.device))
+        _SH_OUT[key] = buf
+    w, idx = buf
+    m.gating_topk_softmax(gating_output, w, idx, renormalize=False)
+    return w, idx
+
 def get_runner(name, tilelang_root=None, **kwargs):
     if name not in VARIANTS:
         raise ValueError("未知变体 %r（可选 %s）" % (name, " / ".join(VARIANTS)))
     if name == "ref-heavy":
         return _ref_runner
+    if name == "skillhub-gating":
+        return _skillhub_runner
     if name == "aiter-topk-softmax":
         return _aiter_runner
     if name == "torch-eager":
