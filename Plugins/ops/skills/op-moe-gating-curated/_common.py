@@ -164,9 +164,17 @@ def _deliver_mod():
     if _DELIVER is None:
         import importlib.util
         from pathlib import Path
-        # 卡在 <root>/skill/Plugins/ops/skills/<card>/，交付脚本在 <root>/scripts/
-        root = Path(__file__).resolve().parents[5]
-        p = root / "scripts" / "gating_topk_softmax.py"
+        # 交付入口随卡走（`impl_gating_topk_softmax.py`）：沙箱布局下它在
+        # <root>/scripts/，直接拷进主仓后那条路径不存在 —— 卡必须自包含，
+        # 否则一拷进仓库 triton-fused 就 FileNotFoundError。
+        here = Path(__file__).resolve().parent
+        p = here / "impl_gating_topk_softmax.py"
+        if not p.is_file():
+            for root in here.parents:
+                cand = root / "scripts" / "gating_topk_softmax.py"
+                if cand.is_file():
+                    p = cand
+                    break
         spec = importlib.util.spec_from_file_location("_gating_deliver_entry", str(p))
         m = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(m)
