@@ -85,11 +85,9 @@ def main(argv=None) -> int:
                 rec = json.loads(line)
     mark("2 引擎出数（cand_ms）", isinstance(rec.get("cand_ms"), (int, float)),
          str(rec.get("cand_ms")))
+    ek = str(rec.get("evidence_kind") or "")
     mark("4 证据齐全（evidence_kind）",
-         rec.get("acc", {}).get("evidence_kind") in ("vendor_library",
-                                                     "independent_reference")
-         or str(rec.get("claim_reasons") or "").find("evidence") < 0,
-         str((rec.get("acc") or {}).get("evidence_kind")))
+         ek in ("vendor_library", "independent_reference"), ek or "None")
 
     # 4) 主仓 ledger 有该轮（关键：不是 workspace 副本）
     main_ledger = card / "ledger.md"
