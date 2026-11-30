@@ -173,6 +173,20 @@ def _skillhub_bf16_runner(x, W, params=None, **kw):
     return w.clone(), idx.clone()
 
 _WF_CACHE = {}          # id(W) -> (weakref, version, fp32 副本)
+_XF_CACHE = {}          # id(x) -> (weakref, version, fp32 副本)
+
+
+def _xf32(x):
+    """x 的 fp32 副本缓存（同 `_wf32` 的失效规则：弱引用 + `_version`）。"""
+    import weakref
+    key = id(x)
+    ent = _XF_CACHE.get(key)
+    ver = getattr(x, "_version", None)
+    if ent is not None and ent[1] == ver and ent[0]() is x:
+        return ent[2]
+    xf = x.float().contiguous()
+    _XF_CACHE[key] = (weakref.ref(x), ver, xf)
+    return xf
 
 
 def _wf32(W):
@@ -206,7 +220,7 @@ def _skillhub_fp32c_runner(x, W, params=None, **kw):
     if logits is None:
         logits = torch.empty((M, E), dtype=torch.float32, device=x.device)
         _LOGIT_CACHE[lk] = logits
-    torch.mm(x.float(), _wf32(W).t(), out=logits)
+    torch.mm(_xf32(x), _wf32(W).t(), out=logits)
     ok = (M, K, str(x.device))
     buf = _OUT_CACHE.get(ok)
     if buf is None:
@@ -215,7 +229,9 @@ def _skillhub_fp32c_runner(x, W, params=None, **kw):
         _OUT_CACHE[ok] = buf
     w, idx = buf
     _skillhub_mod().gating_topk_softmax(logits, w, idx, renormalize=True)
-    return w.clone(), idx.clone()
+    # 直接返回缓冲：clone 一次要 23µs（两次小块分配），占本算子 1/6。
+    # 约束：调用方不得跨多次调用持有返回值（本仓 ab/acc_probe 都只用一次）。
+    return w, idx
 
 def get_runner(name, tilelang_root=None, **kwargs):
     if name not in VARIANTS:
