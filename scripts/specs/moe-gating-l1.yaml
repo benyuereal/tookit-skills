@@ -1,0 +1,20 @@
+# 题面规格（从 tasks/moe-gating-l1/task.md 逐条抄下来，机器可读）。
+# 用途：`python3 -I scripts/card_spec_check.py --card <卡> --spec <这份>` 检查
+# 「卡建模的算子」与「题面问的算子」是不是同一个 —— 2026-11-30 的教训：
+# 我们的卡把 GEMM 也算了进去、E=128、还对权重做了归一化，与题面不是一件事，
+# 于是产生了「-41.7%」这种自欺的赢。
+id: moe-gating-l1
+op: topk-softmax-gating
+math: "probs = softmax(gating_output, -1); w, idx = topk(probs, K)；w 是原始概率，不再归一化"
+inputs:
+  gating_output: {shape: [M, 64], dtype: fp32}
+outputs:
+  topk_weights: {shape: [M, 8], dtype: fp32}
+  topk_indices: {shape: [M, 8], dtype: int32}
+consts:
+  E: 64
+  K: 8
+normalization: none          # 题面原文：不除以 top-k 之和
+shapes:                      # 至少两个 M 档位
+  - M: 128
+  - M: 8192
