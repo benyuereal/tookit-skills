@@ -24,9 +24,21 @@ sclk() {
 stamp() { echo "=== r$1 $2 $(date +%T) sclk=$(sclk) hcu=$(hcu)% ==="; }
 
 if [ -z "$(hcu)" ]; then echo "✗ 读不到 HCU$GPU 利用率" >&2; exit 2; fi
-if [ "$(hcu)" -ge 60 ] 2>/dev/null; then
-  echo "✗ HCU$GPU=$(hcu)% ≥60% —— 按 DISPATCH-19 §2 不测" >&2; exit 3
+# DISPATCH-19 §2：只有 <20% 才跑；20–60% 与 >60% 都不跑。
+# （2026-12-01 01:29 那次就是因为门槛写成 ≥60 才在 59.4% 上跑起来，整批作废。）
+if [ "$(hcu)" -ge 20 ] 2>/dev/null; then
+  echo "✗ HCU$GPU=$(hcu)% ≥20% —— 按 DISPATCH-19 §2 不测" >&2; exit 3
 fi
+
+wait_idle() {          # 每步开跑前等它自己闲下来（最多 60 s），等不到就中止
+  local n=0
+  while [ "$n" -lt 12 ]; do
+    local v; v="$(hcu)"
+    [ -n "$v" ] && [ "$v" -lt 20 ] 2>/dev/null && return 0
+    n=$((n + 1)); sleep 5
+  done
+  return 1
+}
 [ -d "$ARM_A" ] || { echo "✗ A 臂 attempt 目录不存在: $ARM_A" >&2; exit 2; }
 [ -d "$ARM_D" ] || { echo "✗ D 臂 attempt 目录不存在: $ARM_D" >&2; exit 2; }
 
@@ -35,6 +47,10 @@ LOG="$OUT/abba_sclk.log"
 
 for r in $(seq 1 "$ROUNDS"); do
   for arm in A D C C D A; do
+    if ! wait_idle; then
+      echo "✗ 卡 $GPU 在 r$r/$arm 前 60 s 内没有回到 <20% —— 整轮中止（§2）" | tee -a "$LOG"
+      exit 4
+    fi
     stamp "$r" "$arm" | tee -a "$LOG"
     case "$arm" in
       A) ( cd "$ARM_A" && HIP_VISIBLE_DEVICES="$GPU" PYTHONUNBUFFERED=1 \
