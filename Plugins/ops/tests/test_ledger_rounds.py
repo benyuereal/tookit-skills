@@ -55,3 +55,24 @@ def test_header_has_no_decision_words(tmp_path):
 
 def test_none_card_dir_is_noop():
     ledger.append_round(None, {"round": 1, "verdict": "KEEP"})   # 不抛
+
+
+def test_workspace_card_maps_to_main_repo(tmp_path):
+    """DISPATCH-14：workspace 副本的 ledger 必须写到**主仓**同名卡。
+
+    scorecard 的 D4 只读 <repo>/Plugins/ops/skills/<卡>/ledger.md；
+    写进 .artifacts/<...>/workspace/... 等于没写（2026-11-30 实测）。
+    """
+    main = tmp_path / "Plugins/ops/skills/op-demo"
+    main.mkdir(parents=True)
+    (main / "contract.yaml").write_text("op: demo\n", encoding="utf-8")
+    ws = tmp_path / ".artifacts/driver/run1/workspace/Plugins/ops/skills/op-demo"
+    ws.mkdir(parents=True)
+    (ws / "contract.yaml").write_text("op: demo\n", encoding="utf-8")
+
+    got = ledger._real_card_dir(ws)
+    assert got == main.resolve(), got
+
+    ledger.append_round(ws, {"round": 1, "verdict": "KEEP", "candidate": "c"})
+    assert (main / "ledger.md").is_file()
+    assert not (ws / "ledger.md").exists()

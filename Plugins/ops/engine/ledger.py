@@ -347,6 +347,39 @@ _DECISION = {"KEEP": "adopt", "REVERT": "refute", "NEUTRAL": "stalled",
              "TAMPERED": "refute", "REFUTED": "refute"}
 
 
+_REPO_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _real_card_dir(card_dir):
+    """workspace 副本路径 → **主仓**卡路径（DISPATCH-14 §1）。
+
+    为什么必须映射：scorecard 的 D4 只读 `<repo>/Plugins/ops/skills/<卡>/ledger.md`；
+    iterate/orchestrator 的 `card` 都是 workspace 里的副本，直接写等于没写
+    （2026-11-30 实测：ledger 有内容，D4 仍是 4 —— 「两处记账」第 4 次）。
+
+    只在「目录名形如 op-* 且主仓存在同名卡」时映射，否则原样返回。
+    """
+    if card_dir is None:
+        return None
+    p = Path(str(card_dir)).resolve()
+    if not (p.name.startswith("op-") and (p / "contract.yaml").is_file()):
+        return p
+    # ① workspace 布局：<repo>/.artifacts/<...>/workspace/Plugins/ops/skills/<卡>
+    #    `.artifacts` 之前那段就是真仓库根 —— 这条不依赖 `__file__`
+    #    （副本里 __file__ 也指向副本，按它算根会算回副本自己，实测无效）。
+    sp = str(p)
+    if "/.artifacts/" in sp:
+        root = Path(sp.split("/.artifacts/")[0])
+        real = root / "Plugins" / "ops" / "skills" / p.name
+        if real.is_dir():
+            return real
+    # ② 普通布局：仓库根下直接跑
+    real = _REPO_ROOT / "Plugins" / "ops" / "skills" / p.name
+    if real.is_dir() and real != p:
+        return real
+    return p
+
+
 def _f(rec, key, default=None):
     """兼容 dataclass（属性）与 dict（键）两种 record —— 两个入口各用一种。"""
     if isinstance(rec, dict):
@@ -363,6 +396,7 @@ def append_round(card_dir, rec) -> None:
     2026-11-30 DISPATCH-10：原先只有 orchestrator 写，**iterate 这条入口漏了**
     （走 iterate 跑出来的轮次 D4 一分不认）。现在两个入口都调这里。
     """
+    card_dir = _real_card_dir(card_dir)
     if card_dir is None:
         return
     from pathlib import Path as _P
