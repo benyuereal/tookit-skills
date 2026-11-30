@@ -53,7 +53,21 @@ def _call(fn, inp):
     return fn(*inp)
 
 
+def _make_launcher(fn, inp):
+    """把 (fn, inp) 解析成**零参可调用**：参数拼装只在建一次时发生。
+
+    与 opbench `bench_std.py` 的 `fn = lambda: entry(x, w, i)` 同一层：
+    热路径里不再出现 `isinstance` / 切片 / 参数展开（DISPATCH-19 §0.1）。
+    """
+    if inp and isinstance(inp[-1], dict):
+        args = tuple(inp[:-1])
+    else:
+        args = tuple(inp)
+    return lambda: fn(*args)
+
+
 _LAST_ITERS = {"n": 0}          # 上一次 event_batched 的实际迭代数（写进 caliber）
+BATCHED_ITERS = 50              # 与 opbench 固定 50 次一致（DISPATCH-19 §0.1）
 
 
 def _measure(fn, inp, rounds, warmup_ms, rep_ms, mode):
@@ -68,21 +82,23 @@ def _measure(fn, inp, rounds, warmup_ms, rep_ms, mode):
         # 对比：event_isolated 每次调用都 synchronize，会把 Python/pybind
         # 派发（小算子上 15–25µs）算进区间，导致 38.6µs vs 9.3µs 这种假差距。
         import torch
-        # 与 harness/recheck 一致：**50 次**、10 次预热 —— 迭代数太少时
+        # 与 harness/recheck 一致：**固定 50 次**、10 次预热 —— 迭代数太少时
         # CPU 还没跑赢 GPU，量到的仍是派发间隙（实测 7 次 → 19µs，50 次 → 9µs）。
-        iters = max(50, rounds * 7)
+        # DISPATCH-19 §0.1：不再取 rounds*7，迭代数两边必须相同且 =50。
+        iters = BATCHED_ITERS
+        launch = _make_launcher(fn, inp)
         _LAST_ITERS["n"] = iters
         flush = torch.empty(32 << 20, dtype=torch.uint8,
                             device=(inp[0].device if hasattr(inp[0], "device") else "cuda"))
         for _ in range(10):
-            _call(fn, inp)
+            launch()
         torch.cuda.synchronize()
         starts = [torch.cuda.Event(True) for _ in range(iters)]
         ends = [torch.cuda.Event(True) for _ in range(iters)]
         for i in range(iters):
             flush.zero_()
             starts[i].record()
-            _call(fn, inp)
+            launch()
             ends[i].record()
         torch.cuda.synchronize()
         vals = [a.elapsed_time(b) for a, b in zip(starts, ends)]
@@ -91,10 +107,12 @@ def _measure(fn, inp, rounds, warmup_ms, rep_ms, mode):
     if mode == "event_isolated":
         import torch
 
+        launch = _make_launcher(fn, inp)
+
         def _timed():
             e1, e2 = torch.cuda.Event(True), torch.cuda.Event(True)
             e1.record()
-            _call(fn, inp)
+            launch()
             e2.record()
             torch.cuda.synchronize()
             return e1.elapsed_time(e2)
@@ -106,15 +124,16 @@ def _measure(fn, inp, rounds, warmup_ms, rep_ms, mode):
 
     # back_to_back：连续调用取中位；仅筛方向，不可 claim
     import torch
+    launch = _make_launcher(fn, inp)
     for _ in range(5):
-        _call(fn, inp)
+        launch()
     torch.cuda.synchronize()
     vals = []
     for _ in range(max(3, rounds * 7)):
         e1, e2 = torch.cuda.Event(True), torch.cuda.Event(True)
         e1.record()
         for _ in range(3):
-            _call(fn, inp)
+            launch()
         e2.record()
         torch.cuda.synchronize()
         vals.append(e1.elapsed_time(e2) / 3.0)
@@ -143,6 +162,12 @@ def main(argv=None):
                    dest="skip_preflight",
                    help="跳过环境前置检查（**只在已手工验过环境时用**）")
     a = p.parse_args(argv)
+
+    # DISPATCH-19 §0.1：口径五点。rounds 至少 3（只影响取多少轮，不影响单轮 50 次）。
+    if a.rounds < 3:
+        a.rounds = 3
+    if a.measure_mode == "event_batched":
+        print("prebind=yes iters=%d flush=outside sync=end" % BATCHED_ITERS, flush=True)
 
     # **默认跑前置检查**（scripts/bench_preflight.py）。
     # 2026-11-25 的 5 小时根因是「设备绑定方式」问题 —— 纯 torch 探活查不出，
