@@ -14,7 +14,7 @@ defaults:
   - --base
   - skillhub-gating
   - --measure-mode
-  - event_isolated
+  - event_batched
   - --rounds
   - '5'
   # 题面两个 uuid 都要测。原先只有单 --shape，交付物必缺档。
