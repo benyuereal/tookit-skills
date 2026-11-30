@@ -252,6 +252,11 @@ def iterate(backend: Backend, rounds: int, card: str = "",
             noise_floor=noise,
             agent_meta=dict(getattr(backend, "last_agent_meta", {}) or {}),
         )
+        # DISPATCH-9 §2.2：`FAIL:evidence` 时记录"证据种类"（卡的证据链缺陷），
+        # 供后续补 vendor 基线；acc 里已有同名键则不覆盖。
+        _evidence_kind = str(ev.get("evidence_kind") or "")
+        if _evidence_kind and "evidence_kind" not in rec.acc:
+            rec.acc["evidence_kind"] = _evidence_kind
         # 停止原因必须在**落盘之前**算好：早先的顺序是 append/on_round 之后才写
         # stop_reason，于是磁盘上的最后一条永远 stop_reason=None（实测
         # .artifacts/driver/records 的 223634 这次三轮全是 None）。

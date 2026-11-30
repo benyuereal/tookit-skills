@@ -35,7 +35,7 @@ candidates:
 - id: fused-single-pass
   variant: silu-single-pass
   direction: fusion-boundary
-  status: pending
+  status: done
   priority: 2
   action_class: reduce-bytes
   hypothesis: 参考实现产生 2 个中间张量（sigmoid 输出、乘 x1 的输出），每个都是一趟完整读写；合成单趟能把 5 趟压到 3 趟
@@ -51,8 +51,12 @@ candidates:
   status: pending
   priority: 3
   action_class: reduce-bytes
+  means: 在 fused-single-pass 的单趟 kernel 上把标量 bf16 访问换成 128-bit 向量访问：每线程一次 load 8 个 bf16（float4），
+    算完一次 store 8 个，每元素的内存指令数减半；尾部不足 8 个元素走掩码分支。
   hypothesis: 单趟实现里每元素两次 bf16 读写；改成 128-bit 向量（float4/bf162）一次搬 8 个元素，减指令数、提高每线程在飞字节
   expect: -10%
+  predicted_effect: -10%
+  expected_bottleneck: memory-bound
   expect_confidence: low
   expect_basis: 单趟已把 5 趟压到 3 趟；剩下的是指令与发射开销，按每元素 2 次内存指令降到 1 次估 5–15%，取 -10%。**未实测**
   note: 在 fused-single-pass 的基础上改向量宽度，语义必须与 reference() 一致
@@ -62,8 +66,12 @@ candidates:
   status: pending
   priority: 4
   action_class: improve-locality
+  means: 把 x1/x2 按行分块（如 64 行）先搬到 LDS，再在块内做 silu*mul；目标是用块内复用减少 L2/HBM 往返，
+    小 M 档位块数填不满、LDS 装载占比高，预期持平或略慢。
   hypothesis: x1 的 sigmoid 需要读到；按行分块进 LDS 可让同一块的 x2 紧接着复用，减少 L2/HBM 往返
   expect: -5%
+  predicted_effect: -5%
+  expected_bottleneck: memory-bound
   expect_confidence: low
   expect_basis: 只在大 M 档位可能有效（小 M 时 LDS 装载成本占比高），按保守 -5% 记。**未实测**
   note: 若大 M 档位持平或更慢，如实记 refuted
@@ -72,9 +80,13 @@ candidates:
   direction: fusion-boundary
   status: pending
   priority: 5
-  action_class: reduce-compute
+  action_class: reduce-flops
+  means: 把 sigmoid 里的精确 exp 换成硬件 __expf 或分段多项式，silu=x*sigmoid(x) 仍在 fp32 里算；
+    精度必须用 acc_probe 按契约 max_ulp=2 验证，不过就回滚。
   hypothesis: silu 的 sigmoid 里是 exp；用 __expf / 多项式近似替代精确 exp，在计算受限档位减少 ALU 时间
   expect: -5%
+  predicted_effect: -5%
+  expected_bottleneck: compute-bound
   expect_confidence: low
   expect_basis: 本卡是访存受限（bound=memory），算力不是瓶颈，所以收益上限低；记 -5% 并**必须验精度**（max_ulp 门）。**未实测**
   note: 精度是本条的主要风险；acc_probe 不通过就 refuted

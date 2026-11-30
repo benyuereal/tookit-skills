@@ -15,12 +15,15 @@ from typing import Protocol
 
 # 只认 **代码** 改动：文档（ledger.md/SKILL.md）与配置（variants.yaml/
 # candidates.yaml）不算"实现了东西"（BUG B：只改 ledger.md 曾被算成有改动）。
+# 根目录下的 `.hip/.so/.sh` 也算代码：DISPATCH-9 的验收用
+# `Plugins/ops/skills/x/a.hip` 断言 PASS → KEEP，此前会被误吞成 INVALID_NOOP。
 AGENT_CODE_RE = re.compile(
     r"^Plugins/ops/skills/[^/]+/("
     r"_common\.py"
     r"|bench/[^/]+\.py"
     r"|kernels/[^/]+\.(hip|so|sh)"
     r"|tests/[^/]+\.py"
+    r"|[^/]+\.(hip|so|sh)"
     r")$")
 
 # 引擎自己写的路径：永远不算 agent 改动

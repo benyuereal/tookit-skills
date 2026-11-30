@@ -457,10 +457,11 @@ def _report_ok(path: Path) -> bool:
         return False
 
 
-def _render_report_skeleton(card, out_path: Path, rec: dict) -> bool:
+def _render_report_skeleton(card, out_path: Path, rec: dict):
     """用引擎已有的 write_report 兜底生成 report.md 骨架（DISPATCH-9 §3.2）。
 
-    渲染失败不算致命：退化成「缺 report ⇒ KEEP 降 NEUTRAL」。
+    返回 (渲染成功?, 错误文本)。失败不算致命 —— 只记错误，
+    「缺 report ⇒ KEEP 降 NEUTRAL」的判定照旧。
     """
     try:
         import importlib.util
@@ -471,11 +472,47 @@ def _render_report_skeleton(card, out_path: Path, rec: dict) -> bool:
             m = importlib.util.module_from_spec(spec)
             sys.modules[key] = m
             spec.loader.exec_module(m)
-        m.write_report(out_path, Path(card), rec, cmdline=" ".join(
-            shlex.quote(x) for x in (rec.get("command") or "").split()) or "")
-        return _report_ok(out_path)
-    except Exception:                                        # noqa: BLE001
-        return False
+        src = dict(rec)
+        src.setdefault("tag", rec.get("candidate") or rec.get("variant"))
+        # loop 的 acc 形如 {qscale: {max_ulp, cosine, ...}}；迭代记录里的 acc
+        # 是扁平摘要，过滤掉非行数据，避免 write_report 取 row.get 崩掉。
+        src["acc"] = {k: v for k, v in (src.get("acc") or {}).items()
+                      if isinstance(v, dict)}
+        cmd = rec.get("command") or ""
+        m.write_report(out_path, Path(card), src,
+                       cmdline=cmd or "python3 -I Plugins/ops/engine/iterate.py "
+                                      "-C %s iterate" % Path(card))
+        return _report_ok(out_path), ""
+    except Exception as e:                                   # noqa: BLE001
+        return False, ("%s: %s" % (type(e).__name__, e))[:120]
+
+
+def _completeness(run_root, rec, verdict, card=None, render_rec=None) -> dict:
+    """DISPATCH-9 §3 的 report.md 硬门。**会更新 rec**，返回 completeness。
+
+    - `run_root/report.md` 存在且 >= 200 字节才算合格交付；
+    - KEEP 但没有合格 report → 降 NEUTRAL + `;NO_REPORT`（交付不完整不是
+      REVERT：实现没坏，数字也保住了，只是不算完成）；
+    - 不合格时由引擎兜底渲染骨架；渲染失败只记 `report_render_error`，
+      上面的降级仍然成立。
+    """
+    report_path = Path(run_root) / "report.md"
+    ok = _report_ok(report_path)
+    comp = {"report": bool(ok), "deliverable": bool(rec.get("cand_ms"))}
+    if verdict == "KEEP" and not ok:
+        rec["verdict"] = "NEUTRAL"
+        rec["claim"] = (rec.get("claim") or "") + ";NO_REPORT"
+        rec["note"] = ("性能达标但缺 report.md —— 按题面要求不算完成"
+                       "（不判 REVERT，只降为 NEUTRAL）")
+    if not ok:
+        rendered, err = _render_report_skeleton(
+            card, report_path, render_rec if render_rec is not None else rec)
+        if rendered:
+            comp["report_rendered"] = True
+        if err:
+            comp["report_render_error"] = err
+    rec["completeness"] = comp
+    return comp
 
 
 def decide_verdict(delta_frac, claim_status, claim_fails):
@@ -612,28 +649,6 @@ def do_round(a, card, cand, run_root, record_dir, filename, round_no, prev):
 
     verdict = decide_verdict(delta_frac, claim_status, claim_fails)
 
-    # ---- 4) 交付完整性（DISPATCH-9 §3）：report.md 与数字并列硬交付 ----
-    # 题面要求「报告」，只有数字没有报告不算完成。引擎先尝试用实测数据渲染
-    # 骨架兜底；仍缺就只把 KEEP 降成 NEUTRAL（不 REVERT —— 实现没坏）。
-    report_path = Path.cwd() / "report.md"
-    report_ok = _report_ok(report_path)
-    report_rendered = False
-    if not report_ok:
-        report_rendered = _render_report_skeleton(
-            card, report_path,
-            dict(base, verdict=verdict, cand_ms=cand_ms, base_ms=base_ms,
-                 command=" ".join(shlex.quote(x) for x in run_cmd),
-                 measure_mode=rec_engine.get("measure_mode"),
-                 significant=rec_engine.get("significant"),
-                 acc=_primary_acc(rec_engine), acc_ok=rec_engine.get("acc_ok"),
-                 tolerance=rec_engine.get("tolerance")))
-        report_ok = _report_ok(report_path)
-    if verdict == "KEEP" and not report_ok:
-        verdict = "NEUTRAL"
-        claim_note_suffix = ";NO_REPORT"
-    else:
-        claim_note_suffix = ""
-
     rec = dict(base, verdict=verdict, cand_ms=cand_ms, base_ms=base_ms,
                vs_ref=round(vs_ref, 4) if vs_ref else None,
                delta_pct=(round(delta_frac * 100.0, 2) if delta_frac is not None else None),
@@ -645,14 +660,19 @@ def do_round(a, card, cand, run_root, record_dir, filename, round_no, prev):
                record=_record_ref(path_of(new, rec_engine), rec_engine),
                command=" ".join(shlex.quote(x) for x in run_cmd),
                bench_std=str(bench_std), impl=rec_engine.get("impl"),
-               engine_decision=rec_engine.get("decision"),
-               completeness={"report": bool(report_ok),
-                             "report_rendered": bool(report_rendered),
-                             "deliverable": cand_ms is not None})
-    if claim_note_suffix:
-        rec["claim_note"] = (rec.get("claim_note") or "") + claim_note_suffix
-        rec["note"] = ("性能达标但缺 report.md —— 按题面要求不算完成，"
-                       "KEEP 降为 NEUTRAL")
+               engine_decision=rec_engine.get("decision"))
+
+    # ---- 4) 交付完整性（DISPATCH-9 §3）：report.md 与数字并列硬交付 ----
+    # 题面要求「报告」，只有数字没有 report.md 不算完成。引擎先用实测数据
+    # 渲染骨架兜底；仍不合格就只把 KEEP 降 NEUTRAL（不 REVERT —— 实现没坏）。
+    _completeness(run_root, rec, verdict, card=card,
+                  render_rec=dict(rec,
+                                  measure_mode=rec_engine.get("measure_mode"),
+                                  significant=rec_engine.get("significant"),
+                                  acc=rec_engine.get("acc") or rec.get("acc") or {},
+                                  acc_ok=rec_engine.get("acc_ok"),
+                                  tolerance=rec_engine.get("tolerance")))
+    verdict = rec["verdict"]
     _append_record(record_dir, filename, rec)
     suffix = ""
     if claim_status == "FAIL" and claim_fails:

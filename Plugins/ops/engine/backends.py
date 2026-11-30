@@ -326,10 +326,19 @@ class EngineEvaluator:
             pass
         claim = self._claim_for(variant, tag)
         rec = self._rec
+        # 证据种类：`FAIL:evidence` 的"为什么失败"要能从记录里看到
+        # （DISPATCH-9 §2.2）。loop.py 写在顶层，fake/acc_probe 也可能放进 acc。
+        acc = rec.get("acc")
+        evidence_kind = ""
+        if isinstance(acc, dict):
+            evidence_kind = str(acc.get("evidence_kind") or "")
+        if not evidence_kind:
+            evidence_kind = str(rec.get("evidence_kind") or "")
         return {
             "cand_ms": rec.get("cand_ms"), "base_ms": rec.get("base_ms"),
             "correctness": correctness_of_decision(rec.get("decision")),
             "acc": rec.get("acc") or {}, "claim": claim,
+            "evidence_kind": evidence_kind,
             "utilization": None, "floor_us": None, "refuted_directions": [],
             "decision": rec.get("decision"), "noise": rec.get("repeat_spread"),
         }
