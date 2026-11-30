@@ -1,6 +1,9 @@
 # op-moe-topk-gating 契约
 # 状态 draft：门已定义且 adapter 就绪；缺的是本机的 MoE 后端。
 
+deprecated: true
+deprecated_reason: "math 含 GEMM + 权重归一化，与 opbench 题面 moe-gating-l1（gating_output[M,64] → softmax → topk，不归一化）不是同一算子"
+replaced_by: op-moe-gating-curated
 op: moe-topk-gating
 version: 1
 math: "w, idx = normalize(topk(softmax(x @ W_gate^T), K))；idx 是离散量，必须逐位一致"

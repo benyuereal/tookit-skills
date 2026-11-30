@@ -1,0 +1,76 @@
+# op-moe-gating-curated 契约
+#
+# 与 op-moe-topk-gating 的区别（**不是同一个算子**，别混）：
+#   本卡: probs = softmax(gating_output)  →  topk(probs, 8)
+#         weights 是 **softmax 后的原始概率**，不做 top-k 归一化，无 GEMM
+#   那张卡: logits = x @ W_gate^T → softmax → topk → **除以 top-k 之和**
+# 语义不同 ⇒ 权重绝对值不可跨卡比较。
+
+op: moe-gating-curated
+version: 1
+math: "p = softmax(gating_output, dim=-1); w, i = topk(p, K, dim=-1) 降序；w 不归一化"
+
+shapes:
+  gating_output: [M, E]
+  topk_weights: [M, TOPK]
+  topk_indices: [M, TOPK]
+
+dtypes:
+  gating_output: float32
+  topk_weights: float32
+  topk_indices: int32
+
+layout_constraints:
+  - "softmax 与 topk 顺序固定：先在全 E 上 softmax，再取 top-K；反过来会在子集上归一"
+  - "topk_weights 是 softmax 原始概率，不除以 top-k 之和（与 op-moe-topk-gating 相反）"
+  - "topk_indices 是离散量，任何数值容差都不适用，必须逐位一致"
+
+tolerance:
+  vs_fp32_ref:
+    # fp32 输入 → fp32 softmax → topk，参考实现与内核都在 fp32 域，
+    # 差异只来自 exp/归约顺序。1e-6 是 fp32 softmax 的实测口径（见结果）。
+    max_abs: 1.0e-6
+    cosine: 0.999999
+    note: "只用于 topk_weights；topk_indices 用逐位比较（见 invariants）"
+  variant_vs_variant:
+    mode: bit_exact
+    note: "同配置重复调用必须逐位一致"
+
+invariants:
+  - name: determinism
+    mode: bit_exact
+    repeats: 5
+    note: "同输入连跑 5 次，topk_indices 与 topk_weights 都必须逐位一致"
+  - name: index_matches_reference
+    mode: bit_exact
+    note: "topk_indices 与 fp32 参考完全一致——离散量不能用容差糊"
+  - name: weights_are_unnormalized
+    mode: tolerance
+    param: 1.0e-6
+    note: "sum(topk_weights) 必须等于参考的 top-k 概率和，**不许等于 1**（未归一化）"
+  - name: no_input_mutation
+    mode: bit_exact
+    note: "gating_output 必须只读"
+
+gates:
+  - name: correctness
+    template: correctness
+    required: true
+  - name: invariants
+    template: invariants
+    required: true
+  - name: perf
+    script: bench/ab.py
+    required: true
+    require: "median_ms <= baseline_ms * 1.02"
+    repeats: 3
+
+floor:
+  metric: hbm_bandwidth
+  # 分母按题面：peak_achievable:read = 1870.0 GB/s（不可替换）。
+  peak: 1870.0
+  unit: GB/s
+  peak_source: "题面给定的 peak_achievable:read（评分分母，不可改）"
+  basis: "读 gating_output M*E*4B、写 topk_weights M*K*4B、写 topk_indices M*K*4B"
+  status: measured
+  at_floor_threshold: 0.85

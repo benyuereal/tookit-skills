@@ -1,0 +1,21 @@
+# op-moe-gating-curated 形状档位 —— 与题面 pub-* 逐项一致（评分基准，不可改）
+#
+# 题面口径：E=64、TOPK=8 固定，M 是变量。
+#   基线 t_b = 0.08202 ms，理论下界 t_sol = 0.00188 ms（上限 43.55x）
+#   分母 peak_achievable:read = 1870.0 GB/s
+#
+# axes 必须与题面逐项相同；多一个键会被裁掉，少一个键直接判无效。
+
+pub-decode-128:
+  params:
+    E: 64
+    TOPK: 8
+    M: 128
+  note: "decode 档：一个 batch 的 128 个 token"
+
+pub-prefill-8192:
+  params:
+    E: 64
+    TOPK: 8
+    M: 8192
+  note: "prefill 档：8192 个 token"

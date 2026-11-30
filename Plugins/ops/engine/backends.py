@@ -407,6 +407,20 @@ class RealBackend:
         except Exception:                                    # noqa: BLE001
             return None
         impl = self._implemented_variants()
+        # 已废弃的卡不再派候选（2026-11-30：错题治理 —— 卡的 math 与题面不是
+        # 同一个算子时，在它上面跑出来的数字没有意义）。
+        try:
+            import yaml as _y
+            _contract = _y.safe_load((self.card / "contract.yaml").read_text(
+                encoding="utf-8")) or {}
+        except Exception:                                    # noqa: BLE001
+            _contract = {}
+        if _contract.get("deprecated") is True or \
+                str(_contract.get("deprecated") or "").lower() == "true":
+            print("[queue] 卡 %s 已废弃（replaced_by=%s）—— 不派候选"
+                  % (self.card.name, _contract.get("replaced_by") or "?"),
+                  flush=True)
+            return None
         skip = {str(x) for x in (exclude or ())}
         for c in cd.get("candidates") or []:
             if not isinstance(c, dict):

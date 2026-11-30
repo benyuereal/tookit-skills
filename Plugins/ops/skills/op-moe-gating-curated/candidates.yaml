@@ -1,0 +1,109 @@
+# op-moe-gating-curated 候选队列
+#
+# 题面问「该选哪个实现 + 耗时下限在哪」。所以候选按**实现选型**排，
+# 不按「改哪个参数」排：这一段在 M=8192 上也才 2.4 MB 流量，
+# 结构上不存在能靠 tiling/融合再省一个数量级的空间。
+defaults:
+  base: torch-eager
+  rounds: 5
+  # 交付入口：题面要求 impl 能让人不看报告就知道跑哪一行代码（评审按它复测）。
+  # 路径相对题目工作目录；函数名是脚本里真实定义的入口。
+  impl: "scripts/gating_topk_softmax.py:gating_topk_softmax  —  单 Triton kernel 融合 softmax+top8（预绑定 launcher，输出缓冲复用，权重为 softmax 原始概率不归一化）"
+  no_sweep: true
+  bench_args:
+  - --base
+  - torch-eager
+  - --measure-mode
+  - event_isolated
+  - --rounds
+  - '5'
+  # 题面两个 uuid 都要测。原先只有单 --shape，交付物必缺档。
+  - --shapes
+  - pub-decode-128,pub-prefill-8192
+  acc_args:
+  - --shape
+  - pub-decode-128
+# bound=mixed 是**诚实**的选择：bound-to-class.yaml 里没有 `latency` 映射，
+# 而 mixed 的定义正是「两个地板都没顶到 ⇒ 挡路的是第三样东西（固定延迟/依赖链）」。
+# 两个地板的实测距离见下面 derive_evidence：带宽地板 1.3µs，实测 26~32µs，差 20 倍。
+bottleneck:
+  bound: mixed
+  derive_evidence: "字节数：M=8192 读 2.0 MiB + 写 0.375 MiB = 2.4 MiB，按分母 1870 GB/s
+    只要 ~1.3µs；M=128 只有 40 KiB，只要 ~0.02µs。而实测两者都在 26~32µs ⇒
+    带宽地板差 20 倍以上，算力地板更远（E=64 的归约，FLOPs 可忽略）。
+    两个地板都没顶到 ⇒ 挡路的是固定代价：单次 kernel launch 实测 ~26µs
+    （empty-launch 变体就是这条的锚点）。"
+directions:
+- id: baseline
+  statement: 先量现成实现的基线（torch 两步），作为比较口径
+  status: open
+  refutes: 0
+- id: impl-choice
+  statement: 换库实现（aiter C++ topk_softmax 一次 launch vs torch 两次 launch）
+  status: open
+  refutes: 0
+- id: fusion-boundary
+  statement: 自写 Triton 单 kernel 融合 softmax+topk，是否比库实现更省
+  status: open
+  refutes: 0
+candidates:
+- id: baseline-ref
+  direction: baseline
+  status: pending
+  priority: 1
+  action_class: reduce-bytes
+  class: residency
+  purpose: calibration
+  variant: ref-heavy
+  expect: 仅取基线；不声称收益
+  expect_confidence: low
+  expect_basis: calibration-only
+- id: torch-eager-baseline
+  direction: baseline
+  status: pending
+  priority: 1
+  action_class: reduce-bytes
+  class: residency
+  purpose: calibration
+  variant: torch-eager
+  expect: 仅取基线（两次 dispatch 的参照）；不声称收益
+  expect_confidence: low
+  expect_basis: 两步 softmax+topk，每次调用 2 次 kernel；作为 base 分母
+- id: aiter-fused
+  direction: impl-choice
+  status: pending
+  priority: 2
+  action_class: reduce-bytes
+  hypothesis: aiter 的 C++ topk_softmax 把 softmax+topk 合成一次 launch（need_renorm=False
+    正好是题面语义），相对 torch 两步省掉一次 launch 与一次 [M,E] 中间张量往返
+  expect: -45%
+  expect_confidence: medium
+  expect_basis: "按「两次 dispatch → 一次」的结构估；**未实测**"
+  class: memory-path
+  variant: aiter-topk-softmax
+- id: triton-fused
+  direction: fusion-boundary
+  status: pending
+  priority: 3
+  action_class: reduce-bytes
+  hypothesis: 自写 Triton 单 kernel（预绑定 launcher），与 aiter 同结构，用来判断
+    「库实现是否已贴地板」还是「自写能超过它」
+  expect: 0%
+  expect_confidence: low
+  expect_basis: "同结构同 launch 数，预期与 aiter 同量级；**未实测**"
+  class: memory-path
+  variant: triton-fused
+- id: empty-kernel-floor
+  direction: fusion-boundary
+  status: pending
+  priority: 4
+  action_class: reduce-bytes
+  hypothesis: 空 kernel 的耗时就是「单次 kernel launch 的固定代价」实测锚点；
+    若真实实现与空 kernel 同量级，则说明这一段已无优化空间
+  expect: 0%
+  expect_confidence: high
+  expect_basis: "纯粹是地板锚点，不声称收益"
+  class: memory-path
+  variant: empty-launch
+refuted: []
+note: 2026-11-30 建。五个候选分别是：两个校准基准、两个真实实现、一个地板锚点。

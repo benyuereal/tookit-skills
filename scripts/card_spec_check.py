@@ -38,9 +38,33 @@ def _load_yaml(p: Path) -> dict:
         return parse_yaml(p.read_text(encoding="utf-8")) or {}
 
 
+#: dtype 别名：`fp32` / `float` / `float32` 是同一个东西。不归一化就会把
+#: 正确的卡误判成「dtype 不一致」（2026-11-30 的假阳性 #1）。
+_DTYPE_ALIAS = {
+    "fp32": "float32", "float": "float32", "f32": "float32",
+    "fp16": "float16", "half": "float16", "f16": "float16",
+    "bf16": "bfloat16", "bfloat16": "bfloat16",
+    "fp64": "float64", "double": "float64", "f64": "float64",
+    "int8": "int8", "int16": "int16", "int32": "int32", "int64": "int64",
+}
+
+
 def _norm_dtype(s) -> str:
-    s = str(s or "").lower()
-    return {"bf16": "fp32", "bfloat16": "fp32"}.get(s, s) if False else s
+    t = str(s or "").strip().lower()
+    return _DTYPE_ALIAS.get(t, t)
+
+
+#: 否定短语：`w 不归一化` 不等于「要归一化」（假阳性 #2）。
+_NEG = ("不归一化", "未归一化", "不进行归一化", "不做归一化", "不除以",
+        "no-norm", "nonorm", "without normalization", "no normalization")
+
+
+def _has_normalization(math_text: str) -> bool:
+    """math 里**声称要归一化**吗？先剔掉否定短语再找关键词。"""
+    t = str(math_text or "").lower()
+    for neg in _NEG:
+        t = t.replace(neg, "")
+    return ("归一化" in t) or ("normalize" in t)
 
 
 def check(spec: dict, contract: dict, shapes: dict) -> list[str]:
@@ -80,15 +104,14 @@ def check(spec: dict, contract: dict, shapes: dict) -> list[str]:
     spec_dt = {k: str(v.get("dtype")) for k, v in spec_in.items()}
     card_dt = contract.get("dtypes") or {}
     for k, dt in spec_dt.items():
-        if k in card_dt and str(card_dt[k]).lower() != dt.lower():
+        if k in card_dt and _norm_dtype(card_dt[k]) != _norm_dtype(dt):
             probs.append("`%s` dtype：题面 %s vs 卡 %s" % (k, dt, card_dt[k]))
 
-    # 3) 归一化
+    # 3) 归一化（用 `_has_normalization`：先剥掉「不归一化」这类否定说法）
     norm = str(spec.get("normalization") or "none").lower()
-    math = str(contract.get("math") or "").lower()
-    if norm == "none" and ("normali" in math or "归一化" in math):
-        probs.append("题面**不归一化**，但卡 math 写了归一化：%r"
-                     % contract.get("math"))
+    math_text = str(contract.get("math") or "")
+    if norm == "none" and _has_normalization(math_text):
+        probs.append("题面**不归一化**，但卡 math 写了归一化：%r" % math_text)
 
     # 4) 常量（E/K）：逐档检查，跳过 tiny（只做正确性自检）
     consts = spec.get("consts") or {}
@@ -97,9 +120,13 @@ def check(spec: dict, contract: dict, shapes: dict) -> list[str]:
             continue
         params = dict((node or {}).get("params") or {})
         for k, v in consts.items():
-            if k in params and int(params[k]) != int(v):
-                probs.append("常量 `%s`（形状 %s）：题面 %s vs 卡 %s"
-                             % (k, sname, v, params[k]))
+            # 题面 `K` ↔ 卡里 `TOPK` 是同一个常量，别名要认
+            for alias in ((k, k.upper(), "TOPK") if k.upper() == "K" else (k,)):
+                if alias in params:
+                    if int(params[alias]) != int(v):
+                        probs.append("常量 `%s`（形状 %s）：题面 %s vs 卡 %s"
+                                     % (k, sname, v, params[alias]))
+                    break
     return probs
 
 
