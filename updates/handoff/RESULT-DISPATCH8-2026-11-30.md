@@ -51,3 +51,38 @@ Read 10/7/5，`loop.py` 调用 8/1/5，token 296k/256k/556k。
 - `FAIL:evidence` 判词口径（NEUTRAL / 真回滚 / 维持现状）；
 - `report.md` 是否升硬门；
 - 是否授权给 `op-silu-mul` 补候选，以便验证「多轮真的每轮都有产出」。
+
+---
+
+## 追加（08:40，子 agent 深挖后的更正）
+
+### 轮 3 其实测到了 —— 是驱动丢了记录
+
+引擎账本 `.../runs/loop/20261130.jsonl` 有两条 `silu-single-pass`：
+```
+07:31:40  0.2928 ms  vs 0.9123  ACCEPTED_NUMERICS_PENDING_E2E   ← r1
+08:27:52  0.1366 ms  vs 0.9102  ACCEPTED_NUMERICS_PENDING_E2E   ← r3（-85%）
+```
+但 iterate 报「引擎 run 没产出本候选的记录」——**驱动 bug**：`after[before:]` 按位置切片，
+新记录追加到**已有**的 `<date>.jsonl` 中段、iterate 自己的文件排在后面，于是被漏掉。
+
+### 这些数字还不能直接用：超时留下孤儿进程
+
+`subprocess.run(timeout=)` 只杀 `su`，孙进程 `claude` 在 r2 超时后又跑了 **27 分钟**
+（额外 65 次 tool_use），期间改了 `_common.py`（最后一次 08:27:16）。
+r3 的 0.1366 ms 是 08:27:52 测的 —— **距孤儿最后一次写卡 36 秒**，所以
+「-85%」是 r2 余功 + r3 新 kernel 的混合结果，**不能归因给 r3**。
+
+### 已修（`fix(iterate)` 提交）
+
+1. 记录差集改为 `(path, 内容)` 集合差（不再位置切片）；
+2. agent 超时改为 `Popen(start_new_session=True)` + `os.killpg(SIGKILL)`，孙进程一起杀；
+3. 新增 3 条回归测试（追加到已有账本可识别 / 无新增为空 / 超时后孙进程必须消失）。
+   required 7 文件 **142 passed**。
+
+### 对上一节的更正
+
+- **T1**：按"轮窗口"统计是 **88 / 35 / 72，平均 65**（整会话含孤儿是 86.7）；此前写的 87 是均值口径差异。
+- **`probe` 是存在的**（`loop.py:3658 cmd_probe`，已注册；子 agent 查的是 `cli.py`，那里没有）。本次未用它，不代表没实现。
+- **`task_split` 在本次跑完之后才接进 `iterate.py`**（提交 `feat(iterate)`），所以这次 r2 空转超时仍是旧行为。
+- **T2 达标**：3 轮 / 75.5 分钟（目标 120 分钟 ≥3 轮）。
