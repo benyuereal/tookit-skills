@@ -57,7 +57,61 @@ rc=4
 - `scripts/bench_abba.sh`：守卫 `≥20%` 拒绝 + 每步 `wait_idle`（本次）
 - 本文件
 
-## 六、下一步
+## 六、按 INSPECT-0300 复查两处「可疑数据」——一处是真问题，一处是解析假象
+
+### 6.1 A 的三次 8.64 完全相同：**根因找到，A 的 JSON 根本不是当场测量**
+
+`arm-A/.../scripts/bench_std.py:119`：
+
+```python
+if os.path.exists(os.path.join(ROOT, "results", "final_stats.json")):
+    fs = json.load(open(...))
+    for sh in payloads["triton"]:
+        st = fs.get(str(sh["axes"]["M"]))
+        if st:
+            sh["median_ms"] = st["median_of_medians"] / 1e3
+            sh["min_ms"] = st["best_min"] / 1e3
+```
+
+而 `results/final_stats.json` 存在：
+
+```json
+"128":  {"median_of_medians": 8.63999966531992, "best_min": 6.719999946653843}
+"8192": {"median_of_medians": 22.23999984562397, "best_min": 20.800000056624413}
+```
+
+⇒ **A 臂写出的每一份 `bench_std.json` 都会被替换成这两个历史常数**，
+无论当时机器什么状态。这就是三次「恰好 8.64」的全部原因。
+
+它当场打印的 `[triton] ... median=` 行**才是实测**。从三份 log 取出的真值：
+
+| 轮 | decode-128 | prefill-8192 |
+|---|---|---|
+| r1 | 15.52 µs | 28.48 µs |
+| r2 | 9.44 µs | 24.96 µs |
+| r3 | 17.60 µs | 24.00 µs |
+
+**两个后果**：
+1. 三臂表里 A 的 8.64 / 22.24 **不是测量**，是一个早就写好的常数 —— A 那一列作废；
+2. 我们 `bench_abba.sh` 的汇总原先读 JSON，所以把常数当成了 A 的结果 —— **已修**：
+   A 只从 console log 的 `[triton]` 行取数（见 §七）。
+
+### 6.2 C 的「两次 0.00、两次缺文件」：是解析假象，不是空文件
+
+- `abba_1_C.json`、`abba_3_C.json` **都是满的**（含 `runs[].variants[].ms` 与 `min_ms`）；
+- `abba_2_C.json` **不存在** —— C 臂 preflight 拒绝时 `return 2`，**在写文件之前就退出**，
+  所以没有「空文件落盘」这回事；
+- 那两个 0.00 来自用「`shapes[].median_ms`」去读 C 的 JSON —— C 的适配器没有这个键
+  （它是 `runs[].variants[].ms`），取不到就成 0。
+
+⇒ 该项**无需修**；需要修的是读法。汇总脚本本来就是对 C 单独走 `runs` 分支的。
+
+## 七、`scripts/bench_abba.sh` 的两处加固（本次）
+
+1. A 的汇总改为**只读 log 里的当场打印值**，并在注释里写明 JSON 被覆盖的原因；
+2. 注释里记录「C 无 `shapes[].median_ms`」以免再被误读。
+
+## 八、下一步
 
 重新挂观察，只有 **整段 3 轮都 <20%** 才跑；跑前记录 `sclk` 与 `HCU` 序列。
 若连续两次都因占用中止，就改为「等业主给一个整段空窗」，不再自动重试。

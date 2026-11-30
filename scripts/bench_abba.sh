@@ -88,7 +88,17 @@ for p in sorted(glob.glob(os.path.join(out, "abba_*_*.json"))):
         continue
     r, arm = int(m.group(1)), m.group(2)
     d = json.load(open(p))
-    if arm in ("A", "D"):
+    if arm == "A":
+        # **A 臂的 JSON 不可信**：它的 bench_std.py 在 final_stats.json 存在时会把
+        # median_ms/min_ms 覆盖成「12 次历史运行的中位数」（stored 常数），所以
+        # 每次落盘都是同一个数。这里只认它**当场打印**的 [triton] 行。
+        log = os.path.join(out, "abba_%d_A.log" % r)
+        if os.path.isfile(log):
+            txt = open(log, encoding="utf-8", errors="replace").read()
+            for m2 in re.finditer(r"\[triton\]\s+(pub-\S+)\s+median=\s*([\d.]+)us", txt):
+                rows.setdefault(("A", m2.group(1)), []).append(float(m2.group(2)))
+        continue
+    if arm == "D":
         for i, s in enumerate(d.get("shapes") or []):
             rows.setdefault((arm, s.get("uuid")), []).append(float(s.get("median_ms")) * 1e3)
     else:
