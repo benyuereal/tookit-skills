@@ -24,3 +24,22 @@ variants:
     constraints:
       - "查表命中才可用"
     mutates_inputs: false
+
+  - name: skillhub-gating
+    source: "SkillHub(D 臂) 的 gate+topk-fused Triton 实现，逐字取自 2026-11-29 三臂 D/moe 产物"
+    role: competitor
+    status: baseline
+    applies_to: [decode-m1, decode-m32, prefill-8k, e-not-pow2]
+    constraints:
+      - "本卡新基线（业主 2026-11-30 指定）；语义按本卡 reference 做权重归一化"
+      - "E/K 从张量形状取，不写死 64/8"
+    mutates_inputs: false
+
+  - name: skillhub-bf16
+    source: "SkillHub gating kernel + bf16 GEMM（本仓实现）"
+    role: candidate
+    status: candidate
+    applies_to: [decode-m1, decode-m32, prefill-8k, e-not-pow2]
+    constraints:
+      - "GEMM 用 bf16（fp32 累加），精度过 acc 门才算数"
+    mutates_inputs: false

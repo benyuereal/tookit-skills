@@ -11,14 +11,16 @@
 #   所以这里只放**跑得动**的那条（calibration），另两条显式写 blocked 而不是删除——
 #   删了等于假装这个方向不存在，留着才能看出"缺的是 adapter 不是想法"。
 defaults:
-  base: ref-heavy
+  base: skillhub-gating
   rounds: 5
   no_sweep: true
   bench_args:
   - --shape
   - decode-m32
   - --base
-  - ref-heavy
+  - skillhub-gating
+  - --measure-mode
+  - event_isolated
 bottleneck:
   bound: memory
   derive_evidence: "decode-m32 读 W_gate 主导（M=32 时权重加载远大于激活），按 rw_2to1 档估"
@@ -66,5 +68,56 @@ candidates:
   expect_confidence: low
   expect_basis: 参照 moe-gating 三臂对照里 aiter.moe_c_topk_softmax 贴 launch 地板
     （约 58.7µs vs 自写 Triton 134µs）的外推；**本卡未实测**
-refuted: []
+- id: skillhub-baseline
+  direction: baseline
+  status: pending
+  priority: 2
+  action_class: reduce-bytes
+  class: residency
+  purpose: calibration
+  variant: skillhub-gating
+  expect: 仅取基线（SkillHub 实现）；不声称收益
+  expect_confidence: low
+  expect_basis: 业主 2026-11-30 指定为**新基线**；由本引擎在 event_isolated 口径下复测，只作分母
+- id: fused-gemm-topk
+  variant: skillhub-fused
+  direction: fusion-boundary
+  status: pending
+  priority: 3
+  action_class: reduce-bytes
+  hypothesis: 基线是「torch fp32 GEMM 一次 launch + gating kernel 一次 launch」；把 x@W.T 的 GEMM 融进 gating kernel，省一次 launch 与 [M,E] 中间张量的写回/重读（decode M≤32 时 launch 成本占主导，这是唯一能赢的地方）
+  expect: -20%
+  expect_confidence: low
+  expect_basis: "D 臂自测 decode：空 kernel launch ≈2.1µs、一次 Python→HIP 派发 ≈13.6µs；基线每次调用含 2 次派发。消掉一次派发按 20% 估。**未实测**"
+  note: 融合必须在数值上与 reference 一致（fp32 累加、softmax 全分布、权重归一化、idx tie-break 取较小索引）
+
+- id: bf16-gemm
+  variant: skillhub-bf16
+  direction: fusion-boundary
+  status: pending
+  priority: 4
+  action_class: reduce-bytes
+  hypothesis: 基线每调用把 x/W 转成 fp32 再 GEMM（实测 65µs + 两次临时分配，总 183µs）；改用 bf16 GEMM（fp32 累加）并把结果拷进 fp32 缓冲，省掉转换与分配
+  expect: -60%
+  expect_confidence: low
+  expect_basis: "实测拆解 decode-m32：fp32 GEMM 65µs / gating kernel 9µs / 总 183µs；bf16 GEMM 预计 ~10µs。**未实测**"
+  note: 精度必须过 acc 门（bf16 GEMM 的误差会进 softmax）
+
+- id: fp32-cached-weight
+  variant: skillhub-fp32c
+  direction: fusion-boundary
+  status: pending
+  priority: 5
+  action_class: reduce-bytes
+  hypothesis: 基线每次调用都 `W.float()`（128×4096 bf16→fp32，2MB 分配+转换）；权重在推理期是常量，缓存 fp32 副本后每次只剩一次 fp32 GEMM + gating kernel，数值与 reference 完全一致
+  expect: -15%
+  expect_confidence: low
+  expect_basis: "实测拆解 decode-m32：基线 0.165ms；其中每次 W 上采样与临时分配占大头。**未实测**"
+  note: 缓存按 (id, _version) 失效，原地写会重建；bf16 版本已证伪（idx 254/256 不一致）
+
+refuted:
+- id: bf16-gemm
+  kind: impl
+  why: "bf16 GEMM 的输出舍入让 logits 变化，topk_idx 有 254/256 处不一致（acc_probe 实测）——离散量不容差，不是精度调参能救的"
+
 note: 2026-11-28 补建。真实候选需先实现 adapter，再把 status 从 blocked 改成 pending。
