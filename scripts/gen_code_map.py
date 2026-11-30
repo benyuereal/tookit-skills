@@ -133,6 +133,7 @@ GROUPS = [
         ("scripts/template_render.py", "scripts 侧的模板渲染器（{{key}} 占位；与 Plugins/ops/instrument 同语义）"),
         ("scripts/backfill_atlas_comparison.py", "一次性回填：已有 event_isolated 实测 → atlas last_verdict.comparison（D3）"),
         ("scripts/check_closed_loop.py", "闭环四查：prompt 携带记录 / KEEP 落点 / 交付可追溯 / 自量 vs 引擎同变体差"),
+        ("scripts/card_spec_check.py", "卡 vs 题面：逐条比对输入/形状/dtype/常量/归一化，防止在错题上跑出假赢"),
     ]),
 ]
 

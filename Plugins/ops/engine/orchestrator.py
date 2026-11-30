@@ -70,40 +70,9 @@ def ledger_target(backend, card: str = ""):
 
 
 def append_ledger(card_dir, rec) -> None:
-    """把一轮写进 `<卡>/ledger.md` —— scorecard.py 的 D4 只认这个文件。
-
-    格式是契约（`scorecard.py::ledger_rounds`）：`### 轮 N` 标题 + 正文出现
-    adopt / refute / stalled 之一，两者取小才是轮次数。只追加，不改历史。
-    写失败只告警，不让它拖垮整次运行（账本坏了不该丢实验）。
-    """
-    if card_dir is None:
-        return
-    p = Path(card_dir) / "ledger.md"
-    try:
-        header = ""
-        if not p.is_file():
-            # 表头**不写**决策词：scorecard 统计全文出现次数，表头写成
-            # "adopt/refute/stalled 都在这"会让每个 ledger 白送 3 个决策词，
-            # 于是「有标题没结论」的卡也会被判成有轮次（min(标题,词) 失效）。
-            header = ("# %s 迭代台账\n\n"
-                      "> 由 orchestrator 自动追加；每轮结论行必须带决策词，"
-                      "计分器只认这一行。请勿改写历史轮次。\n"
-                      % Path(card_dir).name)
-        with p.open("a", encoding="utf-8") as f:
-            if header:
-                f.write(header)
-            f.write("\n### 轮 %d（%s）\n" % (rec.iter, rec.verdict))
-            f.write("- 判定：**%s**（%s）\n"
-                    % (_DECISION.get(rec.verdict, "stalled"), rec.verdict))
-            f.write("- 候选：`%s`\n" % (rec.candidate or "—"))
-            f.write("- 改动：%s\n"
-                    % (", ".join(rec.changed_files[:3]) or "无"))
-            f.write("- 测量：cand=%s ms / base=%s ms / vs_base=%s\n"
-                    % (rec.cand_ms, rec.base_ms, rec.vs_base))
-            f.write("- claim：%s；噪声底 %s\n" % (rec.claim or "—", rec.noise_floor))
-    except OSError as e:
-        print("[ledger] 写入失败（不影响本次运行）：%s: %s"
-              % (type(e).__name__, e), file=sys.stderr)
+    """兼容旧名：实现已搬到 `engine/ledger.py::append_round`（DISPATCH-10）。"""
+    from ledger import append_round
+    append_round(card_dir, rec)
 
 
 def real_rounds(demo) -> int:

@@ -591,19 +591,15 @@ def do_round(a, card, cand, run_root, record_dir, filename, round_no, prev):
 
     # ---- 1) agent ----
     rc, a_out, a_err, timed_out = _run_agent(a.agent_cmd, prompt, a.timeout, run_root)
-    if timed_out:
-        rec = dict(base, verdict="REVERT", cand_ms=None, base_ms=None,
-                   vs_ref=None, utilization=None, gate=None, acc={},
-                   claim="SKIPPED", what_changed=None,
-                   agent={"cmd": a.agent_cmd, "rc": None, "timed_out": True,
-                          "timeout_s": a.timeout, "stderr_tail": ""},
-                   record=None, error="agent timeout after %ss" % a.timeout)
-        _append_record(record_dir, filename, rec)
-        print("[round %d] REVERT  cand=- base=- claim=SKIPPED  (agent 超时 %ss)"
-              % (round_no, a.timeout), flush=True)
-        return rec, False
     what_changed = a_out or ""
-    if rc != 0:
+    # **超时不等于没成果**：opbench 那边同样的教训（timeout_with_deliverable）。
+    # 实测 2026-11-30 d9b r1：agent 40 分钟超时，但 `kernels/vec4.hip` +
+    # `vec4.so` + `_common.py` 都已落盘 —— 旧实现直接记 SKIPPED 并 return，
+    # 压根没跑引擎。现在继续走到测量：有可跑实现就照常判定，只是 agent 标记 timed_out。
+    if timed_out:
+        print("[round %d] agent 超时 %ss，但继续测量已落盘的实现"
+              % (round_no, a.timeout), flush=True)
+    if rc != 0 and not timed_out:
         rec = dict(base, verdict="REVERT", cand_ms=None, base_ms=None,
                    vs_ref=None, utilization=None, gate=None, acc={},
                    claim="SKIPPED", what_changed=what_changed,
@@ -635,8 +631,8 @@ def do_round(a, card, cand, run_root, record_dir, filename, round_no, prev):
         rec = dict(base, verdict="REVERT", cand_ms=None, base_ms=None,
                    vs_ref=None, utilization=None, gate=None, acc={},
                    claim="SKIPPED", what_changed=what_changed,
-                   agent={"cmd": a.agent_cmd, "rc": rc, "timed_out": False,
-                          "stderr_tail": _tail(a_err)},
+                   agent={"cmd": a.agent_cmd, "rc": rc, "timed_out": bool(timed_out),
+                          "timeout_s": a.timeout, "stderr_tail": _tail(a_err)},
                    record=None,
                    command=" ".join(shlex.quote(x) for x in run_cmd),
                    bench_std=str(bench_std),
@@ -683,8 +679,8 @@ def do_round(a, card, cand, run_root, record_dir, filename, round_no, prev):
                utilization=util, gate=gate, acc=_primary_acc(rec_engine),
                claim=claim_status, claim_reasons=claim_fails,
                what_changed=what_changed,
-               agent={"cmd": a.agent_cmd, "rc": rc, "timed_out": False,
-                      "stderr_tail": _tail(a_err)},
+               agent={"cmd": a.agent_cmd, "rc": rc, "timed_out": bool(timed_out),
+                      "timeout_s": a.timeout, "stderr_tail": _tail(a_err)},
                record=_record_ref(path_of(new, rec_engine), rec_engine),
                command=" ".join(shlex.quote(x) for x in run_cmd),
                bench_std=str(bench_std), impl=rec_engine.get("impl"),

@@ -44,7 +44,7 @@
 | 查「这个操作以前谁做过」 | `scripts/atlas_query.py` / `scripts/recall.py` | 图谱查询 / 跨卡检索 |
 | 算分：深度/覆盖/质量 | `scripts/scorecard.py` / `scripts/depth.py` | 三维可机检 |
 
-## 四、全量清单（按角色分组，共 91 个文件）
+## 四、全量清单（按角色分组，共 92 个文件）
 
 ### ① 驱动一次优化（入口）
 
@@ -181,6 +181,7 @@
 | `scripts/template_render.py` | scripts 侧的模板渲染器（{{key}} 占位；与 Plugins/ops/instrument 同语义） |
 | `scripts/backfill_atlas_comparison.py` | 一次性回填：已有 event_isolated 实测 → atlas last_verdict.comparison（D3） |
 | `scripts/check_closed_loop.py` | 闭环四查：prompt 携带记录 / KEEP 落点 / 交付可追溯 / 自量 vs 引擎同变体差 |
+| `scripts/card_spec_check.py` | 卡 vs 题面：逐条比对输入/形状/dtype/常量/归一化，防止在错题上跑出假赢 |
 
 ---
 
