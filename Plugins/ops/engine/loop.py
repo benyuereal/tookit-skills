@@ -555,6 +555,22 @@ def load_tolerance_json(card):
         # P2：judge 产物落在 .artifacts/<arm>/<op>_<id>/judge/
         p = artifact_dir(Path(str(card))) / "judge" / "tolerance.json"
     if not p.is_file():
+        # DISPATCH-13 §2：卡注册了 competitor 但从未生成过 tolerance 时，
+        # record 里 evidence_kind 会是 None ⇒ claim 永远 FAIL:evidence。
+        # 这里**先自动补生成一次**（与 backends.ensure_judge 同一条命令），
+        # 仍失败才回落 —— 否则每张新卡第一次跑都要人工补一步，迟早再忘。
+        try:
+            import subprocess as _sp
+            _art = p.parent
+            _art.mkdir(parents=True, exist_ok=True)
+            _sp.run([sys.executable, "-I", str(Path(__file__).resolve().parent / "judge.py"),
+                     "generate", "--card", str(card), "--out", str(_art)],
+                    cwd=str(Path(str(card)).resolve().parents[3]),
+                    capture_output=True, timeout=300)
+        except Exception as _e:                              # noqa: BLE001
+            print("[tolerance] 自动生成 judge 失败：%s: %s"
+                  % (type(_e).__name__, _e), file=sys.stderr)
+    if not p.is_file():
         env = os.environ.get("JUDGE_TOLERANCE")
         if env and Path(env).is_file():
             p = Path(env)

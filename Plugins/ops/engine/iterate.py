@@ -300,16 +300,23 @@ def read_prev_iteration(record_dir):
     return last
 
 
-def _append_record(record_dir, filename, rec):
+def _append_record(record_dir, filename, rec, card_dir=None):
     d = Path(record_dir)
     d.mkdir(parents=True, exist_ok=True)
     f = d / filename
     with f.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    # DISPATCH-13 §1：**所有**分支（超时 / rc≠0 / 无实现 / 正常）都要写台账，
+    # 所以放在这个公共出口里，而不是只在正常分支加一句。
+    if card_dir is not None:
+        try:
+            from ledger import append_round
+            append_round(card_dir, rec)
+        except Exception as e:                            # noqa: BLE001
+            print("[ledger] 写入失败（不影响本轮）：%s: %s"
+                  % (type(e).__name__, e), file=sys.stderr)
     return f
 
-
-# ------------------------------------------------------------------ 反馈 / prompt
 
 def feedback_from(prev):
     """从上一轮 IterationRecord 抽出 3.3 要求的字段。"""
@@ -607,7 +614,7 @@ def do_round(a, card, cand, run_root, record_dir, filename, round_no, prev):
                           "stderr_tail": _tail(a_err)})
         rec["record"] = None
         rec["error"] = "agent exited rc=%d" % rc
-        _append_record(record_dir, filename, rec)
+        _append_record(record_dir, filename, rec, card_dir=card)
         print("[round %d] REVERT  cand=- base=- claim=SKIPPED  (agent rc=%d)"
               % (round_no, rc), flush=True)
         if a_err:
@@ -637,7 +644,7 @@ def do_round(a, card, cand, run_root, record_dir, filename, round_no, prev):
                    command=" ".join(shlex.quote(x) for x in run_cmd),
                    bench_std=str(bench_std),
                    error=why, engine_tail=_tail(run_out))
-        _append_record(record_dir, filename, rec)
+        _append_record(record_dir, filename, rec, card_dir=card)
         print("[round %d] REVERT  cand=- base=- claim=SKIPPED  (%s)" % (round_no, why),
               flush=True)
         return rec, False
@@ -666,7 +673,7 @@ def do_round(a, card, cand, run_root, record_dir, filename, round_no, prev):
                    command=" ".join(shlex.quote(x) for x in run_cmd),
                    bench_std=str(bench_std), impl=rec_engine.get("impl"),
                    error="claim: 没有记录")
-        _append_record(record_dir, filename, rec)
+        _append_record(record_dir, filename, rec, card_dir=card)
         print("[round %d] REVERT  cand=%s base=%s claim=FAIL(no record)"
               % (round_no, _f(cand_ms), _f(base_ms)), flush=True)
         return rec, False
@@ -697,7 +704,7 @@ def do_round(a, card, cand, run_root, record_dir, filename, round_no, prev):
                                   acc_ok=rec_engine.get("acc_ok"),
                                   tolerance=rec_engine.get("tolerance")))
     verdict = rec["verdict"]
-    _append_record(record_dir, filename, rec)
+    _append_record(record_dir, filename, rec, card_dir=card)
     suffix = ""
     if claim_status == "FAIL" and claim_fails:
         suffix = "(%s)" % ",".join(_short_check(f) for f in claim_fails)
