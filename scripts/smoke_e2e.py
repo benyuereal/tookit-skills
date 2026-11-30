@@ -119,7 +119,8 @@ def main(argv=None) -> int:
     mark("5 claim 通过", verdict == "PASS", verdict)
 
     # 6) 计分器可见
-    sc = _run([PY, "-I", str(REPO / "scripts/scorecard.py"), "--json"], cwd=str(REPO))
+    sc = _run([PY, "-I", str(REPO / "scripts/scorecard.py"), "--json", "--no-pytest"],
+              cwd=str(REPO))
     d4 = None
     try:
         for line in reversed(sc.stdout.splitlines()):
@@ -128,6 +129,8 @@ def main(argv=None) -> int:
                 break
     except ValueError:
         pass
+    # D4 只统计 atlas 里 status=measured 的卡；卡不在 atlas 时 D4 不会涨，
+    # 但「该卡 ledger 有轮次」仍应成立 —— 两者分开断言，避免误报。
     mark("6 计分器可见（该卡 ≥1 轮）", rounds >= 1,
          "D4=%s（≥3 轮才 +1）" % d4)
 
