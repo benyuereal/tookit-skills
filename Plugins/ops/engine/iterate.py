@@ -691,7 +691,10 @@ def do_round(a, card, cand, run_root, record_dir, filename, round_no, prev):
                record=_record_ref(path_of(new, rec_engine), rec_engine),
                command=" ".join(shlex.quote(x) for x in run_cmd),
                bench_std=str(bench_std), impl=rec_engine.get("impl"),
-               engine_decision=rec_engine.get("decision"))
+               engine_decision=rec_engine.get("decision"),
+               # 冒烟暴露：iterate 记录原本不带 evidence_kind，下游只能回查
+               # run 记录。这里原样透传引擎的判定依据。
+               evidence_kind=rec_engine.get("evidence_kind"))
 
     # ---- 4) 交付完整性（DISPATCH-9 §3）：report.md 与数字并列硬交付 ----
     # 题面要求「报告」，只有数字没有 report.md 不算完成。引擎先用实测数据

@@ -106,7 +106,9 @@ def main(argv=None) -> int:
     # 5) claim PASS
     cl = _run([PY, "-I", str(ws / "Plugins/ops/engine/loop.py"), "-C",
                str(ws / a.card), "claim", "--tag", a.tag, "--json"], cwd=str(ws))
-    tag_for_claim = str(rec.get("candidate") or a.tag)
+    # loop.py 的记录按**变体名**记 tag（candidate id 只在 iterate 记录里），
+    # claim 用 candidate id 永远 NO_RECORD。
+    tag_for_claim = str(rec.get("variant") or rec.get("candidate") or a.tag)
     cl = _run([PY, "-I", str(ws / "Plugins/ops/engine/loop.py"), "-C",
                str(ws / a.card), "claim", "--tag", tag_for_claim, "--json"], cwd=str(ws))
     verdict = ""
