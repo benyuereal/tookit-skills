@@ -40,6 +40,14 @@ MODES = {
         "note": "event 隔离 + 预分配 + 多次中位",
         "confidence": "high",
     },
+    "event_batched": {
+        "claimable": True,
+        "note": ("与 opbench/harness 完全同协议：每轮一个 event 对、循环内不同步、"
+                 "L2 flush 在 event 对之外、末尾只同步一次（iters>=50）。"
+                 "量的是 GPU 时间；与 event_isolated（每次同步）不可混比 —— "
+                 "小算子上后者把 Python 派发算进区间，实测同一实现 38.6µs vs 9.3µs"),
+        "confidence": "high",
+    },
     "end_to_end": {
         "claimable": True,
         "note": "每次 empty_like，含分配；反映真实调用成本",
