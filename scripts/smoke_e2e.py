@@ -40,6 +40,7 @@ def main(argv=None) -> int:
     ap.add_argument("--tag", required=True, help="候选 id")
     ap.add_argument("--workspace", default=None, help="workspace 副本（默认用主仓）")
     ap.add_argument("--fake", action="store_true", help="用 `--agent-cmd true`")
+    ap.add_argument("--gpu", default="3", help="跑测量用的卡号（默认 3，避开常被占的 0-2）")
     a = ap.parse_args(argv)
 
     card = Path(a.card).resolve()
@@ -63,7 +64,7 @@ def main(argv=None) -> int:
         mark("1 候选可派", False, "%s: %s" % (type(e).__name__, e))
 
     # 2) 跑一轮 iterate（引擎出数）
-    env = {"OPS_GPU": "3"}
+    env = {"OPS_GPU": a.gpu, "HIP_VISIBLE_DEVICES": a.gpu}
     cmd = [PY, "-I", str(ws / "Plugins/ops/engine/iterate.py"),
            "-C", str(ws / a.card), "iterate", "--max-rounds", "1",
            "--tag", a.tag, "--timeout", "120"]
