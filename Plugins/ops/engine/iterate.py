@@ -113,6 +113,34 @@ def _candidate_list(cands):
     return [c for c in (cands.get("candidates") or []) if isinstance(c, dict)]
 
 
+def next_pending(cands, card, used=()):
+    """下一条**可派**候选：pending + 有 variant + 变体未实现 + 本轮未派过。
+
+    iterate.py 之前把 `--tag`（或第一条 pending）固定给所有轮次，于是同一条候选
+    做完之后 r2/r3 没新事可做（实测 2026-11-30：r2 空转 1800s 超时）。
+    未显式给 `--tag` 时按这个函数逐轮轮换。
+    """
+    used = {str(x) for x in (used or ())}
+    impl = None
+    for c in _candidate_list(cands):
+        if str(c.get("status") or "pending") != "pending":
+            continue
+        if str(c.get("id") or "") in used:
+            continue
+        v = str(c.get("variant") or "")
+        if not v:
+            continue
+        if impl is None:
+            try:
+                from backends import implemented_variants
+                impl = implemented_variants(card)
+            except Exception:                            # noqa: BLE001
+                impl = set()
+        if v not in impl:
+            return c
+    return None
+
+
 def pick_candidate(cands, tag):
     """按 --tag 选候选；没给就取第一条 pending（再退化到第一条）。"""
     cs = _candidate_list(cands)
@@ -796,7 +824,16 @@ def cmd_iterate(a):
     natural = a.max_rounds <= 0
     budget = rounds_budget(a.max_rounds)
     prev = read_prev_iteration(record_dir)
+    used = set()
     for r in range(1, budget + 1):
+        if not a.tag:
+            nxt = next_pending(cands, card, used)
+            if nxt is None:
+                print("[round %d] NO_WORK 队列里没有未实现且未派过的 pending 候选，停止"
+                      % r, flush=True)
+                break
+            cand = nxt
+        used.add(str(cand.get("id") or ""))
         rec, ok = do_round(a, card, cand, run_root, record_dir, filename, r, prev)
         prev = rec
         verdicts.append(rec.get("verdict"))

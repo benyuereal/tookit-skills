@@ -390,47 +390,7 @@ class RealBackend:
         return self.evaluator.evaluate(tag)
 
     def _implemented_variants(self) -> set:
-        """_common.py 里已登记（VARIANTS / HIP_VARIANTS）或 forged 的变体名。
-
-        S4：用 `ast` 读字面量，不用正则 —— 单行字典 / 尾逗号 / 注释都读得出。
-        """
-        import ast
-        got = set()
-        common = self.card / "_common.py"
-        if common.is_file():
-            try:
-                tree = ast.parse(common.read_text(encoding="utf-8", errors="replace"))
-            except (SyntaxError, ValueError):
-                tree = None
-            if tree is not None:
-                for node in tree.body:
-                    if not isinstance(node, ast.Assign):
-                        continue
-                    names = {getattr(t, "id", None) for t in node.targets}
-                    val = node.value
-                    try:
-                        if "VARIANTS" in names and isinstance(val, (ast.Tuple, ast.List)):
-                            got |= {str(ast.literal_eval(e)) for e in val.elts}
-                        elif "HIP_VARIANTS" in names and isinstance(val, ast.Dict):
-                            # **注册 ≠ 实现**：HIP 变体表是 name → (so, entry)，
-                            # .so 不在 kernels/ 里就还没编出来，不能算已实现
-                            # （否则预登记的新候选会被 next_candidate 全部跳过）。
-                            for k, v in zip(val.keys, val.values):
-                                name = str(ast.literal_eval(k))
-                                so = None
-                                if isinstance(v, (ast.Tuple, ast.List)) and v.elts:
-                                    try:
-                                        so = str(ast.literal_eval(v.elts[0]))
-                                    except (ValueError, SyntaxError):
-                                        so = None
-                                if so is None or (self.card / "kernels" / so).is_file():
-                                    got.add(name)
-                    except (ValueError, SyntaxError):
-                        continue
-        forged = self.card / "runs" / "forged"
-        if forged.is_dir():
-            got |= {p.stem for p in forged.glob("*.py")}
-        return got
+        return implemented_variants(self.card)
 
     def next_candidate(self, exclude=()):
         """下一个**未实现**的 pending 候选；没有就返回 None（→ NO_WORK）。
@@ -507,3 +467,49 @@ class RealBackend:
         if not d.is_dir():
             return []
         return sorted(str(p.relative_to(self.ws)) for p in d.rglob("*") if p.is_file())[:10]
+
+
+def implemented_variants(card) -> set:
+    """`_common.py` 里已实现（VARIANTS / HIP_VARIANTS 且 .so 存在）或 forged 的变体名。
+
+    S4：用 `ast` 读字面量，不用正则 —— 单行字典 / 尾逗号 / 注释都读得出。
+    模块级函数：iterate.py 按"已实现"轮换候选时也要用，不该 new 一个 backend。
+    """
+    import ast
+    got = set()
+    common = card / "_common.py"
+    if common.is_file():
+        try:
+            tree = ast.parse(common.read_text(encoding="utf-8", errors="replace"))
+        except (SyntaxError, ValueError):
+            tree = None
+        if tree is not None:
+            for node in tree.body:
+                if not isinstance(node, ast.Assign):
+                    continue
+                names = {getattr(t, "id", None) for t in node.targets}
+                val = node.value
+                try:
+                    if "VARIANTS" in names and isinstance(val, (ast.Tuple, ast.List)):
+                        got |= {str(ast.literal_eval(e)) for e in val.elts}
+                    elif "HIP_VARIANTS" in names and isinstance(val, ast.Dict):
+                        # **注册 ≠ 实现**：HIP 变体表是 name → (so, entry)，
+                        # .so 不在 kernels/ 里就还没编出来，不能算已实现
+                        # （否则预登记的新候选会被 next_candidate 全部跳过）。
+                        for k, v in zip(val.keys, val.values):
+                            name = str(ast.literal_eval(k))
+                            so = None
+                            if isinstance(v, (ast.Tuple, ast.List)) and v.elts:
+                                try:
+                                    so = str(ast.literal_eval(v.elts[0]))
+                                except (ValueError, SyntaxError):
+                                    so = None
+                            if so is None or (card / "kernels" / so).is_file():
+                                got.add(name)
+                except (ValueError, SyntaxError):
+                    continue
+    forged = card / "runs" / "forged"
+    if forged.is_dir():
+        got |= {p.stem for p in forged.glob("*.py")}
+    return got
+    card = Path(card)

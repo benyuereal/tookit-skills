@@ -64,3 +64,28 @@ def test_agent_timeout_kills_whole_process_group(tmp_path):
     time.sleep(0.5)
     pid = int(pidfile.read_text().strip())
     assert not os.path.exists("/proc/%d" % pid), "孙进程 %d 还活着" % pid
+
+
+def test_next_pending_rotates_three_candidates():
+    """未给 --tag 时逐轮换候选：三条新候选必须依次派到（2026-11-30 r2 空转的根因）。"""
+    from pathlib import Path as _P
+    card = _P(REPO / "Plugins/ops/skills/op-silu-mul")
+    cands = M.load_candidates(card)
+    got, used = [], set()
+    for _ in range(5):
+        c = M.next_pending(cands, card, used)
+        if c is None:
+            break
+        got.append(c["id"])
+        used.add(c["id"])
+    assert got[:3] == ["vec4-single-pass", "lds-tile", "approx-exp"], got
+
+
+def test_next_pending_stops_when_queue_empty(tmp_path):
+    card = _card_with_records(tmp_path, [])
+    (card / "candidates.yaml").write_text(
+        "candidates:\n- id: only\n  variant: ref-heavy\n  status: pending\n",
+        encoding="utf-8")
+    (card / "_common.py").write_text('VARIANTS = ("ref-heavy",)\n', encoding="utf-8")
+    cands = M.load_candidates(card)
+    assert M.next_pending(cands, card, set()) is None          # 变体已实现 → 不派
