@@ -76,13 +76,18 @@ def main(argv=None) -> int:
     print(r.stdout.strip().splitlines()[-1] if r.stdout.strip() else "", flush=True)
 
     # 3) 记录里有 cand_ms
-    recs = sorted((ws / ".artifacts").rglob("iterate-*.jsonl"),
-                  key=lambda p: p.stat().st_mtime)
+    # 记录目录**不在 workspace 里**：iterate 用 engine_records_dir(card)，落在
+    # <repo>/.artifacts/local/<op>_<ws>/runs/loop/。从 stdout 的 `records=` 取，
+    # 别猜路径（第一版按 ws/.artifacts 找，永远读到空）。
+    import re as _re
+    m = _re.search(r"records=(\S+)", r.stdout or "")
     rec = {}
-    if recs:
-        for line in recs[-1].read_text(encoding="utf-8").splitlines():
-            if line.strip():
-                rec = json.loads(line)
+    if m:
+        rf = Path(m.group(1))
+        if rf.is_file():
+            for line in rf.read_text(encoding="utf-8").splitlines():
+                if line.strip():
+                    rec = json.loads(line)
     mark("2 引擎出数（cand_ms）", isinstance(rec.get("cand_ms"), (int, float)),
          str(rec.get("cand_ms")))
     ek = str(rec.get("evidence_kind") or "")
@@ -101,6 +106,9 @@ def main(argv=None) -> int:
     # 5) claim PASS
     cl = _run([PY, "-I", str(ws / "Plugins/ops/engine/loop.py"), "-C",
                str(ws / a.card), "claim", "--tag", a.tag, "--json"], cwd=str(ws))
+    tag_for_claim = str(rec.get("candidate") or a.tag)
+    cl = _run([PY, "-I", str(ws / "Plugins/ops/engine/loop.py"), "-C",
+               str(ws / a.card), "claim", "--tag", tag_for_claim, "--json"], cwd=str(ws))
     verdict = ""
     for line in reversed(cl.stdout.splitlines()):
         if line.strip().startswith("{"):
