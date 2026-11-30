@@ -2001,8 +2001,15 @@ def load_allowed_actions(card):
 
 
 BENCH_STD_NOTE = (
-    "本文件的数字来自 loop.py run 调起的 bench/ab.py（GPU event、event_isolated 口径）。"
+    "本文件的数字来自 loop.py run 调起的 bench/ab.py（GPU event，口径见 detail.measure_mode）。"
     "**由引擎生成** —— 手写的同形状文件不满足这条链路的可复现契约。")
+
+
+def _bench_std_note(mode):
+    """note 必须跟随实际口径 —— 写死 event_isolated 会与字段自相矛盾
+    （DISPATCH-17 实测：measure_mode=event_batched 而 note 写 isolated）。"""
+    m = str(mode or "unknown")
+    return BENCH_STD_NOTE + "本次 measure_mode=%s。" % m
 
 
 def _shape_name_of(card, params):
@@ -2037,7 +2044,9 @@ def write_bench_std(out_path, card, ab, variants, denominator=None):
     shape = (ab or {}).get("shape") or {}
     params = dict(shape.get("params") or {})
     rows = []
-    iters = int((ab or {}).get("rounds") or 0) or 1
+    _cal = (ab or {}).get("caliber") or {}
+    iters = int(_cal.get("iters") or _cal.get("iters_per_round")
+                or (ab or {}).get("rounds") or 0) or 1
     for run in (ab or {}).get("runs") or []:
         for v in run.get("variants") or []:
             if v.get("tag") not in variants:
@@ -2045,12 +2054,16 @@ def write_bench_std(out_path, card, ab, variants, denominator=None):
             ms = v.get("ms")
             if not isinstance(ms, (int, float)):
                 continue
-            _nm = shape.get("shape") or shape.get("_name")
-            if not _nm:
-                _nm = _shape_name_of(card, params)
+            # **每档用自己的名字/参数**：多档 ab 的 runs[] 各带 shape+params，
+            # 只读顶层 `shape` 会让两档都落成第一档的 uuid（DISPATCH-17 实测
+            # 「pub-decode-128」出现两次，正是这里）。
+            _params = dict(run.get("params") or params)
+            _nm = run.get("shape") or shape.get("shape") or shape.get("_name")
+            if not _nm or _nm == "default":
+                _nm = _shape_name_of(card, _params)
             rows.append({
                 "uuid": str(_nm or "default"),
-                "axes": params,
+                "axes": _params,
                 "median_ms": float(ms),
                 # ab.py 目前只报中位数与 MAD。**不假装采过 min**：写明来源。
                 "min_ms": float(ms),
@@ -2061,6 +2074,20 @@ def write_bench_std(out_path, card, ab, variants, denominator=None):
             break
     if not rows:
         return None
+    # **uuid 唯一**是 opbench 的硬契约（同一 uuid 出现两条 = 交付物作废，
+    # DISPATCH-17 实测）。名字缺失或撞车时按 params 反查；仍撞车就不写文件。
+    seen = {}
+    for r in rows:
+        u = r.get("uuid")
+        if not u or u == "default" or u in seen:
+            u2 = _shape_name_of(card, r.get("axes") or {})
+            r["uuid"] = str(u2 or u) if (u2 and u2 not in seen) else str(u)
+        if r["uuid"] in seen:
+            print(json.dumps({"error": "bench_std: 形状 uuid 重复（%s）—— "
+                                       "拒绝写出作废的交付物，请先修 ab.py 的 shape 名"
+                              % r["uuid"]}, ensure_ascii=False), file=sys.stderr)
+            return None
+        seen[r["uuid"]] = True
     doc = {
         "task": card.name,
         "shapes": rows,
@@ -2071,7 +2098,7 @@ def write_bench_std(out_path, card, ab, variants, denominator=None):
             "card": card.name,
             "measure_mode": (ab or {}).get("measure_mode"),
             "min_ms_source": "ab.py 未单独采集 min，此处与 median 相同",
-            "note": BENCH_STD_NOTE,
+            "note": _bench_std_note((ab or {}).get("measure_mode")),
         },
     }
     if denominator:

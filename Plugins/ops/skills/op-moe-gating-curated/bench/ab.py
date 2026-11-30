@@ -53,6 +53,9 @@ def _call(fn, inp):
     return fn(*inp)
 
 
+_LAST_ITERS = {"n": 0}          # 上一次 event_batched 的实际迭代数（写进 caliber）
+
+
 def _measure(fn, inp, rounds, warmup_ms, rep_ms, mode):
     """返回 (median_ms, mad_ms, min_ms)。inp 的最后一项是输出/占位，不传进 fn。
 
@@ -68,6 +71,7 @@ def _measure(fn, inp, rounds, warmup_ms, rep_ms, mode):
         # 与 harness/recheck 一致：**50 次**、10 次预热 —— 迭代数太少时
         # CPU 还没跑赢 GPU，量到的仍是派发间隙（实测 7 次 → 19µs，50 次 → 9µs）。
         iters = max(50, rounds * 7)
+        _LAST_ITERS["n"] = iters
         flush = torch.empty(32 << 20, dtype=torch.uint8,
                             device=(inp[0].device if hasattr(inp[0], "device") else "cuda"))
         for _ in range(10):
@@ -209,7 +213,10 @@ def main(argv=None):
            "shapes": shapes_meta,
            "measure_mode": a.measure_mode,
            "caliber": {"what": "op_call", "alloc": False, "state": "hot",
-                       "rounds": a.rounds, "timer": "hip_event"},
+                       "rounds": a.rounds, "timer": "hip_event",
+                       # event_batched 的真实迭代数（rounds 只是 ab 的参数名，
+                       # 引擎写 bench_std 时要用**实际** iters，别写 rounds）
+                       "iters": (_LAST_ITERS["n"] if _LAST_ITERS["n"] else a.rounds)},
            "runs": runs}
     if a.json:
         Path(a.json).parent.mkdir(parents=True, exist_ok=True)
