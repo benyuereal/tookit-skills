@@ -514,8 +514,10 @@ def load_shape(arg=None):
     import sys as _sys
     from pathlib import Path as _P
     _root = next((q for q in _P(__file__).resolve().parents
-                  if (q / "scripts" / "opverify.py").is_file()),
-                 _P(__file__).resolve().parents[4])
+                  if (q / "scripts" / "opverify.py").is_file()), None)
+    if _root is None:
+        raise RuntimeError(
+            "卡必须在仓库树内（找不到 <repo>/scripts/opverify.py）：%%s" %% __file__)
     _sys.path.insert(0, str(_root / "scripts"))
     from opverify import parse_yaml
 

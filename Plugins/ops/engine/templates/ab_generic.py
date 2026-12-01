@@ -22,8 +22,14 @@ from pathlib import Path
 
 CARD = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CARD))
-_root = next((q for q in CARD.parents if (q / "scripts" / "opverify.py").is_file()),
-             CARD.parents[4])
+# 卡必须落在仓库树里：往外找 `<repo>/scripts/opverify.py`。
+# 找不到时**说清楚**，不要用 parents[4] 兜底 —— 树浅一层就抛 IndexError，
+# 复现的人只看到 "IndexError: 4"，不知道该把卡放回仓库（2026-12-02 实测）。
+_root = next((q for q in CARD.parents if (q / "scripts" / "opverify.py").is_file()), None)
+if _root is None:
+    raise RuntimeError(
+        "卡必须在仓库树内（找不到 <repo>/scripts/opverify.py）：%s —— "
+        "把卡放到 <repo>/Plugins/ops/skills/ 下再跑" % CARD)
 sys.path.insert(0, str(_root / "scripts"))
 
 import _common as C  # noqa: E402
