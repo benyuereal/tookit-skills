@@ -91,3 +91,13 @@ C 臂里跑的是**同一份 D 实现**（`skillhub-gating` = D 的入口），�
 2. 拿掉后重跑这一组 18 次，若 C-triton ≈ D，则「实现打平」才算**测出来**而不是**减出来**。
 3. 这批 18 次的原始 JSON 在 `results/abba_{1,2,3}_{A,C,D}.json`，
    日志在 `results/abba_sclk.log`（含每次 sclk/HCU）。
+
+## 五、附：一次未落地的微优化（已回退，等授权）
+
+把缓存键从 `int(shape[0]) / int(shape[1]) / str(device) / 拼 tuple` 换成
+`(shape, device.type, device.index, K)`，Python 微基准 **1.76 µs → 0.50 µs/次**；
+实跑 `_skillhub_runner` 的 CPU 从 10.24 降到 9.59 µs/次，但 18 次 ABBA 上看不出差别
+（C/skillhub 32.56 → 32.96，噪声内）。
+
+因为它在 `skills/**`，本轮**没有提交**，改动已回退，补丁见本节说明；
+需要业主明确授权再落。
