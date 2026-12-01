@@ -1,0 +1,18 @@
+{
+ "note": "已知死链基线：只保证从今天起不再新增；不要为了清零去改历史文档",
+ "generated_by": "scripts/doc_cmd_check.py",
+ "dead": [
+  "Plugins/ops/skills/op-sparse-mla/bench/ab.py",
+  "bench/bench.py",
+  "scripts/branch_explore.py",
+  "scripts/check_baseline_fair.py",
+  "scripts/check_multiround.py",
+  "scripts/ledger.py",
+  "scripts/migrate_action_class.py",
+  "scripts/model_golden.py",
+  "scripts/roofline_check.py",
+  "scripts/sediment.py",
+  "skill/Plugins/ops/../scripts/advance.py",
+  "skill/Plugins/ops/../scripts/op_bootstrap.py"
+ ]
+}

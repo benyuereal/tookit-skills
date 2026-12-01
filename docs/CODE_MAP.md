@@ -44,7 +44,7 @@
 | 查「这个操作以前谁做过」 | `scripts/atlas_query.py` / `scripts/recall.py` | 图谱查询 / 跨卡检索 |
 | 算分：深度/覆盖/质量 | `scripts/scorecard.py` / `scripts/depth.py` | 三维可机检 |
 
-## 四、全量清单（按角色分组，共 100 个文件）
+## 四、全量清单（按角色分组，共 102 个文件）
 
 ### ① 驱动一次优化（入口）
 
@@ -190,6 +190,8 @@
 | `scripts/opbench_progress.py` | 三臂进度一览：status/wall/bench_std/每档 ms+TF，并标 uuid 不合题面与缺 impl |
 | `scripts/compare_bench.py` | 只用五元组判断两份 bench_std 是否可比；缺字段/口径/代码/同频/窗口/分母任一不符即拒收 |
 | `scripts/caliber_stamp.py` | 给旧 bench_std 标 comparable=false（不改数字）；缺字段就是不可比，不编造 sclk |
+| `scripts/doc_cmd_check.py` | 文档里的 `python3 -I <path>` 是否存在：把「文档写了但跑不到」变成可执行门禁（--baseline 只报新增） |
+| `scripts/segment_profile.py` | 不改被测实现，按 kernel 拆段 + 量段间空档：回答「固定开销占比」和「该不该换段」 |
 
 ---
 
