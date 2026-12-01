@@ -93,7 +93,16 @@ PATTERNS = {
                       "note": "gather/scatter：搬运算 read+write"},
     "gemm":          {"r": 0, "w": 0, "ladder": None,
                       "note": "GEMM 由 flops 约束，不走 bytes 分母"},
+    # 多段组合（MoE 层、融合块）。**不能压成单段**：6 段 3 种访问模式压成
+    # 一段会产出一张「单 kernel 形状」的卡，比不建更坏——它看起来权威。
+    # 地板由 --segments 的 Σ字节 + 段数×launch 成本给出，两个分量分开报。
+    "layer":         {"r": 0, "w": 0, "ladder": None,
+                      "note": "多段组合：地板 = Σ段字节 + 段数×launch，不吃单段 bytes 分母"},
 }
+
+# 段级 launch 成本（us）：取自 op-moe-gating-curated 的实测归因（~26us/次）。
+# 写死在这里是为了可复现；换卡要在报告里显式说明。
+LAUNCH_COST_US = 26.0
 
 # family ← → 访问模式的合理对应。写错了要报，不静默接受。
 FAMILY_PATTERN = {
@@ -105,9 +114,9 @@ FAMILY_PATTERN = {
     "quant": {"elementwise", "elementwise-2in"},
     "rope": {"elementwise", "elementwise-2in"},
     "kv": {"elementwise", "gather"},
-    "moe": {"gather", "gemm"},
-    "gemm": {"gemm"},
-    "attention": {"gemm"},
+    "moe": {"gather", "gemm", "layer"},
+    "gemm": {"gemm", "layer"},
+    "attention": {"gemm", "layer"},
     "sampling": {"reduce"},
     "memory": {"gather", "elementwise"},
 }
@@ -590,7 +599,7 @@ def build_variants_yaml(name, inputs, outputs, pattern):
     }]}
 
 
-def build_candidates_yaml(name, pattern, bytes_mb):
+def build_candidates_yaml(name, pattern, bytes_mb, shape_names=None):
     """建卡时生成一个**可跑的**候选队列。
 
     只有一条 `baseline-ref`：它的作用是先把参考实现的实测值记下来
@@ -602,21 +611,26 @@ def build_candidates_yaml(name, pattern, bytes_mb):
     """
     bound = {"elementwise": "memory", "elementwise-2in": "memory",
              "gather": "memory", "reduce": "memory",
-             "gemm": "compute"}.get(pattern, "mixed")
+             "gemm": "compute", "layer": "mixed"}.get(pattern, "mixed")
     action = {"memory": "reduce-bytes", "compute": "reduce-flops",
               "latency": "raise-concurrency", "mixed": "reduce-bytes"}[bound]
+    bench_args = ["--base", "ref-heavy", "--measure-mode",
+                  "event_isolated", "--rounds", "3"]
+    if shape_names:
+        # 题面的 uuid 必须一路传到 ab.py：它是交付物 uuid 的来源。
+        bench_args = ["--base", "ref-heavy", "--shapes", ",".join(shape_names),
+                      "--measure-mode", "event_isolated", "--rounds", "3"]
     return {
         "defaults": {
             "base": "ref-heavy",
             "rounds": 3,
-            "bench_args": ["--base", "ref-heavy", "--measure-mode",
-                           "event_isolated", "--rounds", "3"],
+            "bench_args": bench_args,
             # 精度探针的参数**必须显式声明**。不声明时 loop.py 会退回
             # sparse-mla 的 `--qscale 1 10 --skv 32768`（那是 logit 尺度，
             # 逐元素/归约类算子没有这个概念），日志里还会打一句
             # "未声明 defaults.acc_args，退回 sparse-mla 默认" —— 读的人会
             # 误以为这张卡跟 sparse-mla 有关系。
-            "acc_args": ["--shape", "s0"],
+            "acc_args": ["--shape", (shape_names[0] if shape_names else "s0")],
         },
         "bottleneck": {
             "bound": bound,
@@ -872,8 +886,100 @@ def write_card_index(card_dir):
         return {"path": None, "error": "%s: %s" % (type(exc).__name__, exc)}
 
 
+def read_task(task_dir):
+    """从 opbench 题面推导建卡所需的一切（`--from-task` 的实现）。
+
+    ## 为什么必须读题面，而不是让人再填一遍
+
+    2026-12-01 三臂实测：C 臂建出来的卡里 shapes 叫 `s0/s1`，
+    而题面要的是 `pub-2048/pub-4096` —— 交付物 uuid 对不上，直接判无效。
+    四环里三环是通的，断的只有「bootstrap 不会读题面」这一环。
+    **uuid 必须逐字来自 workload.jsonl**，不许改名、不许加后缀。
+
+    返回：name / family / math / shape_text / inputs_text / outputs_text /
+          shapes（uuid → params）/ tolerance
+    """
+    import json as _json
+
+    d = Path(task_dir)
+    defn = _json.loads((d / "definition.json").read_text(encoding="utf-8"))
+    rows = [_json.loads(x) for x in
+            (d / "workload.jsonl").read_text(encoding="utf-8").splitlines() if x.strip()]
+    if not rows:
+        raise ValueError("workload.jsonl 是空的：%s" % d)
+
+    consts = {k: int(v["value"]) for k, v in (defn.get("axes") or {}).items()
+              if v.get("type") == "const"}
+    shapes = {}
+    for row in rows:
+        params = dict(consts)
+        params.update({k: int(v) for k, v in (row.get("axes") or {}).items()})
+        shapes[str(row["uuid"])] = params
+
+    def _io(node):
+        return ",".join("%s:%s[%s]" % (nm, spec["dtype"], ",".join(spec["shape"]))
+                        for nm, spec in node.items())
+
+    first = next(iter(shapes.values()))
+    return {
+        "name": str(defn.get("id") or d.name),
+        "family": str(defn.get("family") or ""),
+        "math": str(defn.get("math") or
+                    ("TODO: 写出数学（%s）" % (defn.get("id") or d.name))),
+        "shape_text": ",".join("%s=%d" % (k, first[k]) for k in (defn.get("axes") or {})),
+        "inputs_text": _io(defn.get("inputs") or {}),
+        "outputs_text": _io(defn.get("outputs") or {}),
+        "shapes": shapes,
+        "tolerance": defn.get("tolerance"),
+    }
+
+
+def parse_segments(text):
+    """`gate:reduce,dispatch:gather,gemm_up:gemm,...` → [{name, pattern}]。"""
+    out = []
+    for kv in str(text).split(","):
+        kv = kv.strip()
+        if not kv:
+            continue
+        if ":" not in kv:
+            raise ValueError("分段要写成 name:pattern，收到 %r" % kv)
+        name, pat = [s.strip() for s in kv.split(":", 1)]
+        if pat not in PATTERNS:
+            raise ValueError("分段 %r 的模式 %r 不认识（可选 %s）"
+                             % (name, pat, sorted(PATTERNS)))
+        out.append({"name": name, "pattern": pat})
+    if not out:
+        raise ValueError("--segments 为空")
+    return out
+
+
+def layer_floor(segments, bytes_mb=None, launch_us=LAUNCH_COST_US,
+                bw_gb_s=1730.0):
+    """层的下限 = Σ段字节/带宽 + 段数 × 单次 launch 成本。**两个分量分开报。**
+
+    为什么分开：A 臂赢我们就是用 CUDA graph 把 6 次发射收成 1 次。
+    如果只报一个合成数，agent 看不出「该先消除 launch，还是该调 tiling」。
+    分开报之后，结论是可直接执行的：launch 占大头 ⇒ 先融合/收发射。
+    """
+    n = len(segments)
+    launch = n * launch_us
+    byte_us = None
+    if bytes_mb:
+        byte_us = float(bytes_mb) * 1e6 / (bw_gb_s * 1e3)
+    total = launch + (byte_us or 0.0)
+    note = ("launch 主导：先做融合 / 合并发射 / CUDA graph，别先调 tiling"
+            if launch >= max(0.7 * total, 1e-9) else
+            "字节主导：先降搬运量（融合边界、布局）")
+    return {"floor_us": round(total, 1),
+            "byte_component_us": None if byte_us is None else round(byte_us, 1),
+            "launch_component_us": round(launch, 1),
+            "n_segments": n, "launch_us_per_seg": launch_us,
+            "note": note}
+
+
 def generate(name, title, family, math, shape_text, inputs_text,
-             outputs_text, pattern, write=True, do_register=True):
+             outputs_text, pattern, write=True, do_register=True,
+             shapes=None, segments=None, task_tag=None):
     """完整一步：算 bytes → 建卡 → 建 contract → 建 _common → 算 floor。
 
     返回报告 dict。**不写一个看起来完整但算错的产物**：
@@ -891,13 +997,13 @@ def generate(name, title, family, math, shape_text, inputs_text,
                            "sum(", "mean(", "reduce", "softmax", "topk")
              if kw in str(math).lower() or kw in str(math)]
     has_gemm = any(k in str(math) for k in (" @ ", "matmul", "gemm"))
-    if has_gemm and pattern != "gemm":
+    if has_gemm and pattern not in ("gemm", "layer"):
         raise ValueError(
             "math 里有矩阵乘（%s），但 pattern=%r。**复合算子要拆开**："
             "GEMM 由 FLOPs 约束、elementwise 由字节约束，两种分母不能混。"
             "先用 --pattern gemm 建 GEMM 那部分，再单独建 elementwise 部分。"
             % (", ".join(k for k in ("@",) if k in str(math)), pattern))
-    if len([k for k in multi if k in str(math).lower()]) >= 3:
+    if pattern != "layer" and len([k for k in multi if k in str(math).lower()]) >= 3:
         raise ValueError(
             "math 里出现 %d 个不同机制（%s）—— 这多半是**复合算子**，"
             "不该用单一 pattern。请拆成多个子算子分别 bootstrap，"
@@ -914,7 +1020,25 @@ def generate(name, title, family, math, shape_text, inputs_text,
     card = build_card(name, title, family, math, shape, inputs, outputs, pattern)
 
     out = {"card": card, "bytes_mb": bytes_mb, "detail": detail,
-           "shape": shape, "pattern": pattern, "written": []}
+           "shape": shape, "pattern": pattern, "written": [],
+           "shapes": shapes, "segments": segments}
+
+    # layer 的地板：Σ段字节 + 段数×launch，两个分量分开报。
+    # **没声明分段就不给数**（null + why），不许静默给 0 也不许假装算过。
+    if pattern == "layer":
+        if segments:
+            lf = layer_floor(segments, bytes_mb)
+            card.setdefault("floor_inputs", {})["layer_floor"] = lf
+            out["layer_floor"] = lf
+            out["floor_note"] = ("layer 地板 %.1fus = 字节 %s + %d 段×%.0fus；%s"
+                                 % (lf["floor_us"], lf["byte_component_us"],
+                                    lf["n_segments"], lf["launch_us_per_seg"],
+                                    lf["note"]))
+        else:
+            card.setdefault("floor_inputs", {})["layer_floor"] = None
+            out["layer_floor"] = {"floor_us": None,
+                                  "why": "未声明分段，无法计算（--segments a:gemm,b:reduce,...）"}
+            out["floor_note"] = "layer 但没给 --segments：floor 留空，不猜。"
 
     # floor：有 bytes 就立刻算，让语言路由有输入
     if bytes_mb:
@@ -946,9 +1070,15 @@ def generate(name, title, family, math, shape_text, inputs_text,
         cm.write_text(build_common(name, inputs, math), encoding="utf-8")
         out["written"].append(str(cm))
         sh = sd / "shapes.yaml"
-        sh.write_text(yaml.safe_dump({"s0": {"params": shape,
-                                             "note": "bootstrap 生成"}},
-                                     allow_unicode=True, sort_keys=False),
+        # **有题面时 key 必须逐字是题面 uuid**：交付物按 shapes 名出 uuid，
+        # 名字一变就判 invalid:deliverable_schema（2026-12-01 C 臂翻车点）。
+        if shapes:
+            sh_doc = {u: {"params": p,
+                          "note": "from %s/workload.jsonl" % (task_tag or "task")}
+                      for u, p in shapes.items()}
+        else:
+            sh_doc = {"s0": {"params": shape, "note": "bootstrap 生成"}}
+        sh.write_text(yaml.safe_dump(sh_doc, allow_unicode=True, sort_keys=False),
                       encoding="utf-8")
         out["written"].append(str(sh))
         # SKILL.md 与 variants.yaml 也一起生成 —— 少了它们卡是「半张」，
@@ -970,7 +1100,8 @@ def generate(name, title, family, math, shape_text, inputs_text,
         # 实测 agent 建完卡就退回手搓测量。
         cf2 = sd / "candidates.yaml"
         cf2.write_text(yaml.safe_dump(
-            build_candidates_yaml(name, pattern, bytes_mb),
+            build_candidates_yaml(name, pattern, bytes_mb,
+                                  shape_names=list(shapes) if shapes else None),
             allow_unicode=True, sort_keys=False), encoding="utf-8")
         out["written"].append(str(cf2))
 
@@ -1117,8 +1248,13 @@ def main(argv=None):
     ap.add_argument("--shape", help="M=8192,H=4096")
     ap.add_argument("--inputs", help="x:bf16[M,H], residual:bf16[M,H]")
     ap.add_argument("--outputs", help="y:bf16[M,H]")
-    ap.add_argument("--pattern", default="elementwise-2in",
-                    choices=sorted(PATTERNS))
+    ap.add_argument("--pattern", default=None, choices=sorted(PATTERNS),
+                    help="访问模式；不给时 from-task 按 family 推断，否则 elementwise-2in")
+    ap.add_argument("--from-task",
+                    help="opbench 题目目录：从 definition.json + workload.jsonl "
+                         "推导形状/IO/uuid（uuid 逐字来自题面，这是交付物对得上的前提）")
+    ap.add_argument("--segments",
+                    help="layer 的分段：gate:reduce,dispatch:gather,gemm_up:gemm,...")
     ap.add_argument("--dry-run", action="store_true", help="只算不写")
     ap.add_argument("--no-register", action="store_true",
                     help="只建卡，不登记进 registry / ops/SKILL.md / op-atlas/INDEX.md"
@@ -1127,17 +1263,44 @@ def main(argv=None):
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest()
+
+    shapes, task_tag, tol = None, None, None
+    if a.from_task:
+        t = read_task(a.from_task)
+        task_tag = Path(a.from_task).name
+        a.name = a.name or t["name"]
+        a.family = a.family or t["family"]
+        a.shape = a.shape or t["shape_text"]
+        a.inputs = a.inputs or t["inputs_text"]
+        a.outputs = a.outputs or t["outputs_text"]
+        if not a.math or a.math.startswith("TODO"):
+            a.math = t["math"]
+        shapes, tol = t["shapes"], t["tolerance"]
+        if a.pattern is None:
+            # 多段层的题面（moe/attention）默认按 layer 建，不压成单段
+            a.pattern = "layer" if a.family in ("moe", "attention") else "gemm"
+    if a.pattern is None:
+        a.pattern = "elementwise-2in"
     if not (a.name and a.family and a.shape and a.inputs and a.outputs):
-        ap.error("需要 --name --family --shape --inputs --outputs（或 --selftest）")
+        ap.error("需要 --name --family --shape --inputs --outputs"
+                 "（或用 --from-task <题目目录>；或 --selftest）")
+
+    segments = parse_segments(a.segments) if a.segments else None
+    if segments and a.pattern != "layer":
+        ap.error("--segments 只对 --pattern layer 有意义（现在是 %r）" % a.pattern)
+
     try:
         r = generate(a.name, a.title or a.name, a.family, a.math, a.shape,
                      a.inputs, a.outputs, a.pattern, write=not a.dry_run,
-                     do_register=not a.no_register)
+                     do_register=not a.no_register, shapes=shapes,
+                     segments=segments, task_tag=task_tag)
     except (ValueError, RuntimeError) as e:
         print("拒绝：%s" % e, file=sys.stderr)
         return 1
     print(json.dumps({"bytes_mb": r["bytes_mb"], "pattern": r["pattern"],
                       "detail": r["detail"], "written": r["written"],
+                      "shapes": r.get("shapes"),
+                      "layer_floor": r.get("layer_floor"),
                       "floor_note": r.get("floor_note"),
                       "registered": r.get("registered"),
                       "register_problems": r.get("register_problems"),

@@ -283,3 +283,71 @@ def test_register_is_idempotent(tmp_path):
     ops = json.loads(reg.read_text(encoding="utf-8"))["ops"]
     assert [o["name"] for o in ops] == ["tcard"], ops
     assert entry.read_text(encoding="utf-8").count("op-tcard") == 1, entry.read_text()
+
+
+# --------------------------------------------------- 从题面建卡（DISPATCH27）
+def _task_dir(tmp_path, uuids=("pub-2048", "pub-4096")):
+    """造一个最小 opbench 题面：两个 uuid，M 是变量，H/I/E 是常量。"""
+    d = tmp_path / "task-x"
+    d.mkdir()
+    (d / "definition.json").write_text(json.dumps({
+        "id": "task-x", "family": "moe",
+        "axes": {"M": {"type": "var", "domain": {"values": [2048, 4096]}},
+                 "H": {"type": "const", "value": 1024},
+                 "I": {"type": "const", "value": 512},
+                 "E": {"type": "const", "value": 8}},
+        "inputs": {"x": {"shape": ["M", "H"], "dtype": "bfloat16"},
+                   "w1": {"shape": ["E", "I", "H"], "dtype": "bfloat16"}},
+        "outputs": {"y": {"shape": ["M", "H"], "dtype": "bfloat16"}},
+    }, ensure_ascii=False), encoding="utf-8")
+    rows = [{"uuid": u, "axes": {"M": 2048 if "2048" in u else 4096}}
+            for u in uuids]
+    (d / "workload.jsonl").write_text(
+        "\n".join(json.dumps(r) for r in rows) + "\n", encoding="utf-8")
+    return d
+
+
+def test_from_task_shapes_are_literal_uuids(tmp_path):
+    """uuid 必须逐字来自题面：交付物按 shapes 名出 uuid，改一个字就判无效。"""
+    B = _load()
+    d = _task_dir(tmp_path)
+    t = B.read_task(str(d))
+    assert set(t["shapes"]) == {"pub-2048", "pub-4096"}
+    # 常量维必须合并进每一档
+    assert t["shapes"]["pub-4096"] == {"M": 4096, "H": 1024, "I": 512, "E": 8}
+    assert "x:bfloat16[M,H]" in t["inputs_text"]
+    assert "y:bfloat16[M,H]" in t["outputs_text"]
+
+
+def test_from_task_follows_workload_mutation(tmp_path):
+    """改题面的 uuid，建卡结果必须跟着变 —— 证明它真在读题面，不是硬编码。"""
+    B = _load()
+    d = _task_dir(tmp_path, uuids=("pub-2048-MUT",))
+    t = B.read_task(str(d))
+    assert list(t["shapes"]) == ["pub-2048-MUT"]
+    assert "pub-2048" not in t["shapes"]
+
+
+def test_layer_floor_separates_launch_and_bytes():
+    """层的下限要把 launch 与字节分开报：否则 agent 不知道先动哪个。"""
+    B = _load()
+    segs = B.parse_segments("gate:reduce,gemm_up:gemm,gemm_down:gemm")
+    lf = B.layer_floor(segs, bytes_mb=25.0)
+    assert lf["n_segments"] == 3
+    assert lf["launch_component_us"] == pytest.approx(3 * B.LAUNCH_COST_US)
+    assert lf["byte_component_us"] > 0
+    assert "launch 主导" in lf["note"]
+    assert lf["floor_us"] == pytest.approx(
+        lf["launch_component_us"] + lf["byte_component_us"], abs=0.2)
+
+
+def test_layer_floor_without_segments_is_null_not_zero(tmp_path):
+    """没声明分段就不给数：null + why，不许静默 0。"""
+    B = _load()
+    d = _task_dir(tmp_path)
+    t = B.read_task(str(d))
+    r = B.generate("zz-noseg", "t", "moe", t["math"], t["shape_text"],
+                   t["inputs_text"], t["outputs_text"], "layer",
+                   write=False, do_register=False, shapes=t["shapes"])
+    assert r["layer_floor"]["floor_us"] is None
+    assert "why" in r["layer_floor"]
