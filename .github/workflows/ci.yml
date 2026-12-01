@@ -83,3 +83,25 @@ jobs:
         run: |
           test -f lint-baseline.json || { echo "::error::lint-baseline.json 缺失——门禁不能静默跳过"; exit 1; }
           python3 skill_lint.py --root . --baseline lint-baseline.json --out /tmp/lint-now.json
+
+  # 端到端冒烟：一条命令把「候选 → 出数 → 主仓 ledger → claim → 计分器 → atlas」
+  # 串起来跑。存在的理由：2026-11-30 一天里同一类「接线断」犯了 4 次，
+  # 每次都是各层单独正确、接起来断。**这一步需要 DCU**（要跑一次真实测量），
+  # 所以跑在带 `dcu` 标签的 self-hosted runner 上；没有这种 runner 时这一步
+  # 会排队而不是假绿 —— 宁可显眼地缺，也不要静默跳过。
+  smoke-e2e:
+    name: smoke (candidate→claim→scorecard→atlas)
+    runs-on: [self-hosted, dcu]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: smoke e2e（含变异自检）
+        env:
+          HIP_VISIBLE_DEVICES: "3"
+        run: |
+          python3 -I scripts/smoke_e2e.py \
+            --card Plugins/ops/skills/op-moe-gating-curated \
+            --tag triton-fused --fake --gpu 3
+          python3 -I scripts/smoke_e2e.py \
+            --card Plugins/ops/skills/op-moe-gating-curated \
+            --tag triton-fused --fake --gpu 3 --selftest

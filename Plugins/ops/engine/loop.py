@@ -668,9 +668,17 @@ def db_dir(card):
     return d
 
 
-def read_records(card):
+def read_records(card, include_noise=False):
+    """读记录。`include_noise=True` 时**也读 noise/**（测到了但噪声大）。
+
+    为什么需要：噪声轮不是「没测」，而是「测了但判不了」。iterate 与
+    smoke 要判断的是「引擎到底出没出数」，把它们当成"没产出"会让整条链
+    误报 REVERT（2026-12-01 冒烟实测：baseline MAD 8~12% 时 iterate 报
+    「引擎 run 没产出本候选的记录」，而记录其实在 noise/ 里）。
+    """
     out = []
-    for f in sorted(db_dir(card).glob("*.jsonl")):
+    pats = ["*.jsonl"] + (["noise/*.jsonl"] if include_noise else [])
+    for f in sorted(p for pat in pats for p in db_dir(card).glob(pat)):
         for line in f.read_text().splitlines():
             line = line.strip()
             if line:

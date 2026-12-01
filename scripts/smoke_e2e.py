@@ -41,7 +41,13 @@ def main(argv=None) -> int:
     ap.add_argument("--workspace", default=None, help="workspace 副本（默认用主仓）")
     ap.add_argument("--fake", action="store_true", help="用 `--agent-cmd true`")
     ap.add_argument("--gpu", default="3", help="跑测量用的卡号（默认 3，避开常被占的 0-2）")
+    ap.add_argument("--selftest", action="store_true",
+                    help="变异验证：证明每一道断言都会红（PLAN-OPTIMIZE §P0-1）")
+    ap.add_argument("--mutate", default="", help=argparse.SUPPRESS)  # selftest 内部用
     a = ap.parse_args(argv)
+
+    if a.selftest:
+        return _selftest(a)
 
     card = Path(a.card).resolve()
     ws = Path(a.workspace).resolve() if a.workspace else REPO
@@ -96,7 +102,17 @@ def main(argv=None) -> int:
          ek in ("vendor_library", "independent_reference"), ek or "None")
 
     # 4) 主仓 ledger 有该轮（关键：不是 workspace 副本）
-    main_ledger = card / "ledger.md"
+    # 变异 `ledger`：故意指向 workspace 副本 / 不存在的文件 —— 复现
+    # 2026-11-30 的真实 bug（写进副本、计分器读主仓）。断言必须因此变红。
+    if a.mutate == "ledger":
+        # 忠实复现「账本写进 workspace 副本、计分器读主仓」：指向一个**空文件**。
+        # （早先写成 ws/.../ledger.md，在 ws==REPO 时就等于主仓，变异失效 ——
+        #  selftest 立刻抓到了这点，这正是做变异验证的意义。）
+        import tempfile as _tf
+        main_ledger = Path(_tf.mkdtemp()) / "ledger.md"
+        main_ledger.write_text("", encoding="utf-8")
+    else:
+        main_ledger = card / "ledger.md"
     txt = main_ledger.read_text(encoding="utf-8") if main_ledger.is_file() else ""
     import re
     rounds = len(re.findall(r"(?m)^#{2,4}\s*(?:轮|Round|R)\s*\d", txt))
@@ -139,10 +155,63 @@ def main(argv=None) -> int:
     mark("6 计分器可见（该卡 ≥1 轮）", rounds >= 1,
          "D4=%s（≥3 轮才 +1）" % d4)
 
+    # 7) atlas 注册 → D4 真的计入（DISPATCH-14 §3 的最后一条旁路）
+    atlas = REPO / "Plugins/ops/op-atlas/cards" / ("%s.yaml" % card.name[3:])
+    reg_ok, reg_why = False, ""
+    if a.mutate == "atlas":
+        reg_ok, reg_why = False, "变异：假装卡不在 atlas"
+    elif atlas.is_file():
+        try:
+            import yaml as _y
+            d = _y.safe_load(atlas.read_text(encoding="utf-8")) or {}
+            st = d.get("status")
+            reg_ok = st in ("measured", "tuned")
+            reg_why = "status=%s" % st
+        except Exception as e:                              # noqa: BLE001
+            reg_ok, reg_why = False, "atlas 读不了：%s" % e
+    else:
+        reg_ok, reg_why = False, "卡不在 op-atlas：D4 不会统计它"
+    mark("7 atlas 注册（status=measured/tuned）", reg_ok, reg_why)
+
     bad = [n for n, ok, _ in steps if not ok]
     print("\n%d/%d 通过%s" % (len(steps) - len(bad), len(steps),
                              ("；断在：" + ", ".join(bad)) if bad else ""))
     return 1 if bad else 0
+
+
+def _run_smoke_once(args, mutate=""):
+    """在本进程内跑一次 main（子进程更干净，但共享夹具会拖慢 CI）。"""
+    argv = [x for x in args if not x.startswith("--selftest")]
+    if mutate:
+        argv += ["--mutate", mutate]
+    return main(argv)
+
+
+def _selftest(a):
+    """变异验证：每一道门都必须会红（PLAN-OPTIMIZE §P0-1）。
+
+    只做两件事：
+      ① 正常跑一遍 → rc=0；
+      ② 分别注入 `ledger` 与 `atlas` 两个变异 → rc=1，且断在**预期的那一步**。
+    没有这一步，守卫就是在黑暗里（ABBA 的 `[ "0.0" -ge 20 ]` 静默失效 8 小时）。
+    """
+    base = ["--card", a.card, "--tag", a.tag, "--fake", "--gpu", a.gpu]
+    if a.workspace:
+        base += ["--workspace", a.workspace]
+
+    print("=== selftest ①：正常工作流")
+    rc0 = _run_smoke_once(base)
+    ok0 = (rc0 == 0)
+    print("=== selftest ②：变异 ledger（写进 workspace 副本）")
+    rc1 = _run_smoke_once(base, mutate="ledger")
+    print("=== selftest ③：变异 atlas（卡没注册）")
+    rc2 = _run_smoke_once(base, mutate="atlas")
+
+    ok = ok0 and rc1 == 1 and rc2 == 1
+    print("\nselftest：正常 rc=%d（要 0）；ledger 变异 rc=%d（要 1）；"
+          "atlas 变异 rc=%d（要 1）=> %s"
+          % (rc0, rc1, rc2, "PASS" if ok else "FAIL"))
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

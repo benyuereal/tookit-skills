@@ -257,7 +257,10 @@ def read_loop_records(card):
     out = []
     if not d.is_dir():
         return out
-    for f in sorted(d.glob("*.jsonl")):
+    # **也要读 noise/**：噪声轮是「测了但判不了」，不是「没测」。漏掉它们会让
+    # iterate 把真测量报成 REVERT/SKIPPED（2026-12-01 冒烟实测，MAD 8~12%）。
+    files = sorted(list(d.glob("*.jsonl")) + list((d / "noise").glob("*.jsonl")))
+    for f in files:
         try:
             lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
