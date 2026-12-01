@@ -2180,7 +2180,8 @@ def _base_us(ab):
     return None
 
 
-def write_bench_std(out_path, card, ab, variants, denominator=None, stamp=None):
+def write_bench_std(out_path, card, ab, variants, denominator=None, stamp=None,
+                    uuid_map=None, impl_str=None):
     """把一次 `loop.py run` 的实测写成 opbench 口径的 `results/bench_std.json`。
 
     为什么要由引擎写而不是让 agent 自己拼：评分只读这个文件，而 `loop.py run`
@@ -2210,6 +2211,10 @@ def write_bench_std(out_path, card, ab, variants, denominator=None, stamp=None):
             # 「pub-decode-128」出现两次，正是这里）。
             _params = dict(run.get("params") or params)
             _nm = run.get("shape") or shape.get("shape") or shape.get("_name")
+            if uuid_map and _nm in uuid_map:
+                # **题面 uuid 映射**：卡内叫 prefill-8k，题面要 pub-8192。
+                # 引擎默认只会写卡内名字，交付物因此不合题面（2026-12-01 三臂实测）。
+                _nm = uuid_map[_nm]
             if not _nm or _nm == "default":
                 _nm = _shape_name_of(card, _params)
             rows.append({
@@ -2242,8 +2247,10 @@ def write_bench_std(out_path, card, ab, variants, denominator=None, stamp=None):
     doc = {
         "task": card.name,
         "shapes": rows,
-        "impl": "%s/bench/ab.py:_measure  —  变体 %s（由 loop.py run 调起，"
-                "同一进程内 event 计时）" % (card.name, ",".join(sorted(variants))),
+        # `--impl-str` 允许 agent 指定**自己的**入口；不指定才回落到适配器描述。
+        "impl": impl_str or ("%s/bench/ab.py:_measure  —  变体 %s（由 loop.py run 调起，"
+                             "同一进程内 event 计时）"
+                             % (card.name, ",".join(sorted(variants)))),
         "detail": {
             "generated_by": "Plugins/ops/engine/loop.py::write_bench_std",
             "card": card.name,
@@ -2886,8 +2893,16 @@ def cmd_run(a):
             variant=vmap.get(str(_base_name), _base_name),
             base_value_us=_base_us(ab),
             host=None, device=str(gpu), t0=_t0, t1=_t1, hcu_samples=_hcu)
+        _umap = None
+        if getattr(a, "bench_uuid_map", None):
+            _umap = {}
+            for part in str(a.bench_uuid_map).split(","):
+                if "=" in part:
+                    k, v = part.split("=", 1)
+                    _umap[k.strip()] = v.strip()
         _p = write_bench_std(a.bench_std, card, ab,
-                             {vmap[t] for t in tags}, denominator=_den, stamp=_stamp)
+                             {vmap[t] for t in tags}, denominator=_den, stamp=_stamp,
+                             uuid_map=_umap, impl_str=getattr(a, "impl_str", None))
         if _p:
             _doc = json.loads(Path(_p).read_text())
             if _deliver:
@@ -4174,6 +4189,12 @@ def main():
                         "这是「信任环」的落点：交付的数字就是引擎测的数字，"
                         "agent 不需要也不应该另写一份（2026-11-29）。")
     r.add_argument("--force", action="store_true", help="允许重跑已证伪的变体")
+    r.add_argument("--bench-uuid-map", default=None, metavar="A=B,C=D",
+                   help="把卡内形状名映射成题面 uuid（如 prefill-8k=pub-8192）。"
+                        "不映射时 bench_std 用的是卡内名字，**不合题面**")
+    r.add_argument("--impl-str", default=None, metavar="TEXT",
+                   help="写进 bench_std 的 impl 字段（agent 指定自己的入口；"
+                        "默认写成卡的 ab.py）")
     r.add_argument("--promote-to-card", action="store_true", dest="promote_to_card",
                    help="晋升基线时**同时回写卡片**（candidates.yaml 的 defaults.base "
                         "与 variants.yaml 的 role）。默认只写 runs/loop/base.json "
