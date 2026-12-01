@@ -238,3 +238,42 @@ GPU 规则：跑测量前必须 3 次连续 HCU <20%（`scripts/bench_abba.sh` �
 - `Plugins/ops/skills/op-gemm-fp8/`（+M=128 shape）
 - `updates/handoff/ITER-EVIDENCE-<date>.md`（新增）
 - `updates/handoff/ABBA-<date>.md`（重跑结果，标注 INVALID 格）
+
+---
+
+## 7. 巡检追加（2026-12-01 15:40，lead）
+
+### 7.1 【必须修】smoke 每跑一次就污染主仓 ledger
+
+**现象**（实测）：`Plugins/ops/skills/op-moe-gating-curated/ledger.md` 现有 22 个轮标题，其中 **18 个都叫「### 轮 1」**，全部来自冒烟运行（候选 `triton-fused`、判定 `stalled`、`vs_base=None`）。今天下午跑了 5 次冒烟 → 5 条垃圾轮次，加上之前几次。
+
+**后果**：
+
+- 轮编号语义坏掉（本该 1..N 递增，现在 18 个并列的「轮 1」）；
+- `scorecard.ledger_rounds()` 从真实的 13 虚增到 22 —— D3/D4 的「轮次」证据被垃圾稀释；
+- P0-2 要产出 6 轮证据时，会和垃圾块混在一起，无法分辨哪条是真的。
+
+**要求**：
+
+1. 冒烟**必须**写主仓 ledger（第 4 步就是断言这个，不能改成写副本），但断言完必须**回滚**：跑前备份 `ledger.md`，断言通过后恢复原文件；或写入带 `smoke` 标记的块，并让 `ledger_rounds()` / `measured_count_of_rounds()` 显式排除。
+2. 清理现有 18 条垃圾轮，保留真实轮次；清理方式写进 commit message（怎么区分真轮 vs 冒烟轮：候选名 `triton-fused` + `vs_base=None` + 无「改动」内容）。
+3. **验收**：连续跑 3 次 `smoke_e2e --fake`，主仓 `ledger.md` 的 `^### 轮` 行数**不变**（清理前基数 4，清理后 13）。
+
+### 7.2 5 个红是瞬态，不是回归 —— 验收必须在干净工作区跑
+
+15:35 全量 pytest：`5 failed, 1269 passed`（`test_baseline_ref::test_validate_clean`、`test_depth_rules::test_current_repo_has_no_e28_errors`、`test_evidence` 三个）。
+15:45 复跑这 5 个：**全部通过**。
+
+原因：当时工作区里 `op-atlas/cards/moe-gating-curated.yaml`、`gaps.md`、`ledger.md` 三处正在改且未提交，validate 与 gen_gaps 处于半同步状态。
+
+**要求**：§4 的终态验收命令一律**先确认 `git status --short` 无 ` M`** 再跑；有未提交改动时跑出来的红绿都不作数。
+
+### 7.3 已确认落地（15:40 快照）
+
+| 项 | 状态 |
+|---|---|
+| P0-1 | `c55de08` 已提交：smoke 第 7 步（atlas→D4）+ `--selftest` + CI 接线 |
+| P0-3 | 工作区起手：`iterate.py` +5 行 / `loop.py` +12 行，未提交 |
+| P0-2 | 未起跑（没有 >1 轮的真实 iterate 记录；现有单轮记录全是冒烟产物） |
+| P1-1 | 未动：`except Exception` 240（239→240，新代码 +1）、`cmd_run` 479 行 |
+| 当前分 | D=6.3 / C=7.4 / Q=3.0（Q1=5 Q2=12 Q3=4 Q4=240 Q5=479） |
