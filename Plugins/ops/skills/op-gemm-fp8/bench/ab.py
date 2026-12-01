@@ -22,16 +22,55 @@ from opbench import bench_fn, significant  # noqa: E402
 import _common as C  # noqa: E402
 
 
-def _measure(fn, inp, rounds, warmup_ms, rep_ms):
-    meds = []
-    for _ in range(rounds):
-        st = bench_fn(lambda: fn(*inp[:-1]), warmup_ms=warmup_ms, rep_ms=rep_ms, repeats=3)
-        meds.append(st["median_ms"])
-    meds.sort()
-    n = len(meds)
-    med = meds[n // 2] if n % 2 else 0.5 * (meds[n // 2 - 1] + meds[n // 2])
-    mad = sorted(abs(x - med) for x in meds)[n // 2]
-    return med, mad
+BATCHED_ITERS = 50          # 与 opbench bench_std.py 一致
+
+
+def _make_launcher(fn, inp):
+    """参数拼装只在建一次时发生（热路径只调 launch()）。"""
+    args = tuple(inp[:-1]) if (inp and isinstance(inp[-1], dict)) else tuple(inp)
+    return lambda: fn(*args)
+
+
+def _measure(fn, inp, rounds, warmup_ms, rep_ms, mode="event_batched"):
+    """返回 (median_ms, mad_ms, min_ms)。
+
+    event_batched（默认，可 claim）：每轮一个 event 对、循环内不同步、
+    L2 flush 在 event 对之外、末尾一次 synchronize、固定 50 次。
+    back_to_back（仅筛方向，不可 claim）：opbench bench_fn 的背靠背口径。
+    """
+    if mode == "back_to_back":
+        meds = []
+        for _ in range(rounds):
+            st = bench_fn(_make_launcher(fn, inp), warmup_ms=warmup_ms,
+                          rep_ms=rep_ms, repeats=3)
+            meds.append(st["median_ms"])
+        meds.sort()
+        n = len(meds)
+        med = meds[n // 2] if n % 2 else 0.5 * (meds[n // 2 - 1] + meds[n // 2])
+        mad = sorted(abs(x - med) for x in meds)[n // 2]
+        return med, mad, med
+
+    import torch
+    launch = _make_launcher(fn, inp)
+    iters = BATCHED_ITERS
+    flush = torch.empty(32 << 20, dtype=torch.uint8,
+                        device=(inp[0].device if hasattr(inp[0], "device") else "cuda"))
+    for _ in range(10):
+        launch()
+    torch.cuda.synchronize()
+    starts = [torch.cuda.Event(True) for _ in range(iters)]
+    ends = [torch.cuda.Event(True) for _ in range(iters)]
+    for i in range(iters):
+        flush.zero_()
+        starts[i].record()
+        launch()
+        ends[i].record()
+    torch.cuda.synchronize()
+    vals = sorted(a.elapsed_time(b) for a, b in zip(starts, ends))
+    n = len(vals)
+    med = vals[n // 2]
+    mad = sorted(abs(x - med) for x in vals)[n // 2]
+    return med, mad, vals[0]
 
 
 def main(argv=None):
@@ -45,6 +84,9 @@ def main(argv=None):
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--warmup-ms", type=float, default=25.0)
     p.add_argument("--rep-ms", type=float, default=100.0)
+    p.add_argument("--measure-mode", dest="measure_mode", default="event_batched",
+                   choices=["event_batched", "back_to_back"],
+                   help="event_batched=可 claim（默认）；back_to_back=仅筛方向")
     p.add_argument("--skip-preflight", action="store_true",
                    help="跳过环境前置检查（**只在已手工验过环境时用**）")
     a = p.parse_args(argv)
@@ -73,8 +115,8 @@ def main(argv=None):
 
     row = {"skv": 0, "variants": []}
     try:
-        bmed, bmad = _measure(C.get_runner(a.base, **kw), inp,
-                              a.rounds, a.warmup_ms, a.rep_ms)
+        bmed, bmad, bmin = _measure(C.get_runner(a.base, **kw), inp,
+                                    a.rounds, a.warmup_ms, a.rep_ms, a.measure_mode)
     except Exception as e:                       # noqa: BLE001
         print("base=%s 失败: %s: %s" % (a.base, type(e).__name__, e), file=sys.stderr)
         return 1
@@ -82,8 +124,8 @@ def main(argv=None):
 
     for tag in [x.strip() for x in a.variants.split(",") if x.strip()]:
         try:
-            med, mad = _measure(C.get_runner(tag, **kw), inp, a.rounds,
-                                a.warmup_ms, a.rep_ms)
+            med, mad, vmin = _measure(C.get_runner(tag, **kw), inp, a.rounds,
+                                      a.warmup_ms, a.rep_ms, a.measure_mode)
         except Exception as e:                   # noqa: BLE001
             print("variant=%s 跳过: %s: %s" % (tag, type(e).__name__, e), file=sys.stderr)
             continue
@@ -96,11 +138,14 @@ def main(argv=None):
         print("# %s: %.4fms (%.4fx) %s" % (tag, med, ratio or 0, why))
 
     out = {"caliber": {"what": "op_call", "alloc": False, "state": "hot",
-                       "rounds": a.rounds, "timer": "hip_event"},
-"measure_mode": "back-to-back, no per-iter sync",
-           "measure_note": ("背靠背连续调用，kernel 间可能重叠 ⇒ 偏乐观。卡片/周报口径须用端到端（含每次分配）。"
-                            "本卡未做三方对账，偏乐观幅度未测定。"
-      "rmsnorm-fused 实测该差为 23%（140 vs 183 µs），可作量级参考。"),
+                       "rounds": a.rounds, "timer": "hip_event",
+                       "iters": BATCHED_ITERS if a.measure_mode == "event_batched" else None},
+           "measure_mode": a.measure_mode,
+           "measure_note": ("event_batched：每轮一个 event 对、循环内不同步、"
+                            "32 MiB flush 在 event 对之外、末尾一次 sync、固定 50 次 —— "
+                            "与 opbench bench_std.py 同协议，可 claim"
+                            if a.measure_mode == "event_batched" else
+                            "back_to_back：kernel 间可能重叠 ⇒ 偏乐观，仅筛方向，不可 claim"),
            "shape": dict(shape, shape=a.shape),
            "runs": [row]}
     if a.json:

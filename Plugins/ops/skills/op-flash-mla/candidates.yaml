@@ -1,4 +1,21 @@
 defaults:
+  bench_args:
+  - '--base'
+  - 'tilelang'
+  - '--shape'
+  - 'decode-glm53'
+  - '--s'
+  - '128'
+  - '--topk'
+  - '2048'
+  - '--nvalid'
+  - '2000'
+  - '--heads'
+  - '64'
+  - '--skv'
+  - '32768'
+  - '--rounds'
+  - '3'
   s: 128
   topk: 2048
   nvalid: 2000
@@ -7,6 +24,12 @@ defaults:
   - 32768
   - 131072
   - 327680
+bottleneck:
+  bound: mixed
+  derive_evidence: |
+    refuted:cross_head_kv_reuse_g64 的实测：S=128/320k 时 DRAM 348 MB ÷ 1724 GB/s
+    = 202 µs，只占实耗 693 µs 的 29%（MBU 26.9%，无单元打满）；两个地板都没顶到，
+    挡路的是依赖链/占用率（2 CTA/CU，1 CTA/CU 实测慢 67~69%）。
 directions:
 - id: raise-heads-per-wave
   statement: 抬 heads/wave 到 16（bm64）稀释「每 wave 重读整块 KV」，只被 VGPR 预算挡住
@@ -245,6 +268,31 @@ candidates:
   expect: 判据型（两种结果各自给出下一步），不预设百分比
   done_when: 'python3 -I bench/gather_probe.py --shape prefill-glm53-8k'
   note: 这是 B 的第一步，零新代码；跑完把 gather_only 与 flash_mla 的两个 GB/s 写回本 note 再决定是否做 coalesce。
+- id: maxn32_registered
+  direction: shorten-max-chain
+  parent_surface: barrier-width
+  class: pipeline
+  action_class: reduce-flops
+  status: pending
+  priority: 2
+  variant: maxn32
+  hypothesis: |
+    现有 maxn32 候选的结论（三个 SKV 档位一致 -11.7~-11.9%、非逐位一致）来自
+    /tmp/alt/xform.py 的现场变换，仓库里没有可复跑的变体 ⇒ 按 done_when 新规
+    只能停在 pending（见该条 note）。本候选补的就是这一环：把「running max 每
+    32 块更新一次」的变换收进仓库，注册成 _common.VARIANTS 里的 maxn32 变体
+    （照 tilelang-prefetch 的 _load_*_module 动态改写厂商源码），让结论可被
+    机器复跑裁决。
+  expect: -11%
+  expect_confidence: medium
+  expect_basis: |
+    ledger §二 30 实测：三个 SKV 档位一致 -11.7~-11.9%，非逐位一致。
+    本候选只补「变体入库 + 可复跑」，预期复跑同量级，取 -11% 作下沿；
+    **未在本仓复跑**（xform 尚未入库）。
+  note: |
+    变体名不在 _common.VARIANTS（tilelang / tilelang-prefetch / flash_mla /
+    hip-glm / fp8-bh64 / fp8-bh64-qonly）里。精度门必须记录「非逐位一致」的
+    max_abs/cos，不能按 bit-exact 判；若复跑收益 <5%，按 impl-broken 记账。
 
 stalled:
 - id: prefetch_1slice

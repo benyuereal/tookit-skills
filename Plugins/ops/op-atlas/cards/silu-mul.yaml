@@ -45,17 +45,19 @@ shapes:
 floor_inputs:
   bytes_mb: 201.327
   pattern: rw_2to1
-  t_actual_us: 909.0
+  t_actual_us: 136.6
   t_source: results
   basis: bootstrap 按访问模式 elementwise-2in 算出：x1(read)=67108864B + x2(read)=67108864B
     + y(write)=67108864B
-  t_variant: ref-heavy
-  t_measured_at: '2026-11-28T08:25:33'
+  t_variant: silu-single-pass
+  t_measured_at: '2026-11-30T08:27:52'
   t_measure_mode: event_isolated
-  evidence: Plugins/ops/skills/op-silu-mul/runs/loop/20261128.jsonl
+  evidence: .artifacts/driver/op-silu-mul_thin_measure_1130_0712/runs/loop/20261130.jsonl
   t_previous_us:
   - 913.8
   - 912.8
+  - 909.0
+  - 292.8
 last_verdict:
   status: none
   kb_path: null

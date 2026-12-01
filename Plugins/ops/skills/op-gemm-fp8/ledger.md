@@ -85,3 +85,31 @@ python3 Plugins/ops/skills/op-gemm-fp8/bench/ab.py \
 - aiter opus 为什么只有 48 TF（缺 PMC 归因）
 - tilelang / hand-hip 两条路径（本机未跑通）
 - 是否存在比 opus 更快的 fp8 实现
+
+### 轮 1（REVERT）
+- 判定：**refute**（REVERT）
+- 候选：`tilelang_preshuffle`
+- 改动：无
+- 测量：cand=None ms / base=None ms / vs_base=None
+- claim：SKIPPED；噪声底 None
+
+### 轮 1（REVERT）
+- 判定：**refute**（REVERT）
+- 候选：`tilelang_preshuffle`
+- 改动：无
+- 测量：cand=None ms / base=None ms / vs_base=None
+- claim：SKIPPED；噪声底 None
+
+### 轮 1（NEUTRAL）
+- 判定：**stalled**（NEUTRAL）
+- 候选：`tilelang_preshuffle`
+- 改动：无
+- 测量：cand=1.9044204711914063 ms / base=5.6399096320657165 ms / vs_base=None
+- claim：FAIL；噪声底 None
+
+### 轮 1（NEUTRAL）
+- 判定：**stalled**（NEUTRAL）
+- 候选：`tilelang_preshuffle`
+- 改动：无
+- 测量：cand=1.9049870300292968 ms / base=5.635778090533088 ms / vs_base=None
+- claim：FAIL；噪声底 None
