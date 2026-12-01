@@ -193,6 +193,10 @@ def main(argv=None):
     ap.add_argument("--iters", type=int, default=10)
     ap.add_argument("--warmup", type=int, default=5)
     ap.add_argument("--top", type=int, default=12)
+    ap.add_argument("--flops", type=float, default=None,
+                    help="一次调用的总 FLOPs；给了就算实际达成 TF")
+    ap.add_argument("--ceiling", default=None,
+                    help="同形状 dense 上限，格式 MxNxK（如 4096x1024x1024）")
     ap.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
 
@@ -212,6 +216,40 @@ def main(argv=None):
     busy, span, rows = collect(a.iters, a.warmup, fn, args)
     lines = verdict(busy, span, rows)
 
+    # 分母必须写清楚：型号峰值 ≠ 这道题的形状能达到的上限。
+    # 2026-12-02 实测：MoE 层用 306.9 TF 峰值算只有 23%，用同形状 dense（73.3 TF）算
+    # 已经 97% —— 同一份实现，两个分母差 4 倍。所以这里把上限当场测出来。
+    util = None
+    if a.flops and busy > 0:
+        tf = a.flops / (busy * 1e-6) / 1e12
+        util = {"achieved_tf": round(tf, 1)}
+        if a.ceiling:
+            try:
+                M, N, K = [int(x) for x in str(a.ceiling).lower().split("x")]
+                import torch
+                x = torch.randn(M, K, device="cuda", dtype=torch.bfloat16)
+                y = torch.randn(K, N, device="cuda", dtype=torch.bfloat16)
+                for _ in range(5):
+                    x @ y
+                torch.cuda.synchronize()
+                ev = [(torch.cuda.Event(True), torch.cuda.Event(True)) for _ in range(15)]
+                for s0, s1 in ev:
+                    s0.record(); x @ y; s1.record()
+                torch.cuda.synchronize()
+                ms = sorted(s0.elapsed_time(s1) for s0, s1 in ev)[7]
+                dense_tf = 2 * M * N * K / (ms * 1e9)
+                util["ceiling_shape"] = "%dx%dx%d" % (M, N, K)
+                util["ceiling_tf"] = round(dense_tf, 1)
+                util["pct_of_ceiling"] = round(tf / dense_tf * 100, 1)
+            except Exception as e:                       # noqa: BLE001
+                util["ceiling_error"] = "%s: %s" % (type(e).__name__, e)
+    if util:
+        lines.append("达成 %.1f TF%s" % (
+            util["achieved_tf"],
+            (" = 同形状 dense %.1f TF 的 %.1f%%" % (util["ceiling_tf"],
+                                                   util["pct_of_ceiling"]))
+            if "ceiling_tf" in util else ""))
+
     if a.json:
         print(json.dumps({
             "task": a.task, "uuid": wl.get("uuid"), "impl": a.impl,
@@ -220,6 +258,7 @@ def main(argv=None):
             "kernels": [{"name": n, "count": c, "total_us": round(t, 2),
                          "avg_us": round(v, 3)} for n, c, t, v in rows],
             "verdict": lines,
+            "utilization": util,
         }, ensure_ascii=False, indent=1))
         return 0
 
