@@ -945,3 +945,28 @@ class TestNoiseRecordsNotKept(unittest.TestCase):
                     bad.append((str(f.relative_to(skills)), r.get("ts"), r.get("why")[:50]))
         self.assertEqual(bad, [],
                          "以下记录是噪声过大且不可 claim 的，不该留在权威流水里：%s" % bad)
+
+
+def test_skip_preflight_never_updates_atlas(tmp_path, monkeypatch):
+    """--skip-preflight（前置检查未过）的数不能当地板写进 atlas。
+
+    2026-12-01 端到端实测：8 张卡 HCU 73–100%，只能跳前置检查跑通管道，
+    结果争抢窗口的 t_actual 照样进了 atlas 卡。
+    """
+    from pathlib import Path as _P
+    import importlib.util as _ilu
+    import sys as _s
+
+    spec = _ilu.spec_from_file_location("_loop_t", _P(__file__).with_name("loop.py")
+                                        if False else str(_P(__file__).parents[1] / "engine" / "loop.py"))
+    m = _ilu.module_from_spec(spec)
+    _s.modules[spec.name] = m
+    spec.loader.exec_module(m)
+
+    class _Card:
+        name = "op-x"
+
+    rec = {"measure_mode": "event_isolated", "decision": "ACCEPTED_NUMERICS",
+           "preflight_skipped": True, "cand_ms": 0.5, "tag": "t"}
+    ok, why = m.sync_atlas_measurement(_Card(), rec)
+    assert ok is False and "preflight" in why

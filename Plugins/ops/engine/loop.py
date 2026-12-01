@@ -847,6 +847,9 @@ def sync_atlas_measurement(card, rec):
     """
     if os.environ.get("OPS_NO_ATLAS_SYNC") in ("1", "true", "yes"):
         return False, "OPS_NO_ATLAS_SYNC=1"
+    if rec.get("preflight_skipped"):
+        # 前置检查（干净卡/设备绑定）没过的数不能当地板：它测的是「争抢下的时间」。
+        return False, "--skip-preflight：前置检查未过，数字不进 atlas"
     if "pytest" in sys.modules:
         return False, "pytest 环境不写真实卡"
     if str(rec.get("measure_mode")) != "event_isolated":
@@ -2801,6 +2804,11 @@ def cmd_run(a):
         bench_args = [str(x) for x in bench_args]
         if a.s is not None:
             bench_args += ["--s", str(a.s)]
+    # **前置检查被跳过时，这次数字不能写进 atlas。**
+    # 2026-12-01 端到端实测：8 张卡 HCU 73–100%，只能 --skip-preflight 跑通管道，
+    # 结果 t_actual_us 照样被写进 atlas 卡（争抢窗口的数被当成实测）。
+    # 这里把它记进 record，并由 sync_atlas_measurement 拒绝；别的判定不受影响。
+    _skip_pf = "--skip-preflight" in bench_args
     # tag（候选 id）≠ variant（已实现的变体名）。原先直接把 tag 当位置参数传给
     # ab.py，而 ab.py 只认 --variants。候选应声明它对应哪个变体。
     vmap = {}
@@ -3057,6 +3065,8 @@ def cmd_run(a):
                 # P0-1：测量模式必填。ab.py 的值原样搬运，缺失写 "unknown"。
                 # 缺这个字段，结论的符号都不可信（R0 就是这么翻车的）。
                 "measure_mode": str(ab.get("measure_mode") or "unknown"),
+                # 前置检查被跳过 ⇒ 这数不进 atlas（见 sync_atlas_measurement）
+                "preflight_skipped": bool(_skip_pf),
                 # ---- 迭代链的 4 个字段（v4 §3）。少了它们，下一轮无法回读：
                 # 不知道该方向预期多少（expected_effect）、为什么试（root_cause_signal）、
                 # 按什么键检索（trigger_pattern）、算不算证伪（falsified）。
