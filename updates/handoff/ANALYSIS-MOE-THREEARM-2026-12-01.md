@@ -184,7 +184,7 @@ C 臂整场推理一个字节没留下。**无法证明**它有没有试过 boot
 | **F2** | 文档里的命令没人验证存在 | 缺机制（会再犯） | 两仓 |
 | **F3** | 运行无 trace，出事无法复盘 | 审计层自己不可审计 | opbench |
 | **F4** | `op_bootstrap` 装不下「层」 | 分类学缺一层 | tookit-skills |
-| **F5** | 没有「任务超纲」出口 | 缺概念 | tookit-skills |
+| **F5** | 没有「任务超纲」出口 → **改为：建卡能力装不下「层」** | 缺概念 | tookit-skills |
 | **F6** | 提示词禁止探索 + 时间盒 | 激励反了 | opbench |
 | **F7** | 卡内写死形状 | 卡片设计 | tookit-skills |
 | **F8** | 三臂测量口径不统一（L2 flush） | 测量纪律 | opbench |
@@ -219,3 +219,47 @@ grep -n '{plugin}/\.\./' /workspace/toolkit-opbench/harness/arms/c.py
 grep -nE "flush" /tmp/opbench-run/arm-A/moe-layer-l1/attempt-1/bench_final.py    # 无输出
 grep -nE "flush" /tmp/opbench-run/arm-D/moe-layer-l1/attempt-1/scripts/bench.py  # flush_mb=32
 ```
+
+
+---
+
+## 10. 方向更正（2026-12-01 19:40，业主裁定）
+
+上一版 §8 里我把 F5 写成「遇到没卡覆盖的任务，降级到裸 CC 交卷」——**这个提法是错的，业主已否定**。
+
+> **正确方向：没有卡覆盖的，自己建卡。**
+
+理由站得住：这次 A 臂证明「没卡也能赢」只是巧合（A 有 30 轮通用探索，我们有 20 分钟），
+它不能成为我们不建卡的理由。降级交卷 = 承认引擎在新任务上无用，那引擎就没有存在意义。
+
+所以 F4 与 F5 合并成一件事：**让「建卡」真的能覆盖新任务形态，而不是只覆盖单算子。**
+
+### 10.1 卡住的是哪一环（已定位，比想象的窄）
+
+「题目 → 正确的 bench_std.json」这条链有四环：
+
+| 环节 | 现在能不能用 |
+|---|---|
+| `workload.jsonl`（uuid + axes） | ✅ 题面自带，机器可读 |
+| `shapes.yaml`（uuid → params） | ❌ **op_bootstrap 只收单数 `--shape "M=8192,H=4096"`，造不出题面的 uuid** |
+| `candidates.yaml` 的 `--shapes a,b` | ❌ **写死在 yaml 里** |
+| `bench/ab.py --shapes` 多档 | ✅ **已经是通用的**（`ab.py:151` 逗号分隔，查 shapes.yaml） |
+| `bench_std.json` 的 uuid | ✅ 自动来自 shape 名 |
+
+**四环里三环已经是通的。** 唯一断的是 `op_bootstrap` 不会从 `workload.jsonl` 生成 `shapes.yaml`。
+
+⇒ 这次 MoE 交错 uuid，**根因不是「建卡工具不够聪明」，是「建卡工具根本没被接上题面」**。
+
+### 10.2 「层」的表达也没那么难
+
+`--pattern` 是 5 值枚举（elementwise / elementwise-2in / reduce / gather / gemm），
+全用在 5 个地方：`compute_bytes` / `build_semantics` / `build_baseline_ref` /
+`build_atlas_variants` / `build_candidates_yaml` —— **全是 floor 与元数据，没有一处参与测量**。
+
+测量路径 `engine/templates/ab_generic.py` 已经能测**任意入口**（经 `_common.get_runner`）。
+所以加一个 `--pattern layer` 只影响 floor 怎么算，不影响能不能测。
+
+而且层的 floor 反而更好算：**N 段 × 单次 launch 成本**。
+`op-moe-gating-curated` 自己的归因写着「单次 kernel launch 实测 ~26µs」——
+A 臂用 CUDA graph 把 6 次 launch 收成 1 次，赢的就是这一项。
+这条 floor 能直接告诉 agent「先去做 graph 捕获，别急着调 tiling」。
