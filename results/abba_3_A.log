@@ -1,0 +1,9 @@
+[triton] pub-decode-128     median=  27.520us min=  14.720us  p10=  16.960us p90=  41.120us
+[triton] pub-prefill-8192   median=  27.040us min=  23.040us  p10=  24.000us p90=  39.040us
+[triton_jit] pub-decode-128     median=  85.760us min=  76.960us  p10=  81.120us p90= 104.960us
+[triton_jit] pub-prefill-8192   median=  82.400us min=  72.960us  p10=  76.960us p90=  87.679us
+[aiter ] pub-decode-128     median=  38.080us min=  26.080us  p10=  32.800us p90=  48.000us
+[aiter ] pub-prefill-8192   median=  41.920us min=  36.320us  p10=  38.880us p90=  52.320us
+
+wrote /workspace/tookit-skills/results/abba_3_A.json
+wrote /workspace/tookit-skills/results/bench_all_arms.json

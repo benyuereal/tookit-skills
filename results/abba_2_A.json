@@ -1,0 +1,38 @@
+{
+  "task": "moe-gating-l1",
+  "shapes": [
+    {
+      "uuid": "pub-decode-128",
+      "axes": {
+        "E": 64,
+        "TOPK": 8,
+        "M": 128
+      },
+      "median_ms": 0.00863999966531992,
+      "min_ms": 0.006719999946653843,
+      "iters": 50,
+      "warmup": 10,
+      "l2_flush_bytes": 33554432,
+      "stat_note": "median_ms = median of 12 independent graded runs (50 iters each, 10 warmup, 32MiB flush); min_ms = best single run min"
+    },
+    {
+      "uuid": "pub-prefill-8192",
+      "axes": {
+        "E": 64,
+        "TOPK": 8,
+        "M": 8192
+      },
+      "median_ms": 0.02223999984562397,
+      "min_ms": 0.020800000056624413,
+      "iters": 50,
+      "warmup": 10,
+      "l2_flush_bytes": 33554432,
+      "stat_note": "median_ms = median of 12 independent graded runs (50 iters each, 10 warmup, 32MiB flush); min_ms = best single run min"
+    }
+  ],
+  "denominator": {
+    "peak_id": "peak_achievable:read",
+    "value_gbs": 1870.0
+  },
+  "impl": "scripts/gating_topk_softmax.py:topk_softmax_gating_fast  \u2014  \u5355 kernel Triton \u878d\u5408 softmax+top8\uff08exact uint64 \u6392\u5e8f\u952e\uff09\uff0c\u7f13\u5b58 CompiledKernel \u7ed5\u8fc7 JIT binder \u4ee5\u6d88\u9664 host \u6d3e\u53d1\u5f00\u9500"
+}

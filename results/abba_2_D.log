@@ -1,0 +1,18 @@
+entry = scripts/gating_topk_softmax.py:gating_topk_softmax
+rounds=3 iters=50 warmup=10 l2_flush=33554432 bytes
+
+pub-decode-128  M=128
+   protocol median   27.040 us   min   17.440 us
+   round medians   [27.2, 27.04, 26.0]
+   device (graph)     4.840 us
+   CPU entry          8.521 us
+   idx_exact=True w_maxdiff=2.980e-08
+
+pub-prefill-8192  M=8192
+   protocol median   24.320 us   min   20.480 us
+   round medians   [24.32, 24.32, 24.24]
+   device (graph)    17.460 us
+   CPU entry          9.009 us
+   idx_exact=True w_maxdiff=5.960e-08
+
+wrote /workspace/tookit-skills/results/abba_2_D.json

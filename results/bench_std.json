@@ -1,0 +1,84 @@
+{
+  "task": "op-moe-gating-curated",
+  "shapes": [
+    {
+      "uuid": "pub-decode-128",
+      "axes": {
+        "E": 64,
+        "TOPK": 8,
+        "M": 128
+      },
+      "median_ms": 0.035919999703764915,
+      "min_ms": 0.035919999703764915,
+      "iters": 50,
+      "warmup": 10,
+      "l2_flush_bytes": 33554432
+    },
+    {
+      "uuid": "pub-prefill-8192",
+      "axes": {
+        "E": 64,
+        "TOPK": 8,
+        "M": 8192
+      },
+      "median_ms": 0.03359999880194664,
+      "min_ms": 0.03359999880194664,
+      "iters": 50,
+      "warmup": 10,
+      "l2_flush_bytes": 33554432
+    }
+  ],
+  "impl": "op-moe-gating-curated/bench/ab.py:_measure  —  变体 triton-fused（由 loop.py run 调起，同一进程内 event 计时）",
+  "detail": {
+    "generated_by": "Plugins/ops/engine/loop.py::write_bench_std",
+    "card": "op-moe-gating-curated",
+    "measure_mode": "event_batched",
+    "min_ms_source": "ab.py 未单独采集 min，此处与 median 相同",
+    "note": "本文件的数字来自 loop.py run 调起的 bench/ab.py（GPU event，口径见 detail.measure_mode）。**由引擎生成** —— 手写的同形状文件不满足这条链路的可复现契约。本次 measure_mode=event_batched。",
+    "caliber": {
+      "deprecated": "见顶层 caliber（结构化五元组）"
+    }
+  },
+  "caliber": {
+    "mode": "event_batched",
+    "iters": 50,
+    "warmup": 10,
+    "flush": "outside_event_pair",
+    "sync": "end_only",
+    "wrapper": "prebound",
+    "time_source": "cuda_event",
+    "sha256": "966ab290685671097bb1710e0a652b83d811378cb0a5abe8d1ebfac367eae9a1"
+  },
+  "code": {
+    "impl_file": "impl_gating_topk_softmax.py",
+    "impl_sha256": "a07b2566cd383d9da6bb40d32efb504d3d75d98eb76aa725f97c5da894393765",
+    "bench_sha256": "16f8be1f17f275788375a79936d05e2a8c061684bb0969b9b8af49ae2d2c08ca"
+  },
+  "env": {
+    "host": "node3",
+    "device": "3",
+    "sclk_mhz": 1200,
+    "sclk_source": "hy-smi",
+    "hcu_samples": [
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "torch": "2.11.0",
+    "hip": null
+  },
+  "window": {
+    "start": "2026-12-01T15:27:26.240504+08:00",
+    "end": "2026-12-01T15:28:11.373400+08:00",
+    "duration_s": 45,
+    "contention": "clean",
+    "reason": "采样 5 次，最大 HCU=0%"
+  },
+  "denominator": {
+    "variant": "skillhub-gating",
+    "value_us": 28.79999950528145,
+    "stamp_sha256": null
+  }
+}

@@ -1,0 +1,11 @@
+prebind=yes iters=50 flush=outside sync=end
+[preflight] 设备绑定：从 HIP_VISIBLE_DEVICES 取到卡 0
+[preflight] 设备绑定（卡 0）：✓ 已由 HIP_VISIBLE_DEVICES=0 绑定，卡可跑（不适用两种方式对照）
+[preflight] 卡状态：✓ 空闲（0.0%）
+== shape=pub-decode-128 params={'E': 64, 'TOPK': 8, 'M': 128} ==
+# [pub-decode-128] skillhub-gating: 0.02288ms (0.8746x) Δ=-12.54% sig=False
+# [pub-decode-128] triton-fused: 0.02720ms (1.0398x) Δ=3.98% sig=False
+== shape=pub-prefill-8192 params={'E': 64, 'TOPK': 8, 'M': 8192} ==
+# [pub-prefill-8192] skillhub-gating: 0.02432ms (0.9530x) Δ=-4.70% sig=False
+# [pub-prefill-8192] triton-fused: 0.02488ms (0.9749x) Δ=-2.51% sig=False
+→ /workspace/tookit-skills/results/abba_2_C.json

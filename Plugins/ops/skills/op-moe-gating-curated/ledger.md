@@ -92,3 +92,66 @@
 - 改动：无
 - 测量：cand=None ms / base=None ms / vs_base=None
 - claim：SKIPPED；噪声底 None
+
+### 轮 1（REVERT）
+- 判定：**refute**（REVERT）
+- 候选：`triton-fused`
+- 改动：无
+- 测量：cand=None ms / base=None ms / vs_base=None
+- claim：SKIPPED；噪声底 None
+
+### 轮 1（REVERT）
+- 判定：**refute**（REVERT）
+- 候选：`triton-fused`
+- 改动：无
+- 测量：cand=None ms / base=None ms / vs_base=None
+- claim：SKIPPED；噪声底 None
+
+### 轮 1（NEUTRAL）
+- 判定：**stalled**（NEUTRAL）
+- 候选：`triton-fused`
+- 改动：无
+- 测量：cand=0.03503900021314621 ms / base=0.03399999998509884 ms / vs_base=None
+- claim：PASS；噪声底 None
+
+### 轮 1（NEUTRAL）
+- 判定：**stalled**（NEUTRAL）
+- 候选：`triton-fused`
+- 改动：无
+- 测量：cand=0.031279999762773514 ms / base=0.029040000401437283 ms / vs_base=None
+- claim：PASS；噪声底 None
+
+### 轮 1（NEUTRAL）
+- 判定：**stalled**（NEUTRAL）
+- 候选：`triton-fused`
+- 改动：无
+- 测量：cand=0.03216000087559223 ms / base=0.029279999434947968 ms / vs_base=None
+- claim：PASS；噪声底 None
+
+### 轮 1（NEUTRAL）
+- 判定：**stalled**（NEUTRAL）
+- 候选：`triton-fused`
+- 改动：无
+- 测量：cand=0.03280000016093254 ms / base=0.03199999965727329 ms / vs_base=None
+- claim：PASS；噪声底 None
+
+### 轮 1（NEUTRAL）
+- 判定：**stalled**（NEUTRAL）
+- 候选：`triton-fused`
+- 改动：无
+- 测量：cand=0.030319999903440475 ms / base=0.02831999957561493 ms / vs_base=None
+- claim：PASS；噪声底 None
+
+### 轮 1（NEUTRAL）
+- 判定：**stalled**（NEUTRAL）
+- 候选：`triton-fused`
+- 改动：无
+- 测量：cand=0.029600000008940697 ms / base=0.027280000038444996 ms / vs_base=None
+- claim：PASS；噪声底 None
+
+### 轮 1（NEUTRAL）
+- 判定：**stalled**（NEUTRAL）
+- 候选：`triton-fused`
+- 改动：无
+- 测量：cand=0.03359999880194664 ms / base=0.03287949971854687 ms / vs_base=None
+- claim：PASS；噪声底 None

@@ -1,0 +1,114 @@
+{
+  "shape": {
+    "params": {
+      "E": 64,
+      "TOPK": 8,
+      "M": 128
+    },
+    "note": "decode 档：一个 batch 的 128 个 token",
+    "_name": "pub-decode-128",
+    "shape": "pub-decode-128"
+  },
+  "shapes": [
+    {
+      "shape": "pub-decode-128",
+      "params": {
+        "E": 64,
+        "TOPK": 8,
+        "M": 128
+      }
+    },
+    {
+      "shape": "pub-prefill-8192",
+      "params": {
+        "E": 64,
+        "TOPK": 8,
+        "M": 8192
+      }
+    }
+  ],
+  "measure_mode": "event_batched",
+  "caliber": {
+    "what": "op_call",
+    "alloc": false,
+    "state": "hot",
+    "rounds": 3,
+    "timer": "hip_event",
+    "wrapper": "prebound",
+    "iters": 50
+  },
+  "runs": [
+    {
+      "skv": 0,
+      "variants": [
+        {
+          "tag": "skillhub-gating",
+          "ms": 0.03735999949276447,
+          "mad": 0.0034400001168251038,
+          "min_ms": 0.02703999914228916,
+          "delta_pct": 3.547673133852025,
+          "significant": false,
+          "why": "Δ=3.55% vs base=0.0361ms（3×MAD 判据）",
+          "maxdiff": null,
+          "rel": null
+        },
+        {
+          "tag": "triton-fused",
+          "ms": 0.03511900082230568,
+          "mad": 0.0031189993023872375,
+          "min_ms": 0.02687999978661537,
+          "delta_pct": -2.663520682331122,
+          "significant": false,
+          "why": "Δ=-2.66% vs base=0.0361ms（3×MAD 判据）",
+          "maxdiff": null,
+          "rel": null
+        }
+      ],
+      "shape": "pub-decode-128",
+      "params": {
+        "E": 64,
+        "TOPK": 8,
+        "M": 128
+      },
+      "base_ms": 0.036079999059438705,
+      "base_mad": 0.003519998863339424,
+      "base_min_ms": 0.02239999920129776
+    },
+    {
+      "skv": 0,
+      "variants": [
+        {
+          "tag": "skillhub-gating",
+          "ms": 0.03352000005543232,
+          "mad": 0.0034404993057250977,
+          "min_ms": 0.026559999212622643,
+          "delta_pct": 0.24073265880135697,
+          "significant": false,
+          "why": "Δ=0.24% vs base=0.0334ms（3×MAD 判据）",
+          "maxdiff": null,
+          "rel": null
+        },
+        {
+          "tag": "triton-fused",
+          "ms": 0.03232000023126602,
+          "mad": 0.002480500377714634,
+          "min_ms": 0.02800000086426735,
+          "delta_pct": -3.347837191017844,
+          "significant": false,
+          "why": "Δ=-3.35% vs base=0.0334ms（3×MAD 判据）",
+          "maxdiff": null,
+          "rel": null
+        }
+      ],
+      "shape": "pub-prefill-8192",
+      "params": {
+        "E": 64,
+        "TOPK": 8,
+        "M": 8192
+      },
+      "base_ms": 0.033439500257372856,
+      "base_mad": 0.0024800002574920654,
+      "base_min_ms": 0.026079999282956123
+    }
+  ]
+}

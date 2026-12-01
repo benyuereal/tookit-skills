@@ -1,0 +1,88 @@
+{
+  "triton": [
+    {
+      "uuid": "pub-decode-128",
+      "axes": {
+        "E": 64,
+        "TOPK": 8,
+        "M": 128
+      },
+      "median_ms": 0.00863999966531992,
+      "min_ms": 0.006719999946653843,
+      "iters": 50,
+      "warmup": 10,
+      "l2_flush_bytes": 33554432,
+      "stat_note": "median_ms = median of 12 independent graded runs (50 iters each, 10 warmup, 32MiB flush); min_ms = best single run min"
+    },
+    {
+      "uuid": "pub-prefill-8192",
+      "axes": {
+        "E": 64,
+        "TOPK": 8,
+        "M": 8192
+      },
+      "median_ms": 0.02223999984562397,
+      "min_ms": 0.020800000056624413,
+      "iters": 50,
+      "warmup": 10,
+      "l2_flush_bytes": 33554432,
+      "stat_note": "median_ms = median of 12 independent graded runs (50 iters each, 10 warmup, 32MiB flush); min_ms = best single run min"
+    }
+  ],
+  "triton_jit": [
+    {
+      "uuid": "pub-decode-128",
+      "axes": {
+        "E": 64,
+        "TOPK": 8,
+        "M": 128
+      },
+      "median_ms": 0.08575999736785889,
+      "min_ms": 0.0769599974155426,
+      "iters": 50,
+      "warmup": 10,
+      "l2_flush_bytes": 33554432
+    },
+    {
+      "uuid": "pub-prefill-8192",
+      "axes": {
+        "E": 64,
+        "TOPK": 8,
+        "M": 8192
+      },
+      "median_ms": 0.08240000158548355,
+      "min_ms": 0.07295999675989151,
+      "iters": 50,
+      "warmup": 10,
+      "l2_flush_bytes": 33554432
+    }
+  ],
+  "aiter": [
+    {
+      "uuid": "pub-decode-128",
+      "axes": {
+        "E": 64,
+        "TOPK": 8,
+        "M": 128
+      },
+      "median_ms": 0.03807999938726425,
+      "min_ms": 0.026079999282956123,
+      "iters": 50,
+      "warmup": 10,
+      "l2_flush_bytes": 33554432
+    },
+    {
+      "uuid": "pub-prefill-8192",
+      "axes": {
+        "E": 64,
+        "TOPK": 8,
+        "M": 8192
+      },
+      "median_ms": 0.041919998824596405,
+      "min_ms": 0.036320000886917114,
+      "iters": 50,
+      "warmup": 10,
+      "l2_flush_bytes": 33554432
+    }
+  ]
+}

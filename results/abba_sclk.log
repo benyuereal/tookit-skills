@@ -1,0 +1,36 @@
+=== r1 A 08:28:12 sclk=1200 hcu=0% ===
+  rc=0 sclk_after=1200 hcu_after=0%
+=== r1 D 08:28:32 sclk=1200 hcu=0% ===
+  rc=0 sclk_after=1200 hcu_after=0%
+=== r1 C 08:28:49 sclk=1200 hcu=0% ===
+  rc=0 sclk_after=1200 hcu_after=0%
+=== r1 C 08:29:29 sclk=1200 hcu=0% ===
+  rc=0 sclk_after=1200 hcu_after=0%
+=== r1 D 08:30:10 sclk=1200 hcu=0% ===
+  rc=0 sclk_after=1200 hcu_after=0%
+=== r1 A 08:30:26 sclk=1200 hcu=0% ===
+  rc=0 sclk_after=1200 hcu_after=0%
+=== r2 A 08:30:46 sclk=1200 hcu=0% ===
+  rc=0 sclk_after=1200 hcu_after=0%
+=== r2 D 08:31:06 sclk=1200 hcu=0% ===
+  rc=0 sclk_after=1200 hcu_after=0%
+=== r2 C 08:31:22 sclk=1200 hcu=0% ===
+  rc=0 sclk_after=1200 hcu_after=0%
+=== r2 C 08:32:03 sclk=1200 hcu=0% ===
+  rc=0 sclk_after=1200 hcu_after=0%
+=== r2 D 08:32:44 sclk=1200 hcu=0% ===
+  rc=0 sclk_after=1200 hcu_after=0%
+=== r2 A 08:33:00 sclk=1200 hcu=0% ===
+  rc=0 sclk_after=1200 hcu_after=0%
+=== r3 A 08:33:21 sclk=1200 hcu=0% ===
+  rc=0 sclk_after=1200 hcu_after=0%
+=== r3 D 08:33:40 sclk=1200 hcu=0% ===
+  rc=0 sclk_after=1200 hcu_after=0%
+=== r3 C 08:33:57 sclk=1200 hcu=0% ===
+  rc=0 sclk_after=1200 hcu_after=0%
+=== r3 C 08:34:38 sclk=1200 hcu=0% ===
+  rc=0 sclk_after=1200 hcu_after=0%
+=== r3 D 08:35:18 sclk=1200 hcu=0% ===
+  rc=0 sclk_after=1200 hcu_after=0%
+=== r3 A 08:35:35 sclk=1200 hcu=0% ===
+  rc=0 sclk_after=1200 hcu_after=0%
