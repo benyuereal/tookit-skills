@@ -31,6 +31,8 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 SKILLS = REPO / "Plugins" / "ops" / "skills"
+#: 题面目录（两个仓平级）。测试 monkeypatch 它，不要再从 REPO 现算。
+TASKS_DIR = REPO.parent / "toolkit-opbench" / "tasks"
 
 #: 能被 judge 当作「独立证据」的角色（judge.VENDOR_ROLES 的镜像）
 VENDOR_ROLES = {"competitor", "primary", "fallback"}
@@ -161,7 +163,63 @@ def check_card(card):
     else:
         add("bench_std 有完整五元组", None, "尚未出数（results/bench_std.json 不存在）")
 
+    # 7) `--shapes` 的字面量能不能对上某道题面（DISPATCH27 §3）
+    # 写死本身没错（那张卡就该测那几档），错的是**被复用到别的题时没人拦**：
+    # uuid 对不上一律 invalid:deliverable_schema，而这条要跑完几十分钟才暴露。
+    # 这里给 WARN（ok=None），不进 FAIL——它不是「这张卡坏了」，是「这张卡绑定了题」。
+    lit = _bench_shapes_literal(card)
+    if lit is not None:
+        keys = set()
+        if (card / "shapes.yaml").is_file():
+            try:
+                raw = _parse_yaml(card / "shapes.yaml")
+                keys = set(raw) if isinstance(raw, dict) else set()
+            except Exception:                        # noqa: BLE001
+                keys = set()
+        tasks_dir = TASKS_DIR
+        if not tasks_dir.is_dir():
+            add("--shapes 与某道题面一致", None,
+                "WARN: 找不到题面目录 %s，未校验" % tasks_dir)
+        else:
+            hit = None
+            for wl in sorted(tasks_dir.glob("*/workload.jsonl")):
+                try:
+                    want = {json.loads(x)["uuid"] for x in
+                            wl.read_text(encoding="utf-8").splitlines() if x.strip()}
+                except Exception:                    # noqa: BLE001
+                    continue
+                if want == keys:
+                    hit = wl.parent.name
+                    break
+            if hit:
+                add("--shapes 与某道题面一致", True, "绑定 %s" % hit)
+            else:
+                add("--shapes 与某道题面一致", None,
+                    "WARN: shapes=%s 在题面里找不到（复用到别的题会判 "
+                    "invalid:deliverable_schema）" % sorted(keys)[:6])
     return out
+
+
+def _bench_shapes_literal(card):
+    """candidates.yaml 的 `--shapes` 后面那串字面量；没有就 None。"""
+    cand = card / "candidates.yaml"
+    if not cand.is_file():
+        return None
+    try:
+        cd = _parse_yaml(cand)
+    except Exception:                                # noqa: BLE001
+        return None
+    # 卡有两种顶层格式（见 engine/card.py）：dict 或候选列表。老格式没有 defaults。
+    if not isinstance(cd, dict):
+        return None
+    defaults = cd.get("defaults")
+    if not isinstance(defaults, dict):
+        return None
+    args = defaults.get("bench_args") or []
+    for i, tok in enumerate(args):
+        if str(tok) == "--shapes" and i + 1 < len(args):
+            return str(args[i + 1])
+    return None
 
 
 def report(cards, as_json=False):
@@ -180,6 +238,11 @@ def report(cards, as_json=False):
         print("%s %-28s %d/%d" % (mark, name, len(items) - len(fails), len(items)))
         for item, ok, why in fails:
             print("    ✗ %-32s %s" % (item, why))
+        # WARN **必须打出来**：它的全部价值就是「复用时让人看见」。
+        # 只收集不显示等于没做（DISPATCH27 §3 的原话）。
+        for item, ok, why in items:
+            if ok is None and str(why).startswith("WARN"):
+                print("    ⚠ %-32s %s" % (item, str(why)[5:].strip()))
         bad_cards += bool(fails)
     print("\n%d 张卡，%d 张有 FAIL" % (len(rows), bad_cards))
     return rows

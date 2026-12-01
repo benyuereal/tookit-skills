@@ -87,3 +87,47 @@ def test_doctor_accepts_complete_stamp(tmp_path):
     card = _card_with_bench_std(tmp_path, doc)
     items = dict((i, ok) for i, ok, _ in D.check_card(card))
     assert items.get("bench_std 有完整五元组") is True
+
+
+# ------------------------------------- --shapes 绑定题面（DISPATCH27 §3）
+def _card_with_shapes(tmp_path, keys, bench_shapes):
+    card = tmp_path / "op-bind"
+    (card / "bench").mkdir(parents=True)
+    (card / "contract.yaml").write_text("op: bind\n", encoding="utf-8")
+    (card / "shapes.yaml").write_text(
+        "".join("%s:\n  params: {M: 8}\n" % k for k in keys), encoding="utf-8")
+    (card / "candidates.yaml").write_text(
+        "defaults:\n  bench_args: [--shapes, %s]\n" % bench_shapes, encoding="utf-8")
+    return card
+
+
+def _shapes_item(items):
+    for i, ok, why in items:
+        if i == "--shapes 与某道题面一致":
+            return ok, why
+    raise AssertionError("没有跑这条检查")
+
+
+def test_shapes_binding_matching_task_passes(tmp_path, monkeypatch):
+    tasks = tmp_path / "toolkit-opbench" / "tasks"
+    (tasks / "t1").mkdir(parents=True)
+    (tasks / "t1" / "workload.jsonl").write_text(
+        '{"uuid": "pub-1", "axes": {"M": 1}}\n{"uuid": "pub-2", "axes": {"M": 2}}\n',
+        encoding="utf-8")
+    monkeypatch.setattr(D, "TASKS_DIR", tasks)
+    card = _card_with_shapes(tmp_path, ["pub-1", "pub-2"], "pub-1,pub-2")
+    ok, why = _shapes_item(D.check_card(card))
+    assert ok is True and "t1" in why
+
+
+def test_shapes_binding_mismatch_is_warn_not_fail(tmp_path, monkeypatch):
+    """对不上是 WARN（ok=None），不是 FAIL：写死本身没错，错的是复用时没人看见。"""
+    tasks = tmp_path / "toolkit-opbench" / "tasks"
+    (tasks / "t1").mkdir(parents=True)
+    (tasks / "t1" / "workload.jsonl").write_text(
+        '{"uuid": "pub-1", "axes": {"M": 1}}\n', encoding="utf-8")
+    monkeypatch.setattr(D, "TASKS_DIR", tasks)
+    card = _card_with_shapes(tmp_path, ["pub-decode-128"], "pub-decode-128")
+    ok, why = _shapes_item(D.check_card(card))
+    assert ok is None, "必须 WARN 而不是 FAIL，否则会误伤所有绑定题面的卡"
+    assert "invalid:deliverable_schema" in why
