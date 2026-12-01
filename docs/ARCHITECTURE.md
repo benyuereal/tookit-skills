@@ -21,8 +21,15 @@
 | 入口 | 谁用 | 怎么进 | 它负责什么 |
 |---|---|---|---|
 | **`op-optimize`** | 人 / Agent | `Plugins/ops/skills/op-optimize/SKILL.md`（`CLAUDE.md` 指定的唯一入口） | 六步循环：定口径 → 复现基线 → 定位瓶颈 → 列候选 → 单实验 → 记账 |
-| **opbench 三臂** | 评测方 | `toolkit-opbench/harness/arms/{a,b,c}.py`（评测仓，与本仓同级） | 在题面逐字相同的前提下，比较 A 裸 / B 库清单 / C 完整 skill 的增益 |
+| **opbench 三臂** | 评测方 | `toolkit-opbench/harness/arms/{a,c,skillhub}.py`（评测仓，与本仓同级） | 在题面逐字相同的前提下，比较 A 裸 CC / C toolkit-skills / D SkillHub 的增益 |
 | **引擎 CLI** | 人 / 脚本 / CI | `Plugins/ops/engine/loop.py`、`iterate.py`、`scripts/advance.py` | 真正跑实验、判显著、落账、晋升基线与评分 |
+
+> **当前跑批的 opbench 三臂是 A / C / D，不是 A / B / C。**
+> `harness/arms/a.py` = 裸 Claude Code（`ARM="A"`, `USER="opb_a"`）；
+> `harness/arms/c.py` = 挂 toolkit-skills 插件（`ARM="C"`, `USER="opb_c"`）；
+> `harness/arms/skillhub.py` = 挂 SkillHub 插件（`ARM="D"`, `USER="opb_d"`）。
+> `harness/arms/b.py`（库清单臂）仍存在，但当前跑批不用。
+> 并行起臂用 `harness/launch_arms.sh`，默认 `--arms A,C,D`，按 `hy-smi` 挑 HCU<20% 的空闲卡。
 
 三个入口不是三条并行的产品线：opbench 通过被测 Agent 间接调用 skill，
 skill 最终落到 `loop.py run`；引擎 CLI 是同一套门禁的脚本化入口。
@@ -43,13 +50,14 @@ python3 -I scripts/card_sync.py --check
 
 ## 三、组件图
 
-节点数 25，按「入口 / 引擎 / 资产 / 产物」四层组织；箭头只画主干调用与读写。
+节点数 26，按「入口 / 引擎 / 资产 / 产物」四层组织；箭头只画主干调用与读写。
 
 ```mermaid
 flowchart TB
   subgraph ENTRY["使用入口"]
     OP["op-optimize / SKILL.md<br/>唯一入口：六步循环"]
-    OB["opbench 三臂<br/>A 裸 · B 库清单 · C 完整 skill"]
+    OB["opbench 三臂 A / C / D<br/>A 裸 CC · C toolkit-skills<br/>D SkillHub（opb_d）"]
+    LAUNCH["harness/launch_arms.sh<br/>并行起臂 · 挑空闲卡<br/>默认 --arms A,C,D"]
     CLI["引擎 CLI<br/>loop.py · iterate.py"]
   end
 
@@ -85,7 +93,8 @@ flowchart TB
   end
 
   OP --> LOOP
-  OB --> CLI
+  LAUNCH -->|"并行起臂"| OB
+  OB -.->|"被测 Agent 落到 CLI"| CLI
   CLI --> LOOP
   ITER -->|"loop.py run / claim"| LOOP
   ORCH --> BACK

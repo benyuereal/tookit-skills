@@ -129,7 +129,8 @@
   <!-- ============================ ① 组件图 ============================ -->
   <section class="panel" id="components">
     <h2>① 组件图：入口 · 引擎 · 资产 · 产物</h2>
-    <p class="hint">25 个节点。箭头只画主干调用与读写；完整职责与约束见表与 Markdown 版。</p>
+    <p class="hint">26 个节点。箭头只画主干调用与读写；完整职责与约束见表与 Markdown 版。</p>
+    <p class="hint"><strong>opbench 当前跑批三臂：</strong>A 裸 CC / C toolkit-skills / D SkillHub（<code>skillhub.py</code>，<code>ARM="D"</code>，<code>USER="opb_d"</code>）；<code>b.py</code> 存在但当前跑批不用。<code>launch_arms.sh</code> 并行起臂并按 <code>hy-smi</code> 挑空闲卡。</p>
     <div class="legend">
       <span><i class="sw entry"></i>使用入口</span>
       <span><i class="sw engine"></i>引擎（<code>Plugins/ops/engine/</code>）</span>
@@ -152,19 +153,26 @@
       <!-- 使用入口 -->
       <text class="band" x="40" y="26">使用入口</text>
       <g class="node entry">
-        <rect x="40" y="40" width="310" height="70" rx="9"/>
-        <text class="t" x="195" y="66" text-anchor="middle">op-optimize / SKILL.md</text>
-        <text class="s" x="195" y="88" text-anchor="middle">唯一入口：六步循环</text>
+        <rect x="30" y="40" width="270" height="82" rx="9"/>
+        <text class="t" x="165" y="64" text-anchor="middle">op-optimize / SKILL.md</text>
+        <text class="s" x="165" y="88" text-anchor="middle">唯一入口：六步循环</text>
       </g>
       <g class="node entry">
-        <rect x="390" y="40" width="310" height="70" rx="9"/>
-        <text class="t" x="545" y="66" text-anchor="middle">opbench 三臂</text>
-        <text class="s" x="545" y="88" text-anchor="middle">A 裸 · B 库清单 · C 完整 skill</text>
+        <rect x="320" y="40" width="300" height="82" rx="9"/>
+        <text class="t" x="470" y="64" text-anchor="middle">opbench 三臂 A / C / D</text>
+        <text class="s" x="470" y="84" text-anchor="middle">A 裸 CC · C toolkit-skills</text>
+        <text class="s" x="470" y="102" text-anchor="middle">D SkillHub（opb_d）</text>
       </g>
       <g class="node entry">
-        <rect x="740" y="40" width="310" height="70" rx="9"/>
-        <text class="t" x="895" y="66" text-anchor="middle">引擎 CLI</text>
-        <text class="s" x="895" y="88" text-anchor="middle">loop.py · iterate.py</text>
+        <rect x="650" y="40" width="280" height="82" rx="9"/>
+        <text class="t" x="790" y="64" text-anchor="middle">harness/launch_arms.sh</text>
+        <text class="s" x="790" y="84" text-anchor="middle">并行起多臂</text>
+        <text class="s" x="790" y="102" text-anchor="middle">自动挑 HCU&lt;20% 空闲卡</text>
+      </g>
+      <g class="node entry">
+        <rect x="960" y="40" width="250" height="82" rx="9"/>
+        <text class="t" x="1085" y="64" text-anchor="middle">引擎 CLI</text>
+        <text class="s" x="1085" y="88" text-anchor="middle">loop.py · iterate.py</text>
       </g>
 
       <!-- 引擎容器 -->
@@ -318,9 +326,9 @@
       </g>
 
       <!-- 入口边 -->
-      <path class="edge" d="M195,110 V175" marker-end="url(#a)"/>
-      <path class="edge" d="M700,75 H740" marker-end="url(#a)"/>
-      <path class="edge" d="M895,110 V135 H330 V175" marker-end="url(#a)"/>
+      <path class="edge" d="M165,122 V175" marker-end="url(#a)"/>
+      <path class="edge" d="M620,81 H650" marker-end="url(#a)"/>
+      <path class="edge" d="M1085,122 V135 H330 V175" marker-end="url(#a)"/>
 
       <!-- 引擎内部 -->
       <path class="edge" d="M470,218 H440" marker-end="url(#a)"/>
@@ -339,7 +347,7 @@
       <path class="edge dash" d="M440,255 V275 H850 V310 H870" marker-end="url(#a)"/>
       <path class="edge dash" d="M850,310 V416 H870" marker-end="url(#a)"/>
       <path class="edge dash" d="M850,416 V516 H870" marker-end="url(#a)"/>
-      <path class="edge" d="M420,175 V125 H1200 V160" marker-end="url(#a)"/>
+      <path class="edge" d="M420,175 V130 H1200 V160" marker-end="url(#a)"/>
       <path class="edge" d="M400,175 V136 H1455 V307 H1440" marker-end="url(#a)"/>
       <path class="edge" d="M840,480 H1160 V405 H1180" marker-end="url(#a)"/>
       <path class="edge" d="M1320,346 V464" marker-end="url(#a)"/>
@@ -351,8 +359,9 @@
       <path class="edge" d="M1360,204 H1445 V268 H1440" marker-end="url(#a)"/>
 
       <!-- 边标签 -->
-      <text class="el" x="212" y="146">入口</text>
-      <text class="el" x="600" y="147">loop.py run / claim</text>
+      <text class="el" x="176" y="146">入口</text>
+      <text class="el" x="636" y="74">并行起臂</text>
+      <text class="el" x="700" y="147">被测 Agent 落到 CLI</text>
       <text class="el" x="455" y="210">run / claim</text>
       <text class="el" x="182" y="284">调 loop.py</text>
       <text class="el" x="152" y="400">调用</text>
