@@ -47,6 +47,38 @@ def _load(p):
     return yaml.safe_load(p.read_text(encoding="utf-8")) or {}
 
 
+#: 失败文案模板（与判据分离：改文案不用碰判断逻辑）。
+#: 统一用 `_render(key, **ctx)` 出字符串，不在判据里拼消息。
+REFUTE_MSG = {
+    "no_mechanism": "{name}/{ref}：无 mechanism 也无 PMC 引用",
+    "too_short": "{name}/{ref}：mechanism 过短（{n} 字）",
+    "vague": "{name}/{ref}：mechanism 是空话 {mech!r}",
+    "frozen_missing": "{name} 的 candidates.yaml 不见了",
+    "frozen_shrunk": "{name}：冻结 {frozen} 条，实际只剩 {actual} 条 —— 条目被删了，冻结数要跟着降",
+    "body": "新增证伪必须写机制（机制能迁移，结论不能）：\n{items}",
+}
+
+
+def _render(key, **ctx):
+    """按模板出文案。**消息只在这里生成**，判据里只挑 key。"""
+    return REFUTE_MSG[key].format(**ctx)
+
+
+def _refute_problems(name, entry):
+    """一条证伪记录的失败项（返回模板渲染后的字符串列表，空 = 合格）。"""
+    ref = entry.get("id", "?")
+    mech = str(entry.get("mechanism") or "")
+    text = str(entry.get("why") or "") + mech
+    if not mech and not PMC_HINT.search(text):
+        return [_render("no_mechanism", name=name, ref=ref)]
+    out = []
+    if mech and len(mech) < MIN_LEN:
+        out.append(_render("too_short", name=name, ref=ref, n=len(mech)))
+    if mech and VAGUE.match(mech.strip()):
+        out.append(_render("vague", name=name, ref=ref, mech=mech))
+    return out
+
+
 class TestRefuteMechanism(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -61,25 +93,15 @@ class TestRefuteMechanism(unittest.TestCase):
             raise unittest.SkipTest("没有 candidates.yaml 或 PyYAML 未安装")
 
     def test_new_refutes_have_mechanism(self):
-        bad = []
+        findings = []
         for name, d in self.data.items():
             refs = d.get("refuted") or []
             frozen = LEGACY_FREEZE.get(name, 0)
-            # 只检查「冻结额度之外」的新条目（从末尾数）
             new_items = refs[frozen:] if len(refs) > frozen else []
-            for r in new_items:
-                rid = r.get("id", "?")
-                mech = str(r.get("mechanism") or "")
-                text = str(r.get("why") or "") + mech
-                if not mech and not PMC_HINT.search(text):
-                    bad.append("%s/%s：无 mechanism 也无 PMC 引用" % (name, rid))
-                    continue
-                if mech and len(mech) < MIN_LEN:
-                    bad.append("%s/%s：mechanism 过短（%d 字）" % (name, rid, len(mech)))
-                if mech and VAGUE.match(mech.strip()):
-                    bad.append("%s/%s：mechanism 是空话 %r" % (name, rid, mech))
-        self.assertEqual(bad, [],
-                         "新增证伪必须写机制（机制能迁移，结论不能）：\n" + "\n".join(bad))
+            for entry in new_items:
+                findings.extend(_refute_problems(name, entry))
+        self.assertEqual(findings, [],
+                         _render("body", items="\n".join(findings)))
 
     def test_freeze_counts_still_match(self):
         """冻结额度必须不小于实际存量——否则说明条目被删了，冻结数要跟着降。"""
@@ -87,7 +109,7 @@ class TestRefuteMechanism(unittest.TestCase):
         for name, frozen in LEGACY_FREEZE.items():
             d = self.data.get(name)
             if d is None:
-                bad.append("%s 的 candidates.yaml 不见了" % name)
+                bad.append(_render("frozen_missing", name=name))
                 continue
             n = len(d.get("refuted") or [])
             if n < frozen:
