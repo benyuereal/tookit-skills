@@ -53,6 +53,8 @@ class TestRefuteMechanism(unittest.TestCase):
         cls.data = {}
         for card in _cards_with_candidates():
             d = _load(card / "candidates.yaml")
+            if isinstance(d, list):          # 裸 list 是合法格式（见 card.normalize_candidates）
+                d = {"candidates": d}
             if d is not None:
                 cls.data[card.name] = d
         if not cls.data:

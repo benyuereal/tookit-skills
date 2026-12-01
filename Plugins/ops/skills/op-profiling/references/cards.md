@@ -27,7 +27,7 @@ PMC 读数分三级，**证据地位不同**：贴顶类（MBU/MFU 贴天花板�
 - 同一形状的三方对照表（本实现 / 对手实现 / 一个已知高效的 matmul）；两个比值的具体数值与口径（FLOPs、每个 MMA 的 FLOPs 数、CU 取值）。
 - 描述类事实只作线索列出，并说明为什么它不能区分（列出同样命中的对照 kernel）；若声称「卡在算力/内存」，给出 MBU/MFU 的完整分母（DRAM 字节 / 实测峰值 / FLOPs / CU）、来源与日期。
 ### 参考
-- Plugins/ops/skills/op-profiling/SKILL.md（§四 三级证据由人执行、§六 权威实现只产原值）与 scripts/pmc.py；Plugins/ops/skills/op-sparse-mla/ledger.md（§二 24：比值区分变体的实测记录）
+- Plugins/ops/skills/op-profiling/SKILL.md（§四 三级证据由人执行、§六 权威实现只产原值）与 scripts/pmc.py；Plugins/ops/skills/op-flash-mla/ledger.md（§二 24：比值区分变体的实测记录）
 - Plugins/ops/skills/op-roofline/SKILL.md（预测侧与实测侧对账的分工）
 
 ## OP-PROFILING-002 · 口径不全（缺分母/证据）时禁止写「到顶」

@@ -55,7 +55,10 @@ _IDENT_PAT = re.compile(
     r'(?:extern\s+"C"[^;{]*?(\w+)\s*\()'          # extern "C" 函数名
     r'|(?:__global__[^;{]*?(\w+)\s*\()'            # kernel 名
     r'|(?:#define\s+(\w+))'                        # 宏名
-    r'|(?:^\s*//\s*(.+)$)',                        # 行注释（取头注释用）
+    r'|(?:^\s*//\s*(.+)$)'                         # 行注释（取头注释用）
+    # .py/.py 风格的 Triton 源：`def` 名 与 `#` 注释同样是「标识符」
+    r'|(?:^\s*def\s+(\w+)\s*\()'
+    r'|(?:^\s*#\s*(.+)$)',
     re.MULTILINE)
 
 

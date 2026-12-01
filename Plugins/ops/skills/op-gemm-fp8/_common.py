@@ -14,7 +14,7 @@ inputs 位置参数顺序：(A, B) → out[M, N]
 import torch
 
 VARIANTS = ("tilelang", "tilelang-rs", "aiter", "hand-hip",
-            "tilelang-preshuffle", "hbird-gemm")
+            "tilelang-preshuffle", "hbird-gemm", "lightop-channelwise-kme")
 
 INPUT_NAMES = ("A", "B")
 
@@ -129,6 +129,36 @@ def _bt_cache(store, src):
     store[key] = (weakref.ref(src), out)
     return out
 
+
+
+def _lightop_kme_runner(A, B, **kw):
+    """lightop 的 hipBLASLt channelwise w8a8 GEMM（`_kme` 后缀必需）。
+
+    实测契约（2026-12-01）：A[M,K] e4m3、B 必须 **[N,K]**、C 返回 bf16；
+    scale_a/scale_b 要**列向量** [M,1]/[N,1] fp32（传 [M] 会广播错维度）；
+    没有 `_kme` 的那条报 ValueError: Unsupported input dtype。
+    """
+    from lightop.gemm_ops import native as _N
+    M, K = int(A.shape[0]), int(A.shape[1])
+    N = int(B.shape[1])
+    A8 = A if A.dtype == torch.float8_e4m3fn else A.to(torch.float8_e4m3fn)
+    BT = _bt_cache(_LO_KME, B)
+    nk = (M, N, K)
+    st = _LO_KME.get(nk)
+    if st is None:
+        st = _LO_KME[nk] = {
+            "sa": torch.ones(M, 1, dtype=torch.float32, device=A.device),
+            "sb": torch.ones(N, 1, dtype=torch.float32, device=A.device),
+        }
+    ok, out = _N.hipblaslt_w8a8_channelwise_gemm_kme(
+        A8, BT, st["sa"], st["sb"], M, N, K, "NT", torch.bfloat16)
+    if not ok:
+        raise RuntimeError("lightop channelwise_kme 返回 ok=False（%dx%dx%d）" % (M, N, K))
+    return out
+
+
+
+_LO_KME = {}
 
 _HB = {}
 _HB_REPO = "/workspace/hbird-gemm"
@@ -255,6 +285,8 @@ def get_runner(name, tilelang_root=None, **kwargs):
         return _tilelang_preshuffle_runner
     if name == "hbird-gemm":
         return _hbird_runner
+    if name == "lightop-channelwise-kme":
+        return _lightop_kme_runner
     raise RuntimeError(
         "变体 %r 的 adapter 尚未实现（**注意：aiter 实际已安装**，此前「需先安装」的措辞是错的）。原措辞：需先安装 TileLang(hcu) / aiter 的 FP8 GEMM 后端"
         "（见 variants.yaml 的 source 字段）。adapter 已就绪，缺的是后端——"

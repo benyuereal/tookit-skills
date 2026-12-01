@@ -125,7 +125,7 @@ python3 scripts/opcheck.py invariants  --contract <card>/contract.yaml --shape <
 
 ### 闸门什么时候自动跑（唯一一个 hook）
 
-`Plugins/ops/hooks/ops_gate.py` 是**唯一**的 PreToolUse hook（接线 `.claude/settings.json`），只挂四个动作，**不挂就不查**。`.claude/settings.json` 的 matcher 是 `Bash|Write|Edit`，每个动作进 hook 后先过一遍毫秒级的路径/命令字符串预筛（`_worth_checking`），不值得查就立刻放行 —— 普通 Bash 与普通写文件不会触发任何文件读取或全仓扫描：
+`Plugins/ops/hooks/ops_gate.py` 是**唯一**的 PreToolUse hook（接线 `Plugins/ops/hooks/hooks.json`），只挂四个动作，**不挂就不查**。`Plugins/ops/hooks/hooks.json` 的 matcher 是 `Bash|Write|Edit`，每个动作进 hook 后先过一遍毫秒级的路径/命令字符串预筛（`_worth_checking`），不值得查就立刻放行 —— 普通 Bash 与普通写文件不会触发任何文件读取或全仓扫描：
 
 | 动作 | 触发 | 查什么 |
 |---|---|---|
@@ -140,7 +140,7 @@ python3 scripts/opcheck.py invariants  --contract <card>/contract.yaml --shape <
 - **失败关闭**：门禁自身抛异常、脚本缺失、manifest 读不出、`result.json` 不是 JSON ⇒ 一律 `exit 2` 并说清坏在哪。**门禁自身出错绝不 `sys.exit(0)`**——那条路等于门禁一坏就全放行。
 - **编辑「已声明的源码」放行身份闸**：改源码本身就是制造漂移，拿身份闸拦自己自相矛盾；漂移由下一次 `run_bench` / `git_commit` 拦。
 - **认领靠内容不靠路径**：`manifest.json` / `result.json` 归哪张卡看文件里的 `op` 字段，不看 run 目录名（目录名是人起的，`2026-10-28-p04` 里没有算子名）——实测认错会让门禁把邻居的 manifest 当自己那份，于是**全程放行**，输出还写着「✓ 身份通过」。
-- **没有环境变量开关**：要停就改 `.claude/settings.json`——显式、看得见、进得了 diff；`OPS_GATE=0` 之类的后门会把「门禁坏了」和「门禁不存在」变成同一个状态。留痕写在 `runs/ops-gate.jsonl`（best-effort，不参与任何判定）。
+- **没有环境变量开关**：要停就改 `Plugins/ops/hooks/hooks.json`——显式、看得见、进得了 diff；`OPS_GATE=0` 之类的后门会把「门禁坏了」和「门禁不存在」变成同一个状态。留痕写在 `runs/ops-gate.jsonl`（best-effort，不参与任何判定）。
 
 ### 独立的一道门（F）：写 verified 资产先有提案
 > **bootstrap 说明**：本节首次写入时本机制尚不存在，当时无提案（那份自批的提案已删除——模型不能替用户声明批准）。**此后修改本节，同目录要有 `<目标文件名>.proposal.json`。**
@@ -173,7 +173,7 @@ python3 scripts/opcheck.py invariants  --contract <card>/contract.yaml --shape <
 | 层级 | 怎么做 |
 |---|---|
 | 单文件 | 给那个文件写一份带 `evidence` 的 `.proposal.json`。**它就是审批记录，应当进 diff 一起 review** |
-| 整条门 | 改 `.claude/settings.json` 的 `PreToolUse`：删掉这个 matcher，或把 `command` 指向你自己的脚本。显式、看得见、进得了 diff |
+| 整条门 | 改 `Plugins/ops/hooks/hooks.json` 的 `PreToolUse`：删掉这个 matcher，或把 `command` 指向你自己的脚本。显式、看得见、进得了 diff |
 | 不要怎么做 | `OPS_GATE=0` / `--no-gate` 之类的后门。它会把「门禁坏了」和「门禁不存在」变成同一个状态（本文件 §五 的同一条理由） |
 
 反例（这三类编辑不拦，`Plugins/ops/tests/test_ops_gate.py:TestVerifiedProposal` 里有对应用例）：

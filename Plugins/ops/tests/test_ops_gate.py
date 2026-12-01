@@ -250,7 +250,7 @@ class TestTriggers(Base):
             "%s %s" % (sys.executable, self.f.card / "bench" / "ab.py"))))
 
     def test_settings_matcher_is_narrow(self):
-        cfg = json.loads((REPO / ".claude" / "settings.json").read_text(encoding="utf-8"))
+        cfg = json.loads((REPO / "Plugins" / "ops" / "hooks" / "hooks.json").read_text(encoding="utf-8"))
         matcher = cfg["hooks"]["PreToolUse"][0]["matcher"]
         self.assertEqual(matcher, "Bash|Write|Edit")
         self.assertNotIn("MultiEdit", matcher)

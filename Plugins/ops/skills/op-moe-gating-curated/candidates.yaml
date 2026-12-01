@@ -124,7 +124,7 @@ candidates:
   class: residency
   variant: triton-block-e
   expect: "decode-m32 -5~10%"
-  expect_confidence: medium
+  expect_confidence: low
   expect_basis: "当前 triton-fused 用 BLOCK_E=next_pow2(64)=64；若改 32 两趟融合，减寄存器压力/提 occupancy。M 小时 launch 固定开销占比高，收益有限"
   note: "实现：kernels_triton.py 加 BLOCK_E=32 内核并注册到 VARIANTS"
 - id: triton-vec4

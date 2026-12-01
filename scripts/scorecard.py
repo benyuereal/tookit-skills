@@ -156,10 +156,22 @@ def ledger_rounds(cid):
         if not p.is_file():
             continue
         s = p.read_text(encoding="utf-8")
+        # **按轮切块**逐块判：要有决策词，**且**要有真测量（cand 是正数）。
+        # 只数标题 + 决策词会让 SKIPPED 轮（agent 没跑/引擎 run 失败）也计入 ——
+        # 2026-12-01 实测 op-flash-mla 三轮全是 SKIPPED（cand=-），D4 却照样 +1。
+        # **只数有实测的轮次**：轮标题数 与 决策词数 取小，再减掉 SKIPPED 轮。
+        # SKIPPED 的标记是 `cand=None` / `cand=-`（agent 没跑 / 引擎 run 失败），
+        # 这类轮次没有测量，不能让 D4 涨（2026-12-01 实测 op-flash-mla 三轮全
+        # SKIPPED，D4 却照样 +1）。逐个块判而不是全文匹配：别的块里的数字
+        # 不能替 SKIPPED 轮作证。
         heads = len(re.findall(r"(?m)^#{2,4}\s*(?:轮|Round|R)\s*\d", s))
-        acts = len(re.findall(DECISION_RE, s))   # 用常量，避免两处漂移
-        # 轮次口头计数 + 有决策词 才算「真轮次」；二者取小，防止只刷标题
-        return min(heads, acts) if heads else 0
+        acts = len(re.findall(DECISION_RE, s))
+        if not heads:
+            return 0
+        parts = re.split(r"(?m)^#{2,4}\s*(?:轮|Round|R)\s*\d[^\n]*\n", s)
+        skipped = sum(1 for blk in parts[1:]
+                      if re.search(r"cand\s*=\s*(?:None|-)(?![0-9.])", blk))
+        return max(0, min(heads, acts) - skipped)
     return 0
 
 

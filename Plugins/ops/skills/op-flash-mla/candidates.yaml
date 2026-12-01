@@ -69,6 +69,7 @@ directions:
     机制与反例见 SKILL.md §八。
 candidates:
 - id: mainloop_restage
+  variant: mla-mainloop-restage
   parent: prefetch_1slice
   direction: bypass-tilelang-codegen
   parent_surface: cross-lane-fold
@@ -90,6 +91,7 @@ candidates:
   expect_confidence: low
   expect_basis: 本条预期是**判据型**（多条件同时成立）或端到端指标，不是单一的"快了百分之几"。calibrate.py 无法把它折成数值比值，因此标 low —— 保留原文，不强行改成一个数（那会丢掉判据含义）。
 - id: maxn32
+  variant: mla-maxn32
   direction: shorten-max-chain
   parent_surface: barrier-width
   status: pending
@@ -102,6 +104,7 @@ candidates:
   expect_confidence: low
   expect_basis: 本条预期是**判据型**（多条件同时成立）或端到端指标，不是单一的"快了百分之几"。calibrate.py 无法把它折成数值比值，因此标 low —— 保留原文，不强行改成一个数（那会丢掉判据含义）。
 - id: bm64_vgpr_squeeze
+  variant: mla-bm64-vgpr-squeeze
   direction: raise-heads-per-wave
   parent_surface: occupancy
   status: pending
@@ -191,6 +194,8 @@ candidates:
   expect_confidence: low
   expect_basis: 本条预期是**判据型**（多条件同时成立）或端到端指标，不是单一的"快了百分之几"。calibrate.py 无法把它折成数值比值，因此标 low —— 保留原文，不强行改成一个数（那会丢掉判据含义）。
 - id: prefill_fp8_bh64
+  expect_confidence: low
+  expect_basis: "判据型：这条要回答的是「fp8 KV 的字节宽度能否把 prefill 从 22% 算力利用抬起来」，答案取决于 bh 与 h_q 的组合；给单一百分比会把两种结论混成一个数"
   direction: prefill-fp8-kv-bh64
   parent_surface: kv-byte-width
   status: pending
@@ -256,6 +261,8 @@ candidates:
     读放大前置检查：prefill 实测 h_q≤16 时 1 CTA/token 无冗余，h_q=64 时 4 CTA/token
     （2.88 vs 1.80 µs/token）；prefill 若按 M-block 分 CTA，先算行宽 × NUM_M_BLOCKS 再判收益。
 - id: prefill_gather_floor
+  expect_confidence: low
+  expect_basis: "判据型：这条只问「gather 是不是地板」，两种结果各自给出下一步；没有可预设的百分比"
   direction: prefill-gather-coalesce
   parent_surface: gather-transaction
   status: pending

@@ -47,3 +47,17 @@ tolerance:
 card_kind: selection
 selection_note: "本卡的目标不是写一个比厂商快的 GEMM —— 那不可能。 目标是回答：**在给定形状下，该用哪个库？它的上限是多少？** 因此 comparison 的正确形态是「库 A vs 库 B」， 而不是「自研 vs 厂商」。 历史上这张卡的 comparison 是 baseline_role=self（F.linear vs torch.mm）， 两个都是 torch 路径，B 项因此只得 8 分 —— **那个评分是对的**。"
 status: draft
+
+gates:
+  - name: correctness
+    template: correctness
+    required: true
+  - name: invariants
+    template: invariants
+    required: true
+  - name: perf
+    script: bench/ab.py
+    required: true
+    require: "median_ms <= baseline_ms * 1.02"
+    repeats: 3
+

@@ -66,7 +66,11 @@ shapes:
 last_verdict:
   status: measured
   kb_path: null
-  ratio: null
+  ratio:
+    kind: speedup
+    value: null
+    vs: skillhub-gating
+    unit: x
   conclusion: accuracy 门通过；baseline 的 MAD 与中位之比超过引擎门槛，判 INCONCLUSIVE 并要求重跑
   verified_on: '2026-12-01'
   inputs:
@@ -113,7 +117,7 @@ last_verdict:
       note: 双方都是「读 gating_output、写 fp32 权重 + int32 索引」，口径一致
   evidence:
   - path: .artifacts/local/op-moe-gating-curated_local/runs/loop/_ab.json
-    sha256: 6c84fb18c6e6a634c2664121c1579490d1db35633365ef4f4632481964178901
+    sha256: 9ff2a427c28030d761393f57f14ec6a4eeb38aad50945feb37d910c7b678ddcf
     verified_on: '2026-12-01'
   next_probe:
     surface: fusion-boundary

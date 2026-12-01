@@ -368,7 +368,7 @@ record_contract:
 # ─────────────────────────────────────────────────────────────────────────────
 field_mapping:
   loop_jsonl:
-    file: Plugins/ops/skills/op-rmsnorm-fused/runs/loop/20261124.jsonl
+    file: Plugins/ops/skills/op-moe-gating-curated/runs/loop/20261130.jsonl
     id: tag
     stage: direction + tag
     shape: shape.params / shape._name

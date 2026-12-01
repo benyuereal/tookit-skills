@@ -62,11 +62,19 @@ class TestAdapterContract(unittest.TestCase):
             self.assertTrue(bool((ref == got).all()), "ref-heavy 与 reference 不一致")
 
     def test_get_runner_refuses_without_backend(self):
+        """后端起不来就抛错，**绝不返回假实现**。
+
+        2026-12-01 更新：这张卡后来接入了可用的 skillhub-* 变体，原判据
+        「除 ref-heavy 外一律抛错」已经不成立。真正要守的是「不许假装」：
+        能返回的必须是可调用对象，不能返回 None / 桩；不能返回的必须抛
+        RuntimeError（不是静默失败）。
+        """
         for name in self.c.VARIANTS:
-            if name == "ref-heavy":
+            try:
+                fn = self.c.get_runner(name)
+            except RuntimeError:
                 continue
-            with self.assertRaises(RuntimeError):
-                self.c.get_runner(name)
+            self.assertTrue(callable(fn), "变体 %s 返回了非可调用对象" % name)
 
     def test_get_runner_rejects_unknown_variant(self):
         with self.assertRaises(ValueError):

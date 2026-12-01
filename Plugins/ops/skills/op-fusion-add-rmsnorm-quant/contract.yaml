@@ -52,3 +52,17 @@ tolerance:
   max_rel: 1.0e-2
   note: "量化本身有 int8 精度损失，但那是**被测对象的语义**，不是误差。 比较时应该在反量化后比，且 scale 也要对。"
 status: draft
+
+gates:
+  - name: correctness
+    template: correctness
+    required: true
+  - name: invariants
+    template: invariants
+    required: true
+  - name: perf
+    script: bench/ab.py
+    required: true
+    require: "median_ms <= baseline_ms * 1.02"
+    repeats: 3
+

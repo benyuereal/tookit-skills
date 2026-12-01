@@ -77,8 +77,8 @@ status: verified
 - 声称「物理不可达」须给出被压死的那一项（带宽/算力/LDS/寄存器/发射槽）与实测达成率。
 ### 参考
 - Plugins/ops/skills/op-gate/SKILL.md（§一 四道门、§二 四档决策、§三 融合额外门）与 Plugins/ops/skills/op-roofline/derive.py（地板与绑定约束的算法来源）
-- Plugins/ops/skills/op-roofline/constants.yaml（measured 峰值与 conflicts）与 Plugins/ops/skills/op-sparse-mla/candidates.yaml（directions / candidates / refuted 三段）
-- Plugins/ops/skills/op-sparse-mla/ledger.md（§二 结构结论、§三 已证伪）
+- Plugins/ops/skills/op-roofline/constants.yaml（measured 峰值与 conflicts）与 Plugins/ops/skills/op-flash-mla/candidates.yaml（directions / candidates / refuted 三段）
+- Plugins/ops/skills/op-flash-mla/ledger.md（§二 结构结论、§三 已证伪）
 
 ## OP-GATE-002 · 微基准输入布局必须与生产 kernel 输出布局一致
 ```yaml
@@ -104,8 +104,8 @@ status: verified
 - 生产几何的来源（wrapper 里实际传入的 stride / seq_lens / 块表构造代码位置）；微基准几何与生产几何的逐项对比表与签名断言。
 - bit 对比覆盖矩阵（形状 × 并发度 × 索引分布，含 -1 填充位置）；只测 per-query 时写明「不覆盖并发」及并发档判据（M=1 / M>1）。
 ### 参考
-- Plugins/ops/skills/op-gate/SKILL.md（§一 gate2 不变量、split_invariance；§六 常见误判）与 Plugins/ops/skills/op-sparse-mla/contract.yaml（layout_constraints、`-1` 必须后缀的约束）
-- Plugins/ops/skills/op-sparse-mla/bench/bench.py（`--mode workset`：消融前必须复现生产输入构造）与 Plugins/ops/skills/op-sparse-mla/_common.py（`run_isolated`：每个变体独立输入副本）
+- Plugins/ops/skills/op-gate/SKILL.md（§一 gate2 不变量、split_invariance；§六 常见误判）与 Plugins/ops/skills/op-flash-mla/contract.yaml（layout_constraints、`-1` 必须后缀的约束）
+- Plugins/ops/skills/op-flash-mla/bench/ab.py（`--mode workset`：消融前必须复现生产输入构造）与 Plugins/ops/skills/op-flash-mla/_common.py（`run_isolated`：每个变体独立输入副本）
 
 ## OP-GATE-003 · 百分位阈值假象：P99 越界可能只是慢步占比跨过割线
 ```yaml

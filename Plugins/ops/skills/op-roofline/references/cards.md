@@ -28,7 +28,7 @@ status: verified
 - 编译产物读数：`vgpr_count`、`vgpr_spill_count`、每 CU 驻留 CTA 数；相对倍数与口径（同卡同进程、median + MAD）。
 ### 参考
 - Plugins/ops/skills/op-roofline/SKILL.md（规则 R1 寄存器活集合、R6 LDS 预算、硬规则 4）；Plugins/ops/skills/op-roofline/references/rules.md（规则细则、反例与校准点）
-- Plugins/ops/skills/op-roofline/tools/hipbudget.py（R1 的可执行版，`--live`）；Plugins/ops/skills/op-optimize/SKILL.md（§五 反直觉清单：合并 buffer 的死法）；Plugins/ops/skills/op-sparse-mla/ledger.md（结构结论与已证伪记录）
+- Plugins/ops/skills/op-roofline/tools/hipbudget.py（R1 的可执行版，`--live`）；Plugins/ops/skills/op-optimize/SKILL.md（§五 反直觉清单：合并 buffer 的死法）；Plugins/ops/skills/op-flash-mla/ledger.md（结构结论与已证伪记录）
 
 ## OP-ROOFLINE-002 · packed 布局逼出窄向量化：尾部非对齐让访存效率掉到峰值零头
 
@@ -58,7 +58,7 @@ status: verified
 - 名义量 vs 有效量的折算（`effective_topk = mean(indices>=0) × topk`，适用于带 padding 的算子）。
 ### 参考
 - Plugins/ops/skills/op-roofline/SKILL.md（规则 R4：访问粒度决定有效带宽）；Plugins/ops/skills/op-roofline/references/rules.md（R4 的校准点与反例）；Plugins/ops/skills/op-contract/SKILL.md（§三 layout_constraints 的写法）
-- Plugins/ops/skills/op-sparse-mla/SKILL.md（§四 判据：mem-only 变体、packed 布局）；Plugins/ops/skills/op-bench/SKILL.md（铁律 1 输入布局、铁律 3 有效量折算）
+- Plugins/ops/skills/op-flash-mla/SKILL.md（§四 判据：mem-only 变体、packed 布局）；Plugins/ops/skills/op-bench/SKILL.md（铁律 1 输入布局、铁律 3 有效量折算）
 
 ## OP-ROOFLINE-003 · 带宽利用率按「实测可达峰值」算而非型号标称，且区分读/写/混合口径
 

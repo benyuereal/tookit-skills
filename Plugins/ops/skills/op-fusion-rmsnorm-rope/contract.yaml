@@ -60,3 +60,17 @@ tolerance:
   note: "bf16 有 7 位尾数，[2,4) 区间 1 ULP = 0.015625；2% 是 5 个 ULP，够宽松"
 
 status: draft
+
+gates:
+  - name: correctness
+    template: correctness
+    required: true
+  - name: invariants
+    template: invariants
+    required: true
+  - name: perf
+    script: bench/ab.py
+    required: true
+    require: "median_ms <= baseline_ms * 1.02"
+    repeats: 3
+
