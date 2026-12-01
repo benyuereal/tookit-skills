@@ -1,0 +1,774 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>toolkit-skills 算子优化引擎 · 架构图</title>
+<style>
+  :root{
+    --bg:#f5f7fb; --panel:#ffffff; --ink:#1e293b; --muted:#475569;
+    --line:#d8e0ec; --entry:#e0f2fe; --entry-line:#0284c7;
+    --engine:#eef2ff; --engine-line:#4f46e5; --asset:#ecfdf5; --asset-line:#059669;
+    --data:#fef3c7; --data-line:#d97706; --out:#fce7f3; --out-line:#db2777;
+    --ci:#f1f5f9; --ci-line:#64748b;
+  }
+  *{box-sizing:border-box}
+  body{
+    margin:0; padding:28px 22px 44px; background:var(--bg); color:var(--ink);
+    font-family:"Noto Sans CJK SC","Source Han Sans SC","PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    line-height:1.6;
+  }
+  main{max-width:1520px;margin:0 auto}
+  h1{font-size:26px;margin:0 0 6px;letter-spacing:.3px}
+  .lede{font-size:15px;color:var(--muted);margin:0 0 10px;max-width:1120px}
+  .meta{font-size:12.5px;color:#64748b;margin:0 0 22px}
+  section.panel{
+    background:var(--panel);border:1px solid var(--line);border-radius:12px;
+    padding:18px 20px 20px;margin:0 0 22px;box-shadow:0 1px 2px rgba(15,23,42,.04);
+  }
+  h2{font-size:18px;margin:0 0 4px}
+  .hint{font-size:13px;color:var(--muted);margin:0 0 12px}
+  svg{width:100%;height:auto;display:block}
+  .legend{display:flex;flex-wrap:wrap;gap:16px;font-size:12.5px;color:var(--muted);margin:4px 0 12px}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+  .sw{width:14px;height:14px;border-radius:3px;border:1.5px solid #94a3b8;display:inline-block}
+  .sw.entry{background:var(--entry);border-color:var(--entry-line)}
+  .sw.engine{background:var(--engine);border-color:var(--engine-line)}
+  .sw.asset{background:var(--asset);border-color:var(--asset-line)}
+  .sw.data{background:var(--data);border-color:var(--data-line)}
+  .sw.out{background:var(--out);border-color:var(--out-line)}
+  .sw.ci{background:var(--ci);border-color:var(--ci-line)}
+  .node rect{stroke-width:1.5}
+  .node .t{font-size:14px;font-weight:600;fill:#1e293b}
+  .node .s{font-size:11.5px;fill:#475569}
+  .node.entry rect{fill:var(--entry);stroke:var(--entry-line)}
+  .node.engine rect{fill:var(--engine);stroke:var(--engine-line)}
+  .node.asset rect{fill:var(--asset);stroke:var(--asset-line)}
+  .node.data rect{fill:var(--data);stroke:var(--data-line)}
+  .node.out rect{fill:var(--out);stroke:var(--out-line)}
+  .node.ci rect{fill:var(--ci);stroke:var(--ci-line)}
+  .band{font-size:12.5px;font-weight:600;fill:#64748b;letter-spacing:1px}
+  .frame{fill:none;stroke:#cbd5e1;stroke-width:1.5;stroke-dasharray:7 5}
+  .edge{fill:none;stroke:#64748b;stroke-width:1.5}
+  .edge.dash{stroke-dasharray:6 5}
+  .edge.hot{stroke:#db2777}
+  .arrow{fill:#64748b}
+  .arrow.hot{fill:#db2777}
+  .el{font-size:10.8px;fill:#334155;paint-order:stroke;stroke:#ffffff;stroke-width:4px;stroke-linejoin:round}
+  .lifeline{stroke:#cbd5e1;stroke-width:1.2;stroke-dasharray:5 5}
+  .msg{fill:none;stroke:#475569;stroke-width:1.6}
+  .msg.ret{stroke-dasharray:6 5}
+  .mlabel{font-size:11.2px;fill:#334155;paint-order:stroke;stroke:#ffffff;stroke-width:4px;stroke-linejoin:round}
+  .ptitle{font-size:13.5px;font-weight:600;fill:#1e293b}
+  .phead rect{stroke-width:1.5}
+  .note{font-size:11.5px;fill:#9f1239}
+  .small{font-size:11px;fill:#64748b}
+  table{border-collapse:collapse;width:100%;font-size:13.2px}
+  th,td{text-align:left;vertical-align:top;padding:9px 10px;border-bottom:1px solid #e2e8f0}
+  th{background:#f8fafc;font-weight:600;color:#334155}
+  td.num{white-space:nowrap;color:#475569;width:34px}
+  tr:last-child td{border-bottom:none}
+  code{font-family:"JetBrains Mono","SFMono-Regular",Consolas,monospace;font-size:12px;background:#f1f5f9;padding:1px 5px;border-radius:4px}
+  .reading{background:#f8fafc;border:1px solid var(--line);border-radius:10px;padding:14px 18px;font-size:13.5px;color:#334155}
+  .reading h2{font-size:16px;margin:0 0 6px}
+  .reading ol{margin:0;padding-left:20px}
+  .reading li{margin:3px 0}
+  /* 顶部锚点导航 */
+  nav.toc{
+    position:sticky; top:0; z-index:10; display:flex; flex-wrap:wrap; gap:8px;
+    background:rgba(245,247,251,.94); backdrop-filter:blur(6px);
+    padding:9px 0 10px; margin:0 0 18px; border-bottom:1px solid var(--line);
+  }
+  nav.toc a{
+    font-size:13px; color:#334155; text-decoration:none; padding:4px 11px;
+    border:1px solid var(--line); border-radius:99px; background:#fff;
+  }
+  nav.toc a:hover{border-color:var(--entry-line); color:var(--entry-line)}
+  section[id], div[id]{scroll-margin-top:64px}
+  /* 流动动画：虚线沿路径移动 */
+  @keyframes dashflow{ from{stroke-dashoffset:0} to{stroke-dashoffset:-32} }
+  .msg.anim-dash{stroke-dasharray:9 7; animation:dashflow .9s linear infinite}
+  .edge.anim-dash{stroke-dasharray:9 7; animation:dashflow 1.1s linear infinite}
+  @keyframes softpulse{0%,100%{opacity:.55}50%{opacity:1}}
+  .pulse{animation:softpulse 2.4s ease-in-out infinite}
+  circle.flow{filter:drop-shadow(0 0 3px rgba(219,39,119,.55))}
+  /* 示意图里的文件树 / 图标 */
+  .tree{font-family:"JetBrains Mono","SFMono-Regular",Consolas,monospace;font-size:12.5px;fill:#334155}
+  .tree .dir{fill:#1e293b;font-weight:600}
+  .tag{font-size:11px;fill:#475569}
+  .icon-stroke{fill:none;stroke:#4f46e5;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+  .icon-fill{fill:#eef2ff;stroke:#4f46e5;stroke-width:1.6}
+  .schema-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(440px,1fr));gap:20px}
+  .schema h3{font-size:14.5px;margin:0 0 4px;color:#334155}
+  .schema p{font-size:12.5px;color:var(--muted);margin:0 0 8px}
+  /* 无障碍：减少动态效果时关闭全部动画与流动圆点 */
+  @media (prefers-reduced-motion: reduce){
+    .msg.anim-dash,.edge.anim-dash,.pulse{animation:none !important}
+    .msg.anim-dash,.edge.anim-dash{stroke-dashoffset:0 !important}
+    circle.flow{display:none !important}
+  }
+  @media (max-width:760px){ body{padding:16px 10px} h1{font-size:21px} section.panel{padding:12px} }
+</style>
+</head>
+<body>
+<main>
+
+  <h1>toolkit-skills 算子优化引擎 · 架构图</h1>
+  <p class="lede"><strong>一句话定位：</strong>把「猜一个改动 → 手工跑 → 自己看数字说快了」换成一条可复现、可判定、可记账的单卡实验闭环；候选由人或模型提出，测量、显著性、精度、口径与记账由引擎裁决。</p>
+  <p class="meta">内容与 <code>docs/ARCHITECTURE.md</code> 对齐。节点与调用关系均在本仓库核实过；架构边界见 <code>docs/ENGINE.md</code>。</p>
+
+  <nav class="toc" aria-label="页面目录">
+    <a href="#components">① 组件图</a>
+    <a href="#sequence">② 一轮迭代时序</a>
+    <a href="#dataflow">③ 数据流</a>
+    <a href="#schematics">④ 示意图</a>
+    <a href="#constraints">⑤ 关键约束</a>
+    <a href="#reading">怎么读</a>
+  </nav>
+
+  <!-- ============================ ① 组件图 ============================ -->
+  <section class="panel" id="components">
+    <h2>① 组件图：入口 · 引擎 · 资产 · 产物</h2>
+    <p class="hint">25 个节点。箭头只画主干调用与读写；完整职责与约束见表与 Markdown 版。</p>
+    <div class="legend">
+      <span><i class="sw entry"></i>使用入口</span>
+      <span><i class="sw engine"></i>引擎（<code>Plugins/ops/engine/</code>）</span>
+      <span><i class="sw asset"></i>资产与工具链</span>
+      <span><i class="sw data"></i>纯数据</span>
+      <span><i class="sw out"></i>运行态产物</span>
+      <span><i class="sw ci"></i>CI 门禁</span>
+    </div>
+
+    <svg viewBox="0 0 1460 960" role="img" aria-label="组件图">
+      <defs>
+        <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" class="arrow"/>
+        </marker>
+        <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" class="arrow hot"/>
+        </marker>
+      </defs>
+
+      <!-- 使用入口 -->
+      <text class="band" x="40" y="26">使用入口</text>
+      <g class="node entry">
+        <rect x="40" y="40" width="310" height="70" rx="9"/>
+        <text class="t" x="195" y="66" text-anchor="middle">op-optimize / SKILL.md</text>
+        <text class="s" x="195" y="88" text-anchor="middle">唯一入口：六步循环</text>
+      </g>
+      <g class="node entry">
+        <rect x="390" y="40" width="310" height="70" rx="9"/>
+        <text class="t" x="545" y="66" text-anchor="middle">opbench 三臂</text>
+        <text class="s" x="545" y="88" text-anchor="middle">A 裸 · B 库清单 · C 完整 skill</text>
+      </g>
+      <g class="node entry">
+        <rect x="740" y="40" width="310" height="70" rx="9"/>
+        <text class="t" x="895" y="66" text-anchor="middle">引擎 CLI</text>
+        <text class="s" x="895" y="88" text-anchor="middle">loop.py · iterate.py</text>
+      </g>
+
+      <!-- 引擎容器 -->
+      <rect class="frame" x="20" y="140" width="820" height="520" rx="12"/>
+      <text class="band" x="40" y="164">Plugins/ops/engine/ —— 引擎（不含算子知识）</text>
+
+      <g class="node engine">
+        <rect x="40" y="175" width="400" height="90" rx="9"/>
+        <text class="t" x="240" y="203" text-anchor="middle">loop.py</text>
+        <text class="s" x="240" y="225" text-anchor="middle">单卡实验循环 · 六道门</text>
+        <text class="s" x="240" y="243" text-anchor="middle">判定 · 落账 · 唯一跑 bench 的地方</text>
+      </g>
+      <g class="node engine">
+        <rect x="470" y="175" width="340" height="90" rx="9"/>
+        <text class="t" x="640" y="203" text-anchor="middle">iterate.py</text>
+        <text class="s" x="640" y="225" text-anchor="middle">工作流反转：agent 只交实现</text>
+        <text class="s" x="640" y="243" text-anchor="middle">测量 / 判定 / 记账由引擎做</text>
+      </g>
+
+      <g class="node engine">
+        <rect x="40" y="300" width="270" height="82" rx="9"/>
+        <text class="t" x="175" y="326" text-anchor="middle">backends.py</text>
+        <text class="s" x="175" y="346" text-anchor="middle">Fake / WorkspaceGit</text>
+        <text class="s" x="175" y="363" text-anchor="middle">ClaudeAgent / EngineEvaluator</text>
+      </g>
+      <g class="node engine">
+        <rect x="330" y="300" width="240" height="82" rx="9"/>
+        <text class="t" x="450" y="326" text-anchor="middle">contract.py</text>
+        <text class="s" x="450" y="346" text-anchor="middle">IterationRecord · Backend</text>
+        <text class="s" x="450" y="363" text-anchor="middle">decide_verdict · 噪声策略</text>
+      </g>
+      <g class="node engine">
+        <rect x="590" y="300" width="220" height="82" rx="9"/>
+        <text class="t" x="700" y="326" text-anchor="middle">judge.py</text>
+        <text class="s" x="700" y="346" text-anchor="middle">生成 judge · GPU 校准</text>
+        <text class="s" x="700" y="363" text-anchor="middle">冻结容差（fail-closed）</text>
+      </g>
+
+      <g class="node engine">
+        <rect x="35" y="420" width="190" height="82" rx="9"/>
+        <text class="t" x="130" y="446" text-anchor="middle">orchestrator.py</text>
+        <text class="s" x="130" y="466" text-anchor="middle">迭代控制流 + CLI</text>
+        <text class="s" x="130" y="483" text-anchor="middle">循环拥有者</text>
+      </g>
+      <g class="node engine">
+        <rect x="240" y="420" width="190" height="82" rx="9"/>
+        <text class="t" x="335" y="446" text-anchor="middle">guard.py</text>
+        <text class="s" x="335" y="466" text-anchor="middle">命令级守卫</text>
+        <text class="s" x="335" y="483" text-anchor="middle">禁止直跑 bench</text>
+      </g>
+      <g class="node engine">
+        <rect x="445" y="420" width="190" height="82" rx="9"/>
+        <text class="t" x="540" y="446" text-anchor="middle">caliber.py</text>
+        <text class="s" x="540" y="466" text-anchor="middle">五元组指纹</text>
+        <text class="s" x="540" y="483" text-anchor="middle">缺字段即不可比</text>
+      </g>
+      <g class="node engine">
+        <rect x="650" y="420" width="190" height="82" rx="9"/>
+        <text class="t" x="745" y="446" text-anchor="middle">ledger.py</text>
+        <text class="s" x="745" y="466" text-anchor="middle">候选计划 · 判死 / stalled</text>
+        <text class="s" x="745" y="483" text-anchor="middle">overlay · replan</text>
+      </g>
+
+      <g class="node engine">
+        <rect x="35" y="540" width="190" height="82" rx="9"/>
+        <text class="t" x="130" y="566" text-anchor="middle">nextstep.py</text>
+        <text class="s" x="130" y="586" text-anchor="middle">「下一步」策略</text>
+        <text class="s" x="130" y="603" text-anchor="middle">唯一实现</text>
+      </g>
+      <g class="node engine">
+        <rect x="240" y="540" width="250" height="82" rx="9"/>
+        <text class="t" x="365" y="566" text-anchor="middle">scripts/measure_mode.py</text>
+        <text class="s" x="365" y="586" text-anchor="middle">测量模式单一真源</text>
+        <text class="s" x="365" y="603" text-anchor="middle">loop.py 按路径加载</text>
+      </g>
+
+      <!-- 资产 -->
+      <text class="band" x="900" y="146">资产、工具链与门禁</text>
+      <g class="node asset">
+        <rect x="870" y="160" width="280" height="82" rx="9"/>
+        <text class="t" x="1010" y="186" text-anchor="middle">instrument/</text>
+        <text class="s" x="1010" y="206" text-anchor="middle">render + prompts</text>
+        <text class="s" x="1010" y="223" text-anchor="middle">任务 / 报告 / judge</text>
+      </g>
+      <g class="node asset">
+        <rect x="870" y="262" width="280" height="96" rx="9"/>
+        <text class="t" x="1010" y="288" text-anchor="middle">skills/op-*</text>
+        <text class="s" x="1010" y="308" text-anchor="middle">卡数据：SKILL.md</text>
+        <text class="s" x="1010" y="325" text-anchor="middle">candidates · variants</text>
+        <text class="s" x="1010" y="342" text-anchor="middle">contract · bench/ab.py</text>
+      </g>
+      <g class="node asset">
+        <rect x="870" y="378" width="280" height="76" rx="9"/>
+        <text class="t" x="1010" y="404" text-anchor="middle">bench/ab.py</text>
+        <text class="s" x="1010" y="424" text-anchor="middle">卡内 A/B 适配器（每卡自带）</text>
+        <text class="s" x="1010" y="441" text-anchor="middle">同进程交替 A/B</text>
+      </g>
+      <g class="node asset">
+        <rect x="870" y="474" width="280" height="84" rx="9"/>
+        <text class="t" x="1010" y="500" text-anchor="middle">op-atlas/</text>
+        <text class="s" x="1010" y="520" text-anchor="middle">cards · families</text>
+        <text class="s" x="1010" y="537" text-anchor="middle">validate.py（E1–E8）</text>
+      </g>
+      <g class="node asset">
+        <rect x="870" y="578" width="280" height="86" rx="9"/>
+        <text class="t" x="1010" y="604" text-anchor="middle">scripts/</text>
+        <text class="s" x="1010" y="624" text-anchor="middle">bootstrap · advance · scorecard</text>
+        <text class="s" x="1010" y="641" text-anchor="middle">compare_bench · smoke_e2e …</text>
+      </g>
+      <g class="node data">
+        <rect x="870" y="684" width="280" height="96" rx="9"/>
+        <text class="t" x="1010" y="710" text-anchor="middle">data/ops/</text>
+        <text class="s" x="1010" y="730" text-anchor="middle">registry.json</text>
+        <text class="s" x="1010" y="747" text-anchor="middle">libraries-registry.yaml</text>
+        <text class="s" x="1010" y="764" text-anchor="middle">baseline_history.jsonl</text>
+      </g>
+      <g class="node ci">
+        <rect x="870" y="800" width="280" height="76" rx="9"/>
+        <text class="t" x="1010" y="826" text-anchor="middle">.github/workflows/ci.yml</text>
+        <text class="s" x="1010" y="846" text-anchor="middle">sanitize + evals + pytest</text>
+        <text class="s" x="1010" y="863" text-anchor="middle">atlas + smoke-e2e（DCU）</text>
+      </g>
+
+      <!-- 产物 -->
+      <text class="band" x="1200" y="146">运行态产物</text>
+      <g class="node out">
+        <rect x="1200" y="160" width="240" height="88" rx="9"/>
+        <text class="t" x="1320" y="186" text-anchor="middle">results/bench_std.json</text>
+        <text class="s" x="1320" y="206" text-anchor="middle">引擎写的交付物</text>
+        <text class="s" x="1320" y="223" text-anchor="middle">caliber / code / env</text>
+        <text class="s" x="1320" y="240" text-anchor="middle">window / denominator</text>
+      </g>
+      <g class="node out">
+        <rect x="1200" y="268" width="240" height="78" rx="9"/>
+        <text class="t" x="1320" y="294" text-anchor="middle">runs/loop/*.jsonl</text>
+        <text class="s" x="1320" y="314" text-anchor="middle">单卡权威流水</text>
+        <text class="s" x="1320" y="331" text-anchor="middle">decision · significant · acc_ok</text>
+      </g>
+      <g class="node out">
+        <rect x="1200" y="366" width="240" height="78" rx="9"/>
+        <text class="t" x="1320" y="392" text-anchor="middle">memory/ledger.jsonl</text>
+        <text class="s" x="1320" y="412" text-anchor="middle">跨卡检索索引</text>
+        <text class="s" x="1320" y="429" text-anchor="middle">只由引擎写</text>
+      </g>
+      <g class="node out">
+        <rect x="1200" y="464" width="240" height="88" rx="9"/>
+        <text class="t" x="1320" y="490" text-anchor="middle">scripts/scorecard.py</text>
+        <text class="s" x="1320" y="510" text-anchor="middle">D/C/Q 三维</text>
+        <text class="s" x="1320" y="527" text-anchor="middle">可机检评分</text>
+        <text class="s" x="1320" y="544" text-anchor="middle">写 docs/scorecard-history.jsonl</text>
+      </g>
+
+      <!-- 入口边 -->
+      <path class="edge" d="M195,110 V175" marker-end="url(#a)"/>
+      <path class="edge" d="M700,75 H740" marker-end="url(#a)"/>
+      <path class="edge" d="M895,110 V135 H330 V175" marker-end="url(#a)"/>
+
+      <!-- 引擎内部 -->
+      <path class="edge" d="M470,218 H440" marker-end="url(#a)"/>
+      <path class="edge" d="M175,300 V265" marker-end="url(#a)"/>
+      <path class="edge" d="M150,420 V382" marker-end="url(#a)"/>
+      <path class="edge" d="M225,440 H240" marker-end="url(#a)"/>
+      <path class="edge" d="M260,420 V405 H450 V382" marker-end="url(#a)"/>
+      <path class="edge" d="M270,420 V382" marker-end="url(#a)"/>
+      <path class="edge" d="M380,265 V278 H700 V300" marker-end="url(#a)"/>
+      <path class="edge" d="M410,265 V286 H580 V420" marker-end="url(#a)"/>
+      <path class="edge" d="M430,265 V285 H848 V450 H840" marker-end="url(#a)"/>
+      <path class="edge" d="M745,502 V520 H130 V540" marker-end="url(#a)"/>
+
+      <!-- 引擎 ↔ 资产 / 产物 -->
+      <path class="edge" d="M810,340 H850 V201 H870" marker-end="url(#a)"/>
+      <path class="edge dash" d="M440,255 V275 H850 V310 H870" marker-end="url(#a)"/>
+      <path class="edge dash" d="M850,310 V416 H870" marker-end="url(#a)"/>
+      <path class="edge dash" d="M850,416 V516 H870" marker-end="url(#a)"/>
+      <path class="edge" d="M420,175 V125 H1200 V160" marker-end="url(#a)"/>
+      <path class="edge" d="M400,175 V136 H1455 V307 H1440" marker-end="url(#a)"/>
+      <path class="edge" d="M840,480 H1160 V405 H1180" marker-end="url(#a)"/>
+      <path class="edge" d="M1320,346 V464" marker-end="url(#a)"/>
+      <path class="edge" d="M1150,516 H1200" marker-end="url(#a)"/>
+      <path class="edge" d="M870,620 H840" marker-end="url(#a)"/>
+      <path class="edge dash" d="M1010,684 V664" marker-end="url(#a)"/>
+      <path class="edge dash" d="M870,835 H858 V621 H870" marker-end="url(#a)"/>
+      <path class="edge dash" d="M870,732 H858 V520 H870" marker-end="url(#a)"/>
+      <path class="edge" d="M1360,204 H1445 V268 H1440" marker-end="url(#a)"/>
+
+      <!-- 边标签 -->
+      <text class="el" x="212" y="146">入口</text>
+      <text class="el" x="600" y="147">loop.py run / claim</text>
+      <text class="el" x="455" y="210">run / claim</text>
+      <text class="el" x="182" y="284">调 loop.py</text>
+      <text class="el" x="152" y="400">调用</text>
+      <text class="el" x="232" y="438">守卫</text>
+      <text class="el" x="356" y="414">契约</text>
+      <text class="el" x="352" y="398">调用</text>
+      <text class="el" x="510" y="270">精度门容差</text>
+      <text class="el" x="516" y="300">caliber stamp</text>
+      <text class="el" x="842" y="422">append_record</text>
+      <text class="el" x="440" y="528">读流水</text>
+      <text class="el" x="828" y="334">render</text>
+      <text class="el" x="610" y="270">读 candidates / contract</text>
+      <text class="el" x="760" y="330">调 bench/ab.py</text>
+      <text class="el" x="900" y="508">sync last_verdict</text>
+      <text class="el" x="760" y="122">write_bench_std</text>
+      <text class="el" x="1388" y="150">写流水</text>
+      <text class="el" x="1000" y="474">镜像索引</text>
+      <text class="el" x="1330" y="420">评分输入</text>
+      <text class="el" x="1160" y="510">comparison</text>
+      <text class="el" x="845" y="614">调 CLI</text>
+      <text class="el" x="1024" y="676">只读</text>
+      <text class="el" x="864" y="760">smoke_e2e</text>
+      <text class="el" x="864" y="640">validate / pytest</text>
+      <text class="el" x="1398" y="238">读交付物</text>
+    </svg>
+  </section>
+
+  <!-- ============================ ② 一轮迭代时序 ============================ -->
+  <section class="panel" id="sequence">
+    <h2>② 一轮迭代的时序：agent 只交实现，引擎测 / 判 / 记</h2>
+    <p class="hint"><code>iterate.py</code> 把本轮反馈渲染成 prompt，Agent 改代码；测量权、判定权和记账权都在引擎。</p>
+
+    <svg viewBox="0 0 1460 880" role="img" aria-label="一轮迭代时序图">
+      <defs>
+        <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+        </marker>
+      </defs>
+
+      <!-- 泳道头 -->
+      <g class="phead">
+        <g class="node entry"><rect x="25" y="24" width="170" height="54" rx="9"/><text class="ptitle" x="110" y="56" text-anchor="middle">Agent</text></g>
+        <g class="node engine"><rect x="215" y="24" width="170" height="54" rx="9"/><text class="ptitle" x="300" y="56" text-anchor="middle">iterate.py</text></g>
+        <g class="node engine"><rect x="405" y="24" width="170" height="54" rx="9"/><text class="ptitle" x="490" y="56" text-anchor="middle">loop.py</text></g>
+        <g class="node asset"><rect x="595" y="24" width="170" height="54" rx="9"/><text class="ptitle" x="680" y="56" text-anchor="middle">bench/ab.py</text></g>
+        <g class="node engine"><rect x="785" y="24" width="170" height="54" rx="9"/><text class="ptitle" x="870" y="56" text-anchor="middle">judge / caliber</text></g>
+        <g class="node out"><rect x="975" y="24" width="170" height="54" rx="9"/><text class="ptitle" x="1060" y="56" text-anchor="middle">runs + ledger</text></g>
+        <g class="node out"><rect x="1165" y="24" width="170" height="54" rx="9"/><text class="ptitle" x="1250" y="56" text-anchor="middle">scorecard</text></g>
+      </g>
+
+      <!-- 生命线 -->
+      <line class="lifeline" x1="110" y1="78" x2="110" y2="820"/>
+      <line class="lifeline" x1="300" y1="78" x2="300" y2="820"/>
+      <line class="lifeline" x1="490" y1="78" x2="490" y2="820"/>
+      <line class="lifeline" x1="680" y1="78" x2="680" y2="820"/>
+      <line class="lifeline" x1="870" y1="78" x2="870" y2="820"/>
+      <line class="lifeline" x1="1060" y1="78" x2="1060" y2="820"/>
+      <line class="lifeline" x1="1250" y1="78" x2="1250" y2="820"/>
+
+      <!-- 1 -->
+      <path class="msg anim-dash" d="M110,140 H300" marker-end="url(#b)"/>
+      <text class="mlabel" x="205" y="132" text-anchor="middle">提交实现 / 改动（只交代码）</text>
+      <!-- 2 -->
+      <path class="msg anim-dash" d="M300,205 H490" marker-end="url(#b)"/>
+      <text class="mlabel" x="395" y="197" text-anchor="middle">loop.py run &lt;tag&gt; --bench-std</text>
+      <!-- 3 -->
+      <path class="msg anim-dash" d="M490,270 H680" marker-end="url(#b)"/>
+      <text class="mlabel" x="585" y="262" text-anchor="middle">同进程交替 A/B（base 每轮重测）</text>
+      <!-- 4 -->
+      <path class="msg ret anim-dash" d="M680,335 H490" marker-end="url(#b)"/>
+      <text class="mlabel" x="585" y="327" text-anchor="middle">JSON：base / cand、MAD、maxdiff</text>
+      <!-- 5 -->
+      <path class="msg anim-dash" d="M490,400 H870" marker-end="url(#b)"/>
+      <text class="mlabel" x="680" y="392" text-anchor="middle">精度主口径 + 3×MAD 显著性 + measure_mode 前置门</text>
+      <!-- 6 -->
+      <path class="msg ret anim-dash" d="M870,465 H490" marker-end="url(#b)"/>
+      <text class="mlabel" x="680" y="457" text-anchor="middle">ACCEPTED_* / REJECTED_* / INCONCLUSIVE</text>
+      <!-- 7 -->
+      <path class="msg anim-dash" d="M490,530 H1060" marker-end="url(#b)"/>
+      <text class="mlabel" x="775" y="522" text-anchor="middle">append runs/loop/*.jsonl（并镜像 memory/ledger.jsonl）</text>
+      <!-- 8 -->
+      <path class="msg anim-dash" d="M300,595 H490" marker-end="url(#b)"/>
+      <text class="mlabel" x="395" y="587" text-anchor="middle">claim --tag（五项审计）</text>
+      <!-- 9 -->
+      <path class="msg anim-dash" d="M490,660 H1060" marker-end="url(#b)"/>
+      <text class="mlabel" x="775" y="652" text-anchor="middle">promote → runs/loop/base.json + baseline_history.jsonl</text>
+      <!-- 10 -->
+      <path class="msg anim-dash" d="M1060,725 H1250" marker-end="url(#b)"/>
+      <text class="mlabel" x="1155" y="717" text-anchor="middle">记录 / atlas / 卡片 → D/C/Q</text>
+
+      <!-- 说明 -->
+      <rect x="25" y="770" width="1310" height="54" rx="9" fill="#fff7ed" stroke="#fdba74" stroke-width="1.4"/>
+      <text class="note" x="42" y="792">run 永不拒绝：没口径、没精度也能跑（用于筛方向）。</text>
+      <text class="note" x="42" y="812">拦人的是 claim（五项）与 promote（四道验证）；iterate 只从 --json 末行读机器契约，不解析中文文案。</text>
+    </svg>
+  </section>
+
+  <!-- ============================ ③ 数据流 ============================ -->
+  <section class="panel" id="dataflow">
+    <h2>③ 数据流：一张卡的产物怎么走</h2>
+    <p class="hint">从权威流水到交付物，再到比较、图谱与评分；五元组是唯一的“可比性”凭证。图中沿主链流动的圆点表示数据方向（减少动态效果时自动关闭）。</p>
+
+    <svg viewBox="0 0 1460 540" role="img" aria-label="数据流图">
+      <defs>
+        <marker id="c" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+        </marker>
+      </defs>
+
+      <!-- 流动圆点：沿主链 runs → bench_std → compare → atlas → scorecard。
+           画在节点之前，进入节点框时被遮挡，只在连接线上可见。 -->
+      <path id="flowMain" d="M290,218 H1020 V276 V320 H890 V360 V405 H1080" fill="none" stroke="none"/>
+      <circle class="flow" r="4.6" fill="#db2777">
+        <animateMotion dur="6s" repeatCount="indefinite" begin="0s"><mpath href="#flowMain"/></animateMotion>
+      </circle>
+      <circle class="flow" r="3.8" fill="#4f46e5">
+        <animateMotion dur="6s" repeatCount="indefinite" begin="-3s"><mpath href="#flowMain"/></animateMotion>
+      </circle>
+
+      <g class="node data">
+        <rect x="30" y="40" width="280" height="76" rx="9"/>
+        <text class="t" x="170" y="66" text-anchor="middle">scripts/caliber_stamp.py</text>
+        <text class="s" x="170" y="86" text-anchor="middle">旧文件标 comparable=false</text>
+        <text class="s" x="170" y="103" text-anchor="middle">不改数字</text>
+      </g>
+
+      <g class="node out">
+        <rect x="30" y="170" width="260" height="96" rx="9"/>
+        <text class="t" x="160" y="196" text-anchor="middle">runs/loop/*.jsonl</text>
+        <text class="s" x="160" y="216" text-anchor="middle">实验记录（权威）</text>
+        <text class="s" x="160" y="233" text-anchor="middle">decision · significant</text>
+        <text class="s" x="160" y="250" text-anchor="middle">measure_mode · acc_ok</text>
+      </g>
+
+      <g class="node engine">
+        <rect x="340" y="160" width="280" height="116" rx="9"/>
+        <text class="t" x="480" y="186" text-anchor="middle">loop.py::write_bench_std</text>
+        <text class="s" x="480" y="206" text-anchor="middle">每档用自己的 uuid / params</text>
+        <text class="s" x="480" y="223" text-anchor="middle">+ caliber stamp</text>
+        <text class="s" x="480" y="240" text-anchor="middle">uuid 撞车/缺失 → 拒写</text>
+        <text class="s" x="480" y="257" text-anchor="middle">agent 不能手搓交付物</text>
+      </g>
+
+      <g class="node out">
+        <rect x="670" y="170" width="300" height="96" rx="9"/>
+        <text class="t" x="820" y="196" text-anchor="middle">results/bench_std.json</text>
+        <text class="s" x="820" y="216" text-anchor="middle">caliber · code · env</text>
+        <text class="s" x="820" y="233" text-anchor="middle">window · denominator</text>
+        <text class="s" x="820" y="250" text-anchor="middle">缺 stamp → comparable=false</text>
+      </g>
+
+      <g class="node engine">
+        <rect x="1020" y="160" width="280" height="116" rx="9"/>
+        <text class="t" x="1160" y="186" text-anchor="middle">scripts/compare_bench.py</text>
+        <text class="s" x="1160" y="206" text-anchor="middle">只认五元组</text>
+        <text class="s" x="1160" y="223" text-anchor="middle">口径 / 代码 md5 / sclk ≤5%</text>
+        <text class="s" x="1160" y="240" text-anchor="middle">干净窗口 / 同一分母</text>
+        <text class="s" x="1160" y="257" text-anchor="middle">任一不符 → NOT_COMPARABLE</text>
+      </g>
+
+      <g class="node out">
+        <rect x="760" y="360" width="260" height="90" rx="9"/>
+        <text class="t" x="890" y="386" text-anchor="middle">op-atlas/cards/*.yaml</text>
+        <text class="s" x="890" y="406" text-anchor="middle">last_verdict.comparison</text>
+        <text class="s" x="890" y="423" text-anchor="middle">ratio 必须带 vs</text>
+        <text class="s" x="890" y="440" text-anchor="middle">validate.py E1–E8</text>
+      </g>
+
+      <g class="node out">
+        <rect x="1080" y="360" width="280" height="96" rx="9"/>
+        <text class="t" x="1220" y="386" text-anchor="middle">scripts/scorecard.py</text>
+        <text class="s" x="1220" y="406" text-anchor="middle">D 深度 / C 覆盖 / Q 质量</text>
+        <text class="s" x="1220" y="423" text-anchor="middle">每个检查点从仓库事实算</text>
+        <text class="s" x="1220" y="440" text-anchor="middle">不接受人工填报字段</text>
+        <text class="s" x="1220" y="457" text-anchor="middle">写 docs/scorecard-history.jsonl</text>
+      </g>
+
+      <g class="node asset">
+        <rect x="30" y="360" width="260" height="90" rx="9"/>
+        <text class="t" x="160" y="386" text-anchor="middle">scripts/opbench_progress.py</text>
+        <text class="s" x="160" y="406" text-anchor="middle">三臂进度（只读）</text>
+        <text class="s" x="160" y="423" text-anchor="middle">uuid 是否合题面</text>
+        <text class="s" x="160" y="440" text-anchor="middle">impl 是否缺</text>
+      </g>
+
+      <g class="node asset">
+        <rect x="340" y="370" width="280" height="80" rx="9"/>
+        <text class="t" x="480" y="396" text-anchor="middle">scripts/card_doctor.py</text>
+        <text class="s" x="480" y="416" text-anchor="middle">卡片可复核性体检</text>
+        <text class="s" x="480" y="433" text-anchor="middle">口径 / 证据源 / 精度门</text>
+      </g>
+
+      <!-- 箭头 -->
+      <path class="edge" d="M290,218 H340" marker-end="url(#c)"/>
+      <path class="edge" d="M620,218 H670" marker-end="url(#c)"/>
+      <path class="edge" d="M970,218 H1020" marker-end="url(#c)"/>
+      <path class="edge" d="M1160,276 V320 H890 V360" marker-end="url(#c)"/>
+      <path class="edge" d="M1020,405 H1080" marker-end="url(#c)"/>
+      <path class="edge" d="M820,266 V310 H160 V360" marker-end="url(#c)"/>
+      <path class="edge" d="M880,266 V330 H480 V370" marker-end="url(#c)"/>
+      <path class="edge dash" d="M310,78 H670 V170" marker-end="url(#c)"/>
+      <path class="edge" d="M160,266 V320 H1220 V360" marker-end="url(#c)"/>
+
+      <text class="el" x="300" y="210">读记录 + 取五元组</text>
+      <text class="el" x="626" y="210">引擎写</text>
+      <text class="el" x="982" y="210">只认五元组</text>
+      <text class="el" x="922" y="352">可比的 comparison</text>
+      <text class="el" x="1034" y="398">评分输入</text>
+      <text class="el" x="420" y="304">三臂进度</text>
+      <text class="el" x="560" y="324">体检证据</text>
+      <text class="el" x="430" y="70">缺字段 = 不可比</text>
+      <text class="el" x="520" y="314">记录 → 评分</text>
+
+      <rect x="30" y="482" width="1330" height="40" rx="8" fill="#fef2f2" stroke="#fca5a5" stroke-width="1.3"/>
+      <text class="note" x="46" y="507">红线：compare_bench 的任一五元组不符 → NOT_COMPARABLE 并非零退出；“看起来两列都有数”不等于可比。</text>
+    </svg>
+  </section>
+
+  <!-- ============================ ④ 示意图 ============================ -->
+  <section class="panel" id="schematics">
+    <h2>④ 示意图：三个最常看的局部</h2>
+    <p class="hint">全部内联 SVG，无外链、无位图。① 一张卡长什么样；② 一轮迭代的四个动作；③ 一条结论要过的门。</p>
+
+    <div class="schema-grid">
+
+      <div class="schema">
+        <h3>图 4-1 · 一张卡的目录结构</h3>
+        <p>卡里只放这一张卡独有的东西：契约、形状、候选、变体与测量适配器。</p>
+        <svg viewBox="0 0 1000 430" role="img" aria-label="一张卡的目录结构示意图">
+          <defs>
+            <marker id="t" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+              <path d="M0,0 L10,5 L0,10 z" fill="#64748b"/>
+            </marker>
+          </defs>
+
+          <g class="node asset">
+            <rect x="30" y="20" width="380" height="54" rx="9"/>
+            <path class="icon-stroke" style="stroke:#059669" d="M50,38 h16 l6,7 h18 v18 h-40 z"/>
+            <text class="tree dir" x="112" y="54">op-silu-mul/</text>
+          </g>
+
+          <line x1="70" y1="74" x2="70" y2="390" stroke="#94a3b8" stroke-width="1.5"/>
+          <g class="tree">
+            <line x1="70" y1="114" x2="130" y2="114" stroke="#94a3b8"/><rect x="130" y="100" width="300" height="28" rx="6" fill="#ffffff" stroke="#cbd5e1"/><text x="144" y="119">SKILL.md</text>
+            <line x1="70" y1="146" x2="130" y2="146" stroke="#94a3b8"/><rect x="130" y="132" width="300" height="28" rx="6" fill="#ffffff" stroke="#cbd5e1"/><text x="144" y="151">candidates.yaml</text>
+            <line x1="70" y1="178" x2="130" y2="178" stroke="#94a3b8"/><rect x="130" y="164" width="300" height="28" rx="6" fill="#ffffff" stroke="#cbd5e1"/><text x="144" y="183">variants.yaml</text>
+            <line x1="70" y1="210" x2="130" y2="210" stroke="#94a3b8"/><rect x="130" y="196" width="300" height="28" rx="6" fill="#ffffff" stroke="#cbd5e1"/><text x="144" y="215">contract.yaml</text>
+            <line x1="70" y1="242" x2="130" y2="242" stroke="#94a3b8"/><rect x="130" y="228" width="300" height="28" rx="6" fill="#ffffff" stroke="#cbd5e1"/><text x="144" y="247">shapes.yaml</text>
+            <line x1="70" y1="274" x2="130" y2="274" stroke="#94a3b8"/><rect x="130" y="260" width="300" height="28" rx="6" fill="#ffffff" stroke="#cbd5e1"/><text x="144" y="279">bench/ab.py</text>
+            <line x1="70" y1="306" x2="130" y2="306" stroke="#94a3b8"/><rect x="130" y="292" width="300" height="28" rx="6" fill="#ffffff" stroke="#cbd5e1"/><text x="144" y="311">bench/acc_probe.py</text>
+            <line x1="70" y1="338" x2="130" y2="338" stroke="#94a3b8"/><rect x="130" y="324" width="300" height="28" rx="6" fill="#ffffff" stroke="#cbd5e1"/><text x="144" y="343">_common.py（参考实现）</text>
+            <line x1="70" y1="370" x2="130" y2="370" stroke="#94a3b8" stroke-dasharray="4 4"/><rect x="130" y="356" width="300" height="28" rx="6" fill="#fdf2f8" stroke="#f9a8d4" stroke-dasharray="4 4"/><text x="144" y="375">runs/loop/*.jsonl</text>
+          </g>
+
+          <rect x="480" y="98" width="470" height="80" rx="8" fill="#ecfdf5" stroke="#6ee7b7"/>
+          <text class="tag" x="496" y="120">卡数据（人读 + 引擎读）</text>
+          <text class="tag" x="496" y="140">SKILL.md / candidates / variants</text>
+          <text class="tag" x="496" y="160">contract（精度容差）· shapes（档位）</text>
+
+          <rect x="480" y="190" width="470" height="68" rx="8" fill="#eef2ff" stroke="#a5b4fc"/>
+          <text class="tag" x="496" y="212">测量适配器（每卡自带）</text>
+          <text class="tag" x="496" y="233">ab.py：同进程交替 A/B + --json；acc_probe：精度探针</text>
+
+          <rect x="480" y="270" width="470" height="50" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+          <text class="tag" x="496" y="292">参考实现：正确性的唯一锚（bootstrap 故意留 NotImplementedError）</text>
+          <text class="tag" x="496" y="310">_common.py · reference / get_runner</text>
+
+          <rect x="480" y="332" width="470" height="52" rx="8" fill="#fdf2f8" stroke="#f9a8d4"/>
+          <text class="tag" x="496" y="354">运行态：runs/ 被 .gitignore 覆盖；权威流水跟着卡走</text>
+          <text class="tag" x="496" y="372">引擎写，不是 agent 手写</text>
+        </svg>
+      </div>
+
+      <div class="schema">
+        <h3>图 4-2 · 一轮迭代的四个动作</h3>
+        <p>Agent 只交实现；测量、判定、记账各有唯一归属。</p>
+        <svg viewBox="0 0 1000 300" role="img" aria-label="一轮迭代四个动作示意图">
+          <defs>
+            <marker id="u" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+            </marker>
+          </defs>
+
+          <g class="node entry">
+            <rect x="30" y="60" width="200" height="130" rx="12"/>
+            <path class="icon-stroke" style="stroke:#0284c7" d="M70,145 l52,-52 l22,22 l-52,52 l-28,6 z"/>
+            <path class="icon-stroke" style="stroke:#0284c7" d="M118,97 l14,14"/>
+            <text class="t" x="130" y="178" text-anchor="middle">Agent 改实现</text>
+          </g>
+          <g class="node engine">
+            <rect x="290" y="60" width="200" height="130" rx="12"/>
+            <circle class="icon-stroke" cx="366" cy="118" r="26" stroke="#4f46e5"/>
+            <path class="icon-stroke" d="M366,118 L384,104" stroke="#4f46e5"/>
+            <path class="icon-stroke" d="M346,132 A26,26 0 0 1 366,92" stroke="#4f46e5"/>
+            <text class="t" x="390" y="178" text-anchor="middle">loop.py run</text>
+          </g>
+          <g class="node engine">
+            <rect x="550" y="60" width="200" height="130" rx="12"/>
+            <rect class="icon-fill" x="626" y="92" width="46" height="50" rx="7"/>
+            <path class="icon-stroke" d="M638,118 l10,10 l18,-20" stroke="#4f46e5"/>
+            <text class="t" x="650" y="178" text-anchor="middle">判定</text>
+          </g>
+          <g class="node out">
+            <rect x="810" y="60" width="160" height="130" rx="12"/>
+            <rect x="850" y="92" width="78" height="50" rx="6" fill="#ffffff" stroke="#db2777"/>
+            <line x1="864" y1="106" x2="914" y2="106" stroke="#db2777" stroke-width="2"/>
+            <line x1="864" y1="120" x2="914" y2="120" stroke="#db2777" stroke-width="2"/>
+            <line x1="864" y1="134" x2="904" y2="134" stroke="#db2777" stroke-width="2"/>
+            <text class="t" x="890" y="178" text-anchor="middle">记录 / 晋升</text>
+          </g>
+
+          <path class="edge anim-dash" d="M230,125 H290" marker-end="url(#u)"/>
+          <path class="edge anim-dash" d="M490,125 H550" marker-end="url(#u)"/>
+          <path class="edge anim-dash" d="M750,125 H810" marker-end="url(#u)"/>
+
+          <text class="tag" x="130" y="220" text-anchor="middle">只交代码，不交数字</text>
+          <text class="tag" x="390" y="220" text-anchor="middle">六道门 + 同批 A/B</text>
+          <text class="tag" x="650" y="220" text-anchor="middle">精度 / 3×MAD / measure_mode</text>
+          <text class="tag" x="890" y="220" text-anchor="middle">runs/loop + base.json</text>
+        </svg>
+      </div>
+
+      <div class="schema" style="grid-column:1/-1">
+        <h3>图 4-3 · 一条结论要过的门</h3>
+        <p>越往右越“可 claim”；每一道都有机器判据，不靠模型口述。</p>
+        <svg viewBox="0 0 1360 240" role="img" aria-label="结论门链示意图">
+          <defs>
+            <marker id="v" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+              <path d="M0,0 L10,5 L0,10 z" fill="#475569"/>
+            </marker>
+          </defs>
+
+          <g class="node asset">
+            <rect x="20" y="70" width="170" height="76" rx="10"/>
+            <text class="t" x="105" y="104" text-anchor="middle">候选</text>
+            <text class="s" x="105" y="127" text-anchor="middle">candidates.yaml</text>
+          </g>
+          <g class="node engine">
+            <rect x="240" y="70" width="210" height="76" rx="10"/>
+            <text class="t" x="345" y="100" text-anchor="middle">六道门（run）</text>
+            <text class="s" x="345" y="122" text-anchor="middle">登记 / 归因 / done_when</text>
+            <text class="s" x="345" y="138" text-anchor="middle">方向预算 / 已证伪 / 天花板</text>
+          </g>
+          <g class="node engine">
+            <rect x="500" y="70" width="220" height="76" rx="10"/>
+            <text class="t" x="610" y="100" text-anchor="middle">判定 decide</text>
+            <text class="s" x="610" y="122" text-anchor="middle">精度主口径（硬门）</text>
+            <text class="s" x="610" y="138" text-anchor="middle">3×MAD · measure_mode</text>
+          </g>
+          <g class="node out">
+            <rect x="770" y="70" width="220" height="76" rx="10"/>
+            <text class="t" x="880" y="100" text-anchor="middle">claim 五项</text>
+            <text class="s" x="880" y="122" text-anchor="middle">口径 / 复跑 / 实现定位</text>
+            <text class="s" x="880" y="138" text-anchor="middle">环境冻结 / 精度证据</text>
+          </g>
+          <g class="node out">
+            <rect x="1040" y="70" width="220" height="76" rx="10"/>
+            <text class="t" x="1150" y="100" text-anchor="middle">promote 四道</text>
+            <text class="s" x="1150" y="122" text-anchor="middle">claim PASS · 五元组完整</text>
+            <text class="s" x="1150" y="138" text-anchor="middle">3×MAD 更快 · 非同一份代码</text>
+          </g>
+
+          <path class="edge anim-dash" d="M190,108 H240" marker-end="url(#v)"/>
+          <path class="edge anim-dash" d="M450,108 H500" marker-end="url(#v)"/>
+          <path class="edge anim-dash" d="M720,108 H770" marker-end="url(#v)"/>
+          <path class="edge anim-dash" d="M990,108 H1040" marker-end="url(#v)"/>
+          <path class="edge anim-dash" d="M1260,108 H1320" marker-end="url(#v)"/>
+
+          <text class="tag" x="1290" y="92" text-anchor="middle">结论</text>
+          <text class="tag" x="1290" y="140" text-anchor="middle">可进报告</text>
+
+          <rect x="20" y="176" width="1320" height="42" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+          <text class="tag" x="36" y="202">run 永不拒绝（可筛方向）；claim / promote 才拦。缺一行证据，结论就只能停在 held，不能升级成“快了 x%”。</text>
+        </svg>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ============================ ⑤ 关键约束 ============================ -->
+  <section class="panel" id="constraints">
+    <h2>⑤ 关键约束清单（每条都有机器判据）</h2>
+    <p class="hint">摘自 <code>CLAUDE.md</code> 与 <code>docs/ENGINE.md</code>；表中“出处”列指向仓库内文件。</p>
+    <table>
+      <thead>
+        <tr><th class="num">#</th><th>约束</th><th>机器怎么保证</th><th>出处</th></tr>
+      </thead>
+      <tbody>
+        <tr><td class="num">1</td><td>实验只经 <code>loop.py run</code>，不直接调 <code>bench/ab.py</code></td><td><code>engine/guard.py::guard_no_bench</code> 拦截；<code>loop.py</code> 是唯一跑 bench 的地方</td><td><code>CLAUDE.md</code>；<code>docs/HOW-TO-USE.md</code> §8.3</td></tr>
+        <tr><td class="num">2</td><td>任何「快了多少」必须同批 base + 可 claim 的 <code>measure_mode</code>（<code>CLAUDE.md</code> 默认写 <code>event_isolated</code>；代码另接受与 opbench 同协议的 <code>event_batched</code>）</td><td><code>caliber.py</code> 记 mode；<code>measure_mode.claimable</code> 拒绝 <code>back_to_back</code></td><td><code>CLAUDE.md</code>；<code>scripts/measure_mode.py</code></td></tr>
+        <tr><td class="num">3</td><td>新卡登记用 <code>scripts/card_sync.py</code>，别手工补 5 处</td><td><code>--check</code> + CI；5 处 = 卡片 / registry.json / INDEX.md / ops/SKILL.md / gaps.md</td><td><code>CLAUDE.md</code>；<code>scripts/card_sync.py</code></td></tr>
+        <tr><td class="num">4</td><td>“做出东西”需三条同时成立：显著 + 口径 + 精度；相对基线 ratio &lt; 0.95</td><td>记录里 <code>significant / measure_mode / acc_ok</code>；卡片 <code>last_verdict.comparison.ratio</code></td><td><code>CLAUDE.md</code> 判定表；<code>docs/OPBENCH-USAGE.md</code> §三</td></tr>
+        <tr><td class="num">5</td><td><code>runs/loop/*.jsonl</code> 权威，<code>memory/ledger.jsonl</code> 只是索引</td><td><code>loop.py::append_record</code> 写流水，顺手镜像一条索引</td><td><code>docs/ENGINE.md</code> §二</td></tr>
+        <tr><td class="num">6</td><td>引擎不含算子知识；<code>data/</code> 不含代码；<code>skill/</code> 不 import engine</td><td>契约测试 + 目录规则</td><td><code>docs/ENGINE.md</code> §一</td></tr>
+        <tr><td class="num">7</td><td><code>measure_mode</code> 是独立前置门，不能折进显著性检验</td><td><code>judge()</code> 只判噪声（MAD），判不了偏差；<code>measure_mode</code> 单独拦</td><td><code>scripts/measure_mode.py</code> 文件头</td></tr>
+        <tr><td class="num">8</td><td>缺五元组 = 不可比较 = 拒收</td><td><code>caliber.py</code> 只认指纹；<code>compare_bench.py</code> 非零退出</td><td><code>engine/caliber.py</code>；<code>scripts/compare_bench.py</code></td></tr>
+        <tr><td class="num">9</td><td><code>claim</code> 五项：口径可 claim / 可复现 / 实现可定位 / 环境已冻结 / 有精度证据</td><td><code>loop.py::CLAIM_CHECKS</code>，任一项 FAIL 即 FAIL</td><td><code>engine/loop.py</code></td></tr>
+        <tr><td class="num">10</td><td>完成判定由外部命令裁决，不由模型口述</td><td><code>done_when</code> 返回 0 才允许 <code>adopted</code>；否则 rc=2</td><td><code>op-optimize/SKILL.md</code> §七；<code>loop.py::cmd_verify</code></td></tr>
+        <tr><td class="num">11</td><td>judge 生成/校准失败必须 fail-closed</td><td><code>judge.py</code> 生成不出 → rc=2，且不写 <code>tolerance.json</code></td><td><code>engine/judge.py</code>；<code>engine/JUDGE-CONTRACT.md</code></td></tr>
+        <tr><td class="num">12</td><td><code>run</code> 永不拒绝，<code>claim</code> 才拦</td><td>约束面是断言面：探索实验可跑，但没过的记录不能升级成结论</td><td><code>loop.py::claim_gate</code></td></tr>
+        <tr><td class="num">13</td><td>索引必须与真相源一致</td><td><code>op-atlas/validate.py</code> E1–E8；CI 里 <code>sync_index.py --check</code> + <code>gen_gaps.py --check</code></td><td><code>docs/ENGINE.md</code>；<code>.github/workflows/ci.yml</code></td></tr>
+        <tr><td class="num">14</td><td>端到端链路必须串跑，不能只验单层</td><td><code>scripts/smoke_e2e.py</code> 六步：候选 → 出数 → 主仓 ledger → 证据 → claim → 计分器；CI 的 DCU runner 跑它</td><td><code>scripts/smoke_e2e.py</code>；<code>.github/workflows/ci.yml</code></td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <div class="reading" id="reading">
+    <h2>怎么读这张图</h2>
+    <ol>
+      <li><strong>先看入口，再看引擎。</strong>人从 <code>op-optimize</code> 进，评测方从 opbench 三臂进，脚本与 CI 从引擎 CLI 进；三条路最后都落到 <code>loop.py run</code>。</li>
+      <li><strong>看方向。</strong>Agent 只改实现；<code>iterate.py</code> 负责派活与读回 <code>--json</code>；<code>loop.py</code> 拥有测量权、判定权和记账权。</li>
+      <li><strong>看产物。</strong><code>runs/loop/*.jsonl</code> 是权威，<code>results/bench_std.json</code> 是交付物；两者都由引擎写，不是 Agent 手搓。</li>
+      <li><strong>看红线。</strong>五元组缺一即不可比；claim 五项缺一即 FAIL；judge 失败即 fail-closed。</li>
+    </ol>
+  </div>
+
+</main>
+</body>
+</html>
