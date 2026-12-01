@@ -1,20 +1,21 @@
 {
   "streak": {
-    "flash-attention-fwd": 4,
-    "fusion-add-rmsnorm-quant": 2,
-    "fusion-rmsnorm-rope": 2,
-    "fusion-rope-kv-write": 2,
-    "fusion-silu-mul-quant": 2,
-    "mlp-gelu-geglu": 4,
-    "moe-swiglu-fused": 4,
-    "moe-w8a8": 4,
-    "mqa-logits": 4,
-    "rope-mla": 4,
-    "rope": 4,
-    "sparse-mla": 4
+    "flash-attention-fwd": 5,
+    "flash-mla": 1,
+    "fusion-add-rmsnorm-quant": 3,
+    "fusion-rmsnorm-rope": 3,
+    "fusion-rope-kv-write": 3,
+    "fusion-silu-mul-quant": 3,
+    "mlp-gelu-geglu": 5,
+    "moe-swiglu-fused": 5,
+    "moe-w8a8": 5,
+    "mqa-logits": 5,
+    "rope-mla": 5,
+    "rope": 5
   },
   "missing": [
     "flash-attention-fwd",
+    "flash-mla",
     "fusion-add-rmsnorm-quant",
     "fusion-rmsnorm-rope",
     "fusion-rope-kv-write",
@@ -24,7 +25,6 @@
     "moe-w8a8",
     "mqa-logits",
     "rope-mla",
-    "rope",
-    "sparse-mla"
+    "rope"
   ]
 }

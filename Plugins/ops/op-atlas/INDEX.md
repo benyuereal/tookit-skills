@@ -56,6 +56,7 @@
 | [`moe-align-permute`](cards/moe-align-permute.yaml) | moe | draft | — | bandwidth | ref-heavy 通过正确性门；容差为零（纯搬运）；无性能实测 |
 | [`moe-combine-reduce`](cards/moe-combine-reduce.yaml) | moe | draft | — | bandwidth | 已降 draft：连续 3 批缺可补证据。原 ratio=780 无… |
 | [`moe-dispatch-combine`](cards/moe-dispatch-combine.yaml) | moe | draft | — | mixed | 无实测：索引卡，实现层待按证据推进 |
+| [`moe-gating-curated`](cards/moe-gating-curated.yaml) | moe | measured | — | latency | accuracy 门通过；baseline 的 MAD 与中位之比超… |
 | [`moe-grouped-gemm-bf16`](cards/moe-grouped-gemm-bf16.yaml) | moe | measured | — | compute | grouped BF16 GEMM 达 80 TFLOPS，与 ca… |
 | [`moe-grouped-gemm`](cards/moe-grouped-gemm.yaml) | moe | draft | — | mixed | 无本算子独立实测；grouped 比稠密循环快一条来自 librar… |
 | [`moe-pipeline-fusion`](cards/moe-pipeline-fusion.yaml) | moe | measured | — | mixed | M/exp<32 用部分融合，>64 用全拆分；全融合不可用 |

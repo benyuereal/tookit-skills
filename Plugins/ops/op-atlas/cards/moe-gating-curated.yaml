@@ -1,0 +1,147 @@
+id: moe-gating-curated
+title: MoE gating（top-k softmax，题面逐项一致版）
+family: moe
+math: "p = softmax(gating_output, -1); w, i = topk(p, K) 降序；w 是原始概率，不归一化"
+status: measured
+layer: kernel
+op_card: Plugins/ops/skills/op-moe-gating-curated
+variants:
+- repo: in-house
+  library_profile_ref: libraries.md §2
+  file_hint: baselines/skillhub_gating.py（D 臂交付的 gating_topk_softmax.py，单 kernel 融合 softmax+top8）
+  tier: structural
+  law_ref: null
+  source_ref:
+    path: Plugins/ops/skills/op-moe-gating-curated/baselines/skillhub_gating.py
+    symbol: gating_topk_softmax
+  l1_exempt_reason: 源码拷贝（D 臂交付文件），不是可 import 的包；入口是 _common.get_runner("skillhub-gating")
+  best_for:
+  - decode m128
+  - prefill 8k
+  not_for: []
+  pros:
+  - 单 kernel 融合，launch 次数最少
+  - 预绑定 launcher 把 CPU 派发从 ~31us 降到 ~6us
+  cons:
+  - 精确并列时按值掩码会让 idx 重复（详见 skills/op-moe-gating-curated/SKILL.md）
+  role: competitor
+- repo: in-house
+  library_profile_ref: libraries.md §2
+  file_hint: impl_gating_topk_softmax.py（Triton 单 kernel，BLOCK_M/num_warps 按 M 选）
+  tier: structural
+  law_ref: null
+  source_ref:
+    path: Plugins/ops/skills/op-moe-gating-curated/impl_gating_topk_softmax.py
+    symbol: gating_topk_softmax
+  l1_exempt_reason: 自研 Triton kernel，不是可 import 的包；入口是 _common.get_runner("triton-fused")
+  best_for:
+  - decode m128
+  - prefill 8k
+  not_for: []
+  pros:
+  - 可继续按 BLOCK_E / 向量化 / 融合 index 迭代
+  cons: []
+  role: unverified
+semantics:
+  formula: p = softmax(gating_output, -1); w, i = topk(p, K)，w 为原始概率不归一化
+  inputs:
+  - gating_output (M,E) fp32
+  outputs:
+  - topk_weights (M,K) fp32
+  - topk_indices (M,K) int32
+  traffic_passes:
+    reads: 1
+    writes: 2
+    passes: 3
+    source: 题面：读 M×E fp32，写 M×K fp32 + M×K int32
+  mutates_inputs: []
+ceiling:
+  kind: roofline_model
+  ref: Plugins/ops/skills/op-moe-gating-curated/contract.yaml
+  bound: latency
+  note: 全题 2.5 MiB、kernel 本体 2-5us；协议口径下由 launch/flush 主导，不是带宽受限
+shapes:
+- pub-decode-128
+- pub-prefill-8192
+last_verdict:
+  status: measured
+  kb_path: null
+  ratio: null
+  conclusion: accuracy 门通过；baseline 的 MAD 与中位之比超过引擎门槛，判 INCONCLUSIVE 并要求重跑
+  verified_on: '2026-12-01'
+  inputs:
+    gating_output: "[M, 64] fp32"
+  outputs:
+    topk_weights: "[M, 8] fp32"
+    topk_indices: "[M, 8] int32"
+  regimes:
+    decode:
+      kind: bandwidth
+      m: pub-decode-128
+      value: null
+      unmeasured: true
+      note: 只测了协议口径的 µs，未折算带宽
+      denominator:
+        source: bw-ladder.yaml:2_read_only
+        value: null
+        why: decode 逐 token，读 gating_output 主导
+    prefill:
+      kind: compute-bound
+      m: pub-prefill-8192
+      value: null
+      unmeasured: true
+      note: 只测了协议口径的 µs，未折算 TFLOPS
+      denominator:
+        source: constants.yaml:compute.bf16_gemm_peak_tf
+        value: null
+        why: 大 M 时算力主导
+  comparison:
+    baseline: skillhub-gating
+    baseline_role: competitor
+    cand: triton-fused
+    cand_us: 34.56
+    base_us: 30.08
+    ratio: 1.1489
+    significant: false
+    measure_mode: event_batched
+    verdict: INCONCLUSIVE
+    ts: '2026-12-01T09:35:00'
+    alignment:
+      inputs: 1
+      outputs: 2
+      traffic_passes: 3
+      note: 双方都是「读 gating_output、写 fp32 权重 + int32 索引」，口径一致
+  evidence:
+  - path: .artifacts/local/op-moe-gating-curated_local/runs/loop/_ab.json
+    sha256: 6c84fb18c6e6a634c2664121c1579490d1db35633365ef4f4632481964178901
+    verified_on: '2026-12-01'
+  next_probe:
+    surface: fusion-boundary
+    hypothesis: 卡内调用层每轮多约 5us（同代码实测），把这一层压到与 D 自己的脚本相同
+    expected: 同实现经本卡路径的 µs 降到对方脚本的水平
+    stop_if: 若压缩后 ABBA 三条重复方向仍不一致，说明剩余差在实现而非路径
+    effort: 1h
+modify_path:
+  kind: replace-call
+  what: 用单 kernel 融合 softmax+topk 替换 torch 的 softmax+topk 两步
+  how: gating_topk_softmax(gating_output, topk_weights, topk_indices)
+  requires: E/K 从形状取；tie-break 需与参考核对
+hard_preconditions:
+- statement: topk_indices 是离散量，任何数值容差都不适用，必须逐位比较
+  check: python3 Plugins/ops/skills/op-moe-gating-curated/bench/acc_probe.py triton-fused --shape pub-decode-128
+soft_preconditions:
+- 建议 hot 态测量（冷启动会被首调虚高污染）
+- 同卡同频；跨窗口的绝对 µs 不可比
+surfaces:
+- launch-bound
+- protocol-flush
+updated: '2026-12-01'
+baseline_ref:
+  impl: in-house/源码树
+  role: competitor
+  traffic_passes:
+    reads: 1
+    writes: 2
+    passes: 3
+    source: 题面（M×E fp32 读、M×K fp32 + M×K int32 写）
+  note: bench 时拿这条当性能基准

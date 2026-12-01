@@ -1,9 +1,9 @@
 # GAPS —— 已知未覆盖与证据缺口（生成物，勿手改）
 
 > 由 `scripts/gen_gaps.py` 生成。改这张表请改脚本或卡片，不要直接编辑本文件。
-> 生成时间：2026-11-27 09:29
+> 生成时间：2026-12-01 09:28
 >
-> **它防的是「用覆盖数掩盖深度不足」。** 54 张卡容易被当成全覆盖，
+> **它防的是「用覆盖数掩盖深度不足」。** 57 张卡容易被当成全覆盖，
 > 实际有 12 张挂不上可复跑证据、4 个家族零实测。
 
 ## 一、证据缺口（`missing_evidence`）
@@ -12,18 +12,18 @@
 
 | 卡片 | 连续缺证据批数 | 处置 |
 |---|---|---|
-| `flash-attention-fwd` | 4 | **降级 draft**（连续 ≥2 批） |
-| `fusion-add-rmsnorm-quant` | 2 | **降级 draft**（连续 ≥2 批） |
-| `fusion-rmsnorm-rope` | 2 | **降级 draft**（连续 ≥2 批） |
-| `fusion-rope-kv-write` | 2 | **降级 draft**（连续 ≥2 批） |
-| `fusion-silu-mul-quant` | 2 | **降级 draft**（连续 ≥2 批） |
-| `mlp-gelu-geglu` | 4 | **降级 draft**（连续 ≥2 批） |
-| `moe-swiglu-fused` | 4 | **降级 draft**（连续 ≥2 批） |
-| `moe-w8a8` | 4 | **降级 draft**（连续 ≥2 批） |
-| `mqa-logits` | 4 | **降级 draft**（连续 ≥2 批） |
-| `rope` | 4 | **降级 draft**（连续 ≥2 批） |
-| `rope-mla` | 4 | **降级 draft**（连续 ≥2 批） |
-| `sparse-mla` | 4 | **降级 draft**（连续 ≥2 批） |
+| `flash-attention-fwd` | 5 | **降级 draft**（连续 ≥2 批） |
+| `flash-mla` | 1 | 本批 warning，下批仍缺则降级 |
+| `fusion-add-rmsnorm-quant` | 3 | **降级 draft**（连续 ≥2 批） |
+| `fusion-rmsnorm-rope` | 3 | **降级 draft**（连续 ≥2 批） |
+| `fusion-rope-kv-write` | 3 | **降级 draft**（连续 ≥2 批） |
+| `fusion-silu-mul-quant` | 3 | **降级 draft**（连续 ≥2 批） |
+| `mlp-gelu-geglu` | 5 | **降级 draft**（连续 ≥2 批） |
+| `moe-swiglu-fused` | 5 | **降级 draft**（连续 ≥2 批） |
+| `moe-w8a8` | 5 | **降级 draft**（连续 ≥2 批） |
+| `mqa-logits` | 5 | **降级 draft**（连续 ≥2 批） |
+| `rope` | 5 | **降级 draft**（连续 ≥2 批） |
+| `rope-mla` | 5 | **降级 draft**（连续 ≥2 批） |
 
 ## 二、零实测家族
 
@@ -60,5 +60,5 @@
 
 ## 四、当前实测覆盖
 
-有数卡 25 / 全部 54 张。其中证据齐全 13 张、缺证据 12 张。
+有数卡 26 / 全部 57 张。其中证据齐全 14 张、缺证据 12 张。
 

@@ -282,8 +282,11 @@ def _skillhub_mod():
     key = "_skillhub_gating_curated"
     m = sys.modules.get(key)
     if m is None:
-        spec = importlib.util.spec_from_file_location(
-            key, str(Path(__file__).resolve().parent / "baselines" / "skillhub_gating.py"))
+        base = Path(__file__).resolve().parent / "baselines"
+        # 基线文件自带依赖（fast_launcher.py），必须让同目录可 import
+        if str(base) not in sys.path:
+            sys.path.insert(0, str(base))
+        spec = importlib.util.spec_from_file_location(key, str(base / "skillhub_gating.py"))
         m = importlib.util.module_from_spec(spec)
         sys.modules[key] = m
         spec.loader.exec_module(m)

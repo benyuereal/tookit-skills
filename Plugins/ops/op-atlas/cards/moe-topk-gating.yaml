@@ -54,6 +54,12 @@ shapes:
 - e-not-pow2
 last_verdict:
   status: none
+  inputs:
+    x: "[M, H] fp32"
+    W_gate: "[E, H] fp32"
+  outputs:
+    topk_weights: "[M, 8] fp32"
+    topk_indices: "[M, 8] int32"
   kb_path: null
   ratio: null
   conclusion: ref-heavy 通过正确性门；无性能实测；本段通常非瓶颈
@@ -69,6 +75,11 @@ last_verdict:
     measure_mode: event_isolated
     verdict: ACCEPTED_NO_NUMERICS
     ts: '2026-11-30T09:42:48'
+    alignment:
+      inputs: 2
+      outputs: 2
+      traffic_passes: 4
+      note: 双方都是「读 x 与 W_gate、写 fp32 权重 + int32 索引」，口径一致
 modify_path:
   kind: replace-call
   what: torch topk+softmax 换 aiter 融合
