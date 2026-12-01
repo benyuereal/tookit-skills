@@ -44,7 +44,7 @@
 | 查「这个操作以前谁做过」 | `scripts/atlas_query.py` / `scripts/recall.py` | 图谱查询 / 跨卡检索 |
 | 算分：深度/覆盖/质量 | `scripts/scorecard.py` / `scripts/depth.py` | 三维可机检 |
 
-## 四、全量清单（按角色分组，共 93 个文件）
+## 四、全量清单（按角色分组，共 94 个文件）
 
 ### ① 驱动一次优化（入口）
 
@@ -183,6 +183,7 @@
 | `scripts/check_closed_loop.py` | 闭环四查：prompt 携带记录 / KEEP 落点 / 交付可追溯 / 自量 vs 引擎同变体差 |
 | `scripts/card_spec_check.py` | 卡 vs 题面：逐条比对输入/形状/dtype/常量/归一化，防止在错题上跑出假赢 |
 | `scripts/smoke_e2e.py` | 端到端冒烟：候选→出数→主仓 ledger→证据→claim→计分器，六步串跑 |
+| `scripts/card_doctor.py` | 卡片可复核性体检：口径/证据源/候选参数/精度门，离线可跑，有 FAIL 即非零退出 |
 
 ---
 
