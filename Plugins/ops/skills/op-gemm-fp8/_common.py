@@ -13,7 +13,8 @@ inputs 位置参数顺序：(A, B) → out[M, N]
 """
 import torch
 
-VARIANTS = ("tilelang", "tilelang-rs", "aiter", "hand-hip", "tilelang-preshuffle")
+VARIANTS = ("tilelang", "tilelang-rs", "aiter", "hand-hip",
+            "tilelang-preshuffle", "hbird-gemm")
 
 INPUT_NAMES = ("A", "B")
 
@@ -103,11 +104,80 @@ def _tilelang_preshuffle_runner(A, B, **kw):
 
     A8 = A if A.dtype == torch.float8_e4m3fn else A.to(torch.float8_e4m3fn)
     B8 = B if B.dtype == torch.float8_e4m3fn else B.to(torch.float8_e4m3fn)
-    k2 = ("bt", B8.data_ptr(), tuple(B8.shape))
-    BT = _TL_PS.get(k2)
-    if BT is None:
-        BT = _TL_PS[k2] = B8.t().contiguous()
+    BT = _bt_cache(_TL_PS, B8)
     return kern(A8, BT)
+
+
+
+
+def _bt_cache(store, src):
+    """按「源张量对象 + 形状」缓存 B 的转置副本。
+
+    **不能只用 data_ptr**：前一个形状的 B 被释放后，分配器会把同一地址交给
+    下一个形状的 B，于是转置副本是旧数据的（2026-12-01 实测：decode-m32 之后
+    再跑 prefill-8k，preshuffle 的 cos 掉到 4e-5，而单独跑又正常）。
+    用 weakref 绑住源对象：它一被回收，缓存就失效。
+    """
+    import weakref
+    key = (id(src), tuple(src.shape), src.dtype)
+    hit = store.get(key)
+    if hit is not None:
+        ref, out = hit
+        if ref() is src:
+            return out
+    out = src.to(torch.float8_e4m3fn).t().contiguous()
+    store[key] = (weakref.ref(src), out)
+    return out
+
+
+_HB = {}
+_HB_REPO = "/workspace/hbird-gemm"
+_HB_SO = _HB_REPO + "/tune/ship.so"
+
+
+def _hbird_mod():
+    """按路径加载 hbird-gemm 的 python 前端（仓库不在 sys.path 上）。"""
+    import importlib.util
+    m = _HB.get("mod")
+    if m is None:
+        src = _HB_REPO + "/plugins/hbird_ops.py"
+        import sys as _sys
+        spec = importlib.util.spec_from_file_location("_hbird_ops", src)
+        m = importlib.util.module_from_spec(spec)
+        # dataclasses 在 exec 时要能在 sys.modules 里找到本模块（否则 __dict__ None）
+        _sys.modules["_hbird_ops"] = m
+        spec.loader.exec_module(m)
+        m.load_library(_HB_SO)
+        _HB["mod"] = m
+    return m
+
+
+def _hbird_runner(A, B, **kw):
+    """hbird-gemm 的 fp8 GEMM（我们自己的最强实现，作 competitor 基线）。
+
+    契约（plugins/hbird_ops.py::_check_operands）：A[M,K] e4m3、B**[N,K]** e4m3、
+    C[M,N] bf16，scale_a[M]/scale_b[N] fp32。本卡 build_inputs 给的是 B[K,N]，
+    转置按 data_ptr 缓存（布局是入口的硬要求，不该每轮重付）。
+    """
+    m = _hbird_mod()
+    M, K = int(A.shape[0]), int(A.shape[1])
+    N = int(B.shape[1])
+    A8 = A if A.dtype == torch.float8_e4m3fn else A.to(torch.float8_e4m3fn)
+    BT = _bt_cache(_HB, B)
+    nk = (M, N, K)
+    st = _HB.get(nk)
+    if st is None:
+        ws = m.prepare(M, N, K)
+        st = _HB[nk] = {
+            "C": torch.empty((M, N), dtype=torch.bfloat16, device=A.device),
+            "sa": torch.ones(M, dtype=torch.float32, device=A.device),
+            "sb": torch.ones(N, dtype=torch.float32, device=A.device),
+            "ws": ws,
+        }
+    m.launch(A8, BT, st["C"], st["sa"], st["sb"],
+             st["ws"].wsA, st["ws"].wsB, st["ws"].wsP, M, N, K, 0)
+    return st["C"]
+
 
 
 _AITER_BT = {}
@@ -130,10 +200,7 @@ def _aiter_runner(A, B, **kw):
     # 2026-12-01 实测 cos 与 fp32 参考只有 0.001（等于算错），换 B.T 后 0.9993。
     # 转置按 data_ptr 缓存：布局是厂商 API 的硬要求，不该每次调用都付一遍；
     # 预热一次后每轮只是读同一块内存（与 preshuffle 的编译期布局同一性质）。
-    _key = (B8.data_ptr(), tuple(B8.shape))
-    BT = _AITER_BT.get(_key)
-    if BT is None:
-        BT = _AITER_BT[_key] = B8.t().contiguous()
+    BT = _bt_cache(_AITER_BT, B8)
     out = aiter.gemm_a8w8_opus(A8, BT)
     return out.to(torch.bfloat16) if out.dtype != torch.bfloat16 else out
 
@@ -186,6 +253,8 @@ def get_runner(name, tilelang_root=None, **kwargs):
         return _hand_hip_runner
     if name == "tilelang-preshuffle":
         return _tilelang_preshuffle_runner
+    if name == "hbird-gemm":
+        return _hbird_runner
     raise RuntimeError(
         "变体 %r 的 adapter 尚未实现（**注意：aiter 实际已安装**，此前「需先安装」的措辞是错的）。原措辞：需先安装 TileLang(hcu) / aiter 的 FP8 GEMM 后端"
         "（见 variants.yaml 的 source 字段）。adapter 已就绪，缺的是后端——"

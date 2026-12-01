@@ -5,12 +5,12 @@
 defaults:
   bench_args:
   - '--base'
-  - 'aiter'
+  - 'hbird-gemm'
   - '--shape'
   - 'prefill-8k'
   - '--rounds'
   - '3'
-  base: aiter
+  base: hbird-gemm
   rounds: 3
 
 bottleneck:

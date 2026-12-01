@@ -74,3 +74,17 @@ variants:
   constraints:
   - rel=936677，scale 语义未明 —— 不是数值误差，是根本没用对
   mutates_inputs: false
+
+- name: hbird-gemm
+  role: competitor
+  source: hbird-gemm（自研手写 fp8 微内核 + plan 层）：hcu_fp8_gemm / plugins/hbird_ops.py
+  status: primary
+  applies_to:
+  - prefill-8k
+  - decode-m32
+  constraints:
+  - A[M,K] e4m3、B 必须 [N,K] e4m3、C[M,N] bf16；scale_a[M]/scale_b[N] fp32
+  - M 必须落在 1..128 的 tile 阶梯或 >=129 的 256 行倍数；grid < 128 CTA 会拒绝
+  mutates_inputs: false
+  measured: 0.7085 ms @ prefill-8k（8192x4096x4096）= 388 TF；是同形状最快的一条
+
