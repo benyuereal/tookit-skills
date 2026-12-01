@@ -1,8 +1,21 @@
 # op-fusion-rmsnorm-rope 候选实现
 #
-# **状态：只有 reference，没有可竞速的候选。**
-# 这张卡当前只能验正确性，不能出性能结论。
+# 2026-12-01 更新：此前是裸 list、只有 reference 与两趟 torch 对照，没有可派候选。
+# 本次补 directions 段 + 一条融合实现候选（variant: hip-fused，不在 VARIANTS 里）。
+# 已有条目保持原状（只追加，不改 status）。
 
+defaults:
+  base: torch-unfused
+  rounds: 3
+
+directions:
+- id: fusion-boundary
+  statement: 单趟融合 RMSNorm+RoPE，省掉 norm 中间态落盘再读回的那一趟往返
+    （未融合 3 读 3 写 → 融合 2 读 2 写）
+  status: open
+  refutes: 0
+
+candidates:
 - id: ref-heavy
   what: 纯 torch 参考实现（fp32）
   status: done
@@ -24,7 +37,30 @@
     核对方式：import lightop; [x for x in dir(lightop) if "rope" in x.lower()]
     **不要假设存在，也不要凭名字猜签名。**
 
-# 本卡当前的能力边界：
+- id: hip-fused-single-pass
+  direction: fusion-boundary
+  class: memory-path
+  action_class: reduce-bytes
+  status: pending
+  priority: 1
+  variant: hip-fused
+  hypothesis: |
+    现有两个变体都是 torch：ref-heavy 是正确性 oracle，torch-unfused 是两趟基线。
+    contract.traffic 给出融合 2 读 2 写 vs 未融合 3 读 3 写（字节比 4/6=0.667），
+    但只有 kernel 级单趟实现才能把中间态往返真正省掉；SKILL 已实测两趟 torch
+    之间就差 8.4%（prefill-8k），说明这趟往返是真实成本。手写 HIP 单趟做
+    「行内 RMS 归约 + 权重乘 + interleaved RoPE」，目标吃满带宽。
+  expect: -25%
+  expect_confidence: low
+  expect_basis: |
+    按 contract.traffic 的字节比 4/6=0.667（理论上限 -33%），扣掉单趟 kernel
+    的归约/发射开销取 -25%；prefill-8k 是纯带宽档，最接近该上限。**未在本机实测**。
+  note: |
+    变体名不在 _common.VARIANTS（ref-heavy / torch-unfused）里。
+    实现：在 _common 注册 hip-fused（或先用 triton-fused 验证语义再落 HIP），
+    bench 对 torch-unfused 做同批 A/B；decode-m1 固定开销占比高，预期收益更低。
+
+# 本卡当前的能力边界（2026-12-01 更新）：
 #   ✅ 能验正确性（有 reference）
-#   ❌ 不能出性能结论（无竞品候选，comparison 必须为 null）
-#   ❌ 不能算 S 项（三形状都没有可跑的候选）
+#   ⏳ 有一条可派候选（hip-fused-single-pass）；实现前仍不能出性能结论
+#   ❌ 实现前不能算 S 项（三形状都没有可跑的融合候选）

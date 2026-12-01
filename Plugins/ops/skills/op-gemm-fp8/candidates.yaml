@@ -1,0 +1,46 @@
+# op-gemm-fp8 候选队列
+#
+# 2026-12-01 建：此前本卡没有 candidates.yaml，next_candidate() 恒为 None，
+# 多轮迭代无从派起。本文件只登记一条可派候选，不改契约、不改 floor。
+defaults:
+  base: aiter
+  rounds: 3
+
+bottleneck:
+  bound: compute
+  derive_evidence: |
+    contract.yaml floor：M<=32 带宽型、M>=128 算力型；本候选目标 prefill-8k（M=8192）。
+    实测 aiter opus 5.786 ms = 47.6 TF（results/prefill-8k-aiter.json），
+    只有 nominal 560 TF 的 8.5% —— 算力单元没打满，挡路的是发射/调度，不是 HBM 字节。
+
+directions:
+- id: tilelang-preshuffle-path
+  statement: 用 TileLang MatrixCorePreshuffle 路径重写 fp8 GEMM（warp_size=64、k_pack=2），
+    在 prefill-8k 上对照 aiter opus 实测的 47.6 TF（nominal 560 的 8.5%）
+  status: open
+  refutes: 0
+
+candidates:
+- id: tilelang_preshuffle
+  direction: tilelang-preshuffle-path
+  class: pipeline
+  action_class: raise-issue-rate
+  status: pending
+  priority: 1
+  variant: tilelang-preshuffle
+  hypothesis: |
+    aiter opus 在 prefill-8k（8192×4096×4096）实测 5.786 ms = 47.6 TF，
+    只有 nominal 560 TF 的 8.5%（results/prefill-8k-aiter.json）。这个达成率说明
+    瓶颈不是硬件上限，而是这条实现的布局转换/调度。TileLang 的
+    example_tilelang_gemm_amd_fp8_preshuffle.py 走 MatrixCorePreshuffle，
+    把布局转换前移到编译期；先在 gfx938 上验证「编译 / max_abs==0 / 达成率」三件事。
+  expect: -10%
+  expect_confidence: low
+  expect_basis: |
+    以 aiter 47.6 TF 为分母，preshuffle 省运行期布局转换、k_pack=2 保守取 -10%
+    （≈52.9 TF）；**未在本机实测**。若编译不过或 512³ 的 max_abs != 0，
+    本条转 impl-broken，收益不成立。
+  note: |
+    变体名不在 _common.VARIANTS（tilelang / tilelang-rs / aiter / hand-hip）里。
+    实现：在 _common 注册 tilelang-preshuffle（tilelang 根目录 + warp_size=64 +
+    k_pack=2），bench 对 aiter 做同批 A/B；形状用 prefill-8k。
