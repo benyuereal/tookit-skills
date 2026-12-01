@@ -60,7 +60,8 @@ def collect(task, root=ROOT):
     for arm in ("A", "C", "D"):
         d = Path(root) / ("arm-%s" % arm) / task / "attempt-1"
         rec = {"arm": arm, "attempt": d.is_dir(), "status": None, "wall_s": None,
-               "device": None, "bench_std": False, "shapes": [], "problems": []}
+               "device": None, "bench_std": False, "shapes": [], "problems": [],
+               "engine_generated": None}
         if not d.is_dir():
             rows.append(rec)
             continue
@@ -71,6 +72,10 @@ def collect(task, root=ROOT):
                 rec["status"] = m.get("status")
                 rec["wall_s"] = m.get("wall_time_s")
                 rec["device"] = m.get("device")
+                # 交付物是引擎写的还是臂手写的（2026-12-02 起 harness 会记）
+                _prov = m.get("deliverable_provenance") or {}
+                if _prov:
+                    rec["engine_generated"] = bool(_prov.get("engine_generated"))
             except Exception:                            # noqa: BLE001
                 rec["problems"].append("meta.json 读不了")
         bs = d / "results" / "bench_std.json"
@@ -87,6 +92,9 @@ def collect(task, root=ROOT):
                         rec["problems"].append("uuid 不合题面：%s" % s.get("uuid"))
                 if not doc.get("impl"):
                     rec["problems"].append("缺 impl 字段")
+                if rec["engine_generated"] is None:
+                    rec["engine_generated"] = bool(
+                        (doc.get("detail") or {}).get("generated_by"))
             except Exception as e:                       # noqa: BLE001
                 rec["problems"].append("bench_std 读不了：%s" % str(e)[:40])
         elif rec["status"] == "ok":
@@ -108,15 +116,18 @@ def main(argv=None):
         return 0
 
     print("task=%s" % a.task)
-    print("%-3s %-8s %-7s %-6s %-9s %s" % ("arm", "status", "wall", "dev", "bench_std", "结果"))
+    print("%-3s %-8s %-7s %-6s %-9s %-4s %s"
+          % ("arm", "status", "wall", "dev", "bench_std", "来源", "结果"))
     for r in rows:
         res = "; ".join("%s %.4f ms%s" % (s["uuid"], s["ms"], (" %.1f TF" % s["tf"]) if s["tf"] else "")
                         for s in r["shapes"]) or "—"
-        print("%-3s %-8s %-7s %-6s %-9s %s"
+        _src = ("-" if r["engine_generated"] is None
+                else ("引擎" if r["engine_generated"] else "手写"))
+        print("%-3s %-8s %-7s %-6s %-9s %-4s %s"
               % (r["arm"], r["status"] or "跑中",
                  ("%ss" % int(r["wall_s"])) if r["wall_s"] else "-",
                  r["device"] if r["device"] is not None else "-",
-                 "有" if r["bench_std"] else "无", res))
+                 "有" if r["bench_std"] else "无", _src, res))
     for r in rows:
         for p in r["problems"]:
             print("  ⚠ %s：%s" % (r["arm"], p))
