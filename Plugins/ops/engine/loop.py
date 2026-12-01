@@ -2207,7 +2207,11 @@ def _impl_file_for(card):
         head = str((d.get("defaults") or {}).get("impl") or "").split("—", 1)[0]
         rel = head.split(":", 1)[0].strip()
         if not rel:
-            return None
+            # 卡没声明 defaults.impl（bootstrap 生成的卡就是这样）时，实现就在
+            # `_common.py` 里。原来这里直接 return None，于是交付物的
+            # `code.impl_sha256` 恒为 None —— `compare_bench` 判「缺 vs 缺 ⇒ 不可比」，
+            # ROADMAP 的 CLOSED 第 5 条永远过不了（2026-12-02 实测）。
+            return card / "_common.py" if (card / "_common.py").is_file() else None
         for base in (card, Path.cwd()):
             q = (base / rel) if not Path(rel).is_absolute() else Path(rel)
             if q.is_file():
