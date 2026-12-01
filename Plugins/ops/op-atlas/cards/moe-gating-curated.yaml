@@ -117,7 +117,7 @@ last_verdict:
       note: 双方都是「读 gating_output、写 fp32 权重 + int32 索引」，口径一致
   evidence:
   - path: .artifacts/local/op-moe-gating-curated_local/runs/loop/_ab.json
-    sha256: 9ff2a427c28030d761393f57f14ec6a4eeb38aad50945feb37d910c7b678ddcf
+    sha256: 8e6ef73914cd0b9ffda5d9d6d1dff22b6528026572e54a8bc8bd148f23cf9206
     verified_on: '2026-12-01'
   next_probe:
     surface: fusion-boundary
