@@ -1135,6 +1135,34 @@ def _record_caliber(rec):
 
 
 
+def _least_loaded_gpu(default="7"):
+    """没有显式指定卡时，选当前 HCU 占用最低的一张。
+
+    原先写死 `7`（因为卡 0 常被别人的大任务占满）。但在共享机器上，
+    「永远用 7」等于把我们的实验都塞到同一张卡上，别人一忙就整轮作废
+    （2026-12-01 连续几轮巡检都撞在卡 7）。这里改成按 HCU% 选最闲的一张。
+
+    读不到 hy-smi / 解析失败就退回 default —— 选卡只是尽量避让，
+    **不替代前置检查**：真正判「能不能测」的是 ab.py 的 preflight。
+    """
+    try:
+        out = subprocess.run(["hy-smi"], capture_output=True, text=True, timeout=10)
+        rows = []
+        for line in (out.stdout or "").splitlines():
+            parts = line.split()
+            if not parts or not parts[0].isdigit() or len(parts) < 7:
+                continue
+            try:
+                rows.append((int(parts[0]), float(parts[6].rstrip("%"))))
+            except ValueError:
+                continue
+        if rows:
+            return str(min(rows, key=lambda r: r[1])[0])
+    except Exception:                                   # noqa: BLE001
+        pass
+    return str(default)
+
+
 def _card_tol_mode(card):
     """卡声明的容差口径（contract.tolerance.vs_fp32_ref.mode），读不到返回 None。
 
@@ -2845,7 +2873,7 @@ def cmd_run(a):
     # 环境变量优先是刻意的：评测/多任务并行时由外层调度器分配卡
     # （实测 2026-11-27：卡里写死 gpu: 7，会把并行实验全赶到卡 7，
     #  外层怎么绑卡都没用，跨臂对照直接混进卡差）。
-    _req = str(os.environ.get("OPS_GPU") or d.get("gpu", "7"))
+    _req = str(os.environ.get("OPS_GPU") or d.get("gpu") or _least_loaded_gpu())
     # 逻辑索引 → 物理卡：外层若已用 HIP_VISIBLE_DEVICES 把进程限制到一张卡，
     # 模型看到的设备号是 0。直接把 0 写回 HIP_VISIBLE_DEVICES 会选中**物理卡 0**
     # （实测 2026-11-27：C 臂自己加 OPS_GPU=0，而它的进程可见的是物理卡 1，

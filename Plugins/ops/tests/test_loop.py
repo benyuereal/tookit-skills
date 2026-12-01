@@ -970,3 +970,33 @@ def test_skip_preflight_never_updates_atlas(tmp_path, monkeypatch):
            "preflight_skipped": True, "cand_ms": 0.5, "tag": "t"}
     ok, why = m.sync_atlas_measurement(_Card(), rec)
     assert ok is False and "preflight" in why
+
+
+def test_least_loaded_gpu_parses_hy_smi(monkeypatch):
+    """选卡：按 HCU% 取最闲的一张；读不到就退回默认。
+
+    原先写死 7，共享机器上别人一忙整轮作废（2026-12-01 连续撞卡 7）。
+    """
+    import importlib.util as _ilu
+    import sys as _s
+    from pathlib import Path as _P
+
+    spec = _ilu.spec_from_file_location(
+        "_loop_gpu_t", str(_P(__file__).parents[1] / "engine" / "loop.py"))
+    m = _ilu.module_from_spec(spec)
+    _s.modules[spec.name] = m
+    spec.loader.exec_module(m)
+
+    class _R:
+        def __init__(self, out):
+            self.stdout = out
+
+    sample = ("0 39.0C 360.0W auto 800.0W 90% 73.4% 0.0% 0.0% Normal\n"
+              "1 40.0C 372.0W auto 800.0W 90% 12.5% 0.0% 0.0% Normal\n"
+              "2 34.0C 361.0W auto 800.0W 90% 55.0% 0.0% 0.0% Normal\n")
+    monkeypatch.setattr(m.subprocess, "run", lambda *a, **k: _R(sample))
+    assert m._least_loaded_gpu() == "1"
+
+    monkeypatch.setattr(m.subprocess, "run",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("no hy-smi")))
+    assert m._least_loaded_gpu("7") == "7"
