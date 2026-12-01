@@ -26,3 +26,38 @@ E4 推不动的真原因是这个，不是 GPU。
 - 改动：无
 - 测量：cand=0.05215999856591225 ms / base=0.6343989968299866 ms / vs_base=None
 - claim：FAIL；噪声底 None
+
+### 轮 1（NEUTRAL）
+- 判定：**stalled**（NEUTRAL）
+- 候选：`hip-fused-single-pass`
+- 改动：无
+- 测量：cand=0.04848000034689903 ms / base=0.5902400016784668 ms / vs_base=None
+- claim：FAIL；噪声底 None
+
+### 轮 1（KEEP）
+- 判定：**adopt**（KEEP）
+- 候选：`hip-fused-single-pass`
+- 改动：无
+- 测量：cand=0.05119999870657921 ms / base=0.6203200221061707 ms / vs_base=None
+- claim：PASS；噪声底 None
+
+### 轮 1（REVERT）
+- 判定：**refute**（REVERT）
+- 候选：`hip-fused-single-pass`
+- 改动：无
+- 测量：cand=None ms / base=None ms / vs_base=None
+- claim：SKIPPED；噪声底 None
+
+### 轮 1（REVERT）
+- 判定：**refute**（REVERT）
+- 候选：`hip-fused-single-pass`
+- 改动：无
+- 测量：cand=None ms / base=None ms / vs_base=None
+- claim：SKIPPED；噪声底 None
+
+### 轮 1（REVERT）
+- 判定：**refute**（REVERT）
+- 候选：`hip-fused-single-pass`
+- 改动：无
+- 测量：cand=None ms / base=None ms / vs_base=None
+- claim：SKIPPED；噪声底 None

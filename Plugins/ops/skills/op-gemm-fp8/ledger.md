@@ -113,3 +113,17 @@ python3 Plugins/ops/skills/op-gemm-fp8/bench/ab.py \
 - 改动：无
 - 测量：cand=1.9049870300292968 ms / base=5.635778090533088 ms / vs_base=None
 - claim：FAIL；噪声底 None
+
+### 轮 1（NEUTRAL）
+- 判定：**stalled**（NEUTRAL）
+- 候选：`tilelang_preshuffle`
+- 改动：无
+- 测量：cand=1.9081579446792603 ms / base=5.643033981323242 ms / vs_base=None
+- claim：FAIL；噪声底 None
+
+### 轮 1（KEEP）
+- 判定：**adopt**（KEEP）
+- 候选：`tilelang_preshuffle`
+- 改动：无
+- 测量：cand=1.907997965812683 ms / base=5.640793800354004 ms / vs_base=None
+- claim：PASS；噪声底 None
