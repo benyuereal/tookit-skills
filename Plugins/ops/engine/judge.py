@@ -95,6 +95,17 @@ def _smallest_shape(card: Path) -> str:
     return best
 
 
+def _contract_tolerance(card):
+    """读 contract.yaml 的 `tolerance.vs_fp32_ref`（失败返回 {}）。"""
+    try:
+        import yaml as _y
+        c = _y.safe_load((Path(str(card)) / "contract.yaml").read_text(encoding="utf-8")) or {}
+        d = ((c.get("tolerance") or {}).get("vs_fp32_ref") or {})
+        return d if isinstance(d, dict) else {}
+    except Exception:                                   # noqa: BLE001
+        return {}
+
+
 def generate(card: Path, out: Path) -> int:
     card = card.resolve()
     out = out.resolve()
@@ -149,11 +160,18 @@ def generate(card: Path, out: Path) -> int:
         engine=str(_ENGINE_DIR), evidence=evidence), encoding="utf-8")
     judge_py.chmod(0o755)
 
+    # **卡自己的契约优先**：`tolerance.vs_fp32_ref.mode: tolerance` 表示这题的
+    # 正确性由题面给的 rtol/atol 定义（不是通用的 bf16 ULP 口径）。
+    # 不认它的话，judge 会拿 atol=1e-2 的默认值覆盖题面的 5e-2，
+    # 一个 cos=0.9999945 的实现被判 REJECTED_ACCURACY（2026-12-01 端到端实测）。
+    _ct = _contract_tolerance(card)
     tol = {
         "max_ulp": MAX_ULP_DEFAULT,
         "cosine": COSINE_DEFAULT,
-        "rtol": RTOL_DEFAULT,
-        "atol": ATOL_DEFAULT,
+        "rtol": float(_ct.get("rtol") or RTOL_DEFAULT)
+        if str(_ct.get("mode")) == "tolerance" else RTOL_DEFAULT,
+        "atol": float(_ct.get("max_abs") or ATOL_DEFAULT)
+        if str(_ct.get("mode")) == "tolerance" else ATOL_DEFAULT,
         "evidence_kind": evidence,
         "calibrated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
         # 校准覆盖的形状：目前只对最小形状做参考自检，明确写出来，
