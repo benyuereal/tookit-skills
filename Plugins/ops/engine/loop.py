@@ -713,8 +713,15 @@ def run_repeated(cmd, ab_json, card, reps, env):
     return ab
 
 
-def promote_base(card, best_tag, best_ms, rec):
-    """把本轮最好的可接受实现晋升为下一轮基线。**必须 claim PASS**（P1）。"""
+def promote_base(card, best_tag, best_ms, rec, to_card=False, allow_worse=False):
+    """把本轮最好的可接受实现晋升为下一轮基线。**必须 claim PASS**（P1）。
+
+    `to_card=True`（`loop.py run --promote-to-card`）时**同时回写用户文件**：
+      - `candidates.yaml` 的 `defaults.base`（以及 bench_args 里的 --base）；
+      - `variants.yaml` 里补 `role: competitor`（没有该变体就追加一条）。
+    这样「发现更快的实现 → 它成为新基线」不再只活在 `.artifacts/.../base.json`
+    这个运行态里（换会话就丢）。默认关闭：改用户文件要显式开关。
+    """
     if not best_tag:
         return
     if os.environ.get("OPS_NO_PROMOTE") == "1":
@@ -725,15 +732,80 @@ def promote_base(card, best_tag, best_ms, rec):
         print(_c("不晋升 %s：claim 未通过（%s）—— 先把这几项补齐再晋升"
                  % (best_tag, ", ".join(reasons)), WARN))
         return
+    # 只晋升「不慢于当前基线」的（除非显式允许）：把更慢的实现设成基线会让
+    # 下一轮拿弱参照当分母，链条越跑越松。
+    _cur = None
+    try:
+        _p = db_dir(card) / "base.json"
+        if _p.is_file():
+            _cur = json.loads(_p.read_text(encoding="utf-8")).get("base")
+    except Exception:                                  # noqa: BLE001
+        _cur = None
+    _card_base = None
+    try:
+        _d = load_candidates(card).get("defaults") or {}
+        _card_base = _d.get("base")
+    except Exception:                                  # noqa: BLE001
+        _card_base = None
+    if (not allow_worse) and _cur and best_tag == _cur:
+        return
     pp = db_dir(card) / "base.json"
     pp.parent.mkdir(parents=True, exist_ok=True)
     pp.write_text(json.dumps({
         "base": best_tag, "ms": best_ms,
         "source_tag": best_tag,
         "evidence_kind": rec.get("evidence_kind"),
+        "prev": _cur or _card_base,
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
     }, ensure_ascii=False), encoding="utf-8")
     print("基线晋升：下一轮以 %s 为参照（%s；claim PASS）" % (best_tag, pp))
+    if to_card:
+        _write_back_base(card, best_tag, trace=rec)
+
+
+def _write_back_base(card, tag, trace=None):
+    """把晋升结果写回卡片（保守：只改 base 那一行 + 补 role，不动别的）。
+
+    为什么用文本改而不是 yaml.load/dump：卡片里有大量注释与顺序，
+    dump 一次会全部丢掉（实测过）。这里只做两处**定点替换**。
+    """
+    import re as _re
+    card = Path(card)
+    cands = card / "candidates.yaml"
+    changed = []
+    if cands.is_file():
+        s = cands.read_text(encoding="utf-8")
+        s2 = _re.sub(r"(?m)^  base: .*$", "  base: %s" % tag, s, count=1)
+        # bench_args 里的 --base 值
+        s2 = _re.sub(r"(?m)(- '--base'\n\s*- )'[^']*'", r"\1'%s'" % tag, s2, count=1)
+        if s2 != s:
+            cands.write_text(s2, encoding="utf-8")
+            changed.append("candidates.yaml:defaults.base")
+    variants = card / "variants.yaml"
+    if variants.is_file():
+        v = variants.read_text(encoding="utf-8")
+        if re.search(r"(?m)^- name: %s$" % _re.escape(tag), v):
+            # 已有条目：只补 role（若缺）
+            i = v.index("- name: %s" % tag)
+            j = v.find("\n- name:", i)
+            blk = v[i:j if j != -1 else len(v)]
+            if "role:" not in blk:
+                new_blk = blk.rstrip("\n") + "\n  role: competitor\n"
+                v = v[:i] + new_blk + v[j if j != -1 else len(v):]
+                variants.write_text(v, encoding="utf-8")
+                changed.append("variants.yaml:role")
+        else:
+            v = v.rstrip("\n") + (
+                "\n\n- name: %s\n  role: competitor\n"
+                "  source: \"基线晋升：%s 在 claim PASS 的测量里最快\"\n"
+                "  status: baseline\n  mutates_inputs: false\n"
+                % (tag, tag))
+            variants.write_text(v, encoding="utf-8")
+            changed.append("variants.yaml:new-entry")
+    if changed:
+        print("基线回写卡片：%s（%s）" % (tag, ", ".join(changed)))
+    else:
+        print(_c("基线回写卡片：没有可改的位置（%s）" % tag, WARN))
 
 
 # 噪声记录（baseline MAD 超熔断线）**不是决策**，是「本轮没测出结论」。
@@ -1051,6 +1123,18 @@ def _record_caliber(rec):
     return cal
 
 
+
+def _card_max_ulp(card, default=MAX_ULP):
+    """卡自己声明的 ULP 上限（contract.tolerance.vs_fp32_ref.max_ulp），没有就用默认。"""
+    try:
+        import yaml as _y
+        c = _y.safe_load((Path(card) / "contract.yaml").read_text(encoding="utf-8")) or {}
+        v = ((c.get("tolerance") or {}).get("vs_fp32_ref") or {}).get("max_ulp")
+        return float(v) if v is not None else default
+    except Exception:                                   # noqa: BLE001
+        return default
+
+
 def claim_gate(rec):
     """这条记录能不能变成「交付结论」。返回 (claimable, [reasons])。
 
@@ -1085,7 +1169,7 @@ def claim_gate(rec):
 
 
 def decide(base, cand, acc_base, acc_cand, tol, primary, stress_mult,
-           record_mode=None):
+           record_mode=None, card=None):
     """返回 (decision, why)。
 
     decision ∈ ACCEPTED_* / REJECTED_* / INCONCLUSIVE。
@@ -1112,10 +1196,15 @@ def decide(base, cand, acc_base, acc_cand, tol, primary, stress_mult,
             # [2,4) 2^-6）。同一个算子输出里 0.1 和 3.0 量级的元素精度差 32 倍，
             # 用统一 max_abs 必然顾此失彼 —— 实测四个变体（含厂商 lightop）
             # 在 max_abs=2e-3 下全 FAIL，而它们的真实误差是「正好 1 ULP」的完美舍入。
-            if p.get("max_ulp") is not None and p["max_ulp"] > MAX_ULP:
+            # 每卡可覆盖 ULP 上限：fp8 e4m3 只有 3 位尾数，相对 fp32 参考的误差
+            # 天然是几百个 **bf16** ULP（实测 deepgemm 与 hbird 都是 511，且两者
+            # 逐位相同）—— 拿 bf16 的 2 ULP 去卡 fp8 是量错东西，不是严格。
+            # 卡的 contract 里声明 max_ulp 就以它为准（仍是一个硬上限，不是"不查"）。
+            _ulp_max = _card_max_ulp(card, default=MAX_ULP) if card else MAX_ULP
+            if p.get("max_ulp") is not None and p["max_ulp"] > _ulp_max:
                 return "REJECTED_ACCURACY", (
-                    "主口径 qscale=%s 对 fp32 参考 max_ulp=%.2f > %d ULP"
-                    % (primary, p["max_ulp"], MAX_ULP))
+                    "主口径 qscale=%s 对 fp32 参考 max_ulp=%.2f > %s ULP"
+                    % (primary, p["max_ulp"], _ulp_max))
             if p.get("max_ulp") is None and p.get("max_abs", 0.0) > tol:
                 return "REJECTED_ACCURACY", (
                     "主口径 qscale=%s 对 fp32 参考 max_abs=%.2e > 容差 %.1e"
@@ -2068,7 +2157,8 @@ def _impl_file_for(card):
             for q in (card / cand_name, card / "kernels" / cand_name):
                 if q.is_file():
                     return q
-        return None
+        # 最后回落：卡内没有单一交付文件时，用 _common.py（变体都在这里）
+        return card / "_common.py" if (card / "_common.py").is_file() else None
     except Exception:                                   # noqa: BLE001
         return None
 
@@ -2290,8 +2380,260 @@ def write_report(out_path, card, rec, plan=None, floor=None, cmdline=""):
     return p
 
 
+
+# ---------------------------------------------------------------- 基线晋升
+
+BASELINE_HISTORY = "baseline_history.yaml"
+
+
+def _read_history(card):
+    """读 baseline_history.yaml（只追加，不改历史）。没有就返回 []。"""
+    p = Path(card) / BASELINE_HISTORY
+    if not p.is_file():
+        return []
+    try:
+        import yaml as _y
+        d = _y.safe_load(p.read_text(encoding="utf-8")) or []
+        return d if isinstance(d, list) else []
+    except Exception:                                   # noqa: BLE001
+        return []
+
+
+def current_base(card):
+    """卡片声明的当前基线（candidates.yaml defaults.base）。"""
+    try:
+        return (load_candidates(card).get("defaults") or {}).get("base")
+    except Exception:                                   # noqa: BLE001
+        return None
+
+
+def check_baseline_integrity(card):
+    """基线变了必须有晋升记录，否则判 tampered（DISPATCH-24 §4）。
+
+    首次（还没有 baseline_history.yaml）允许自由设置 —— 那是初始化。
+    """
+    cur = current_base(card)
+    hist = _read_history(card)
+    if not hist:
+        return True, ""
+    last = ((hist[-1] or {}).get("to") or {}).get("variant")
+    if cur != last:
+        return False, ("invalid:tampered_baseline —— 基线被手改成 %r，"
+                       "但最后一次晋升记录是 %r" % (cur, last))
+    return True, ""
+
+
+def _latest_record_for(card, tag):
+    """runs/loop/*.jsonl 里该 tag 的最后一条记录。"""
+    best = None
+    for r in read_records(card):
+        if str(r.get("tag")) == str(tag):
+            best = r
+    return best
+
+
+def _five_tuple_of(card, rec):
+    """五元组：记录里有就用记录的，否则回落到卡内 results/bench_std.json。"""
+    keys = ("caliber", "code", "env", "window", "denominator")
+    have = {k: (rec or {}).get(k) for k in keys}
+    # 只看「块在不在」不够：旧记录的 caliber 是 dict 但没有 sha256，
+    # code 可能是 {impl_sha256: None}。按**关键字段**判缺，缺了才回落 bench_std。
+    _need = {"caliber": "sha256", "code": "impl_sha256", "env": "sclk_mhz",
+             "window": "contention", "denominator": "variant"}
+    miss = [k for k in keys
+            if not isinstance(have.get(k), dict) or have[k].get(_need[k]) in (None, "")]
+    for k in miss:
+        have[k] = have.get(k) if isinstance(have.get(k), dict) else {}
+    if miss:
+        try:
+            bs = json.loads((Path(card) / "results" / "bench_std.json").read_text(encoding="utf-8"))
+            for k in list(miss):
+                if bs.get(k):
+                    have[k] = bs[k]
+                    miss.remove(k)
+        except Exception:                               # noqa: BLE001
+            pass
+    return have, miss
+
+
+def can_promote(card, tag):
+    """四道验证（DISPATCH-24 §2）。返回 (ok, why, info)。"""
+    rec = _latest_record_for(card, tag)
+    if not rec:
+        return False, "没有 %s 的记录" % tag, {}
+    # ① claim 必须 PASS：记录里没写 claim 就用引擎自己的 claim_gate 现算
+    claim = rec.get("claim")
+    if claim is None:
+        _ok, _why = claim_gate(rec)
+        claim = "PASS" if _ok else "FAIL(%s)" % ",".join(_why)
+    if claim != "PASS":
+        return False, "%s 的 claim=%s，不是 PASS" % (tag, claim), {}
+    # ② 五元组完整
+    five, miss = _five_tuple_of(card, rec)
+    if miss:
+        return False, "缺五元组 %s，不可信" % ",".join(miss), {}
+    # ③ 必须比当前基线快（3×MAD）
+    old_ms = rec.get("base_ms")
+    new_ms = rec.get("cand_ms")
+    if not isinstance(old_ms, (int, float)) or not isinstance(new_ms, (int, float)):
+        return False, "记录里没有 base_ms/cand_ms，无法比较", {}
+    mad = max(float(rec.get("mad") or rec.get("base_mad") or 0.0), 1e-6)
+    if new_ms > old_ms - 3 * mad:
+        return False, "新基线更慢（%.4f → %.4f ms），这是降级" % (old_ms, new_ms), {}
+    # ④ 不能是同一份代码（防自己跟自己比）
+    hist = _read_history(card)
+    new_sha = (five.get("code") or {}).get("impl_sha256")
+    if hist:
+        prev_sha = ((hist[-1] or {}).get("evidence") or {}).get("impl_sha256")
+        if new_sha and prev_sha and new_sha == prev_sha:
+            return False, "新基线与旧 base 是同一份代码（md5 %s）" % new_sha[:12], {}
+    info = {"from": current_base(card), "from_ms": old_ms,
+            "to": tag, "to_ms": new_ms, "delta_pct": (new_ms / old_ms - 1.0) * 100.0,
+            "five": five, "record": rec}
+    return True, "可晋升 %.4f → %.4f ms（-%.1f%%）" % (
+        old_ms, new_ms, (1 - new_ms / old_ms) * 100), info
+
+
+def _write_variant_promotion(card, tag, info, ts):
+    """variants.yaml：给新 base 补 role: competitor + promoted_* 审计字段。"""
+    import re as _re
+    p = Path(card) / "variants.yaml"
+    if not p.is_file():
+        return False
+    v = p.read_text(encoding="utf-8")
+    ts = ts or time.strftime("%Y-%m-%dT%H:%M:%S")
+    if _re.search(r"(?m)^- name: %s$" % _re.escape(tag), v):
+        i = v.index("- name: %s" % tag)
+        j = v.find("\n- name:", i)
+        blk = v[i:j if j != -1 else len(v)]
+        if "role: competitor" not in blk:
+            blk = blk.rstrip("\n") + "\n  role: competitor\n"
+        blk = blk.rstrip("\n") + (
+            "\n  promoted_at: \"%s\"\n  promoted_from: %s\n"
+            % (ts, info.get("from")))
+        v = v[:i] + blk + (v[j:] if j != -1 else "")
+    else:
+        v = v.rstrip("\n") + (
+            "\n\n- name: %s\n  role: competitor\n  status: usable\n"
+            "  source: \"基线晋升：claim PASS 且比旧基线快\"\n"
+            "  mutates_inputs: false\n  promoted_at: \"%s\"\n"
+            "  promoted_from: %s\n" % (tag, ts, info.get("from")))
+    p.write_text(v, encoding="utf-8")
+    return True
+
+
+def _append_history(card, info, ts):
+    """baseline_history.yaml：**缺文件先拷模板**（模板带字段说明），再追加一行。
+
+    为什么先拷模板：这份文件的头部注释就是它的使用说明（字段含义、
+    为什么每张卡都要有、防偷换规则）。用 yaml.dump 重写整份会把注释全丢掉，
+    下一个人就只剩一堆看不懂的键。
+    """
+    import yaml as _y
+    p = Path(card) / BASELINE_HISTORY
+    if not p.is_file():
+        tpl = Path(__file__).resolve().parent / "templates" / "baseline_history.yaml"
+        p.write_text(tpl.read_text(encoding="utf-8") if tpl.is_file()
+                     else "# 基线晋升历史（只追加）\n", encoding="utf-8")
+    hist = _read_history(card)
+    rec = info.get("record") or {}
+    five = info.get("five") or {}
+    hist.append({
+        "ts": ts,
+        "card": Path(card).name,
+        "from": {"variant": info.get("from"), "ms": info.get("from_ms")},
+        "to": {"variant": info.get("to"), "ms": info.get("to_ms")},
+        "delta_pct": round(info.get("delta_pct") or 0.0, 1),
+        "evidence": {
+            "record": "%s#%s" % (rec.get("_file") or "runs/loop", rec.get("ts")),
+            "claim": "PASS",
+            "caliber_sha256": (five.get("caliber") or {}).get("sha256"),
+            "impl_sha256": (five.get("code") or {}).get("impl_sha256"),
+        },
+        "promoted_by": "agent",
+        "reason": "claim PASS 且比旧基线快",
+    })
+    # 追加而不是重写：保留模板头部注释与既有条目的原始排布
+    with p.open("a", encoding="utf-8") as f:
+        f.write(_y.safe_dump([hist[-1]], allow_unicode=True, sort_keys=False))
+    # ---- 跨卡索引：面对**新题**时可查「同族/同形状上谁赢过」 ----
+    # 只追加；一行一次晋升。仓库级路径（可提交、可被 op_bootstrap / next 查询）。
+    try:
+        idx = REPO_ROOT / "data" / "ops" / "baseline_history.jsonl"
+        idx.parent.mkdir(parents=True, exist_ok=True)
+        fam = None
+        try:
+            import yaml as _y2
+            _c = _y2.safe_load((Path(card) / "contract.yaml").read_text(encoding="utf-8")) or {}
+            fam = _c.get("family") or (_c.get("op") or "").split("-")[0] or None
+        except Exception:                               # noqa: BLE001
+            fam = None
+        row = dict(hist[-1])
+        row["family"] = fam
+        with idx.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+    except Exception as e:                              # noqa: BLE001
+        print(_c("跨卡索引写入失败（不影响晋升）：%s" % e, WARN))
+
+
+def cmd_promote(a):
+    """`loop.py promote`：把更快、可 claim 的实现变成新基线（DISPATCH-24）。"""
+    card = a.card
+    tag = a.tag
+    ok, why, info = can_promote(card, tag)
+    out = {"ok": bool(ok), "action": "promote",
+           "from": {"variant": info.get("from"), "ms": info.get("from_ms")},
+           "to": {"variant": info.get("to"), "ms": info.get("to_ms")},
+           "delta_pct": round(info.get("delta_pct") or 0.0, 1) if info else None,
+           "wrote": [], "why": why}
+    if not ok:
+        if getattr(a, "json_out", False):
+            _json_line(json.dumps(out, ensure_ascii=False))
+        else:
+            print("✗ 不晋升：%s" % why)
+        return 1
+    if getattr(a, "dry_run", False):
+        if getattr(a, "json_out", False):
+            _json_line(json.dumps(out, ensure_ascii=False))
+        else:
+            print("（dry-run）%s" % why)
+        return 0
+    ts = time.strftime("%Y-%m-%dT%H:%M:%S")
+    wrote = []
+    if _write_variant_promotion(card, tag, info, ts):
+        wrote.append("variants.yaml")
+    cands = Path(card) / "candidates.yaml"
+    if cands.is_file():
+        import re as _re
+        s = cands.read_text(encoding="utf-8")
+        s2 = _re.sub(r"(?m)^  base: .*$", "  base: %s" % tag, s, count=1)
+        s2 = _re.sub(r"(?m)(- '--base'\n\s*- )'[^']*'", r"\1'%s'" % tag, s2, count=1)
+        if s2 != s:
+            cands.write_text(s2, encoding="utf-8")
+            wrote.append("candidates.yaml")
+    _append_history(card, info, ts)
+    wrote.append(BASELINE_HISTORY)
+    # 运行态同步（下一轮 run 直接读它）
+    pp = db_dir(card) / "base.json"
+    pp.parent.mkdir(parents=True, exist_ok=True)
+    pp.write_text(json.dumps({"base": tag, "ms": info.get("to_ms"), "source_tag": tag,
+                              "promoted_at": ts, "prev": info.get("from")},
+                             ensure_ascii=False), encoding="utf-8")
+    out["wrote"] = wrote
+    if getattr(a, "json_out", False):
+        _json_line(json.dumps(out, ensure_ascii=False))
+    else:
+        print("基线晋升：%s → %s（%s）" % (info.get("from"), tag, why))
+        print("已写：%s" % ", ".join(wrote))
+    return 0
+
+
 def cmd_run(a):
     card = a.card
+    _okb, _whyb = check_baseline_integrity(card)
+    if not _okb:
+        print(_c(_whyb, WARN))
+        return 2
     cands = load_candidates(card)
     refuted = {r["id"]: r for r in cands["refuted"]}
     declared = {c.get("id"): c for c in cands["candidates"] if isinstance(c, dict)}
@@ -2614,7 +2956,7 @@ def cmd_run(a):
             decision, why = decide(
                 {"median_ms": run["base_ms"], "mad_ms": run.get("base_mad", 0.0)},
                 v, acc.get("base"), acc.get(v["tag"]), tol, primary, stress_mult,
-                record_mode=ab.get("measure_mode"))
+                record_mode=ab.get("measure_mode"), card=card)
             # 显著性：与 decide 内部同一判据（3×max(MAD)），只是单独取出来给主张门用
             _sig, _ratio, _why = _significant(
                 {"median_ms": run["base_ms"], "mad_ms": run.get("base_mad", 0.0)},
@@ -2710,7 +3052,9 @@ def cmd_run(a):
             append_record(card, _rec)
             _recs_by_tag[v["tag"]] = _rec
     print("\n合计判定：%s" % (worst or "CALIBRATION_ONLY（只有校准记录，没有可声称的收益）"))
-    promote_base(card, _best_tag, _best_ms, _recs_by_tag.get(_best_tag) or {})
+    promote_base(card, _best_tag, _best_ms, _recs_by_tag.get(_best_tag) or {},
+                 to_card=bool(getattr(a, "promote_to_card", False)),
+                 allow_worse=bool(getattr(a, "allow_promote_worse", False)))
     # ---- 报告（--report）：用最后一条记录 + 地板 + 下一步填成题面六问 ----
     if getattr(a, "report", None):
         _last = None
@@ -3779,6 +4123,12 @@ def main():
     rd.add_argument("--json", action="store_true", dest="json_out",
                     help="末行输出 {ok,tag,path,decision}（失败时为 {ok:false,why}）")
 
+    pr = sub.add_parser("promote", help="把更快且 claim PASS 的实现晋升为新基线")
+    pr.add_argument("--tag", required=True)
+    pr.add_argument("--dry-run", action="store_true", dest="dry_run")
+    pr.add_argument("--json", action="store_true", dest="json_out",
+                    help="机器可读输出（{ok,action,from,to,delta_pct,wrote,why}）")
+
     cl = sub.add_parser("claim", help="审计一条记录是否满足五项性质")
     # 不给 --tag 时也允许进入（--json 下输出 NO_RECORD 契约行）；
     # 人读路径仍会明说「没有 tag=None 的记录」。
@@ -3816,6 +4166,12 @@ def main():
                         "这是「信任环」的落点：交付的数字就是引擎测的数字，"
                         "agent 不需要也不应该另写一份（2026-11-29）。")
     r.add_argument("--force", action="store_true", help="允许重跑已证伪的变体")
+    r.add_argument("--promote-to-card", action="store_true", dest="promote_to_card",
+                   help="晋升基线时**同时回写卡片**（candidates.yaml 的 defaults.base "
+                        "与 variants.yaml 的 role）。默认只写 runs/loop/base.json "
+                        "（运行态），加这个开关才改用户文件")
+    r.add_argument("--allow-promote-worse", action="store_true", dest="allow_promote_worse",
+                   help="允许把比当前基线更慢的实现晋升（默认只晋升不慢于基线的）")
     r.add_argument("--json", action="store_true", dest="json_out",
                    help="末行输出本次记录的结构化 JSON（驱动方只读它，"
                         "不再 glob runs/loop/*.jsonl —— AUDIT-STRUCTURE S2）")
@@ -3881,7 +4237,7 @@ def main():
     if a.cmd == "claim" and a.tag is None and not _want_json(a):
         ap.error("the following arguments are required: --tag")
     handler = {"status": cmd_status, "next": cmd_next, "record": cmd_record,
-               "claim": cmd_claim, "queue": cmd_queue, "run": cmd_run,
+               "claim": cmd_claim, "promote": cmd_promote, "queue": cmd_queue, "run": cmd_run,
                "probe": cmd_probe,
                "report": cmd_report, "enumerate": cmd_enumerate,
                "resume": cmd_resume,

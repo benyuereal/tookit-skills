@@ -88,3 +88,10 @@ variants:
   mutates_inputs: false
   measured: 0.7085 ms @ prefill-8k（8192x4096x4096）= 388 TF；是同形状最快的一条
 
+- name: deepgemm
+  role: competitor
+  status: usable
+  source: "基线晋升：claim PASS 且比旧基线快"
+  mutates_inputs: false
+  promoted_at: "2026-12-01T14:31:52"
+  promoted_from: hbird-gemm

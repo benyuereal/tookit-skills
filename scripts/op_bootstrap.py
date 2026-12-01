@@ -983,6 +983,14 @@ def generate(name, title, family, math, shape_text, inputs_text,
         # 新卡永远 acc_ok=False —— 能跑但拿不出结论。
         ap = bd / "acc_probe.py"
         ap.write_text(build_acc_probe().replace("__OP__", name), encoding="utf-8")
+        # 基线晋升历史（模板）：每张卡都要有，`loop.py promote` 往里追加、
+        # `loop.py run` 用它做防偷换校验、`scripts/baseline_history.py` 聚合跨卡复用。
+        bh = sd / "baseline_history.yaml"
+        if not bh.is_file():
+            tpl = REPO / "Plugins/ops/engine/templates/baseline_history.yaml"
+            bh.write_text(tpl.read_text(encoding="utf-8") if tpl.is_file()
+                          else "# 基线晋升历史（只追加）\n", encoding="utf-8")
+            out["written"].append(str(bh))
         out["written"].append(str(ap))
 
         # 卡内索引（≤20 行）：agent 进卡只读这一页，不再通读 SKILL.md。

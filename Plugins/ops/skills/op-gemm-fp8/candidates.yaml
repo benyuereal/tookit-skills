@@ -5,12 +5,12 @@
 defaults:
   bench_args:
   - '--base'
-  - 'hbird-gemm'
+  - 'deepgemm'
   - '--shape'
   - 'prefill-8k'
   - '--rounds'
   - '3'
-  base: hbird-gemm
+  base: deepgemm
   rounds: 3
 
 bottleneck:
@@ -24,6 +24,12 @@ directions:
 - id: tilelang-preshuffle-path
   statement: 用 TileLang MatrixCorePreshuffle 路径重写 fp8 GEMM（warp_size=64、k_pack=2），
     在 prefill-8k 上对照 aiter opus 实测的 47.6 TF（nominal 560 的 8.5%）
+  status: open
+  refutes: 0
+
+- id: library-dispatch
+  statement: 选型：比现成库（aiter / hipBLASLt / DeepGEMM）在本形状上谁最快；
+    库实现的差距比自写 kernel 的调参空间大一个量级
   status: open
   refutes: 0
 
@@ -51,3 +57,19 @@ candidates:
     变体名不在 _common.VARIANTS（tilelang / tilelang-rs / aiter / hand-hip）里。
     实现：在 _common 注册 tilelang-preshuffle（tilelang 根目录 + warp_size=64 +
     k_pack=2），bench 对 aiter 做同批 A/B；形状用 prefill-8k。
+
+- id: deepgemm_hcu
+  direction: library-dispatch
+  class: tier
+  action_class: raise-issue-rate
+  status: pending
+  priority: 1
+  variant: deepgemm
+  hypothesis: |
+    DeepGEMM 的 gfx938 fp8 kernel 实测 0.266/0.525 ms = 516/523 TF，
+    比 aiter opus（~50 TF）快一个数量级、比 hipBLASLt（~470 TF）快 ~10%。
+    它若 claim PASS，应当**自动晋升为基线**（loop.py run --promote-to-card）。
+  expect: -25%
+  expect_confidence: high
+  expect_basis: "against hbird-gemm 0.7085ms@prefill-8k：deepgemm 0.5252ms => -26%"
+  note: "实现：_common.py 的 _deepgemm_runner（A=(A[M,K],sa) / B=[N,K] / d bf16）"

@@ -14,7 +14,8 @@ inputs 位置参数顺序：(A, B) → out[M, N]
 import torch
 
 VARIANTS = ("tilelang", "tilelang-rs", "aiter", "hand-hip",
-            "tilelang-preshuffle", "hbird-gemm", "lightop-channelwise-kme")
+            "tilelang-preshuffle", "hbird-gemm", "lightop-channelwise-kme",
+            "deepgemm")
 
 INPUT_NAMES = ("A", "B")
 
@@ -160,6 +161,41 @@ def _lightop_kme_runner(A, B, **kw):
 
 _LO_KME = {}
 
+_DG = {}
+_DG_BT = {}
+_SMM = {}
+_SMM_BT = {}
+
+
+def _deepgemm_runner(A, B, **kw):
+    """DeepGEMM 的 gfx938 fp8_e4m3 NT GEMM（`deepgemm.fp8_gemm`）。
+
+    实测本机 2026-12-01：4096³ 0.266 ms = 517 TF、8192x4096x4096 0.525 ms = 524 TF，
+    对 fp32 参考 max_abs=7.8e-3、cos=1.0、5 次重复逐位一致。
+
+    API 契约：a=(A[M,K], scale_a[M] f32)、b=(B[N,K], scale_b[N] f32)、d[M,N] bf16。
+    题面无 scale ⇒ 传全 1 向量（乘 1 精确）。B 必须 [N,K]：本卡 build_inputs 给
+    [K,N]，转置按源张量缓存（入口布局是硬要求，不该每轮重付）。
+    输出缓冲按形状预分配并复用 —— caliber 写 alloc=False（kernel-only）。
+    """
+    import deepgemm
+    M, K = int(A.shape[0]), int(A.shape[1])
+    N = int(B.shape[1])
+    A8 = A if A.dtype == torch.float8_e4m3fn else A.to(torch.float8_e4m3fn)
+    BT = _bt_cache(_DG_BT, B)
+    key = (M, N, K)
+    st = _DG.get(key)
+    if st is None:
+        dev = A.device
+        st = _DG[key] = {
+            "sa": torch.ones(M, dtype=torch.float32, device=dev),
+            "sb": torch.ones(N, dtype=torch.float32, device=dev),
+            "d": torch.empty((M, N), dtype=torch.bfloat16, device=dev),
+        }
+    deepgemm.fp8_gemm((A8, st["sa"]), (BT, st["sb"]), st["d"])
+    return st["d"]
+
+
 _HB = {}
 _HB_REPO = "/workspace/hbird-gemm"
 _HB_SO = _HB_REPO + "/tune/ship.so"
@@ -287,6 +323,8 @@ def get_runner(name, tilelang_root=None, **kwargs):
         return _hbird_runner
     if name == "lightop-channelwise-kme":
         return _lightop_kme_runner
+    if name == "deepgemm":
+        return _deepgemm_runner
     raise RuntimeError(
         "变体 %r 的 adapter 尚未实现（**注意：aiter 实际已安装**，此前「需先安装」的措辞是错的）。原措辞：需先安装 TileLang(hcu) / aiter 的 FP8 GEMM 后端"
         "（见 variants.yaml 的 source 字段）。adapter 已就绪，缺的是后端——"

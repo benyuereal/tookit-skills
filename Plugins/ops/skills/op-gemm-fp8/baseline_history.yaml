@@ -1,0 +1,50 @@
+# 基线晋升历史 —— **只追加，不改历史**（DISPATCH-24 §3.3）
+#
+# 这张文件由 `loop.py promote` 写入；`loop.py run` 会用它做「防偷换」校验：
+# 一旦有了第一条晋升记录，`candidates.yaml` 的 `defaults.base` 就必须等于
+# 最后一条记录里的 `to.variant`，否则判 `invalid:tampered_baseline` 并拒绝跑。
+#
+# 为什么每张卡都要有（模板化的理由）：
+#   · 审计：基线为什么变、谁变的、当时的证据是什么，全部可回溯；
+#   · 复用：面对新题时，`scripts/baseline_history.py` 会聚合所有卡的这份文件
+#     （`data/ops/baseline_history.jsonl`），回答「同族/同形状上谁赢过」；
+#   · 防刷分：手改 `defaults.base` 想换一个更弱的参照，会被这条链抓住。
+#
+# 字段：
+#   ts            晋升时间（ISO8601，本地时区）
+#   card          卡片名（op-xxx）
+#   from {variant, ms}   旧基线及其实测中位耗时（ms）
+#   to   {variant, ms}   新基线及其实测中位耗时（ms）
+#   delta_pct     相对变化（负数 = 更快）
+#   evidence {record, claim, caliber_sha256, impl_sha256}
+#                证据指针：哪条记录 / claim 是否 PASS / 口径指纹 / 实现文件哈希
+#   promoted_by   agent | human
+#   reason        一句话原因（必须写，不许空）
+#
+# 首次晋升前本文件可以是空的（没有记录 = 还没晋升过，允许自由初始化基线）。
+# 示例（注释掉，不参与解析）：
+# - ts: '2026-12-01T14:30:00'
+#   card: op-gemm-fp8
+#   from: {variant: hbird-gemm, ms: 0.7085}
+#   to:   {variant: deepgemm,   ms: 0.5251}
+#   delta_pct: -25.9
+#   evidence: {record: 'runs/loop/20261201.jsonl#L8', claim: PASS,
+#              caliber_sha256: '...', impl_sha256: '...'}
+#   promoted_by: agent
+#   reason: "DeepGEMM gfx938 fp8 NT GEMM 523 TF，比 hbird 快 1.35×"
+- ts: '2026-12-01T14:31:52'
+  card: op-gemm-fp8
+  from:
+    variant: hbird-gemm
+    ms: 0.7083190083503723
+  to:
+    variant: deepgemm
+    ms: 0.59135901927948
+  delta_pct: -16.5
+  evidence:
+    record: runs/loop#2026-12-01T14:31:37
+    claim: PASS
+    caliber_sha256: fc7fbcf00a6299f1f1b4a75482d846a3aba8b58ce37219de40a7f6d0933072c7
+    impl_sha256: null
+  promoted_by: agent
+  reason: claim PASS 且比旧基线快

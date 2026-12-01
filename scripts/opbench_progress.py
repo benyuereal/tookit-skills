@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""三臂进度一览：给巡检用的一条命令（不占卡、只读产物）。
+
+为什么要有它
+------------
+巡检每 30 分钟要报「opbench 各臂现在什么状态」。手写那段每次都不一样，
+容易漏掉关键判据（uuid 是否合题面、impl 是不是它自己的实现、精度门过没过）。
+这里把判据固定下来，**同一张表、同一套口径**，跨轮次可直接对比。
+
+用法
+----
+    python3 -I scripts/opbench_progress.py                    # 默认 gemm-fp8-l1
+    python3 -I scripts/opbench_progress.py --task moe-gating-l1
+    python3 -I scripts/opbench_progress.py --json
+"""
+import argparse
+import glob
+import json
+import os
+import sys
+from pathlib import Path
+
+ROOT = "/tmp/opbench-run"
+TASKS_DIR = Path("/workspace/toolkit-opbench/tasks")
+
+
+def _work_of(task, axes):
+    """按任务定义算 work（flop）。目前只需要 gemm 族：2*M*N*K。"""
+    try:
+        d = json.loads((TASKS_DIR / task / "definition.json").read_text(encoding="utf-8"))
+    except Exception:                                    # noqa: BLE001
+        return None
+    expr = (d.get("dcu") or {}).get("work")
+    if expr == "2*M*N*K":
+        try:
+            return 2.0 * float(axes["M"]) * float(axes.get("N", 4096)) * float(axes.get("K", 4096))
+        except Exception:                                # noqa: BLE001
+            return None
+    return None
+
+
+def _expected_uuids(task):
+    p = TASKS_DIR / task / "workload.jsonl"
+    out = set()
+    if p.is_file():
+        for line in p.read_text(encoding="utf-8").splitlines():
+            line = line.strip()
+            if line:
+                try:
+                    out.add(json.loads(line).get("uuid"))
+                except json.JSONDecodeError:
+                    pass
+    return out
+
+
+def collect(task, root=ROOT):
+    rows = []
+    expect = _expected_uuids(task)
+    for arm in ("A", "C", "D"):
+        d = Path(root) / ("arm-%s" % arm) / task / "attempt-1"
+        rec = {"arm": arm, "attempt": d.is_dir(), "status": None, "wall_s": None,
+               "device": None, "bench_std": False, "shapes": [], "problems": []}
+        if not d.is_dir():
+            rows.append(rec)
+            continue
+        mj = d / "meta.json"
+        if mj.is_file():
+            try:
+                m = json.loads(mj.read_text(encoding="utf-8"))
+                rec["status"] = m.get("status")
+                rec["wall_s"] = m.get("wall_time_s")
+                rec["device"] = m.get("device")
+            except Exception:                            # noqa: BLE001
+                rec["problems"].append("meta.json 读不了")
+        bs = d / "results" / "bench_std.json"
+        rec["bench_std"] = bs.is_file()
+        if bs.is_file():
+            try:
+                doc = json.loads(bs.read_text(encoding="utf-8"))
+                for s in doc.get("shapes") or []:
+                    ms = s.get("median_ms")
+                    work = _work_of(task, s.get("axes") or {})
+                    tf = (work / (ms * 1e9)) if (work and ms) else None
+                    rec["shapes"].append({"uuid": s.get("uuid"), "ms": ms, "tf": tf})
+                    if expect and s.get("uuid") not in expect:
+                        rec["problems"].append("uuid 不合题面：%s" % s.get("uuid"))
+                if not doc.get("impl"):
+                    rec["problems"].append("缺 impl 字段")
+            except Exception as e:                       # noqa: BLE001
+                rec["problems"].append("bench_std 读不了：%s" % str(e)[:40])
+        elif rec["status"] == "ok":
+            rec["problems"].append("status=ok 但没有 bench_std")
+        rows.append(rec)
+    return rows
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(description="三臂进度一览（只读）")
+    ap.add_argument("--task", default="gemm-fp8-l1")
+    ap.add_argument("--root", default=ROOT)
+    ap.add_argument("--json", action="store_true")
+    a = ap.parse_args(argv)
+
+    rows = collect(a.task, a.root)
+    if a.json:
+        print(json.dumps({"task": a.task, "arms": rows}, ensure_ascii=False, indent=1))
+        return 0
+
+    print("task=%s" % a.task)
+    print("%-3s %-8s %-7s %-6s %-9s %s" % ("arm", "status", "wall", "dev", "bench_std", "结果"))
+    for r in rows:
+        res = "; ".join("%s %.4f ms%s" % (s["uuid"], s["ms"], (" %.1f TF" % s["tf"]) if s["tf"] else "")
+                        for s in r["shapes"]) or "—"
+        print("%-3s %-8s %-7s %-6s %-9s %s"
+              % (r["arm"], r["status"] or "跑中",
+                 ("%ss" % int(r["wall_s"])) if r["wall_s"] else "-",
+                 r["device"] if r["device"] is not None else "-",
+                 "有" if r["bench_std"] else "无", res))
+    for r in rows:
+        for p in r["problems"]:
+            print("  ⚠ %s：%s" % (r["arm"], p))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
