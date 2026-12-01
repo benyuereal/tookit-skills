@@ -89,3 +89,43 @@ def test_next_pending_stops_when_queue_empty(tmp_path):
     (card / "_common.py").write_text('VARIANTS = ("ref-heavy",)\n', encoding="utf-8")
     cands = M.load_candidates(card)
     assert M.next_pending(cands, card, set()) is None          # 变体已实现 → 不派
+
+
+def test_agent_timeout_still_measures_landed_work(tmp_path, monkeypatch):
+    """超时不等于没成果：agent 超时但实现已落盘时，必须继续跑引擎测量。
+
+    实测 2026-11-30 d9b r1：agent 40 分钟超时，但 vec4.hip/.so/_common.py 都在，
+    旧实现直接记 SKIPPED 并 return，照片没测。
+    """
+    from types import SimpleNamespace
+
+    card = tmp_path / "card"
+    (card / "bench").mkdir(parents=True)
+    (card / "_common.py").write_text('VARIANTS = ("v1",)\n', encoding="utf-8")
+    (card / "candidates.yaml").write_text("candidates: []\n", encoding="utf-8")
+    run_root = tmp_path / "run"
+    run_root.mkdir()
+
+    monkeypatch.setattr(M, "_run_agent", lambda *a, **k: (None, "", "", True))
+    fake = {"tag": "v1", "cand_ms": 1.0, "base_ms": 2.0,
+            "decision": "ACCEPTED_BITEXACT", "acc": {}, "impl": "x"}
+    calls = {"n": 0}
+
+    def _read(_card):
+        calls["n"] += 1
+        return [] if calls["n"] == 1 else [(tmp_path / "l.jsonl", fake)]
+
+    monkeypatch.setattr(M, "read_loop_records", _read)
+    monkeypatch.setattr(M, "run_engine", lambda *a, **k: (0, "", ["loop.py", "run"]))
+    monkeypatch.setattr(M, "run_claim", lambda *a, **k: ("PASS", [], False, ""))
+    monkeypatch.setattr(M, "floor_metrics", lambda *a, **k: (None, None))
+    monkeypatch.setattr(M, "_append_record", lambda *a, **k: None)
+    monkeypatch.setattr(M, "_completeness", lambda *a, **k: {"report": True})
+    monkeypatch.setattr(M, "read_prev_iteration", lambda *a, **k: None)
+
+    a = SimpleNamespace(agent_cmd="true", timeout=1, max_rounds=1)
+    rec, ok = M.do_round(a, card, {"id": "c1", "variant": "v1"},
+                         run_root, tmp_path / "rec", "f.jsonl", 1, None)
+    assert rec["cand_ms"] == 1.0, rec
+    assert rec["agent"]["timed_out"] is True
+    assert rec["verdict"] in ("KEEP", "NEUTRAL"), rec

@@ -137,3 +137,10 @@
 | 5 | **通信折叠（TBO）重叠效率只有 25.7%**：串行 21.43 ms、并发 20.85 ms、理想 19.15 ms ⇒ 只省 **2.7%**；折算 prefill 仅 −3.4%、TTFT −1.7% | 8 卡 micro-bench；GEMM 8192×4096@4096×1024 = 0.228 ms / 301.8 TFLOPS，AllReduce 67 MB = 0.958 ms / 140 GB/s；**分母 = 串行 21.43 ms** | TBO micro-bench（kb） | 2026-11-27 |
 | 6 | **TP8 vs DP8**：16K/8 打平（6.892 s vs 6.862 s；19 018 vs 18 980 tok/s）；32K/8 我们快 **8.9%**（12 937 vs 14 195 ms；20 263 vs 18 467 tok/s）；128K/8 我们 53 207 ms / 19 708 tok/s（对方未测）。**生产用 TP8，不要迁 DP** | 同锚点、n=conc=8、**冷**、out=8；**分母 = 对方同配置** | TP8/DP8 对照（kb） | 2026-11-27 |
 | 7 | **prefill 计算量基准**：5.43 GFLOP/token/卡（MoE 39%、注意力投影 28.3%、注意力主体 27.8%、lm_head 2.9%、dense FFN 2.1%）；131K 请求 = 711 TFLOP/卡、8 卡 5.69 PFLOP；c=1 实测 57.5 TFLOPS/卡 = **10.3% 峰值**，混合负载 128 TFLOPS/卡 = **22.9%** | 每卡；**分母 = 卡峰值**（百分比为当次报告值） | prefill 计算量拆解（kb） | 2026-11-27 |
+
+### 轮 1（REVERT）
+- 判定：**refute**（REVERT）
+- 候选：`maxn32_registered`
+- 改动：无
+- 测量：cand=None ms / base=None ms / vs_base=None
+- claim：SKIPPED；噪声底 None

@@ -3,6 +3,13 @@
 # 2026-12-01 建：此前本卡没有 candidates.yaml，next_candidate() 恒为 None，
 # 多轮迭代无从派起。本文件只登记一条可派候选，不改契约、不改 floor。
 defaults:
+  bench_args:
+  - '--base'
+  - 'aiter'
+  - '--shape'
+  - 'prefill-8k'
+  - '--rounds'
+  - '3'
   base: aiter
   rounds: 3
 

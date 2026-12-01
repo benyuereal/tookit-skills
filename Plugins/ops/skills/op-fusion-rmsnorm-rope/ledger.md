@@ -19,3 +19,10 @@ E4 推不动的真原因是这个，不是 GPU。
   1. 跑 `bench/ab.py --variants ref-heavy --shape tiny` 验通链路
   2. 实现 torch-unfused 作为对照组
   3. 核对 lightop 是否有 rope 融合算子（**不要假设**）
+
+### 轮 1（NEUTRAL）
+- 判定：**stalled**（NEUTRAL）
+- 候选：`hip-fused-single-pass`
+- 改动：无
+- 测量：cand=0.05215999856591225 ms / base=0.6343989968299866 ms / vs_base=None
+- claim：FAIL；噪声底 None

@@ -1,4 +1,21 @@
 defaults:
+  bench_args:
+  - '--base'
+  - 'tilelang'
+  - '--shape'
+  - 'decode-glm53'
+  - '--s'
+  - '128'
+  - '--topk'
+  - '2048'
+  - '--nvalid'
+  - '2000'
+  - '--heads'
+  - '64'
+  - '--skv'
+  - '32768'
+  - '--rounds'
+  - '3'
   s: 128
   topk: 2048
   nvalid: 2000

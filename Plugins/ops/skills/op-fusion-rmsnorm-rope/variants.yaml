@@ -1,0 +1,70 @@
+# op-fusion-rmsnorm-rope 变体登记
+#
+# 为什么现在才有这个文件：`judge._evidence_kind()` 找不到它就直接判
+# `self-consistent-only` ⇒ 任何结论都 FAIL:evidence（不是性能问题，是缺证据源）。
+# 这里补的是**真正的第三方实现**，不是把自家两趟实现改个角色名。
+variants:
+- name: ref-heavy
+  source: 本卡 _common.py 的 fp32 参考（softmax 口径：先 rmsnorm 再 rope）
+  status: reference
+  role: correctness_only
+  applies_to:
+  - tiny
+  - decode-m1
+  - decode-m32
+  - prefill-8k
+  mutates_inputs: false
+  semantics:
+    inputs:
+    - q
+    - k
+    - w_q
+    - w_k
+    - cos_sin_cache
+    - positions
+    outputs:
+    - q_out
+    - k_out
+    mutates: []
+    traffic_passes: 3
+    note: fp32 参考，只用于正确性对照，不是性能候选
+  note: '**不得用于性能对比**：未优化的参考实现'
+
+- name: torch-unfused
+  source: 本卡 _common.py 的两趟 torch 组合（norm 落 bf16 中间态，再读回做 rope）
+  status: baseline
+  role: unverified
+  applies_to:
+  - decode-m1
+  - decode-m32
+  - prefill-8k
+  mutates_inputs: false
+  note: '**未融合基线**：它与 reference 是同一套数学，只能当对照，不能当独立证据'
+
+- name: lightop-fused
+  source: lightop.fuse_rmsnorm_rope.rms_rotary_embedding_fuse（厂商单 kernel 融合；本机实测存在）
+  status: baseline
+  role: competitor
+  applies_to:
+  - decode-m1
+  - decode-m32
+  - prefill-8k
+  mutates_inputs: false
+  semantics:
+    inputs:
+    - q
+    - k
+    - w_q
+    - w_k
+    - cos_sin_cache
+    - positions
+    outputs:
+    - q_out
+    - k_out
+    mutates: []
+    traffic_passes: 2
+    note: 融合 2 读 2 写；算子原地修改，调用前 clone
+  note: >-
+    独立的第三方实现 ⇒ judge 的 evidence_kind 可判 vendor_library。
+    注意它的 cos_sin_cache 必须是 bf16（参考用 fp32），因此存在额外的
+    cache 舍入误差；两者对参考的相对误差量级相同（见 RESULT-D21-BLOCKERS）。

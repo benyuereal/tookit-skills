@@ -5,6 +5,15 @@
 # 已有条目保持原状（只追加，不改 status）。
 
 defaults:
+  bench_args:
+  - '--base'
+  - 'torch-unfused'
+  - '--shape'
+  - 'decode-m32'
+  - '--measure-mode'
+  - 'event_isolated'
+  - '--rounds'
+  - '3'
   base: torch-unfused
   rounds: 3
 
