@@ -52,3 +52,38 @@ def test_doctor_exit_code_is_nonzero_on_failures(tmp_path, monkeypatch):
     (card / "contract.yaml").write_text("op: bad2\n", encoding="utf-8")
     rc = D.main(["--card", "op-bad2"])
     assert rc != 0
+
+
+def _card_with_bench_std(root, doc):
+    import json
+    card = root / "op-stamped"
+    (card / "bench").mkdir(parents=True)
+    (card / "results").mkdir()
+    (card / "contract.yaml").write_text("op: stamped\n", encoding="utf-8")
+    (card / "shapes.yaml").write_text("s0:\n  params: {M: 8}\n", encoding="utf-8")
+    (card / "_common.py").write_text('VARIANTS = ("ref-heavy",)\n', encoding="utf-8")
+    (card / "bench" / "ab.py").write_text("x = 1\n", encoding="utf-8")
+    (card / "results" / "bench_std.json").write_text(
+        json.dumps(doc), encoding="utf-8")
+    return card
+
+
+def test_doctor_flags_missing_caliber_block(tmp_path):
+    """§6 V4：删掉 bench_std 的 caliber 字段后，doctor 必须红。"""
+    doc = {"shapes": [{"uuid": "s", "median_ms": 1.0}],
+           "code": {"impl_sha256": "x"}, "env": {"sclk_mhz": 1200},
+           "window": {"contention": "clean"},
+           "denominator": {"variant": "v"}}
+    card = _card_with_bench_std(tmp_path, doc)
+    items = dict((i, ok) for i, ok, _ in D.check_card(card))
+    assert items.get("bench_std 有完整五元组") is False
+
+
+def test_doctor_accepts_complete_stamp(tmp_path):
+    doc = {"caliber": {"mode": "event_batched", "iters": 50, "sha256": "z"},
+           "code": {"impl_sha256": "x"}, "env": {"sclk_mhz": 1200},
+           "window": {"contention": "clean"},
+           "denominator": {"variant": "v"}}
+    card = _card_with_bench_std(tmp_path, doc)
+    items = dict((i, ok) for i, ok, _ in D.check_card(card))
+    assert items.get("bench_std 有完整五元组") is True

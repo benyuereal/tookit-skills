@@ -198,8 +198,14 @@ class TestClaimJson(unittest.TestCase):
         self.assertEqual(out["verdict"], "PASS")
         self.assertTrue(out["found"])
         self.assertEqual(out["reasons"], [])
-        self.assertEqual({c["key"] for c in out["checks"]},
+        # 五项是**阻断性**判据；`stamp`（五元组）是新增的非阻断可见项
+        # （PLAN-CALIBER-STAMP §4.2：claim 可用 ≠ 数字可进比较表）。
+        keys = {c["key"] for c in out["checks"]}
+        self.assertEqual(keys - {"stamp"},
                          {"caliber", "reproducible", "impl", "env", "evidence"})
+        stamp = next(c for c in out["checks"] if c["key"] == "stamp")
+        self.assertFalse(stamp["passed"], "没有 bench_std 时 stamp 应如实记录缺失")
+        self.assertFalse(stamp.get("blocking", True))
 
     def test_json_no_record(self):
         import contextlib, io, json, tempfile, pathlib

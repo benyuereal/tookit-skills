@@ -246,6 +246,23 @@ def _load_measure_mode():
 measure_mode = _load_measure_mode()
 
 
+def _load_caliber():
+    """加载 `engine/caliber.py`（五元组）。与 `_load_measure_mode` 同一套路。"""
+    import importlib.util as _ilu
+    p = Path(__file__).resolve().parent / "caliber.py"
+    try:
+        spec = _ilu.spec_from_file_location("_op_caliber", str(p))
+        mod = _ilu.module_from_spec(spec)
+        sys.modules["_op_caliber"] = mod
+        spec.loader.exec_module(mod)
+        return mod
+    except (OSError, AttributeError, ImportError):
+        return None
+
+
+caliber = _load_caliber()
+
+
 def _c(s, color):
     return s if not sys.stdout.isatty() else color + s + "\033[0m"
 
@@ -2029,7 +2046,43 @@ def _shape_name_of(card, params):
     return None
 
 
-def write_bench_std(out_path, card, ab, variants, denominator=None):
+
+def _impl_file_for(card):
+    """从 candidates.yaml 的 defaults.impl 里取被测实现的文件（解析不到返回 None）。"""
+    try:
+        import yaml as _y
+        d = _y.safe_load((card / "candidates.yaml").read_text(encoding="utf-8")) or {}
+        head = str((d.get("defaults") or {}).get("impl") or "").split("—", 1)[0]
+        rel = head.split(":", 1)[0].strip()
+        if not rel:
+            return None
+        for base in (card, Path.cwd()):
+            q = (base / rel) if not Path(rel).is_absolute() else Path(rel)
+            if q.is_file():
+                return q
+        # 交付物里的 `scripts/x.py` 在仓库卡里通常不存在 —— 卡是自包含的，
+        # 同名文件就在卡根/`kernels/` 下。按 basename 再找一次。
+        stem = Path(rel).name
+        # 卡内交付常常叫 `impl_<原名>`（自包含副本）
+        for cand_name in (stem, "impl_" + stem):
+            for q in (card / cand_name, card / "kernels" / cand_name):
+                if q.is_file():
+                    return q
+        return None
+    except Exception:                                   # noqa: BLE001
+        return None
+
+
+def _base_us(ab):
+    """本次的 base 中位数（微秒）；取第一档即可（多档时比较器会逐档看）。"""
+    for run in (ab or {}).get("runs") or []:
+        v = run.get("base_ms")
+        if isinstance(v, (int, float)):
+            return float(v) * 1e3
+    return None
+
+
+def write_bench_std(out_path, card, ab, variants, denominator=None, stamp=None):
     """把一次 `loop.py run` 的实测写成 opbench 口径的 `results/bench_std.json`。
 
     为什么要由引擎写而不是让 agent 自己拼：评分只读这个文件，而 `loop.py run`
@@ -2103,6 +2156,23 @@ def write_bench_std(out_path, card, ab, variants, denominator=None):
     }
     if denominator:
         doc["denominator"] = denominator
+    # ---- 五元组（PLAN-CALIBER-STAMP §2.2）----
+    # 有 stamp：顶层结构化落盘，并把旧 detail.caliber 标 deprecated（保留兼容）。
+    # 没 stamp：显式标 comparable=False —— **缺字段就是不可比，不是警告**。
+    if stamp:
+        for _k in ("caliber", "code", "env", "window", "denominator"):
+            if isinstance(stamp.get(_k), dict):
+                if _k == "denominator":
+                    doc["denominator"] = dict(doc.get("denominator") or {}, **stamp[_k])
+                else:
+                    doc[_k] = stamp[_k]
+        if isinstance(doc.get("detail"), dict):
+            doc["detail"]["caliber"] = dict(
+                doc["detail"].get("caliber") or {},
+                deprecated="见顶层 caliber（结构化五元组）")
+    else:
+        doc["comparable"] = False
+        doc["comparable_reason"] = "no caliber stamp"
     p = Path(out_path)
     if not p.is_absolute():
         # 相对路径按**调用者的 cwd** 解析：agent 在题目工作目录里跑 loop.py，
@@ -2403,7 +2473,20 @@ def cmd_run(a):
     # 噪声底必须是**同一次测量的重复 spread**，不是跨轮比值的 max-min：
     # 后者在出现一次大改善后会把噪声底抬到几十个百分点，真实收益被 NEUTRAL。
     reps = max(1, int(getattr(a, "repeat", 1) or 1))
+    # ---- 五元组的窗口与占用（PLAN-CALIBER-STAMP §2.3）----
+    from datetime import datetime as _dt
+    _cal_mod = caliber
+    hcu_sample = _cal_mod.hcu_sample if _cal_mod else (lambda *_: None)
+    make_stamp = (_cal_mod.make_stamp if _cal_mod else
+                  (lambda **kw: {'caliber': {}, 'code': {}, 'env': {},
+                                 'window': {'contention': 'dirty',
+                                            'reason': 'caliber.py 加载失败'},
+                                 'denominator': {}}))
+    _t0 = _dt.now()
+    _hcu_before = [hcu_sample(gpu) for _ in range(3)]
     ab = run_repeated(cmd, ab_json, card, reps, env)
+    _t1 = _dt.now()
+    _hcu = _hcu_before + [hcu_sample(gpu) for _ in range(2)]
     if ab is None:
         return 1
 
@@ -2436,8 +2519,25 @@ def cmd_run(a):
         # rounds 是本次实际测量轮数，交给交付物当 iters；
         # 不传的话 write_bench_std 只能写 1，读的人会以为是单次测的。
         ab["rounds"] = int(getattr(a, "rounds", 0) or 1)
+        _cal = (ab.get("caliber") or {})
+        # 分母名：优先命令行 --base，其次卡自己声明的 defaults.base（含晋升后的值）。
+        # 不能只读 a.base —— 多数卡不传 --base，分母会变成 None（V2 实测）。
+        _base_name = (getattr(a, "base", None)
+                      or (d.get("base") if isinstance(d, dict) else None))
+        _stamp = make_stamp(
+            mode=(ab.get("measure_mode") or "unknown"),
+            iters=(_cal.get("iters") or _cal.get("iters_per_round") or ab["rounds"]),
+            warmup=10,
+            flush="outside_event_pair",
+            sync="end_only",
+            wrapper=str(_cal.get("wrapper") or "as-is"),
+            impl_path=_impl_file_for(card),
+            bench_path=card / "bench" / "ab.py",
+            variant=vmap.get(str(_base_name), _base_name),
+            base_value_us=_base_us(ab),
+            host=None, device=str(gpu), t0=_t0, t1=_t1, hcu_samples=_hcu)
         _p = write_bench_std(a.bench_std, card, ab,
-                             {vmap[t] for t in tags}, denominator=_den)
+                             {vmap[t] for t in tags}, denominator=_den, stamp=_stamp)
         if _p:
             _doc = json.loads(Path(_p).read_text())
             if _deliver:
@@ -3112,6 +3212,25 @@ def cmd_claim(a):
         if not passed:
             reasons.append(key)
             ok = False
+    # 五元组（PLAN-CALIBER-STAMP §4.2）：**不阻断 claim，但必须可见** ——
+    # claim 回答「这个数能不能用」，五元组回答「它能不能进比较表」，两件事。
+    try:
+        stamp_problems = caliber.stamp_problems if caliber else (
+            lambda doc: ["caliber.py 加载失败"])
+        _bs = None
+        for _cand in (getattr(a, "bench_std", None), card / "results" / "bench_std.json"):
+            if _cand and Path(_cand).is_file():
+                _bs = json.loads(Path(_cand).read_text(encoding="utf-8"))
+                break
+        _probs = ["未找到 bench_std.json"] if _bs is None else stamp_problems(_bs)
+    except Exception as e:                       # noqa: BLE001
+        _probs = ["五元组检查异常: %s" % e]
+    checks.append({"key": "stamp", "name": "数字五元组完整",
+                   "passed": not _probs,
+                   "why": ("齐全，可进比较表" if not _probs
+                           else "缺：%s —— 不阻断 claim，但不可进入比较表"
+                           % "; ".join(_probs)),
+                   "blocking": False})
     if want_json:
         _json_line(json.dumps({"tag": a.tag, "found": True,
                                "verdict": "PASS" if ok else "FAIL",

@@ -147,6 +147,20 @@ def check_card(card):
     add("有 bench/acc_probe.py", (card / "bench" / "acc_probe.py").is_file(),
         "" if (card / "bench" / "acc_probe.py").is_file() else "精度门会被跳过")
 
+    # 6) 数字五元组（PLAN-CALIBER-STAMP §4.1）
+    # 没有 bench_std.json 时不判（None = 尚未出数）；有就必须齐全。
+    bs = card / "results" / "bench_std.json"
+    if bs.is_file():
+        try:
+            sys.path.insert(0, str(REPO / "Plugins/ops/engine"))
+            from caliber import stamp_problems
+            probs = stamp_problems(json.loads(bs.read_text(encoding="utf-8")))
+            add("bench_std 有完整五元组", not probs, "; ".join(probs))
+        except Exception as e:                       # noqa: BLE001
+            add("bench_std 有完整五元组", False, "读不了: %s" % str(e)[:60])
+    else:
+        add("bench_std 有完整五元组", None, "尚未出数（results/bench_std.json 不存在）")
+
     return out
 
 
