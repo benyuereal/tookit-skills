@@ -158,3 +158,17 @@
 - 改动：无
 - 测量：cand=None ms / base=None ms / vs_base=None
 - claim：SKIPPED；噪声底 None
+
+### 轮 1（REVERT）
+- 判定：**refute**（REVERT）
+- 候选：`mainloop_restage`
+- 改动：无
+- 测量：cand=None ms / base=None ms / vs_base=None
+- claim：SKIPPED；噪声底 None
+
+### 轮 1（REVERT）
+- 判定：**refute**（REVERT）
+- 候选：`mainloop_restage`
+- 改动：无
+- 测量：cand=None ms / base=None ms / vs_base=None
+- claim：SKIPPED；噪声底 None

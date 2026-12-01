@@ -29,12 +29,27 @@ layout_constraints:
   - residual 原地更新（inplace），调用方须知情
 
 invariants:
-  eps_position: "eps 在 sqrt 内"
-  eps_value: 1.0e-6
-  quant_scope: "per-tensor（每个 (m,) 行一个 scale），不是 per-channel"
-  quant_type: "对称 int8，范围 [-127, 127]（不用 -128，留对称）"
-  residual_semantics: "res_out 写回 (x + r)，不是 r 本身"
-  clamp_before_cast: "量化前先 clamp 到 [-127, 127] 再四舍五入，**不能先 cast 再 clamp** —— 后者在 bf16 下会先溢出成 inf。"
+  - name: determinism
+    mode: bit_exact
+    note: "同输入重复调用逐位一致（量化是确定性的舍入，不含随机）"
+  - name: eps_position
+    mode: bit_exact
+    statement: "eps 在 sqrt 内"
+  - name: eps_value
+    mode: tolerance
+    value: 1.0e-6
+  - name: quant_scope
+    mode: bit_exact
+    statement: "per-tensor（每个 (m,) 行一个 scale），不是 per-channel"
+  - name: quant_type
+    mode: bit_exact
+    statement: "对称 int8，范围 [-127, 127]（不用 -128，留对称）"
+  - name: residual_semantics
+    mode: bit_exact
+    statement: "res_out 写回 (x + r)，不是 r 本身"
+  - name: clamp_before_cast
+    mode: bit_exact
+    statement: "量化前先 clamp 到 [-127, 127] 再四舍五入；不能先 cast 再 clamp（bf16 下会先溢出成 inf）"
 
 traffic:
   reads: 2
@@ -49,8 +64,24 @@ inputs_order: [x, residual, weight]
 outputs_order: [y, y_scale, res_out]
 
 tolerance:
+  vs_fp32_ref:
+    # 在**反量化后**比较（int8 的损失是被测语义，不是误差）。
+    # 2.0e-2 与本卡原先声明的 max_rel 1.0e-2 同档：bf16 中间态的 1 ULP 量级。
+    max_abs: 2.0e-2
+    cosine: 0.999
+    note: "反量化后比；scale 本身也要对得上"
+  variant_vs_variant:
+    mode: bit_exact
+    note: "同配置重复调用必须逐位一致"
   max_rel: 1.0e-2
   note: "量化本身有 int8 精度损失，但那是**被测对象的语义**，不是误差。 比较时应该在反量化后比，且 scale 也要对。"
+floor:
+  metric: hbm_bandwidth
+  peak: 1870.0
+  unit: GB/s
+  peak_source: "仓库统一的可达读带宽分母（peak_achievable:read）"
+  basis: "读 x + residual 各 M*H*2B；写 y(int8) M*H*1B + y_scale M*4B + res_out M*H*2B"
+  at_floor_threshold: 0.85
 status: draft
 
 gates:

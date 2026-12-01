@@ -34,12 +34,27 @@ layout_constraints:
 
 # ── 语义不变量（参考实现必须满足，否则对比无意义）──────────────
 invariants:
-  eps_position: "eps 在 sqrt 内：1/sqrt(mean(x^2) + eps)"
-  eps_value: 1.0e-6
-  rope_style: "interleaved：偶数下标配 -sin，奇数下标配 sin"
-  rope_theta: 10000.0
-  norm_scope: "沿最后一维 D 归一化，per-(b,s,h)"
-  weight_scope: "w_q 作用于 q 的每个头；w_k 同理"
+  - name: determinism
+    mode: bit_exact
+    note: "同输入重复调用逐位一致"
+  - name: eps_position
+    mode: bit_exact
+    statement: "eps 在 sqrt 内：1/sqrt(mean(x^2) + eps)"
+  - name: eps_value
+    mode: bit_exact
+    statement: 1.0e-6
+  - name: rope_style
+    mode: bit_exact
+    statement: "interleaved：偶数下标配 -sin，奇数下标配 sin"
+  - name: rope_theta
+    mode: bit_exact
+    statement: 10000.0
+  - name: norm_scope
+    mode: bit_exact
+    statement: "沿最后一维 D 归一化，per-(b,s,h)"
+  - name: weight_scope
+    mode: bit_exact
+    statement: "w_q 作用于 q 的每个头；w_k 同理"
 
 # ── 等语义口径（跨实现比较前必须对齐）──────────────────────────
 traffic:
@@ -56,9 +71,23 @@ inputs_order: [q, k, w_q, w_k, cos_sin_cache, positions]
 outputs_order: [q_out, k_out]
 
 tolerance:
+  vs_fp32_ref:
+    max_abs: 2.0e-2
+    cosine: 0.999
+    note: "bf16 输出；2e-2 与本卡原先声明的 max_rel 同档（[2,4) 的 1 ULP = 0.015625）"
+  variant_vs_variant:
+    mode: bit_exact
+    note: "同配置重复调用逐位一致"
   max_rel: 2.0e-2
   note: "bf16 有 7 位尾数，[2,4) 区间 1 ULP = 0.015625；2% 是 5 个 ULP，够宽松"
 
+floor:
+  metric: hbm_bandwidth
+  peak: 1870.0
+  unit: GB/s
+  peak_source: "仓库统一的可达读带宽分母（peak_achievable:read）"
+  basis: "融合口径：读 q/k 与权重、写 q_out/k_out；未融合多一趟 norm 中间态的写+读"
+  at_floor_threshold: 0.85
 status: draft
 
 gates:

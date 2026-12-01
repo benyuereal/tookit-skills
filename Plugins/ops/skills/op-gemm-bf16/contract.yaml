@@ -23,10 +23,21 @@ layout_constraints:
   - 若底层库要求其它布局，adapter 内部转，**不要改变契约**
 
 invariants:
-  accumulate_dtype: "fp32 累加，不能中途降到 bf16"
-  output_dtype: bfloat16
-  bias: "本卡不含 bias（含 bias 是另一个算子）"
-  no_activation: "不含任何激活函数"
+  - name: determinism
+    mode: bit_exact
+    note: "同输入重复调用逐位一致"
+  - name: accumulate_dtype
+    mode: bit_exact
+    statement: "fp32 累加，不能中途降到 bf16"
+  - name: output_dtype
+    mode: bit_exact
+    statement: bfloat16
+  - name: bias
+    mode: bit_exact
+    statement: "本卡不含 bias（含 bias 是另一个算子）"
+  - name: no_activation
+    mode: bit_exact
+    statement: "不含任何激活函数"
 
 traffic:
   reads: 2
@@ -40,12 +51,26 @@ inputs_order: [A, B]
 outputs_order: [out]
 
 tolerance:
+  vs_fp32_ref:
+    max_abs: 5.0e-3
+    cosine: 0.9999
+    note: "bf16 输出、fp32 累加；5e-3 与本卡原有 max_rel 同档"
+  variant_vs_variant:
+    mode: bit_exact
+    note: "同一实现的重复调用逐位一致（不同 tile 之间不要求）"
   max_rel: 5.0e-3
   note: "bf16 累加 fp32，K 很大时误差累积；5e-3 是 8192 量级下的合理值"
 
 # ── 这张卡的特殊性：它是「选型」题不是「优化」题 ──────────────
 card_kind: selection
 selection_note: "本卡的目标不是写一个比厂商快的 GEMM —— 那不可能。 目标是回答：**在给定形状下，该用哪个库？它的上限是多少？** 因此 comparison 的正确形态是「库 A vs 库 B」， 而不是「自研 vs 厂商」。 历史上这张卡的 comparison 是 baseline_role=self（F.linear vs torch.mm）， 两个都是 torch 路径，B 项因此只得 8 分 —— **那个评分是对的**。"
+floor:
+  metric: tflops
+  peak: 279.0
+  unit: TFLOPS
+  peak_source: "op-roofline/constants.yaml: bf16_gemm_peak_tf（achievable，1350 MHz 实测 279）"
+  basis: "work = 2*M*N*K；分母用 achievable 279 TF（不是标称 280），跨时钟须按 sclk 折算"
+  at_floor_threshold: 0.85
 status: draft
 
 gates:

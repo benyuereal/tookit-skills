@@ -32,12 +32,24 @@ layout_constraints:
   - logits 是 [B, L, S]，第 j 维是 KV 位置
 
 invariants:
-  relu_position: "relu 在每个头的点积之后、乘 W 之前：sum_h relu(q.k) * w"
-  # 等价写法：先 relu 再加权，不是先加权再 relu
-  relu_not_abs: "用 relu（负数置 0），不是 abs 也不是 square"
-  weight_scope: "W 是 per-(b,l,h) 的标量，不是 per-D 的向量"
-  accumulate_dtype: "fp32 累加"
-  heads_fixed: "H=32 固定（DSA indexer 的头数）"
+  - name: determinism
+    mode: bit_exact
+    note: "同输入重复调用逐位一致"
+  - name: relu_position
+    mode: bit_exact
+    statement: "relu 在每个头的点积之后、乘 W 之前：sum_h relu(q.k) * w"
+  - name: relu_not_abs
+    mode: bit_exact
+    statement: "用 relu（负数置 0），不是 abs 也不是 square"
+  - name: weight_scope
+    mode: bit_exact
+    statement: "W 是 per-(b,l,h) 的标量，不是 per-D 的向量"
+  - name: accumulate_dtype
+    mode: bit_exact
+    statement: "fp32 累加"
+  - name: heads_fixed
+    mode: bit_exact
+    statement: "H=32 固定（DSA indexer 的头数）"
 
 traffic:
   reads: 3          # q, k, w
@@ -51,11 +63,25 @@ inputs_order: [q, k, w]
 outputs_order: [logits]
 
 tolerance:
+  vs_fp32_ref:
+    max_abs: 2.0e-2
+    cosine: 0.999
+    note: "bf16 累加 fp32；2e-2 与本卡原有 max_rel 同档"
+  variant_vs_variant:
+    mode: bit_exact
+    note: "同一实现的重复调用逐位一致（INT8 版接入后需另算）"
   max_rel: 2.0e-2
   note: "bf16 累加 fp32。S 很大时误差会累积，2% 是 5 个 ULP 量级。 **INT8 版（若接入）容差要另算** —— 量化误差不是这个量级， 见 candidates.yaml 里 mqa_int8 的 note。"
 # ── 这张卡的核心命题 ────────────────────────────────────────
 card_kind: selection
 selection_note: "本卡不是「写一个更快的打分 kernel」，而是回答： **BF16 → INT8 的 6.6× 是怎么来的，能不能复现？** OPERATOR-DIFF 里 v3 用 lightop::mqa_int8 替掉了 BF16 版， 单次 29.96ms → 4.54ms。差 6.6× 远超「int8 省一半带宽」能解释的 2×， **说明还叠加了实现差异**（可能是分块、也可能是根本没算全）。 本卡要先验证这个 6.6× 是不是真的同语义 —— 如果 INT8 版漏算了什么，那 6.6× 就是假的。"
+floor:
+  metric: hbm_bandwidth
+  peak: 1870.0
+  unit: GB/s
+  peak_source: "仓库统一的可达读带宽分母（peak_achievable:read）"
+  basis: "按本卡 traffic：读 q/k（及 W），写 logits"
+  at_floor_threshold: 0.85
 status: draft
 
 gates:

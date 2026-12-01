@@ -196,15 +196,44 @@ class TestRepoRecords(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
     def test_cli_rejects_tampered_quote(self):
-        """对真数据改一个字，CLI 必须非 0 —— 防「校验器对真数据放水」。"""
-        recs = [json.loads(x) for x in
-                RECORDS.read_text(encoding="utf-8").splitlines() if x.strip()]
-        recs[1]["provenance"]["quote"] += " 编的"
-        p = Path(tempfile.mkdtemp()) / "x.jsonl"
-        p.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in recs),
-                     encoding="utf-8")
-        r = subprocess.run([sys.executable, "-I", str(CHECK), str(p)],
-                           capture_output=True, text=True)
+        """改一个字，CLI 必须非 0 —— 防「校验器对真数据放水」。
+
+        2026-12-01 改法说明：仓库里的 81 条记录全部标了 `stale`（源树
+        /workspace/mhc_kernels 已不在本机，见 records.jsonl 的 stale_reason），
+        对它们改 quote 不会也不该被判「编造」—— 那正是 stale 的语义。
+        所以这条用例改为**自带可校验源文件**：造一棵临时源树 + 一条真记录，
+        先证明「不篡改时通过」，再篡改一个字符，断言仍被 grep 判据抓住。
+        防伪判据本身一个字都没放松。
+        """
+        td = Path(tempfile.mkdtemp())
+        (td / "src").mkdir()
+        (td / "src" / "RESULTS.md").write_text(
+            "# demo\nAll bandwidth numbers use **1870 GB/s** as the denominator.\n",
+            encoding="utf-8")
+        quote = "All bandwidth numbers use **1870 GB/s** as the denominator."
+        man = {"schema": "mhc-ingest/1", "kind": "manifest", "id": "m",
+               "stage": "manifest", "source_root": str(td / "src"),
+               "counts": {"caliber": 1}}
+        rec = {"schema": "mhc-ingest/1", "id": "R1", "kind": "caliber",
+               "stage": "bandwidth_denominator", "metric": "bandwidth_gbs",
+               "claim_unit": "gbs", "claim_verdict": "not_applicable",
+               "claim_text": "All bandwidth numbers use 1870 GB/s as the denominator",
+               "claimed_value": 1870.0, "denominator_gbs": 1870.0,
+               "human_pending": ["architecture_applicable", "absorb"],
+               "provenance": {"file": "RESULTS.md", "line": 2, "quote": quote}}
+
+        def run(records):
+            p = td / "x.jsonl"
+            p.write_text("\n".join(json.dumps(x, ensure_ascii=False) for x in records),
+                         encoding="utf-8")
+            return subprocess.run([sys.executable, "-I", str(CHECK), str(p)],
+                                  capture_output=True, text=True)
+
+        clean = run([man, rec])
+        self.assertEqual(clean.returncode, 0, clean.stdout + clean.stderr)
+        bad = json.loads(json.dumps(rec))
+        bad["provenance"]["quote"] = quote + " 编的"
+        r = run([man, bad])
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn("grep 不到", r.stdout)
 

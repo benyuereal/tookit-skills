@@ -112,8 +112,12 @@ def test_agent_timeout_still_measures_landed_work(tmp_path, monkeypatch):
     calls = {"n": 0}
 
     def _read(_card):
+        # do_round 里 read_loop_records 现在被调用 3 次：① 开头的 refuted 计算、
+        # ② _record_keys（测前快照）、③ _new_records（测后新增）。前两次必须
+        # 返回空，否则「新增」集合会把它当成测前就有（2026-12-01 实测：只让
+        # 第 1 次返回空时 cand_ms 恒为 None，测试与实现脱节）。
         calls["n"] += 1
-        return [] if calls["n"] == 1 else [(tmp_path / "l.jsonl", fake)]
+        return [] if calls["n"] <= 2 else [(tmp_path / "l.jsonl", fake)]
 
     monkeypatch.setattr(M, "read_loop_records", _read)
     monkeypatch.setattr(M, "run_engine", lambda *a, **k: (0, "", ["loop.py", "run"]))

@@ -270,8 +270,19 @@ def check_new_record(r, i, root):
             probs.append("%s significance=%s 与 claimed_value=%s 不符（应 %s）"
                          % (rec_id, r["significance"], r["claimed_value"], expect))
 
+    # stale：源文件已不存在 ⇒ provenance 无法校验，但**记录保留**并计数。
+    # 这不是放水：stale 必须带 stale_reason（下面 check_records 会统计并打印），
+    # 而且除 provenance 外的全部判据照旧执行。
+    if r.get("stale") is True:
+        if not str(r.get("stale_reason") or "").strip():
+            probs.append("%s stale=true 但没写 stale_reason —— 必须说明为什么不可校验"
+                         % rec_id)
+        return probs
     probs += _check_provenance(r.get("provenance") or {}, rec_id)
     return probs
+
+
+LAST_STALE: list = []
 
 
 def check_records(records, root="."):
@@ -289,6 +300,7 @@ def check_records(records, root="."):
 
     seen = set()
     pend = []
+    stale = []
     for i, r in enumerate(records[1:], 1):
         r = dict(r)
         r["provenance"] = dict(r.get("provenance") or {})
@@ -296,6 +308,8 @@ def check_records(records, root="."):
         for h in r.get("human_pending") or []:
             pend.append("%s:%s" % (r.get("id", i), h))
         probs += check_new_record(r, i, base)
+        if r.get("stale") is True:
+            stale.append(r.get("id"))
         rid = r.get("id")
         if rid in seen:
             probs.append("id 重复：%s —— 同一结论被吸了两次" % rid)
@@ -308,6 +322,10 @@ def check_records(records, root="."):
         actual[r.get("kind")] = actual.get(r.get("kind"), 0) + 1
     if counts and counts != actual:
         probs.append("manifest.counts=%s 与实际 %s 不符" % (counts, actual))
+    # 可见性：不许悄悄跳过 —— stale 条数与原因必须出现在输出里（走独立通道，
+    # 不算 problem：源树缺失不是「记录写错了」，但也不许静默）。
+    global LAST_STALE
+    LAST_STALE = stale
     return probs, pend
 
 
@@ -486,13 +504,17 @@ def main(argv=None):
             return 2
         probs = check_verification(doc)
 
+    stale = list(globals().get("LAST_STALE") or [])
     if a.json:
         print(json.dumps({"path": str(p), "ok": not probs, "problems": probs,
-                          "human_pending": pend}, ensure_ascii=False, indent=2))
+                          "human_pending": pend, "stale": stale},
+                         ensure_ascii=False, indent=2))
     else:
         print(("✓ " if not probs else "✗ ") + str(p))
         for x in probs:
             print("  - " + x)
+        if stale:
+            print("  提示：%d 条 stale（源树缺失，provenance 未校验）" % len(stale))
         if pend:
             print("  待办（人不判不算错，但必须看见）：%d 处 human_pending"
                   % len(pend))

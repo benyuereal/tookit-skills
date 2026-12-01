@@ -117,6 +117,7 @@ candidates:
   expect_confidence: low
   expect_basis: 本条预期是**判据型**（多条件同时成立）或端到端指标，不是单一的"快了百分之几"。calibrate.py 无法把它折成数值比值，因此标 low —— 保留原文，不强行改成一个数（那会丢掉判据含义）。
 - id: handwrite_mainloop
+  variant: mla-handwrite-mainloop
   direction: bypass-tilelang-codegen
   parent_surface: cross-lane-fold
   status: pending
@@ -183,6 +184,7 @@ candidates:
   source: ledger §二 2/8/12/16/18 + kb/op-opt/sparse-mla-hip-glm-20261029.md（已证伪 5 条）
   verified_on: 2026-10-29 / BW1100 gfx938 / DTK 6.3.26113 / 320k pool=full
 - id: maxn32_e2e
+  variant: mla-maxn32-e2e
   direction: shorten-max-chain
   parent_surface: barrier-width
   status: pending
@@ -194,6 +196,7 @@ candidates:
   expect_confidence: low
   expect_basis: 本条预期是**判据型**（多条件同时成立）或端到端指标，不是单一的"快了百分之几"。calibrate.py 无法把它折成数值比值，因此标 low —— 保留原文，不强行改成一个数（那会丢掉判据含义）。
 - id: prefill_fp8_bh64
+  variant: mla-prefill-fp8-bh64
   expect_confidence: low
   expect_basis: "判据型：这条要回答的是「fp8 KV 的字节宽度能否把 prefill 从 22% 算力利用抬起来」，答案取决于 bh 与 h_q 的组合；给单一百分比会把两种结论混成一个数"
   direction: prefill-fp8-kv-bh64
@@ -222,6 +225,7 @@ candidates:
     **另一未验证项**：serving 侧 per-rank 只有 h_q=8（H=64/TP8），B_H=64 是否按掩码空跑一半以上 lane
     必须实测，否则「跨 head 复用 ×4」只在单卡满 64 head 时成立。先测 H=8/16/64 三档。
 - id: prefill_fp8kv_qbf16
+  variant: mla-prefill-fp8kv-qbf16
   direction: fp8-kv-direct-read-qbf16
   parent_surface: kv-byte-width
   status: pending
@@ -261,6 +265,7 @@ candidates:
     读放大前置检查：prefill 实测 h_q≤16 时 1 CTA/token 无冗余，h_q=64 时 4 CTA/token
     （2.88 vs 1.80 µs/token）；prefill 若按 M-block 分 CTA，先算行宽 × NUM_M_BLOCKS 再判收益。
 - id: prefill_gather_floor
+  variant: mla-prefill-gather-floor
   expect_confidence: low
   expect_basis: "判据型：这条只问「gather 是不是地板」，两种结果各自给出下一步；没有可预设的百分比"
   direction: prefill-gather-coalesce
