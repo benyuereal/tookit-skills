@@ -13,7 +13,7 @@ inputs 位置参数顺序：(A, B) → out[M, N]
 """
 import torch
 
-VARIANTS = ("tilelang", "tilelang-rs", "aiter", "hand-hip")
+VARIANTS = ("tilelang", "tilelang-rs", "aiter", "hand-hip", "tilelang-preshuffle")
 
 INPUT_NAMES = ("A", "B")
 
@@ -75,6 +75,44 @@ def runner_kwargs(params):
     return {"M": M, "N": N, "K": K}
 
 
+_TL_PS = {}
+
+
+def _tilelang_preshuffle_runner(A, B, **kw):
+    """TileLang AMD MatrixCorePreshuffle 的 fp8 GEMM（kernels/ 里的实现）。
+
+    签名：`build(M, N, K)` → JIT kernel，调用是 `kern(A[M,K], Bt[N,K]) -> C[M,N] bf16`。
+    注意 B 要 **[N, K]** —— 本卡 build_inputs 给的是 [K, N]，转置按 data_ptr 缓存。
+    """
+    import importlib.util
+    from pathlib import Path as _P
+
+    mod = _TL_PS.get("mod")
+    if mod is None:
+        src = _P(__file__).resolve().parent / "kernels" / "gemm_fp8_tilelang_preshuffle.py"
+        spec = importlib.util.spec_from_file_location("_gemm_ps_kern", str(src))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _TL_PS["mod"] = mod
+
+    M, K = int(A.shape[0]), int(A.shape[1])
+    N = int(B.shape[1])
+    kern = _TL_PS.get((M, N, K))
+    if kern is None:
+        kern = _TL_PS[(M, N, K)] = mod.build(M, N, K)
+
+    A8 = A if A.dtype == torch.float8_e4m3fn else A.to(torch.float8_e4m3fn)
+    B8 = B if B.dtype == torch.float8_e4m3fn else B.to(torch.float8_e4m3fn)
+    k2 = ("bt", B8.data_ptr(), tuple(B8.shape))
+    BT = _TL_PS.get(k2)
+    if BT is None:
+        BT = _TL_PS[k2] = B8.t().contiguous()
+    return kern(A8, BT)
+
+
+_AITER_BT = {}
+
+
 def _aiter_runner(A, B, **kw):
     """aiter 的 gfx938 opus fp8 GEMM。
 
@@ -87,7 +125,16 @@ def _aiter_runner(A, B, **kw):
     # float8_e4m3fn：直接用 .to() 转换（数值上等价于再做一次 fp8 舍入，误差 <1 ulp）。
     A8 = A if A.dtype == torch.float8_e4m3fn else A.to(torch.float8_e4m3fn)
     B8 = B if B.dtype == torch.float8_e4m3fn else B.to(torch.float8_e4m3fn)
-    out = aiter.gemm_a8w8_opus(A8, B8)
+    # **aiter 的 opus 算的是 A @ B.T**（docstring 原文），B 必须是 [N, K]。
+    # 本卡的 build_inputs 给的是 [K, N] —— 直接传进去等于算了 A @ B：
+    # 2026-12-01 实测 cos 与 fp32 参考只有 0.001（等于算错），换 B.T 后 0.9993。
+    # 转置按 data_ptr 缓存：布局是厂商 API 的硬要求，不该每次调用都付一遍；
+    # 预热一次后每轮只是读同一块内存（与 preshuffle 的编译期布局同一性质）。
+    _key = (B8.data_ptr(), tuple(B8.shape))
+    BT = _AITER_BT.get(_key)
+    if BT is None:
+        BT = _AITER_BT[_key] = B8.t().contiguous()
+    out = aiter.gemm_a8w8_opus(A8, BT)
     return out.to(torch.bfloat16) if out.dtype != torch.bfloat16 else out
 
 
@@ -137,6 +184,8 @@ def get_runner(name, tilelang_root=None, **kwargs):
         return _aiter_runner
     if name == "hand-hip":
         return _hand_hip_runner
+    if name == "tilelang-preshuffle":
+        return _tilelang_preshuffle_runner
     raise RuntimeError(
         "变体 %r 的 adapter 尚未实现（**注意：aiter 实际已安装**，此前「需先安装」的措辞是错的）。原措辞：需先安装 TileLang(hcu) / aiter 的 FP8 GEMM 后端"
         "（见 variants.yaml 的 source 字段）。adapter 已就绪，缺的是后端——"
