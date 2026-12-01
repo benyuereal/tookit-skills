@@ -387,7 +387,7 @@ def build_contract(name, math, inputs, outputs):
     }
 
 
-def render_contract(name, math, inputs, outputs):
+def render_contract(name, math, inputs, outputs, task_tol=None):
     """contract 文本走 scripts/templates/contract.md，本函数只拼动态块。
 
     **不用 yaml.safe_dump**：它把 shapes 写成块列表（`- M`），而
@@ -404,12 +404,29 @@ def render_contract(name, math, inputs, outputs):
     def block(items):
         return "\n".join(items) + "\n" if items else ""
 
-    bf16_out = any(t["dtype"] == "bf16" for t in outputs)
+    # dtype 有两种写法：卡里写 `bf16`，题面 definition 写 `bfloat16`。
+    # 只认前者会让 --from-task 建出来的卡落到 fp32 分支（max_abs 1e-5），
+    # 于是一个 cos=0.99999 的正确 bf16 实现被判 REJECTED_ACCURACY（2026-12-01 实测）。
+    bf16_aliases = {"bf16", "bfloat16"}
+    bf16_out = any(str(t["dtype"]).lower() in bf16_aliases for t in outputs)
     shapes_body = block(["  %s: %s" % (t["name"], inline(t["dims"]))
                          for t in inputs + outputs])
     dtypes_body = block(["  %s: %s" % (t["name"], t["dtype"])
                          for t in inputs + outputs])
-    if bf16_out:
+    if bf16_out and task_tol and (task_tol.get("atol") is not None):
+        # **题面给了 atol 就以题面为准**，并且不写 max_ulp。
+        # 理由：ULP 是「同一精度下」的判据，而这里参考是 fp32、输出是 bf16，
+        # 拿 bf16 的 2 ULP 去卡一个 fp32 累加再舍入的实现，等于量错东西
+        # （同一个理由已经写在 judge 里，fp8 卡的 512 ULP 就是它的先例）。
+        # 题面自己声明 rtol/atol 时，那个才是「正确」的定义；
+        # cosine 仍作为兜底，防止「全对但形状错」这类问题混过去。
+        tol_lines = ["    mode: tolerance",
+                     "    rtol: %s" % task_tol.get("rtol", 0.0),
+                     "    max_abs: %s" % task_tol["atol"],
+                     "    cosine: 0.999",
+                     '    note: "容差取自题面 definition.json（rtol/atol）；'
+                     'ULP 判据不适用于 fp32 参考 vs bf16 输出"']
+    elif bf16_out:
         tol_lines = ["    mode: ulp_bound", "    max_ulp: 2",
                      "    max_abs: 3.125e-2", "    cosine: 0.99999",
                      '    note: "bf16 按量级判 ULP；max_abs 仅兜底"']
@@ -979,7 +996,7 @@ def layer_floor(segments, bytes_mb=None, launch_us=LAUNCH_COST_US,
 
 def generate(name, title, family, math, shape_text, inputs_text,
              outputs_text, pattern, write=True, do_register=True,
-             shapes=None, segments=None, task_tag=None):
+             shapes=None, segments=None, task_tag=None, task_tol=None):
     """完整一步：算 bytes → 建卡 → 建 contract → 建 _common → 算 floor。
 
     返回报告 dict。**不写一个看起来完整但算错的产物**：
@@ -1063,7 +1080,7 @@ def generate(name, title, family, math, shape_text, inputs_text,
         sd = SKILLS / ("op-%s" % name)
         sd.mkdir(parents=True, exist_ok=True)
         ct = sd / "contract.yaml"
-        ct.write_text(render_contract(name, math, inputs, outputs),
+        ct.write_text(render_contract(name, math, inputs, outputs, task_tol),
                       encoding="utf-8")
         out["written"].append(str(ct))
         cm = sd / "_common.py"
@@ -1293,7 +1310,7 @@ def main(argv=None):
         r = generate(a.name, a.title or a.name, a.family, a.math, a.shape,
                      a.inputs, a.outputs, a.pattern, write=not a.dry_run,
                      do_register=not a.no_register, shapes=shapes,
-                     segments=segments, task_tag=task_tag)
+                     segments=segments, task_tag=task_tag, task_tol=tol)
     except (ValueError, RuntimeError) as e:
         print("拒绝：%s" % e, file=sys.stderr)
         return 1

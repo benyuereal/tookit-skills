@@ -123,6 +123,11 @@ def main(argv=None):
     p.add_argument("--json", default=None)
     p.add_argument("--rounds", type=int, default=3)
     p.add_argument("--shape", default="s0")
+    # 题面往往有多档（pub-2048 / pub-4096）。**一档一个 run**，因为
+    # `loop.py write_bench_std` 是按 runs[] 里的 shape/params 出 uuid 的 ——
+    # 只测一档会让交付物少一半，或被误判成 uuid 不合题面。
+    p.add_argument("--shapes", default=None,
+                   help="逗号分隔的形状名（覆盖 --shape；各自出一个 run）")
     p.add_argument("--variants", required=True, help="逗号分隔的变体名")
     p.add_argument("--base", default="ref-heavy")
     p.add_argument("--device", default=None)
@@ -135,41 +140,52 @@ def main(argv=None):
     if a.rounds < 3:                     # DISPATCH-20 §2：rounds 下限 3
         a.rounds = 3
 
-    shape = C.load_shape(a.shape)
-    params = dict(shape.get("params") or {})
-    kw = C.runner_kwargs(params) if hasattr(C, "runner_kwargs") else {}
-    inp = C.build_inputs(params, seed=a.seed, device=a.device)
+    names = ([x.strip() for x in a.shapes.split(",") if x.strip()]
+             if a.shapes else [a.shape])
+    tags = [x.strip() for x in a.variants.split(",") if x.strip()]
 
-    row = {"skv": 0, "variants": []}
-    try:
-        bmed, bmad, bmin = _measure(C.get_runner(a.base, **kw), inp, a.rounds,
-                                    a.warmup_ms, a.rep_ms, a.measure_mode)
-    except Exception as e:  # noqa: BLE001
-        print("base=%s 失败: %s: %s" % (a.base, type(e).__name__, e), file=sys.stderr)
-        return 1
-    row["base_ms"], row["base_mad"], row["base_min_ms"] = bmed, bmad, bmin
+    runs, first_shape = [], None
+    for nm in names:
+        shape = C.load_shape(nm)
+        params = dict(shape.get("params") or {})
+        kw = C.runner_kwargs(params) if hasattr(C, "runner_kwargs") else {}
+        inp = C.build_inputs(params, seed=a.seed, device=a.device)
+        if first_shape is None:
+            first_shape = dict(shape, shape=nm)
 
-    for tag in [x.strip() for x in a.variants.split(",") if x.strip()]:
+        # 每档带自己的名字与参数：write_bench_std 靠它们出 uuid。
+        row = {"shape": nm, "params": params, "skv": 0, "variants": []}
         try:
-            med, mad, vmin = _measure(C.get_runner(tag, **kw), inp, a.rounds,
-                                      a.warmup_ms, a.rep_ms, a.measure_mode)
+            bmed, bmad, bmin = _measure(C.get_runner(a.base, **kw), inp, a.rounds,
+                                        a.warmup_ms, a.rep_ms, a.measure_mode)
         except Exception as e:  # noqa: BLE001
-            print("variant=%s 跳过: %s: %s" % (tag, type(e).__name__, e),
+            print("base=%s @%s 失败: %s: %s" % (a.base, nm, type(e).__name__, e),
                   file=sys.stderr)
-            continue
-        delta = (med / bmed - 1.0) * 100.0 if bmed else None
-        # 显著性：沿用本仓库的 3×MAD 判据（与 op-bench 一致）
-        sig = (bmed and mad + bmad > 0 and abs(bmed - med) > 3.0 * max(mad, bmad))
-        row["variants"].append({
-            "tag": tag, "ms": med, "mad": mad, "min_ms": vmin, "delta_pct": delta,
-            "significant": bool(sig),
-            "why": "Δ=%.2f%% vs base=%.4fms（3×MAD 判据）" % (delta or 0, bmed),
-            "maxdiff": None, "rel": None,
-        })
-        print("# %s: %.4fms (%.4fx) Δ=%.2f%% sig=%s"
-              % (tag, med, (med / bmed) if bmed else 0, delta or 0, sig))
+            return 1
+        row["base_ms"], row["base_mad"], row["base_min_ms"] = bmed, bmad, bmin
 
-    out = {"shape": dict(shape, shape=a.shape),
+        for tag in tags:
+            try:
+                med, mad, vmin = _measure(C.get_runner(tag, **kw), inp, a.rounds,
+                                          a.warmup_ms, a.rep_ms, a.measure_mode)
+            except Exception as e:  # noqa: BLE001
+                print("variant=%s @%s 跳过: %s: %s" % (tag, nm, type(e).__name__, e),
+                      file=sys.stderr)
+                continue
+            delta = (med / bmed - 1.0) * 100.0 if bmed else None
+            # 显著性：沿用本仓库的 3×MAD 判据（与 op-bench 一致）
+            sig = (bmed and mad + bmad > 0 and abs(bmed - med) > 3.0 * max(mad, bmad))
+            row["variants"].append({
+                "tag": tag, "ms": med, "mad": mad, "min_ms": vmin, "delta_pct": delta,
+                "significant": bool(sig),
+                "why": "Δ=%.2f%% vs base=%.4fms（3×MAD 判据）" % (delta or 0, bmed),
+                "maxdiff": None, "rel": None,
+            })
+            print("# %s @%s: %.4fms (%.4fx) Δ=%.2f%% sig=%s"
+                  % (tag, nm, med, (med / bmed) if bmed else 0, delta or 0, sig))
+        runs.append(row)
+
+    out = {"shape": first_shape,
            "measure_mode": a.measure_mode,
            "caliber": {"what": "op_call", "alloc": False, "state": "hot",
                        "rounds": a.rounds, "timer": "hip_event",
@@ -178,13 +194,13 @@ def main(argv=None):
                        "wrapper": (C.wrapper_kind([a.base] + [x.strip() for x in
                                     a.variants.split(",") if x.strip()])
                                    if hasattr(C, "wrapper_kind") else "as-is")},
-           "runs": [row]}
+           "runs": runs}
     if a.json:
         Path(a.json).parent.mkdir(parents=True, exist_ok=True)
         Path(a.json).write_text(json.dumps(out, ensure_ascii=False, indent=2),
                                 encoding="utf-8")
         print("→ %s" % a.json)
-    return 0 if row["variants"] else 1
+    return 0 if runs and all(r["variants"] for r in runs) else 1
 
 
 if __name__ == "__main__":

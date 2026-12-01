@@ -1132,6 +1132,23 @@ def _record_caliber(rec):
 
 
 
+def _card_tol_mode(card):
+    """卡声明的容差口径（contract.tolerance.vs_fp32_ref.mode），读不到返回 None。
+
+    为什么要它：`mode: tolerance`（题面给 rtol/atol）时，**不能用 ULP 判**。
+    ULP 是「同精度比较」的判据；这里是 fp32 参考 vs bf16 输出，
+    同一个 bf16 误差在 0.01 处是几百 ULP、在 3.0 处是 1 ULP ——
+    固定 ULP 上限必然顾此失彼（judge 里给 fp8 开 512 ULP 的先例就是这个理由）。
+    题面自己声明了 atol 时，那个才是「正确」的定义。
+    """
+    try:
+        import yaml as _y
+        c = _y.safe_load((Path(card) / "contract.yaml").read_text(encoding="utf-8")) or {}
+        return str(((c.get("tolerance") or {}).get("vs_fp32_ref") or {}).get("mode") or "")
+    except Exception:                                   # noqa: BLE001
+        return ""
+
+
 def _card_max_ulp(card, default=MAX_ULP):
     """卡自己声明的 ULP 上限（contract.tolerance.vs_fp32_ref.max_ulp），没有就用默认。"""
     try:
@@ -1209,7 +1226,14 @@ def decide(base, cand, acc_base, acc_cand, tol, primary, stress_mult,
             # 逐位相同）—— 拿 bf16 的 2 ULP 去卡 fp8 是量错东西，不是严格。
             # 卡的 contract 里声明 max_ulp 就以它为准（仍是一个硬上限，不是"不查"）。
             _ulp_max = _card_max_ulp(card, default=MAX_ULP) if card else MAX_ULP
-            if p.get("max_ulp") is not None and p["max_ulp"] > _ulp_max:
+            _mode = _card_tol_mode(card) if card else ""
+            if _mode == "tolerance":
+                # 题面给的是 rtol/atol：按绝对容差判，不拿 ULP 卡。
+                if p.get("max_abs", 0.0) > tol:
+                    return "REJECTED_ACCURACY", (
+                        "主口径 qscale=%s 对 fp32 参考 max_abs=%.2e > 题面容差 %.1e"
+                        % (primary, p["max_abs"], tol))
+            elif p.get("max_ulp") is not None and p["max_ulp"] > _ulp_max:
                 return "REJECTED_ACCURACY", (
                     "主口径 qscale=%s 对 fp32 参考 max_ulp=%.2f > %s ULP"
                     % (primary, p["max_ulp"], _ulp_max))
