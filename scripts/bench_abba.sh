@@ -16,7 +16,10 @@ OUT="$REPO/results"
 mkdir -p "$OUT"
 
 hcu() {
-  hy-smi 2>/dev/null | awk -v g="$GPU" '$1==g {sub("%","",$7); print $7; exit}'
+  # **必须输出整数**：hy-smi 给的是 "0.0%"/"59.4%"，直接喂给 `[ -ge ]` 会报
+  # "integer expression expected" 并返回假 ⇒ 守卫失效（2026-12-01 08:xx 实测：
+  # 8 卡全 0% 仍被判成「没回到 <20%」）。这里 printf %d 截断成整数。
+  hy-smi 2>/dev/null | awk -v g="$GPU" '$1==g {v=$7; sub("%","",v); printf "%d\n", v; exit}'
 }
 sclk() {
   hy-smi -a -d "$GPU" 2>/dev/null | sed -n 's/.*sclk clock level: [0-9]* (\([0-9]*\)Mhz).*/\1/p' | head -1
