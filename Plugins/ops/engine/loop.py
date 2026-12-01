@@ -2960,6 +2960,7 @@ def cmd_run(a):
                 if "=" in part:
                     k, v = part.split("=", 1)
                     _umap[k.strip()] = v.strip()
+        _doc = {}
         _p = write_bench_std(a.bench_std, card, ab,
                              {vmap[t] for t in tags}, denominator=_den, stamp=_stamp,
                              uuid_map=_umap, impl_str=getattr(a, "impl_str", None))
@@ -3095,6 +3096,17 @@ def cmd_run(a):
                 "measure_mode": str(ab.get("measure_mode") or "unknown"),
                 # 前置检查被跳过 ⇒ 这数不进 atlas（见 sync_atlas_measurement）
                 "preflight_skipped": bool(_skip_pf),
+                # **五元组回填**：record 自己的 `caliber` 是 ab.py 报的薄口径
+                # （只有 what/alloc/state/shape/device），完整五元组在 bench_std 里。
+                # 不回填的话，「每轮五元组完整」按 record 判不过、按交付物判过，
+                # 同一轮两种说法（2026-12-01 实测）。缺失的键就是 None，不假装完整。
+                "five_tuple": {
+                    "caliber_sha256": ((_doc.get("caliber") or {}).get("sha256")),
+                    "impl_sha256": ((_doc.get("code") or {}).get("impl_sha256")),
+                    "sclk_mhz": ((_doc.get("env") or {}).get("sclk_mhz")),
+                    "contention": ((_doc.get("window") or {}).get("contention")),
+                    "denominator_variant": ((_doc.get("denominator") or {}).get("variant")),
+                },
                 # ---- 迭代链的 4 个字段（v4 §3）。少了它们，下一轮无法回读：
                 # 不知道该方向预期多少（expected_effect）、为什么试（root_cause_signal）、
                 # 按什么键检索（trigger_pattern）、算不算证伪（falsified）。
