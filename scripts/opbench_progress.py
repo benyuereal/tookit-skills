@@ -131,6 +131,15 @@ def main(argv=None):
     for r in rows:
         for p in r["problems"]:
             print("  ⚠ %s：%s" % (r["arm"], p))
+
+    # **跨臂排名只在同一张卡、同一窗口下成立。**
+    # 2026-12-02 实测：A 自报 396.9 TF、同窗口重测是 524.1 TF —— 差 24%，
+    # 全部来自卡与窗口。表里并排放数字，读的人一定会横着比，所以这里显式拦。
+    devs = {r["device"] for r in rows if r["device"] is not None}
+    if len(devs) > 1:
+        print("  ⚠ 各臂不在同一张卡上（%s）：表内数字只能各自报，**不能排名**"
+              % " / ".join("%s=%s" % (r["arm"], r["device"]) for r in rows
+                           if r["device"] is not None))
     return 0
 
 
