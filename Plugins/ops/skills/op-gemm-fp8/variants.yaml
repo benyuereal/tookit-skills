@@ -1,5 +1,6 @@
 variants:
 - name: hipblaslt
+  role: unverified
   source: torch._scaled_mm → hipBLASLt
   status: unavailable
   applies_to: []
@@ -9,6 +10,7 @@ variants:
   - torch.backends.hipblaslt 为 False；ldconfig 无 libhipblaslt
   mutates_inputs: false
 - name: tilelang
+  role: unverified
   source: TileLang DSL（示例 gemm_fp8）
   status: unimplemented
   applies_to:
@@ -18,6 +20,7 @@ variants:
   - DSL 可用，但 gemm_fp8 需现写；本轮未实现
   mutates_inputs: false
 - name: tilelang-rs
+  role: unverified
   source: TileLang reshuffle 变体
   status: unevaluated
   applies_to:
@@ -26,6 +29,7 @@ variants:
   - 需要 preshuffle 预处理，多一份布局转换
   mutates_inputs: false
 - name: aiter
+  role: competitor
   source: aiter-das GEMM 入口
   status: primary
   applies_to:
@@ -35,6 +39,7 @@ variants:
   - 查表命中才可用；未命中会降级
   mutates_inputs: false
 - name: hand-hip
+  role: unverified
   source: 手写 HIP + MFMA intrinsic
   status: structural
   applies_to:

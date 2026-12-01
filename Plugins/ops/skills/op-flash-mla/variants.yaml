@@ -11,6 +11,7 @@ version: 1
 
 variants:
   - id: prod-vllm
+    role: competitor
     source: "vLLM 生产路径 sparse_attn_fwd（aiter AOT ASM，无源码）"
     dtypes: bfloat16
     constraints: "只能通过生产安装树调用；不可改、不可加日志；调参只能改上层 wrapper"
@@ -20,6 +21,7 @@ variants:
     mutates_inputs: unknown
 
   - id: tilelang
+    role: unverified
     source: "tilelang-hygon perf/sparse_mla/sparse_mla_fwd.py :: tilelang_sparse_fwd"
     dtypes: bfloat16, float16
     constraints: "topk % block_I == 0；is_causal 仅 True；dim 必须是 2 的幂，tail_dim 支持 0 或 2 的幂（0 = GLM5.3 吸收式 MLA，宽度 512）；S 或 H 变化触发重新 JIT（首次 20~30s）；**-1 只能垫在队尾**（valid_NI 按块首计数截断循环）"
@@ -30,6 +32,7 @@ variants:
     note: "num_split 由 get_best_config(batch, seq_len, heads) 自动选；结论必须记录当时选到的 num_split。队尾填充是厂商用例的唯一布局，现网安全。**GLM5.3 `tail_dim=0` 已支持**：4 个 kernel body 共 20 处 tail 语句改成 `if D_tail > 0:` 编译期条件编译（不留零长 fragment）；已用 d_v=512/S=32/S=512/S=4096/H=64/topk=2048 验过，576 路径逐位不变（max_abs=0.0）。`sm_scale` 默认值随形状变：576 宽度 → 1/sqrt(640)，512 宽度 → 1/sqrt(512)，跨形状比较必须显式传同一个值。`num_split` 现在会被夹紧到 `topk/block_I` 的最大因子（`get_best_config` 在 S=1/topk=512 会给 32 → 夹到 16），否则撞 `topk % (num_split*block_I)` 断言"
 
   - id: tilelang-prefetch
+    role: unverified
     source: "由 bench/prefetch.py 对 tilelang 变体做源码改写生成（下一块 gather 提前到本次 GEMM 之前，寄存器当预取缓冲）"
     dtypes: bfloat16, float16
     constraints: "继承 tilelang 全部前置条件；只对 `T.Pipelined(valid_NI[0], ...)` 主循环生效（4 个内核对全部被改写）；厂商文件结构变了脚本会直接报「改写 0 处」退出"
@@ -40,6 +43,7 @@ variants:
     note: "不能通过 vLLM 生产安装树生效——生产走 aiter AOT ASM；这条是 tilelang 参考实现内部的改进，用来回答「差距有多少是结构性的」"
 
   - id: hip-glm
+    role: unverified
     source: "dev/sparse_mla_hip_glm.hip（手写 HIP；body 为 tilelang `get_kernel_source()` 导出体逐字搬入）→ 本地 aicc 编译成 libsparse_mla_hip_glm.so 后由 _common.get_runner 加载"
     dtypes: bfloat16
     constraints: "仅 GLM5.3 吸收式档（H=64、d_qk=d_v=512、tail_dim=0）；3 kernel（split4/split/nosplit）+ combine，split 分派 S≤16→ns4 / 17≤S≤35→ns2 / S≥36→nosplit；必须用 aicc + 11 条 -mllvm flag（命令见 dev/COMPILE.md，或让 op-hip-compile/derive_flags.py 复算）；.so 是本地产物不入库，换机/换 DTK 要重编译"
@@ -50,6 +54,7 @@ variants:
     note: "大 S（≥64）落后 flash_mla 1.13~1.19×，是结构天花板（REPLICATE_H=2 + occupancy=1 CTA/CU），不是调参能消——根因与破局条件见 candidates.yaml: large_s_ceiling_structure。输出与 tilelang 同体路径位级一致（同 body 同 flag 时）"
 
   - id: tilelang-example
+    role: unverified
     source: "tilelang-hygon examples/deepseek_v32/sparse_mla_fwd.py、examples/dsa_sparse_finetune/sparse_mla_fwd.py"
     dtypes: bfloat16, float16
     constraints: "示例代码，配置不自动；接口与 perf/ 版本基本同源"
@@ -59,6 +64,7 @@ variants:
     mutates_inputs: unknown
 
   - id: flash_mla
+    role: competitor
     source: "flash_mla.flash_mla_sparse_fwd（v1.2.0+dtk2604.torch2110）"
     dtypes: bfloat16
     constraints: "d_v 仅支持 512；indices 的无效值可以是 -1 或 >= s_kv；返回 (out, max_logits, lse)"

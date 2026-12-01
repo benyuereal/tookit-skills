@@ -37,7 +37,7 @@ from _common import (  # noqa: E402
     get_runner, load_shape, sm_scale_for,
 )
 
-DEFAULT_BASE = "tilelang"
+DEFAULT_BASE = "flash_mla"
 
 
 def _measure(run, q, kv, idx, rounds, warmup_ms, rep_ms):
