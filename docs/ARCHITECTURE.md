@@ -517,3 +517,58 @@ scripts/op_bootstrap.py  ← 出现 1 次
 > 修法没接上，于是 12-02 又踩一遍。
 >
 > **本轮的真正任务不是"建能力"，是"把已有能力接到唯一的那个入口上"。**
+
+## A.10 引擎可信性契约：base 由引擎定、交付物 impl fail-closed（2026-12-02 修）
+
+> 起因：`updates/handoff/ASSESSMENT-AUTONOMOUS-OPT-2026-12-02.md` 记的两个真跑漏洞
+> ——① base 由 agent 选造成「假胜利」；② 交付物 `impl` 字段不校验造成 harness
+> 判 `impl 文件不存在`、整轮交付物作废。它们决定「引擎说的话可不可信」。
+
+### A.10.1 `loop.py run` 的 base 怎么定
+
+| 优先级 | 来源 | `base_provenance` | 判定 |
+|---|---|---|---|
+| 1 | `--base-impl <变体>`（agent **显式**覆盖）| `agent-override` | base 不是该 shape 的当前最强 → `ACCEPTED_VS_TASK_BASELINE` |
+| 2 | `runs/loop/base.json`（引擎上一轮 claim PASS 后晋升）| `promoted-base` | 按引擎记录的当前最强处理 |
+| 3 | `<卡>/knowledge/best_known.json` 的 `best[<shape>].variant` | `best-known` | 正常 `ACCEPTED_*` |
+| 4 | 卡声明的 `defaults.base`（题目基线）| `task-baseline` | `ACCEPTED_*` 一律降级 |
+
+- **按 shape 精确匹配**：本轮测哪些档从卡 `bench_args` 的 `--shapes`/`--shape` 读；
+  只认 `best[<同一 shape>]`，绝不拿 pub-2048 的数当 pub-4096 的分母
+  （hygon：Shapes are never silently resized）。knowledge 有可采纳最好成绩、但本轮
+  档位一个都对不上 → `BaseContractError` 拒绝跑，不静默换形状。
+- 某档 `ms: null`（未测）或多档最强不是同一实现 → 该档不能声称「打赢当前最强」：
+  记录 `base_is_best=false`，判定降级、**不晋升**。
+- 账本每轮留痕：`base_variant / base_provenance / base_is_best / base_known_best /
+  base_provenance_source / base_source_sha256 / base_source_frozen`。
+- knowledge 记了 `impl_sha256` 时核对卡内实现文件；不一致 → `base_source_frozen=false`
+  + 「start a new run and remeasure baseline」（借鉴 hygon 的 setup 时冻结）。
+
+真跑证据（2026-12-02，真卡 `op-moe-layer-l1`，GPU6）：
+
+- 不传 `--base-impl`：`base：impl-a（provenance=best-known）`，实际调用被改成
+  `--base impl-a`，实测 `base_ms=0.18376`（knowledge 记 0.1824），
+  `base_known_best={variant: impl-a, ms: 0.1824}`、`base_source_frozen=true`。
+- 传 `--base-impl lightop-1000-128`：候选 impl-a 快 68.2%，原判
+  `ACCEPTED_NO_NUMERICS` → 降级 `ACCEPTED_VS_TASK_BASELINE`（`decision_original`
+  留痕），且**不写 base.json**（降级判定不晋升）。
+
+### A.10.2 交付物 `impl` 契约（`write_bench_std`，fail-closed）
+
+格式 `<路径>.py:<入口>`（可带 `— 一句话说明`，与 opbench harness 的
+`.split("—")[0]` 同口径）。写盘前过三关，任一不过 → `ImplContractError`，
+**不写交付物**（已存在的旧文件也不覆盖）：
+
+1. **格式**：`path.py:entry`（entry 允许 `Class.method` 点分属性）；
+2. **路径真实存在**：绝对路径 / cwd / 卡根 / 仓库根依次解析到真实 `.py`；
+3. **入口真实存在**：ast 解析该文件的顶层函数 / 类属性（不 import ——
+   校验发生在测量后，import 带 CUDA/Triton 顶层代码的实现会真的初始化设备）。
+
+`bench_std.json` 额外写 `impl_verified: {path, entry, sha256}` 供追溯。
+不传 `--impl-str` 时回落到卡声明的 `defaults.impl` 或 `_common.py:get_runner`，
+**同样过三关** —— 引擎自己编的默认值也必须可解析。
+
+真跑证据：旧默认值
+`op-moe-layer-l1/bench/ab.py:_measure  —  变体 impl-b（...）`（路径前缀是卡名）
+从任何位置都解析不到 → harness 判 `accuracy.ok=false / impl 文件不存在`。
+新实现下同类输入直接抛错、不落盘；变异验证（删掉校验）→ 6 条测试红、还原后 12 条绿。

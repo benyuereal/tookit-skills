@@ -1349,6 +1349,304 @@ def decide(base, cand, acc_base, acc_cand, tol, primary, stress_mult,
 _V2C = {}
 
 
+# ---------------------------------------------------------------- base 可信性
+#: `loop.py run` 的 base 来源。它决定一条记录里的 `ACCEPTED_*` 能不能当真的胜利：
+#: 只有 base = 卡的当前最强（knowledge/best_known.json）时，ACCEPTED 才是
+#: 「打赢了当前最强」；否则只是「打赢了题目基线」。
+BASE_PROVENANCE_BEST = "best-known"
+BASE_PROVENANCE_OVERRIDE = "agent-override"
+BASE_PROVENANCE_PROMOTED = "promoted-base"
+BASE_PROVENANCE_TASK = "task-baseline"
+BASE_PROVENANCE_NONE = "no-best-known"
+
+#: 只赢了题目基线时使用的判定名（**不是 ACCEPTED**：读的人不能误解成打赢最强）。
+DECISION_VS_TASK_BASELINE = "ACCEPTED_VS_TASK_BASELINE"
+
+
+class BaseContractError(ValueError):
+    """base 无法按契约确定（shape 精确匹配失败等）—— fail-closed，不跑实验。"""
+
+
+def _read_best_known(card):
+    """读 `<卡>/knowledge/best_known.json`；读不到 / 格式不认识 → `{}`（不抛）。
+
+    单一真源是 `engine/nextstep.py::read_knowledge`（它定义了 schema=1 与「知识
+    不是证据」的边界）；这里优先复用它，只在 nextstep 缺失（单文件部署）时就地
+    读 JSON，校验口径保持一致。**knowledge 只用来定 base/判「是不是最强」，绝不
+    进本轮 calib** —— 这不是证据，是卡作者的历史最好成绩。
+    """
+    card = Path(str(card))
+    try:
+        ns = _engine("nextstep")
+        if ns is not None and hasattr(ns, "read_knowledge"):
+            know = ns.read_knowledge(card)
+            if isinstance(know, dict):
+                return know
+    except Exception:                                    # noqa: BLE001
+        pass
+    p = card / "knowledge" / "best_known.json"
+    try:
+        if not p.is_file():
+            return {}
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(d, dict) or d.get("schema") != 1:
+        return {}
+    if not isinstance(d.get("best"), dict):
+        d["best"] = {}
+    return d
+
+
+def _known_bests(know):
+    """knowledge → `{shape: {variant, ms, iters, impl_sha256}}`。
+
+    **只收有 variant 且有数值 ms 的档**：`ms: null`（未测）不猜，直接不入表；
+    `iters`/`impl_sha256` 原样带出用于追溯，缺失就是 None，不假装有。
+    """
+    out = {}
+    for shape, e in ((know or {}).get("best") or {}).items():
+        if not isinstance(e, dict):
+            continue
+        ms = e.get("ms")
+        variant = e.get("variant")
+        if isinstance(ms, bool) or not isinstance(ms, (int, float)):
+            continue
+        if not isinstance(variant, str) or not variant.strip():
+            continue
+        out[str(shape)] = {"variant": variant.strip(), "ms": float(ms),
+                           "iters": e.get("iters"),
+                           "impl_sha256": e.get("impl_sha256")}
+    return out
+
+
+def _target_shapes(defaults):
+    """本轮 A/B 实际要测的形状档，**从卡声明的 bench_args 读**（不猜）。
+
+    ab.py 的调用形态是 `--shapes a,b`（一档一个 run）或 `--shape a`；两者都没有
+    就返回 `[]` —— 此时没法按 shape 精确匹配 knowledge，调用方按「无已知最强」处理。
+    """
+    ba = [str(x) for x in ((defaults or {}).get("bench_args") or [])]
+    shapes, single = [], None
+    for i, tok in enumerate(ba):
+        if i + 1 >= len(ba):
+            break
+        if tok == "--shape":
+            single = ba[i + 1]
+        elif tok == "--shapes":
+            shapes = [s.strip() for s in ba[i + 1].split(",") if s.strip()]
+    return shapes or ([single] if single else [])
+
+
+def _read_promoted_base(card):
+    """引擎上一轮的晋升基线 `runs/loop/base.json`；没有 / 读不了 → None。"""
+    p = artifact_dir(card) / "runs" / "loop" / "base.json"
+    try:
+        if not p.is_file():
+            return None
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return d if isinstance(d, dict) else None
+
+
+def _base_source_identity(card, known):
+    """base 源码身份：knowledge 记了 `impl_sha256` 就核对卡内实现文件。
+
+    借鉴 hygon 的「setup 时冻结 reference/baseline/benchmark」：旧的最好成绩只有
+    在**源码还是那一份**时才配当分母。这里不阻塞（knowledge 的 ms 本来就只用于
+    「谁是最强」的判断，分母每轮重测），但必须**留痕**：不一致时写
+    `base_source_frozen=False` 并提示 remeasure baseline —— 否则读账本的人会拿
+    一个已经改过的实现的历史最好值当比较对象。
+    """
+    import hashlib as _hashlib
+    hashes = {str(e.get("impl_sha256")) for e in (known or {}).values()
+              if e.get("impl_sha256")}
+    out = {"base_source_sha256": None, "base_source_frozen": None,
+           "base_source_why": ""}
+    if not hashes:
+        return out
+    cands = []
+    for p in (card / "_common.py", card / "baselines" / "impl.py",
+              card / "impl.py", card / "kernels.py"):
+        if p.is_file():
+            cands.append(p)
+    if not cands:
+        out["base_source_why"] = ("knowledge 记了 impl_sha256，但卡内没有可核对的"
+                                  "实现文件")
+        return out
+    for p in cands:
+        try:
+            sha = _hashlib.sha256(p.read_bytes()).hexdigest()
+        except OSError:
+            continue
+        if out["base_source_sha256"] is None:
+            out["base_source_sha256"] = sha
+        if sha in hashes:
+            out.update(base_source_sha256=sha, base_source_frozen=True,
+                       base_source_why="knowledge 的 impl_sha256 与 %s 一致" % p.name)
+            return out
+    out["base_source_frozen"] = False
+    out["base_source_why"] = (
+        "knowledge 记的 impl_sha256=%s 与卡内实现文件不一致（现为 %s）—— "
+        "base 源码已变，旧的最好成绩不能直接当分母：start a new run and "
+        "remeasure baseline（重测基线后重蒸 knowledge）"
+        % (",".join(sorted(h[:12] for h in hashes)),
+           str(out["base_source_sha256"])[:12]))
+    return out
+
+
+def _resolve_run_base(card, defaults, explicit=None, promoted=None):
+    """解析本轮 base：**默认取 knowledge 的当前最强**，显式覆盖必须留痕。
+
+    这是 2026-12-02「假胜利」的修法。真跑证据：agent 拿题面基线 lightop
+    （0.589 ms）当分母，判 ACCEPTED −68%；同一实现对比当前最强 impl-a
+    （0.1824 ms）其实慢 +2.4%。**base 由 agent 选，结论就能被选择性地制造。**
+
+    规则：
+      ① 不传 `--base-impl` → 引擎从 `knowledge/best_known.json` 取当前最强；
+         取不到才退回卡声明的 `defaults.base`（provenance=task-baseline）。
+      ② 显式 `--base-impl` 允许覆盖，但 provenance 固定 `agent-override`，
+         记录里读账本的人能一眼看出这个 ACCEPTED 是跟谁比的。
+      ③ **shape 精确匹配**，不拿别的形状的数顶替（hygon：Shapes are never
+         silently resized）。knowledge 有可采纳最好成绩、但本轮 shape 一个都
+         对不上 → 抛 `BaseContractError`（重配 bench_args 或补 knowledge，别静默降级）。
+
+    返回 dict；字段经 `_base_record_fields()` 原样写进账本。
+    """
+    card = Path(str(card))
+    defaults = defaults or {}
+    known = _known_bests(_read_best_known(card))
+    shapes = _target_shapes(defaults)
+    matched = {s: known[s] for s in shapes if s in known}
+    unknown_shapes = [s for s in shapes if s not in matched]
+    declared = _baseline_name(defaults)
+    res = {
+        "base": None,
+        "provenance": BASE_PROVENANCE_NONE,
+        "known": matched,
+        "shapes": list(shapes),
+        "unknown_shapes": unknown_shapes,
+        "declared": declared or None,
+        "source": None,
+        "why": "",
+        "injectable": False,
+    }
+    if known and shapes and not matched:
+        raise BaseContractError(
+            "knowledge 里有已知最强（%s），但本轮要测的 shape（%s）在 knowledge "
+            "里没有已知最强 —— 拒绝拿别的形状的 base 静默顶替"
+            "（Shapes are never silently resized）。请核对卡 bench_args 的 "
+            "--shapes/--shape，或给 %s 补该 shape 的 best_known 后再跑"
+            % (", ".join(sorted(known)), ", ".join(shapes), card.name))
+    variants = sorted({e["variant"] for e in matched.values()})
+    if explicit:
+        res["base"] = str(explicit).strip()
+        res["provenance"] = BASE_PROVENANCE_OVERRIDE
+        res["why"] = ("本轮 base 由 agent 显式指定（--base-impl %s），不是引擎从 "
+                      "knowledge 选的最强" % res["base"])
+    elif promoted and promoted.get("base"):
+        res["base"] = str(promoted["base"]).strip()
+        res["provenance"] = BASE_PROVENANCE_PROMOTED
+        res["source"] = str(artifact_dir(card) / "runs" / "loop" / "base.json")
+        res["why"] = "本轮 base 取引擎上一轮晋升的基线（runs/loop/base.json）"
+    elif len(variants) == 1:
+        res["base"] = variants[0]
+        res["provenance"] = BASE_PROVENANCE_BEST
+        _hit = sorted(matched)[0]
+        res["source"] = "knowledge/best_known.json#best.%s" % _hit
+        res["why"] = ("本轮 base 取 knowledge/best_known.json 的当前最强：%s"
+                      "（%s, %.4f ms）" % (variants[0], _hit, matched[_hit]["ms"]))
+    elif declared:
+        res["base"] = declared
+        res["provenance"] = BASE_PROVENANCE_TASK
+        res["why"] = ("knowledge 里没有可直接用于本轮各档的单一当前最强 → 退回"
+                      "卡声明的题目基线 %s（判定会降级成 %s）"
+                      % (declared, DECISION_VS_TASK_BASELINE))
+    else:
+        res["why"] = ("既没有 knowledge 当前最强、卡也没声明 base —— 本轮 base "
+                      "不明，判定只能记 %s" % DECISION_VS_TASK_BASELINE)
+    if unknown_shapes:
+        res["why"] += ("；%s 在 knowledge 里没有已知最强（未测），该档不能声称"
+                       "打赢了当前最强" % ", ".join(unknown_shapes))
+    # 多档的最强不是同一个实现 → 一个 --base 覆盖不了所有档，退回题目基线并降级。
+    if not explicit and not promoted and len(variants) > 1:
+        res["base"] = declared or res["base"]
+        res["provenance"] = BASE_PROVENANCE_TASK
+        res["why"] = ("本轮各 shape 的当前最强不是同一个实现（%s）—— 单一 base "
+                      "无法同时对齐，退回题目基线 %s（判定降级）"
+                      % (", ".join("%s=%s" % (s, matched[s]["variant"])
+                                   for s in sorted(matched)), res["base"]))
+    res.update(_base_source_identity(card, matched))
+    return res
+
+
+def _apply_base_to_defaults(defaults, res):
+    """把解析出的 base 写进本轮真正传给 ab.py 的 `defaults`（含 bench_args）。
+
+    返回 `(ok, why)`。`ok=False` 表示卡没声明 `bench_args`，引擎**无法**保证
+    ab.py 真的用了这个 base —— 这种轮次不能在记录里声称「对最强」。
+    """
+    base = (res or {}).get("base")
+    if not base:
+        return True, "无 base 可注入（记录里会标 no-best-known）"
+    ba = (defaults or {}).get("bench_args")
+    if ba is None:
+        return False, ("candidates.yaml 未声明 bench_args，引擎无法把 base=%s 注入 "
+                       "ab.py 调用 —— 本轮不保证 base 是当前最强" % base)
+    ba = [str(x) for x in ba]
+    hit = False
+    for i, tok in enumerate(ba):
+        if tok == "--base" and i + 1 < len(ba):
+            ba[i + 1] = str(base)
+            hit = True
+    if not hit:
+        ba += ["--base", str(base)]
+    defaults["bench_args"] = ba
+    defaults["base"] = str(base)
+    res["injectable"] = True
+    return True, ""
+
+
+def _base_record_fields(res, shape=None):
+    """一条记录里必须留痕的 base 元数据（`--base-impl` 覆盖也要一眼看出来）。"""
+    res = res or {}
+    shape = str(shape or "")
+    known = (res.get("known") or {}).get(shape) or None
+    base = str(res.get("base") or "")
+    is_best = bool(base) and bool(known) and base == known.get("variant")
+    if (not known) and res.get("provenance") == BASE_PROVENANCE_PROMOTED:
+        # 没有 knowledge 反驳时，引擎自己晋升的基线就是它记录里的当前最强。
+        is_best = bool(base)
+    if base and not bool(res.get("injectable")):
+        is_best = False            # 没注入进 ab.py 调用 = 不能证明对最强
+    return {
+        "base_variant": base or None,
+        "base_provenance": res.get("provenance"),
+        "base_is_best": bool(is_best),
+        "base_known_best": dict(known) if known else None,
+        "base_shapes": list(res.get("shapes") or []),
+        "base_provenance_source": res.get("source"),
+        "base_source_sha256": res.get("base_source_sha256"),
+        "base_source_frozen": res.get("base_source_frozen"),
+    }
+
+
+def _downgrade_decision(decision, is_best):
+    """base 不是当前最强 ⇒ `ACCEPTED_*` 一律降级，**不许叫 ACCEPTED**。
+
+    防什么回归：2026-12-02 的假胜利 —— 打赢题目基线（lightop 0.589 ms）判
+    ACCEPTED −68%，实际比当前最强 impl-a（0.1824 ms）慢 2.4%。判定名必须
+    表达「只是相对题目基线赢了」，否则报告与账本都会被读成真胜利。
+    """
+    d = str(decision or "")
+    if is_best or not d.startswith("ACCEPTED"):
+        return d
+    if d == DECISION_VS_TASK_BASELINE:
+        return d
+    return DECISION_VS_TASK_BASELINE
+
+
 def _check_base_role(card, defaults, calibration=False):
     """P0-2：基线必须是可作性能对比的角色。
 
@@ -2516,6 +2814,182 @@ def _base_us(ab):
     return None
 
 
+# ---------------------------------------------------------------- impl 契约
+#: 交付物 `impl` 的合法形态：`<路径>.py:<入口>`，可带 `— <一句话说明>`
+#: （与 opbench harness 的 `.split("—")[0]` 同口径）。入口允许点分（类属性）。
+_IMPL_RE = re.compile(
+    r"^(?P<path>[^:\s]+\.py):(?P<entry>[A-Za-z_][A-Za-z0-9_]*"
+    r"(?:\.[A-Za-z_][A-Za-z0-9_]*)*)$")
+
+
+class ImplContractError(ValueError):
+    """交付物的 `impl` 字段不满足 `path:entry` 契约 —— fail-closed，不写交付物。"""
+
+
+def _resolve_impl_file(card, rel):
+    """把 impl 的路径部分解析成真实文件：绝对路径 > cwd > 卡根 > 仓库根。
+
+    找不到返回 None。`_verify_impl_contract` 会据此报「impl 文件不存在」。
+    顺序是刻意的：agent 在题目工作目录里跑，`scripts/x.py` 相对 cwd；卡根和
+    仓库根是引擎自己造默认值时的锚点。
+    """
+    rel = str(rel or "").strip()
+    if not rel:
+        return None
+    p = Path(rel)
+    tried = [p] if p.is_absolute() else [
+        Path.cwd() / rel, Path(str(card)) / rel, REPO_ROOT / rel]
+    for q in tried:
+        try:
+            if q.is_file():
+                return q.resolve()
+        except OSError:
+            continue
+    return None
+
+
+def _ast_entry_ok(path, entry):
+    """entry 必须是该 `.py` 里真实存在的顶层函数 / 类属性（ast 解析，不 import）。
+
+    为什么用 ast 而不是 importlib：校验发生在**测量之后、写交付物之前**，这时
+    import 一个带 CUDA/Triton 顶层代码的实现会真的初始化设备（可能在别人的
+    卡上 OOM）；而语法解析不执行任何用户代码。
+    """
+    import ast
+    try:
+        tree = ast.parse(Path(path).read_text(encoding="utf-8", errors="replace"))
+    except (OSError, SyntaxError, ValueError):
+        return False
+    parts = str(entry or "").split(".")
+    if not parts or not all(parts):
+        return False
+    tops = {}
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            tops[node.name] = "fn"
+        elif isinstance(node, ast.ClassDef):
+            tops[node.name] = "class"
+    kind = tops.get(parts[0])
+    if kind is None:
+        return False
+    if len(parts) == 1:
+        return kind == "fn"
+    if len(parts) != 2 or kind != "class":
+        return False
+    cls = next(n for n in tree.body
+               if isinstance(n, ast.ClassDef) and n.name == parts[0])
+    for node in cls.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) \
+                and node.name == parts[1]:
+            return True
+        if isinstance(node, ast.Assign):
+            if any(isinstance(t, ast.Name) and t.id == parts[1]
+                   for t in node.targets):
+                return True
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) \
+                and node.target.id == parts[1]:
+            return True
+    return False
+
+
+def _split_impl_str(impl_str):
+    """拆 `path:entry  —  说明` → (head, note)。说明是人读的，可以不写；
+    `head` 必须能解析成 `path:entry`，编不出真实实现就 fail-closed。"""
+    raw = str(impl_str or "").strip()
+    head, _, note = raw.partition("—")
+    return head.strip(), note.strip()
+
+
+def _verify_impl_contract(card, impl_str, variants):
+    """校验交付物 `impl` 字段（漏洞 2，fail-closed）。
+
+    ## 为什么必须拦（2026-12-02 真跑实测）
+    `write_bench_std` 原先接受任意字符串：一份交付物交出的 `impl` 是人话
+    （`op-moe-layer-l1/bench/ab.py:_measure  —  变体 impl-b（...）`），harness
+    按 `path:entry` 解析 → `impl 文件不存在` → `accuracy.ok=false`，整轮交付物
+    作废。引擎是交付物的唯一合法来源，就必须在这里把关。
+
+    三关，任一不过 → `ImplContractError`（**不写交付物**）：
+      ① `path:entry` 格式（可带 `— 说明`）
+      ② path 解析到真实存在的 .py（绝对路径 / cwd / 卡根 / 仓库根）
+      ③ entry 是 ast 里真实存在的顶层函数 / 类属性
+
+    没有显式 `--impl-str` 时按卡声明回落（`defaults.impl` →
+    `_common.py:get_runner`），**同样过三关** —— 引擎自己编的默认值也必须可解析
+    （原默认值 `%s/bench/ab.py:_measure` 的路径前缀是卡名，从哪都解析不到，
+    正是 harness 判「impl 文件不存在」的那一份）。
+
+    返回 `(写进交付物的 impl 字符串, impl_verified{path, entry, sha256})`。
+    """
+    import hashlib as _hashlib
+    card = Path(str(card))
+    explicit = str(impl_str or "").strip()
+    _default_note = ("变体 %s（由 loop.py run 调起，同一进程内 event 计时）"
+                     % (",".join(sorted(variants)) if variants else "?"))
+    if explicit:
+        head, note = _split_impl_str(explicit)
+        shown = explicit
+    else:
+        head, note, shown = None, _default_note, "<未指定 --impl-str>"
+        # 回落①：卡自己声明的默认实现入口（`defaults.impl: path:entry — 说明`）
+        try:
+            _decl = str((load_candidates(card).get("defaults") or {})
+                        .get("impl") or "")
+        except Exception:                                # noqa: BLE001
+            _decl = ""
+        if _decl:
+            head, _n = _split_impl_str(_decl)
+            note = _n or note
+            shown = _decl
+        else:
+            # 回落②：卡内 `_common.py:get_runner`（变体都从它解析）。
+            _common = card / "_common.py"
+            if _common.is_file() and _ast_entry_ok(_common, "get_runner"):
+                head = "%s:get_runner" % _common.name
+                shown = head
+            else:
+                raise ImplContractError(
+                    "无法确定交付物 impl 入口：没有 `--impl-str <路径>:<入口>`，卡的 "
+                    "candidates.yaml 也没声明 `defaults.impl: <路径>:<入口>`，且卡内"
+                    "没有可用的 `_common.py:get_runner` —— 拒绝写一份 harness 解析"
+                    "不了的交付物（fail-closed）")
+    if not head or ":" not in head:
+        raise ImplContractError(
+            "impl 字段不合格：%r 不是 `<路径>.py:<入口>` 格式（例："
+            "`scripts/impl.py:moe_layer  —  一句话说明`）" % shown)
+    m = _IMPL_RE.match(head)
+    if not m:
+        raise ImplContractError(
+            "impl 字段不合格：%r 的 `<路径>:<入口>` 部分不合法（路径必须以 .py "
+            "结尾，入口只能是标识符 / 点分类属性）" % shown)
+    rel, entry = m.group("path"), m.group("entry")
+    p = _resolve_impl_file(card, rel)
+    if p is None:
+        raise ImplContractError(
+            "impl 文件不存在：%r（按 绝对路径 / cwd / 卡根(%s) / 仓库根(%s) 都"
+            "找不到 —— harness 会判 accuracy FAIL）" % (rel, card, REPO_ROOT))
+    if not _ast_entry_ok(p, entry):
+        raise ImplContractError(
+            "impl 入口 %r 在 %s 里不存在（必须是真实定义的顶层函数/类属性；ast "
+            "解析未找到 —— 写了不存在的函数名，复测方 import 时必炸）"
+            % (entry, p))
+    # 写**可解析**的路径：cwd 下就写 cwd 相对（opbench 从工作目录解析），否则
+    # 用绝对路径（同机可解析）。绝不写一个从任何地方都解析不到的假路径。
+    try:
+        out_rel = str(p.relative_to(Path.cwd().resolve()))
+    except (ValueError, OSError):
+        out_rel = str(p)
+    text = "%s:%s" % (out_rel, entry)
+    if note:
+        text += "  —  " + note
+    try:
+        sha = _hashlib.sha256(p.read_bytes()).hexdigest()
+    except OSError:
+        sha = None
+    return text, {"path": out_rel, "entry": entry, "sha256": sha,
+                  "resolved": str(p)}
+
+
 def write_bench_std(out_path, card, ab, variants, denominator=None, stamp=None,
                     uuid_map=None, impl_str=None):
     """把一次 `loop.py run` 的实测写成 opbench 口径的 `results/bench_std.json`。
@@ -2591,13 +3065,19 @@ def write_bench_std(out_path, card, ab, variants, denominator=None, stamp=None,
                           % (iters, _min_iters, _min_iters)}, ensure_ascii=False),
               file=sys.stderr)
         return None
+    # ---- 漏洞2 修复：impl 契约 fail-closed（不通过就抛，绝不写交付物）----
+    # 必须在**任何写盘动作之前**做：一旦写出去，harness 会按 path:entry 解析，
+    # 解析不到就 accuracy FAIL —— 坏交付物比没有交付物更糟（它让整轮看起来交了）。
+    _impl_text, _impl_verified = _verify_impl_contract(card, impl_str, variants)
     doc = {
         "task": card.name,
         "shapes": rows,
-        # `--impl-str` 允许 agent 指定**自己的**入口；不指定才回落到适配器描述。
-        "impl": impl_str or ("%s/bench/ab.py:_measure  —  变体 %s（由 loop.py run 调起，"
-                             "同一进程内 event 计时）"
-                             % (card.name, ",".join(sorted(variants)))),
+        # `--impl-str` 允许 agent 指定**自己的**入口；不指定才回落到卡内可解析的
+        # 默认入口（`_common.py:get_runner` / 卡声明的 defaults.impl）。
+        "impl": _impl_text,
+        # 追溯：这个 impl 当时指向哪个文件、入口、哈希（harness 只解析 path:entry，
+        # 但复测方需要知道「交的是哪一版文件」）。
+        "impl_verified": _impl_verified,
         "detail": {
             "generated_by": "Plugins/ops/engine/loop.py::write_bench_std",
             "card": card.name,
@@ -3201,25 +3681,33 @@ def cmd_run(a):
     # 它是未优化的参考实现，打赢它没有工程意义」，而 loop.py 一个字不读。
     # R0 是靠 candidates.yaml 手写 --base lightop-fused 才躲过这条。
     d = dict(cands["defaults"])
-    # ---- 基线晋升（自进化链）----
-    # ForgeKernel 的核心：被接受的 kernel 成为下一轮的参照。
-    # 我们把它落在 runs/loop/base.json（引擎状态，不改进用户文件），
-    # 下一轮 run 自动以它为 base —— 否则每轮都在跟最开始的基线比，
-    # 链条永远原地踏步。
-    _promo = db_dir(card) / "base.json"
-    if _promo.is_file():
-        try:
-            _pb = json.loads(_promo.read_text(encoding="utf-8")).get("base")
-        except Exception:                                    # noqa: BLE001
-            _pb = None
-        if _pb and _pb != d.get("base"):
-            d["base"] = _pb
-            _ba = list(d.get("bench_args") or [])
-            for _i, _x in enumerate(_ba):
-                if _x == "--base" and _i + 1 < len(_ba):
-                    _ba[_i + 1] = _pb
-            d["bench_args"] = _ba
-            print(_c("基线晋升：本轮以 %s 为参照（runs/loop/base.json）" % _pb, WARN))
+    # ---- 漏洞1 修复：base 由引擎定，默认取 knowledge 当前最强 ----
+    # 2026-12-02 真跑证据：agent 用题面基线 lightop（0.589 ms）当分母判 ACCEPTED
+    # −68%，实际比当前最强 impl-a（0.1824 ms）慢 2.4%。**base 不能由 agent 选**：
+    # 不指定时引擎从 knowledge/best_known.json 取当前最强；显式 --base-impl
+    # 允许覆盖，但 provenance 记 agent-override，且 ACCEPTED 会降级。
+    # 晋升链（runs/loop/base.json）仍然优先：它是引擎自己 claim PASS 后写下的
+    # 当前最强，换会话也不会丢。
+    try:
+        _base_res = _resolve_run_base(card, d,
+                                      explicit=getattr(a, "base_impl", None),
+                                      promoted=_read_promoted_base(card))
+    except BaseContractError as _e:
+        print(_c("拒绝跑：%s" % _e, WARN))
+        return 2
+    _inj_ok, _inj_why = _apply_base_to_defaults(d, _base_res)
+    if not _inj_ok:
+        print(_c("caveat：" + _inj_why, WARN))
+    if _base_res.get("provenance") == BASE_PROVENANCE_PROMOTED:
+        print(_c("基线晋升：本轮以 %s 为参照（runs/loop/base.json）"
+                 % _base_res.get("base"), WARN))
+    elif _base_res.get("provenance") == BASE_PROVENANCE_OVERRIDE:
+        print(_c("base 覆盖：--base-impl=%s（agent-override）—— base 不是当前最强时 "
+                 "ACCEPTED 会降级成 %s"
+                 % (_base_res.get("base"), DECISION_VS_TASK_BASELINE), WARN))
+    print("base：%s（provenance=%s）—— %s"
+          % (_base_res.get("base") or "未定", _base_res.get("provenance"),
+             _base_res.get("why") or ""), flush=True)
     _calib = bool(a.tags) and all(
         (declared.get(t) or {}).get("purpose") == "calibration" for t in a.tags)
     _check_base_role(card, d, calibration=_calib)
@@ -3403,9 +3891,17 @@ def cmd_run(a):
                     k, v = part.split("=", 1)
                     _umap[k.strip()] = v.strip()
         _doc = {}
-        _p = write_bench_std(a.bench_std, card, ab,
-                             {vmap[t] for t in tags}, denominator=_den, stamp=_stamp,
-                             uuid_map=_umap, impl_str=getattr(a, "impl_str", None))
+        try:
+            _p = write_bench_std(a.bench_std, card, ab,
+                                 {vmap[t] for t in tags}, denominator=_den,
+                                 stamp=_stamp, uuid_map=_umap,
+                                 impl_str=getattr(a, "impl_str", None))
+        except ImplContractError as _e:
+            # 漏洞2 fail-closed：impl 契约不过 → 整轮不算完成，**不写交付物、
+            # 不记账**。写一份 harness 解析不了的交付物等于给下游一个假产物。
+            print(_c("[bench_std] ✗ 交付物契约不满足（fail-closed，未写出）：%s"
+                     % _e, WARN), flush=True)
+            return 2
         if _p:
             _doc = json.loads(Path(_p).read_text())
             if _deliver:
@@ -3470,7 +3966,10 @@ def cmd_run(a):
     worst = None
     # 判定的"好坏"排序。ACCEPTED_NO_NUMERICS 必须排在 ACCEPTED_NUMERICS 之前
     # （没测精度 ≠ 精度合格，更不能和逐位一致同级）。
+    # ACCEPTED_VS_TASK_BASELINE 排在 INCONCLUSIVE 之后、ACCEPTED_NO_NUMERICS 之前：
+    # 它是「赢了，但只赢过题目基线」——比没结论好，但不是可声称的胜利。
     order = ["ERROR", "REJECTED_ACCURACY", "REJECTED_NO_GAIN", "INCONCLUSIVE",
+             DECISION_VS_TASK_BASELINE,
              "ACCEPTED_NO_NUMERICS", "ACCEPTED_NUMERICS_PENDING_E2E",
              "ACCEPTED_BITEXACT"]
 
@@ -3501,11 +4000,35 @@ def cmd_run(a):
                        "（原判定 %s，Δ=%.1f%%）"
                        % (decision, v.get("delta_pct") or 0.0))
                 decision = "CALIBRATION_ONLY"
+            # ---- 漏洞1 修复：base 不是该 shape 的当前最强 ⇒ ACCEPTED 降级 ----
+            # 防的是 2026-12-02 的假胜利：判 ACCEPTED −68%，实际比当前最强慢 2.4%。
+            # 维度是 shape：knowledge 按档存最好成绩，pub-2048 的最强不能给
+            # pub-4096 的结论背书（不在场的档一律不能声称「打赢最强」）。
+            _run_shape = str(
+                run.get("shape")
+                or (ab.get("shape") or {}).get("shape")
+                or (ab.get("shape") or {}).get("_name") or "")
+            _base_meta = _base_record_fields(_base_res, _run_shape)
+            _dec0 = decision
+            if not _cal and str(_dec0).startswith("ACCEPTED") \
+                    and not _base_meta["base_is_best"]:
+                _known = _base_meta["base_known_best"]
+                why = ("%s；base=%s（%s）不是该 shape(%s) 的当前最强%s —— 这个赢只是"
+                       "相对题目基线，**不是打赢当前最强**，判定降级为 %s（原判定 %s）"
+                       % (why, _base_res.get("base") or "未定",
+                          _base_res.get("provenance"), _run_shape or "?",
+                          ("（knowledge 当前最强=%s）" % _known["variant"]
+                           if _known else "（knowledge 无该 shape 的已知最强）"),
+                          DECISION_VS_TASK_BASELINE, _dec0))
+                decision = _downgrade_decision(_dec0, False)
             if not _cal and (worst is None or order.index(decision) < order.index(worst)):
                 worst = decision
-            # 记录本轮最好的可接受实现，跑完后晋升为下一轮基线
+            # 记录本轮最好的可接受实现，跑完后晋升为下一轮基线。
+            # **降级判定不晋升**：只赢题目基线的实现不能当下一轮的分母，
+            # 否则链条会拿弱参照滚动（和 promote_base 的「不慢于当前基线」同一原则）。
             if (not _cal and str(decision).startswith("ACCEPTED")
-                    and decision != "ACCEPTED_NO_NUMERICS"):
+                    and decision not in ("ACCEPTED_NO_NUMERICS",
+                                          DECISION_VS_TASK_BASELINE)):
                 if _best_ms is None or (v.get("ms") or 1e9) < _best_ms:
                     _best_tag, _best_ms = v["tag"], v.get("ms")
             _skv_disp = run.get("skv")
@@ -3531,6 +4054,10 @@ def cmd_run(a):
                 "evidence_kind": _tol_meta.get("evidence_kind"),
                 "tolerance_sha256": _tol_meta.get("sha256"),
                 "decision": decision, "why": why,
+                # 降级前的原判定（有 ACCEPTED_* 被降级时留痕；没降级为 None）。
+                "decision_original": (_dec0 if _dec0 != decision else None),
+                # ---- 漏洞1 的账本留痕：这一轮到底跟谁比、为什么算/不算「当前最强」----
+                **_base_meta,
                 "base_role": ("correctness_only" if _cal else None),
                 "forced": bool(a.force and v["tag"] in refuted),
                 # 完成判定的裁决码：run 不跑 done_when（那是 verify 的事），记 None 让
@@ -3645,6 +4172,11 @@ def cmd_run(a):
         # 全是校准记录：没有可声称的收益，下一步是补一条真实候选
         print("下一步：这只是校准。按瓶颈与方向补一条**真实候选**"
               "（期望收益 > 噪声），再 loop.py run。")
+    elif worst == DECISION_VS_TASK_BASELINE:
+        # 漏洞1 的提示语：这不是「赢了」，只是「相对题目基线赢了」。
+        print("下一步：这个赢只相对于题目基线，**不是**打赢当前最强 —— "
+              "先把 base 换到 knowledge 的当前最强（或显式 --base-impl 指定）重测，"
+              "再决定要不要 claim / 晋升；knowledge 过期就先重蒸 knowledge。")
     elif worst.startswith("ACCEPTED_NUMERICS"):
         print("下一步：这个改动不是逐位一致的，必须补端到端质量门（GPQA/HumanEval 一档）才能进生产。")
     elif worst == "ACCEPTED_BITEXACT":
@@ -4780,6 +5312,11 @@ def main():
     r.add_argument("--bench-uuid-map", default=None, metavar="A=B,C=D",
                    help="把卡内形状名映射成题面 uuid（如 prefill-8k=pub-8192）。"
                         "不映射时 bench_std 用的是卡内名字，**不合题面**")
+    r.add_argument("--base-impl", default=None, dest="base_impl", metavar="VARIANT",
+                   help="显式指定本轮 base（变体名）。默认由引擎取 "
+                        "knowledge/best_known.json 的当前最强；显式覆盖会在记录里标 "
+                        "`base_provenance=agent-override`，且 base≠当前最强时 "
+                        "ACCEPTED 降级为 ACCEPTED_VS_TASK_BASELINE")
     r.add_argument("--impl-str", default=None, metavar="TEXT",
                    help="写进 bench_std 的 impl 字段（agent 指定自己的入口；"
                         "默认写成卡的 ab.py）")
