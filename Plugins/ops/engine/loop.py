@@ -1439,16 +1439,32 @@ def _target_shapes(defaults):
 
 
 def _read_promoted_base(card):
-    """引擎上一轮的晋升基线 `runs/loop/base.json`；没有 / 读不了 → None。"""
-    p = artifact_dir(card) / "runs" / "loop" / "base.json"
-    try:
-        if not p.is_file():
-            return None
-        d = json.loads(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return d if isinstance(d, dict) else None
+    """上一轮的晋升基线。两个位置：
 
+    1. `artifact_dir(card)/runs/loop/base.json` —— **同 attempt 内**的上一轮
+       （`artifact_dir` 按 attempt 名分目录，所以它**跨 attempt 结构上不可复用**）
+    2. `<卡>/baselines/base.json` —— **跨 attempt** 的真状态，
+       由 `engine/persist.py` 在 attempt 收尾写回（业主 2026-12-03 批准）。
+
+    ## 为什么必须读 2（实测）
+
+    persist 写 `<卡>/baselines/base.json`，但引擎**从来没有读者**
+    （全仓 grep：只有 `guard.py` 的写权白名单提到它）= **死写**。
+    于是 attempt-2 永远拿不到 attempt-1 晋升的 base → `carryover=0`。
+
+    顺序：先 1（同 attempt 更新鲜），再回落 2（跨 attempt）。
+    """
+    for p in (artifact_dir(card) / "runs" / "loop" / "base.json",
+              card / "baselines" / "base.json"):
+        try:
+            if not p.is_file():
+                continue
+            d = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(d, dict) and d.get("base"):
+            return d
+    return None
 
 def _base_source_identity(card, known):
     """base 源码身份：knowledge 记了 `impl_sha256` 就核对卡内实现文件。
