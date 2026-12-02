@@ -279,6 +279,7 @@ def preflight(card: Path, cand: dict) -> dict:
 def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
     """算出下一步。返回 {action, why, cmd, detail}，action ∈
 
+        report     已有交付物但缺 report.md（硬交付物）——**先补它，别开新一轮**
         run        跑一个已有变体的候选
         implement  实现一个还没有变体的候选（唯一必须模型做的步骤）
         explore    队列空了，从通用信号出题
@@ -306,6 +307,25 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
     def mk(action, why, cmd, **kw):
         d = dict(base, action=action, why=why, cmd=cmd, detail=kw)
         return d
+
+    # ⓪ 硬交付物缺失优先于一切：有 bench_std 但没 report.md → 先补报告。
+    # 2026-12-02 实测：C 臂交付后说了三次"先写 report"(12:28:55/12:30:09/12:38:28)，
+    # 一次没写，最后 2 分 8 秒在等模型响应被 SIGKILL。而 next 的 action 里
+    # 根本没有 report —— 工具链从没催过它。
+    _wdir = Path.cwd()
+    _bs = _wdir / "results" / "bench_std.json"
+    _rp = _wdir / "report.md"
+    if _bs.is_file() and not _rp.is_file():
+        _best = max((r for r in calib if r.get("cand_ms")),
+                    key=lambda r: -r["cand_ms"], default=None)
+        _tag = (_best or {}).get("tag") or "<tag>"
+        return mk(
+            "report",
+            "已有交付物（results/bench_std.json）但**没有 report.md** —— "
+            "报告和数字并列是硬交付物，缺它按未完成。先补，再谈优化。",
+            "python3 -I <skill根>/Plugins/ops/engine/loop.py -C %s run %s "
+            "--report report.md --deliver results/bench_std.json" % (card, _tag),
+            required=["report.md"], missing=["report.md"])
 
     # ① 已有实测 → 看地板
     if calib:

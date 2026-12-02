@@ -1947,6 +1947,28 @@ def _nextstep():
     return mod
 
 
+def _budget_line():
+    """剩余预算一行。harness 注入 `OPBENCH_DEADLINE_TS`（绝对 unix 秒）。
+
+    2026-12-02 实测：引擎里没有任何预算/deadline 概念，C 臂自己在 12:18:49
+    用 `date` 手算了一次 60% 线；最后 2 分 8 秒还在等模型响应，被 SIGKILL 收走。
+    agent 看不到剩余时间，就没法把"再跑一轮"和"先写结论"排序。
+    """
+    try:
+        _dl = float(os.environ.get("OPBENCH_DEADLINE_TS") or 0)
+    except (TypeError, ValueError):
+        return ""
+    if _dl <= 0:
+        return ""
+    import time as _t
+    _left = int(_dl - _t.time())
+    if _left < 0:
+        _left = 0
+    _m, _s = divmod(_left, 60)
+    _warn = "  ← **先写 report.md / 落交付物，别再开新一轮**" if _left < 180 else ""
+    return "剩余预算  %d 分 %02d 秒%s" % (_m, _s, _warn)
+
+
 def cmd_next(a):
     """打印「下一步做什么」—— 给 agent 和人都只用读这几行。"""
     ns = _nextstep()
@@ -1955,6 +1977,9 @@ def cmd_next(a):
         # 单行：调用方常用 `| tail -1 | json.tool` 取契约行。
         _json_line(json.dumps(plan, ensure_ascii=False))
     else:
+        _b = _budget_line()
+        if _b:
+            print(_b)
         print(ns.render(plan))
     # 退出码：能推进=0，已收敛/需收尾=1。脚本化调用靠它判断是否继续。
     return 0 if plan.get("action") in ("run", "baseline", "implement", "explore") else 1
@@ -1979,6 +2004,9 @@ def cmd_status(a):
     except Exception as _e:                      # noqa: BLE001
         print(_c("下一步    算不出来（%s: %s）" % (type(_e).__name__, _e), WARN))
     _rounds, _reruns = round_stats(recs)
+    _b = _budget_line()
+    if _b:
+        print(_b)
     prop = [c for c in cands["candidates"]
             if isinstance(c, dict) and c.get("status") == "proposed"]
     print("候选      待做 %d / 拟做 %d / 已判死 %d / 停滞可作父代 %d / 共记录 %d 条"
@@ -2199,8 +2227,23 @@ def _shape_name_of(card, params):
 
 
 
-def _impl_file_for(card):
-    """从 candidates.yaml 的 defaults.impl 里取被测实现的文件（解析不到返回 None）。"""
+def _impl_file_for(card, impl_str=None):
+    """被测实现的文件。优先**本次实际跑的**那个（`--impl-str`），再回落卡声明。
+
+    ## 为什么先看 impl_str（2026-12-02 实测）
+
+    C 臂交付物里 `code.impl_sha256 = 8166d0…` —— 那是卡里 `_common.py` 的哈希，
+    它真正跑的是自己目录下的 `impl.py`（`a4a699f3…`）。因为本函数只读卡声明，
+    拿不到"本次跑的是哪个文件"。后果：交付物**无法发现 impl.py 交付后有没有变**，
+    五元组 `code` 那一格恒指向卡内实现，换个 impl.py 数字也不会失配。
+    """
+    # 本次实现路径（相对调用者 cwd 解析，其次卡目录）
+    _rel = str(impl_str or "").split(":", 1)[0].strip()
+    if _rel:
+        for _base in (Path.cwd(), Path(card)):
+            _q = Path(_rel) if Path(_rel).is_absolute() else (_base / _rel)
+            if _q.is_file():
+                return _q
     try:
         import yaml as _y
         d = _y.safe_load((card / "candidates.yaml").read_text(encoding="utf-8")) or {}
@@ -3045,7 +3088,7 @@ def cmd_run(a):
             flush="outside_event_pair",
             sync="end_only",
             wrapper=str(_cal.get("wrapper") or "as-is"),
-            impl_path=_impl_file_for(card),
+            impl_path=_impl_file_for(card, getattr(a, "impl_str", None)),
             bench_path=card / "bench" / "ab.py",
             variant=vmap.get(str(_base_name), _base_name),
             base_value_us=_base_us(ab),
