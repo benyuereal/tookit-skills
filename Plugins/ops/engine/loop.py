@@ -2781,6 +2781,11 @@ def cmd_promote(a):
 
 def cmd_run(a):
     card = a.card
+    # `_doc`（bench_std 内容）只在「写了交付物」那条分支里赋值；记录里回填五元组
+    # 却是无条件的。不给默认值的话，`run` 不带 --bench-std 会在记账前
+    # UnboundLocalError 崩掉 —— 数测出来了、账本没有，等于白跑（2026-12-02 实测）。
+    # 退化成空 dict = 五元组全 None，和「缺失就写 None，不假装完整」一致。
+    _doc = {}
     _okb, _whyb = check_baseline_integrity(card)
     if not _okb:
         print(_c(_whyb, WARN))
@@ -2944,8 +2949,19 @@ def cmd_run(a):
                      % (vmap[_t], _prev, _t, _t), WARN), flush=True)
         _v2c_run[vmap[_t]] = _t
     globals()["_V2C"] = _v2c_run
+    # `--rounds` 只能出现一次。CLI 显式传的赢：摘掉卡里的，再把自己的放前面。
+    # 都不传时才回落到 3（和原来 argparse 默认一致）。
+    # probe 那条路径早就用 _probe_drop_opt 处理过（2026-11-xx），run 这条漏了。
+    _explicit_rounds = a.rounds is not None
+    if _explicit_rounds:
+        _dropped = _probe_drop_opt(bench_args, "--rounds")
+        if _dropped != bench_args:
+            print(_c("note：卡的 bench_args 里也有 --rounds，已按命令行传的 %d 覆盖"
+                     % a.rounds, WARN), flush=True)
+        bench_args = _dropped
     cmd = [sys.executable, str(bench),
-           "--json", str(ab_json), "--rounds", str(a.rounds), *bench_args]
+           "--json", str(ab_json), "--rounds", str(a.rounds if _explicit_rounds else 3),
+           *bench_args]
     if "--variants" not in bench_args:
         cmd += ["--variants", variants_arg]
     # 选一张空闲卡：不设 HIP_VISIBLE_DEVICES 会默认落到卡 0，
@@ -3558,7 +3574,7 @@ def cmd_probe(a):
             tag = v.get("tag")
             if tag in variants and tag not in found and v.get("ms") is not None:
                 found[tag] = v
-    iters = int((raw.get("caliber") or {}).get("rounds") or a.rounds or 1)
+    iters = int((raw.get("caliber") or {}).get("rounds") or a.rounds or 3)
     measure_mode = (raw.get("measure_mode")
                     or ("event_isolated" if "event_isolated" in bench_args
                         else "back_to_back"))
@@ -3740,7 +3756,8 @@ def cmd_claim(a):
         stamp_problems = caliber.stamp_problems if caliber else (
             lambda doc: ["caliber.py 加载失败"])
         _bs = None
-        for _cand in (getattr(a, "bench_std", None), card / "results" / "bench_std.json"):
+        for _cand in (getattr(a, "bench_std", None),
+                      getattr(a, "card", None) and Path(a.card) / "results" / "bench_std.json"):
             if _cand and Path(_cand).is_file():
                 _bs = json.loads(Path(_cand).read_text(encoding="utf-8"))
                 break
@@ -4325,7 +4342,12 @@ def main():
     r.add_argument("--nvalid", type=int)
     r.add_argument("--heads", type=int)
     r.add_argument("--qscale", type=float, nargs="+")
-    r.add_argument("--rounds", type=int, default=3)
+    # 默认 None 而不是 3：要区分"用户没传"和"用户传了 3"。
+    # 卡的 bench_args 里常也写 --rounds；两份拼一起时后者静默覆盖前者
+    # （2026-12-02 实测：CLI 传 8，卡里写 3，跑成 3 轮，iters=21 被下限门拒收）。
+    r.add_argument("--rounds", type=int, default=None,
+                   help="每变体测量轮数；不传则用卡里 bench_args 的 --rounds，"
+                        "再没有就 3。传了就以这里为准（会摘掉卡里的，不重复传）")
     r.add_argument("--repeat", type=int, default=1,
                    help="同一 job 重复测量几次；噪声底取这几次的 spread（R1）")
     r.add_argument("--tol", type=float, help="对 fp32 参考的 max_abs 容差（默认读 contract.yaml）")
