@@ -77,6 +77,32 @@ kind: tool
 
 **为什么 2 排在 Triton 前面、`candidates.yaml` 机器判据样例** → [`references/loop.md`](references/loop.md) §五。
 
+### 5.2 没有现成库可用时：去读**别人的实现结构**
+
+5.1 的第 1 步（"现成库已达 90%"）不成立时，**不要从零想** —— 先查
+[`references/implementations/registry.yaml`](references/implementations/registry.yaml)：
+
+- 按 `solves_binding` 找到**在本机解决过同类瓶颈**的实现
+- 读它的 `structure` 六字段（work_distribution / expert_parallel / gather_position /
+  lds_staging / split_k / epilogue）——**只读结构，不逐行读 kernel**
+- **先看 `not_for`**：它不适用于什么场景，比它强在哪更重要
+- 再看 `abandoned_routes`：哪些路线别人试过并放弃了、为什么（能省一整轮）
+
+方法见 [`references/implementations/STUDY-METHOD.md`](references/implementations/STUDY-METHOD.md) 的五步法。
+
+**三条硬纪律**（registry 的 `validate.py` 会校验，但你要自觉）：
+
+1. **`not_for` 不可跳过**。例：hbird 的 grouped kernel `not_for: ["M_e > 16"]` ——
+   我们 `M_e = 512`，如果照抄它的 16 行 tile 会重复读 B 32 次。
+2. **`abandoned_routes` 里的路线不许重试**，除非你能说清「这次和当时哪里不同」。
+3. **别的实现强 ≠ 能直接换**。换库前先查 `aiter-*-solution-probe` 那类**免运行**接口，
+   确认本形状有 solution，再跑（opt 2026-12-02 实测：直接调 `gemm_a16w16_opus`
+   默认参数只有 23.3 TF 且**数值错**，因为入口/布局选错了）。
+
+> **为什么单列一节**：2026-12-02 的 MoE 实验里，agent 诊断对了瓶颈（gemm1 占 55%），
+> 但**归因错了**（以为是 A gather，实测只差 0.84%），然后没有"去看别人怎么组织这条流水线"
+> 这条路，只能在 Triton 里反复扫 tile（全平）。registry 就是补这条路。
+
 ## 六、变体怎么生成（不手改生产文件）
 
 用**文本变换**从生产源码生成变体（锚点替换，不落盘到手改副本），不要 fork 一份手改。每条替换锚点先 `assert src.count(anchor) == N`（同一个 kernel 常有 2~4 个 body，只改到一个会静默算错）；改完打印 diff 摘要（「变体没编进去」和「变体没效果」在计时上长得一样）；锚点用 `%` 不要用 `%%`；失败的替换报错退出，不跳过（跳过会产出「看起来跑了但没改」的变体）。
