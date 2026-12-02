@@ -2769,6 +2769,71 @@ def _shape_name_of(card, params):
 
 
 
+def _agent_impl_candidates(cwd=None, card=None):
+    """扫 agent 自己写的实现文件，返回 [(Path, entry, nargs)]。
+
+    ## 为什么（2026-12-03 实测 rep7）
+
+    agent 自造变体（`impl-b`）不在卡的 `VARIANTS` 里 → `get_runner` 抛错 →
+    引擎落回 `_common.py:get_runner`（工厂）→ harness 精度门 TypeError。
+
+    但 agent **确实写了自己的实现**（跑得出 0.1775 ms）。所以要找它：
+    cwd / cwd/scripts 下的 `impl*.py` / `kernels*.py`，AST 取顶层函数，
+    参数个数 ≥4 的视为算子入口（x, gate_w, w1, w3, w2 是 5 个）。
+    """
+    import ast as _ast
+    bases = []
+    try:
+        bases.append(Path(str(cwd or Path.cwd())).resolve())
+    except (OSError, ValueError):
+        pass
+    for b in list(bases):
+        bases.append(b / "scripts")
+    card_r = None
+    if card is not None:
+        try:
+            card_r = Path(str(card)).resolve()
+        except (OSError, ValueError):
+            card_r = None
+    seen = set()
+    out = []
+    for base in bases:
+        try:
+            if not base.is_dir():
+                continue
+        except OSError:
+            continue
+        for pat in ("impl*.py", "kernels*.py", "moe*.py"):
+            for f in sorted(base.glob(pat)):
+                try:
+                    fr = f.resolve()
+                except OSError:
+                    continue
+                if fr in seen:
+                    continue
+                seen.add(fr)
+                # 只认 agent 自己写的：不认卡内 baselines / skill 目录里的
+                if card_r is not None:
+                    try:
+                        fr.relative_to(card_r)
+                        continue
+                    except ValueError:
+                        pass
+                if "/skill/" in str(fr).replace("\\", "/"):
+                    continue
+                try:
+                    tree = _ast.parse(fr.read_text(encoding="utf-8", errors="replace"))
+                except (OSError, SyntaxError):
+                    continue
+                for node in tree.body:
+                    if not isinstance(node, (_ast.FunctionDef, _ast.AsyncFunctionDef)):
+                        continue
+                    nargs = len(node.args.args) + len(node.args.kwonlyargs)
+                    if nargs >= 4:
+                        out.append((fr, node.name, nargs))
+    return out
+
+
 def _impl_from_variant_runner(card, variants):
     """从变体的 runner 反解**真实实现文件:入口**（交付物 `impl` 兜底用）。
 
@@ -3067,7 +3132,18 @@ def _verify_impl_contract(card, impl_str, variants):
                 #      → 仓库根（repo 内直接跑）
                 #      → 卡的父目录（兜底）
                 _vrel = None
-                for _base in (Path.cwd(), Path(REPO_ROOT), card.resolve().parent):
+                # 臂内 `REPO_ROOT` 回落到 `attempt/skill/`（无 .git）→
+                # `REPO_ROOT.parent` 就是 **attempt 根**，也就是 harness 解析
+                # impl 时用的 cwd。优先它，避免 agent cd 进卡目录后
+                # 写成 `baselines/impl.py`（相对卡对、相对 attempt 根错）。
+                _bases = []
+                try:
+                    if not (Path(REPO_ROOT) / ".git").exists():
+                        _bases.append(Path(REPO_ROOT).parent)
+                except OSError:
+                    pass
+                _bases += [Path.cwd(), Path(REPO_ROOT), card.resolve().parent]
+                for _base in _bases:
                     try:
                         _cand = _os.path.relpath(str(_vp.resolve()), str(_base))
                     except (ValueError, OSError):
@@ -3083,10 +3159,40 @@ def _verify_impl_contract(card, impl_str, variants):
                 shown = head
                 note = "%s（由变体 runner 反解）" % _default_note
             else:
-                _common = card / "_common.py"
-                if _common.is_file() and _ast_entry_ok(_common, "get_runner"):
-                    head = "%s:get_runner" % _common.name
+                # 变体反解失败 → 找 **agent 自己写的实现文件**（rep7 实测：
+                # agent 自造变体 impl-b 不在 VARIANTS 里，但实现是真的）
+                # **只在臂内扫**：仓库 cwd 下的 .py 是仓库自己的，不是本轮产物。
+                _in_arm = False
+                try:
+                    _in_arm = not (Path(REPO_ROOT) / ".git").exists()
+                except OSError:
+                    _in_arm = False
+                _ac = _agent_impl_candidates(Path.cwd(), card) if _in_arm else []
+                if _ac:
+                    _af, _an, _anargs = _ac[0]
+                    import os as _os2
+                    _arel = None
+                    for _b2 in (Path.cwd(), Path(REPO_ROOT), card.resolve().parent):
+                        try:
+                            _c2 = _os2.path.relpath(str(_af), str(_b2))
+                        except (ValueError, OSError):
+                            continue
+                        if _c2.startswith(".."):
+                            continue
+                        if _resolve_impl_file(card, _c2) is not None:
+                            _arel = _c2
+                            break
+                    if _arel is None:
+                        _arel = str(_af)
+                    head = "%s:%s" % (_arel, _an)
                     shown = head
+                    note = ("%s（agent 自写实现，%d 参数）"
+                            % (_default_note, _anargs))
+                else:
+                    _common = card / "_common.py"
+                    if _common.is_file() and _ast_entry_ok(_common, "get_runner"):
+                        head = "%s:get_runner" % _common.name
+                        shown = head
             if not head:
                 raise ImplContractError(
                     "无法确定交付物 impl 入口：没有 `--impl-str <路径>:<入口>`，卡的 "
