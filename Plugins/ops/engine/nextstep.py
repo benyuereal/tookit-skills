@@ -83,6 +83,16 @@ def _load(name):
     return _load_module("_ns_" + name, Path(__file__).resolve().parent / (name + ".py"))
 
 
+
+def _decisions():
+    """判定字符串的唯一解释处（`engine/decisions.py`）。
+
+    为什么不直接 `startswith("ACCEPTED")`：`ACCEPTED_VS_TASK_BASELINE`
+    （只赢了题目基线）也以 ACCEPTED 开头，但它**不是**真接受。
+    混用它会让「假胜利」从冠军层漏回来（2026-12-02 实测）。
+    """
+    return _load("decisions")
+
 def premise_hard_problems(card: Path, cand: dict) -> list:
     """候选的**硬前提**不成立的机器判据（第二个合法 stop 理由的唯一依据）。
 
@@ -157,7 +167,7 @@ def claimable(rec: dict) -> bool:
     if str(rec.get("measure_mode")) != "event_isolated":
         return False
     dec = str(rec.get("decision") or "")
-    return dec.startswith("ACCEPTED") or dec == "CALIBRATION_ONLY"
+    return _decisions().is_accepted_or_calibration(dec)
 
 
 def rec_shape_name(rec: dict) -> str:
@@ -586,7 +596,7 @@ def champion_of(recs) -> dict | None:
     for r in recs or []:
         if not isinstance(r, dict):
             continue
-        if not str(r.get("decision") or "").startswith("ACCEPTED"):
+        if not _decisions().is_accepted(r.get("decision")):
             continue
         ms = r.get("cand_ms")
         if isinstance(ms, bool) or not isinstance(ms, (int, float)):

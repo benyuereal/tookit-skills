@@ -44,7 +44,7 @@
 | 查「这个操作以前谁做过」 | `scripts/atlas_query.py` / `scripts/recall.py` | 图谱查询 / 跨卡检索 |
 | 算分：深度/覆盖/质量 | `scripts/scorecard.py` / `scripts/depth.py` | 三维可机检 |
 
-## 四、全量清单（按角色分组，共 109 个文件）
+## 四、全量清单（按角色分组，共 111 个文件）
 
 ### ① 驱动一次优化（入口）
 
@@ -53,6 +53,7 @@
 | `scripts/op_bootstrap.py` | 从「一个算子题目」到「一张能跑的卡」：算分母、建 9 个文件、登记进仓库 |
 | `Plugins/ops/engine/loop.py` | 队列 → 单实验 → 机器判定 → 落盘记账。**六道门都在这里**，也是唯一会跑 bench 的地方 |
 | `scripts/advance.py` | 多轮编排：plan → gate → run → judge → record → replan，一轮没人值守也能走完 |
+| `scripts/acceptance_gate.py` | 开 C 臂前的「模块化真卡验收闸」：M1 PMC / M2 流水线文档 / M3 ISA / M4 判定链，每模块 1 正 1 反，FAIL 或 SKIP 都不许开 C |
 | `scripts/explore.py` | 没有候选时从通用信号出题（**拟做**，不是待做）。CLI，实现在 engine/propose.py |
 | `scripts/floor.py` | 「还能优化多少」出一个数。CLI，实现在 engine/floor.py |
 
@@ -66,6 +67,7 @@
 | `Plugins/ops/engine/propose.py` | 信号 → 候选（七条规则）+ 人读渲染。**对外文本是契约**，改话术要当改接口 |
 | `Plugins/ops/engine/ledger.py` | 记账：候选计划、判死/停滞流水、overlay、进度文件、judge 判定搬用 |
 | `Plugins/ops/engine/caliber.py` | 数字五元组：口径指纹 + 代码 md5 + sclk + 窗口 + 分母；缺一即不可比 |
+| `Plugins/ops/engine/decisions.py` | 判定字符串的唯一解释处：is_accepted() 排除 ACCEPTED_VS_TASK_BASELINE（只赢题目基线不算接受，防假胜利从冠军层漏回） |
 | `Plugins/ops/engine/cli.py` | explore / floor 的薄 CLI 层：只解析参数、打印、定退出码 |
 | `Plugins/ops/engine/judge.py` | 从 description+shapes 生成 judge、GPU 校准并**冻结容差**（fail-closed） |
 | `Plugins/ops/engine/ablate.py` | 消融流水线：champion 逐项删方法 → 引擎测 → 自动生成 ablate spec（归因仍由 scripts/ablate.py 算） |

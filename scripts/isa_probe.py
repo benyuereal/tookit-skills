@@ -220,6 +220,22 @@ def disassemble(target, arch="gfx938", workdir=None):
                                   % rc)
     finally:
         os.chdir(cwd0)
+    # 「没有目标」≠「反汇编失败」：区分开，否则读日志的人会以为工具坏了。
+    # 实测（2026-12-02）：host-only .so 会被 dccobjdump 报
+    #   "There is no .hip_fatbin section in the file" —— 这是**文件本身没有
+    #   device 代码**，不是反汇编出错（业主 M3 反例b：旧版假阴性）。
+    _no_target = (
+        "no .hip_fatbin section",
+        "not recognized as a valid",
+        "No valid targets",
+        "no device code",
+        "does not contain device code",
+    )
+    low = (out or "").lower()
+    if any(k.lower() in low for k in _no_target):
+        return None, ("未找到目标：该文件没有 device 代码（无 .hip_fatbin 段）"
+                      "—— **这与工具失败无关**；宿主侧 .so / 纯 host 目标属于此类。"
+                      "dccobjdump rc=%s 输出：%s" % (rc, out[-160:]))
     return None, "反汇编失败 rc=%s：%s" % (rc, out[-200:])
 
 

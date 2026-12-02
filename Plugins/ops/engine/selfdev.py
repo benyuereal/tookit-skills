@@ -55,6 +55,10 @@ if str(_ENGINE_DIR) not in sys.path:
 
 from _loader import REPO_ROOT, sibling
 
+def _decisions():
+    """判定字符串的唯一解释处（见 engine/decisions.py 的 docstring）。"""
+    return sibling("decisions")
+
 # ---------------------------------------------------------------- 决策门
 
 LAYERS = ("implementation", "interface_split", "necessary_work", "measured")
@@ -1003,7 +1007,7 @@ def candidate_state(rec, card=None) -> str | None:
     dec = str(rec.get("decision") or "")
     if dec in ("INCONCLUSIVE", "REJECTED_NO_GAIN"):
         return "not_improved"
-    if dec.startswith("ACCEPTED"):
+    if _decisions().is_accepted(dec):
         return evidence_state(rec) or "unverified_methods"
     return None
 
@@ -1127,7 +1131,7 @@ def batch_standings(records, tags) -> dict:
         return {"status": "no_records", "tags": tags, "champion": None,
                 "frontier": [], "why": "本批没有任何带 cand_ms 的记录"}
     accepted = {t: r for t, r in latest.items()
-                if str(r.get("decision") or "").startswith("ACCEPTED")}
+                if _decisions().is_accepted(r.get("decision"))}
     frontier = []
     if not accepted:
         for t, r in sorted(latest.items(), key=lambda kv: kv[1]["cand_ms"]):

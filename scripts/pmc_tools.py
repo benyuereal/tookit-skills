@@ -358,6 +358,42 @@ def _counter_values(res):
     return out
 
 
+def _kernels_from_parser(res):
+    """把 `scripts/pmc.py::parse` 的单-kernel 结果整理成 `kernels` 列表。
+
+    **为什么需要**：解析器是单 kernel 语义（它替你 pick 了一个 kernel），
+    但下游（L3 测试 / 三轴 gap / 人工读证据）都按 `kernels` 列表消费。
+    不派生这一层，证据看起来"解析器漏了 kernel"——实际是 schema 不统一。
+
+    `geometry` 的键是字符串（CSV 原样），这里转 int（失败保留原值，不吞）。
+    """
+    name = res.get("kernel")
+    if not name:
+        return []
+    g = res.get("geometry") or {}
+    out = {"name": name}
+    for k in ("lds", "arch_vgpr", "sgpr", "scr", "wave_size", "grd", "wgr"):
+        v = g.get(k)
+        if v is None:
+            continue
+        try:
+            out[k] = int(str(v))
+        except (TypeError, ValueError):
+            out[k] = v
+    # 下游习惯的别名（与 L3 证据 / 旧 schema 对齐）
+    if "grd" in out:
+        out["grid"] = out["grd"]
+    if "wgr" in out:
+        out["workgroup"] = out["wgr"]
+    if res.get("launches") is not None:
+        out["launches"] = res.get("launches")
+    for c, item in (res.get("counters") or {}).items():
+        v = item.get("value") if isinstance(item, dict) else item
+        if v is not None:              # None = 缺，不是 0，不写进证据
+            out[c] = v
+    return [out]
+
+
 def _driver_timing(log):
     """从被采集命令的日志里抽驱动自报的 event 计时（**与采集开销分列**）。
 
@@ -568,6 +604,9 @@ def collect_pmc(card, *, device=None, kernel_cmd=None, timeout=1200, iters=8,
         "cu_detected": cu,
         "cu_source": cu_source,
         "geometry": res.get("geometry"),
+        # 统一 schema：派生单元素 kernels 列表（解析器是单 kernel 语义）。
+        # 下游按列表消费；`geometry`/`counters` 保留给要原值的调用方。
+        "kernels": _kernels_from_parser(res),
         "excluded_noise": res.get("excluded_noise"),
         "source_csv": os.path.abspath(csv_path),
         "csv_bytes": os.path.getsize(csv_path),
