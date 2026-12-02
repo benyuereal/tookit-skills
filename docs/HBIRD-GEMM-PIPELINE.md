@@ -318,7 +318,42 @@ barrier 数由 stage 数决定，成本是「两 wave 共 SIMD」的锁，不可
 我们 MoE 的 gemm1 现状：**LDS 64 KB → 1 CTA/CU**，`binding=occupancy`，
 `layer=implementation`（`roofline.json` 实测残差 0.4%）。
 
-### 10.1 最直接的一条：B 不该进 LDS
+### ⚠️ 10.0 先更正：PMC 实测推翻了下面 §10.1 的结论（2026-12-02 20:16）
+
+真跑 `hipprof --pmc` 采到我们自己的 kernel，**限制项是 VGPR，不是 LDS**：
+
+| kernel | lds 实测 | arch_vgpr | wgr | 按 LDS 驻留 | 按 VGPR 驻留 | 限制项 |
+|---|---|---|---|---|---|---|
+| `_gemm1_swiglu` | **32768 B** | **80** | 512 | **2 CTA** | **1 CTA** | **VGPR** |
+| `_gemm2` | **32768 B** | **84** | 512 | **2 CTA** | **1 CTA** | **VGPR** |
+| `_gate_route` | 12288 B | 80 | 128 | 5 CTA | 6 CTA | LDS |
+| `_combine` | 0 | 36 | 256 | — | 7 CTA | — |
+
+算术（每 CU：LDS 65536 B / VGPR 65536）：
+- `_gemm1`：按 LDS `65536 // 32768 = 2`；按 VGPR `65536 // (512 × 80) = 1`
+- **→ 要 2 CTA/CU，VGPR 必须从 80 降到 ≤64**（512 × 64 × 2 = 65536 刚好）
+
+**四条被推翻的结论**：
+
+1. **模型高估 LDS 一倍**：`(BM*BK + BK*BN) × 2B × stages` 算出 65536，
+   实测 **32768**。Triton 实际没占那么多。
+2. **§10.1 的「B 挪出 LDS → 2 CTA/CU」不成立**：LDS 已经 32KB 且本来就能放 2 CTA。
+   而且 B 进 VGPR 会让 VGPR 压力**更大**，方向反了。
+3. **gemmstudy 的「B 直入 VGPR 不进 LDS」**：LDS 那一半已不成立；VGPR 那一半起反作用。
+4. **opt 的「BK=32 更慢」反而被解释了**：降 LDS 不解决 VGPR 瓶颈。
+
+**正确方向**（方法目录里的对应项）：
+- `compute.register_pressure_control`（**VGPR/SGPR 压力控制**）← 现在的第一候选
+- `memory.lds_bank_conflict`（实测 `SQ_LDS_BANK_CONFLICT=75776` 不低）
+- `latency.waitcnt_pipeline`（`SQ_WAIT_INST_LDS` 是 `GRBM_COUNT` 的 19.5 倍）
+
+**hbird 的教训仍然有效，但要用对地方**：它的 32KB/CTA → 2 CTA/CU 这条是真的，
+只是**我们已经在 32KB**，卡在 VGPR —— 而 hbird 的 768 VGPR/SIMD × 4 wave 预算
+恰好是"用 VGPR 换 A 读重复"的设计，跟我们属于**同一个约束下的不同取舍**。
+
+---
+
+### 10.1 最直接的一条：B 不该进 LDS（**已被 §10.0 推翻，保留作为推理记录**）
 
 | | hbird | 我们（Triton MoE gemm1）|
 |---|---|---|

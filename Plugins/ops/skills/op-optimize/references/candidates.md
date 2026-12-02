@@ -143,14 +143,33 @@ fusion_check:
 **违规示例（引擎硬门拦）**：把当前 best 当 oracle 比正确性；用候选替换 baseline
 后拿新 baseline 算 Δ。`selfdev.guard_role_write()` 对写 oracle/基线文件的动作直接拒绝。
 
-## 冠军 / frontier 从账本派生（不建第二份真相）
+## 冠军 / frontier 从账本派生
 
 - 批跑（`advance.py` 一次把 top-K 交给 `loop.py run`）后，**所有变体都已进账本**。
 - 冠军 = 本批 records 里 ACCEPTED 且 `cand_ms` 最小的；frontier = 同批其余记录。
 - 派生函数：`engine/selfdev.py::batch_standings(records, tags)`。状态是明确的：
   `champion` / `noise_tie`（前两名差异在噪声内 → 用 `loop.py paired` 复测）/
-  `no_accepted` / `no_records`。**不写 `frontier.json`** —— 账本是 append-only 的
-  单一真相，再建一个文件会漂移。
+  `no_accepted` / `no_records`。
+
+### `runs/frontier.jsonl` 是**索引**，不是第二份真相
+
+`advance.py` 批跑结束会把「非冠军但 ACCEPTED」append 到 `<卡>/runs/frontier.jsonl`，
+每条含 `ts / tag / ms / ratio / decision / why`。
+
+**判据（可机检）**：
+
+| | 账本 `runs/loop/*.jsonl` | 索引 `runs/frontier.jsonl` |
+|---|---|---|
+| 角色 | **唯一真相**（append-only，不可重算）| 派生视图（**删掉不丢任何事实**）|
+| 谁写 | `loop.py`（引擎判定后落盘）| `advance.py`（批跑后从账本派生）|
+| 能重建吗 | 不能（实测事实）| **能**（从账本 + batch_standings 重算）|
+| 漂移风险 | — | 有，所以**只用于人读/回看，不作为判据输入** |
+
+**→ 不许让任何判定读 `frontier.jsonl`**：冠军、claim、promote 一律读账本。
+frontier 只回答「这一批里还有哪些败者值得回看」。
+
+> 2026-12-02 修正：原文写「不建 frontier.json」，是因为当时担心第二份真相漂移。
+> 实现后确认：只要**判定链不读它**，它就是纯索引，不构成漂移风险。
 
 ## 负结论（`direction-refuted`）要两条独立证据（§10.8.1）
 
