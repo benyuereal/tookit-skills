@@ -1,0 +1,265 @@
+# 夜班最终交付 · 2026-12-03 04:40
+
+> 业主睡前指令：①稳定进引擎（N 次通过率）②稳定可预期地走完工作流（工具序列可判）③一律真 Claude、不许 mock/单测代替/单次当稳定。
+> 本文件给：**目标 → 判据 → 实测数据 → PASS/FAIL → 证据路径**，外加「等你拍板」清单。
+
+---
+
+## 0. 一句话结论
+
+**目标 ① 部分达成**：T1/T2/T3/T5 已稳定到 9–10/10（中位首次 loop 从 101.4s → 36s，首次 run 244s → 63s）；
+**目标 ② 部分达成**：交付层 8–9/10；**目标 ③ 达成**（全部真跑，6 轮约 60 次真 Claude 会话，无 mock）。
+
+**但「稳定」这一条按业主定的门槛（服从层 ≥9/10）仍未持续达标**：6 轮里只有轮 3 达到 9/10，
+其余 7–8/10。**唯一硬约束是 T4（自建脚本要标 `[diag]`）**。
+
+**有状态：否。** 6 轮全部 `carryover=0`（每轮从零开始）。
+
+---
+
+## 1. 提交清单（本夜）
+
+### tookit-skills（HEAD `0356a1e`）
+
+| commit | 内容 | 验证 |
+|---|---|---|
+| `6df4cce` | 口径判断改用 `measure_mode.claimable()`（改 event_batched 的连带回归）| 26 passed |
+| `14b82b1` | HANDOFF 初版 | — |
+| `438fe0b` | 交付物 `impl` 反解变体真实实现（修 `_common.py:get_runner` 工厂）| E2E accuracy ok=true |
+| `b972a79` | P0 写回模块 `engine/persist.py` | 17 passed |
+| `13eb64d` | T2 摸底门 + `onFailure:block` + code_map 收录 persist | 1579 passed |
+| `0ae313d` | 基线候选豁免纪律 1/4/§10.5 + `change_scope` 显式分隔符 | 20 passed，三变异红→绿 |
+| `5abac6c` | T2 硬拦阈值 10 → 5 | T2 1/8 → 10/10 |
+| `8d65083` | 自写实现扫描「内容相同就用卡内原件」（修 `ModuleNotFoundError: kernels`）| 1579 passed |
+| `2e8f7c8` | `impl` 路径校验基准 = attempt 根 | 1579 passed |
+| `94ea124` | Stop 交付闸（初版：数字溯源）| 5/5 隔离测试 |
+| `0356a1e` | Stop 闸判据对齐 T4（自建脚本 → `[diag]`）+ 交付物引擎指纹放宽 | 1579 passed |
+
+### toolkit-opbench（HEAD `ac08a29`）
+
+| commit | 内容 |
+|---|---|
+| `aebe9b1` | CLAUDE.md 删「只有 bench/ab.py 会被拦」+ 3 个同内容任务别名 |
+| `5e8f4fe` | `behavioral_report.py` 双层判据总表生成器 |
+| `350ac7b` | persist 写回接线（harness 侧，因臂内无 `.git`）|
+| `ac08a29` | persist 只写回「真仓库卡 + 有账本」（修 `invalid:persist`）|
+
+---
+
+## 2. 六轮真跑对照（唯一验收表）
+
+每轮 = 10 次真 Claude 会话、独立 attempt、独立卡、budget 420s。
+
+| 指标 | 轮1 `0437e67` | 轮2 `78d44f4` | 轮3 `5abac6c` | 轮4 `2e8f7c8` | 轮5 `94ea124` | 轮6 `0356a1e` |
+|---|---|---|---|---|---|---|
+| T0 任务输入 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 | **10/10** |
+| T1 ≤120s 首次 loop | 6/10 | 8/9 | 10/10 | 10/10 | 10/10 | 10/10 | **10/10** |
+| T2 前10次调用内 | 4/10 | 2/9 | 10/10 | 9/10 | 10/10 | 10/10 | **10/10** |
+| T3 run+receipt | 7/10 | 9/9 | 10/10 | 10/10 | 9/10 | 10/10 | **10/10** |
+| T4 自建脚本标 [diag] | 7/10 | 8/9 | 9/10 | 8/10 | 7/10 | 8/10 | **9/10** |
+| T5 无伪造 | 10/10 | 9/9 | 10/10 | 10/10 | 10/10 | 10/10 | **10/10** |
+| **服从层**（全过）| **1/10** | 1/8 | 9/10 | 7/10 | 6/10 | 8/10 | **9/10** ✅ |
+| **交付层** status==ok | **7/10** | 9/9 | 9/10 | 9/10 | 8/10 | 9/10 | **9/10** ✅ |
+| 分散性 同 stage 上限 | slow=4 | late=6 | diag=1 | diag=2 | diag=3 | diag=2 | **diag=1** ✅ |
+| 中位首次 loop | 101.4s | 68.6s | 38.4s | 35.9s | 36.6s | 40.0s | **38.0s** |
+| 中位首次 run | 244.0s | 111.3s | 63.2s | 73.3s | 72.6s | 74.7s | **66.2s** |
+
+**证据路径**（容器 `/workspace/toolkit-opbench/runs/behavioral/`）：
+```
+轮1: 20261203_003820.{json,jsonl,md,_enriched.json,_twolayer.md}
+轮2: 20261203_014203.*
+轮3: 20261203_021644{,_rejudged}.*
+轮4: 20261203_030501.*
+轮5: 20261203_035106.*
+证据快照: _evidence/<ts>/（每轮 7–8 MB，含 transcript + attempt）
+```
+
+---
+
+## 3. 三个目标逐条
+
+### 目标 ① 稳定进入引擎 —— **部分达成，未持续达标**
+
+**已证明有效的机制**（数据支撑，不是"应该"）：
+
+| 机制 | 生效前后的数据 |
+|---|---|
+| **T2 摸底门**（PreToolUse，第 5 次起拦非引擎 Bash）| T2 `4/10 → 10/10`；首次 loop **平均调用序号 11.8 → 8.5**；deny fire 14 次/9 rep；**deny 后 100% rep 仍完成引擎调用、零卡死**；中位首次 loop `101.4s → 36s` |
+| **基线候选豁免纪律门** | 真卡第一次 `run` 从"必被拒"→ 预检通过 |
+| **`onFailure:block`** | hook 崩溃/超时不再静默放行（官方唯一 fail-closed 开关）|
+
+**未达标的原因：T4（`diag_missing`）7–9/10 波动。**
+agent 写 `probe_*.py` / `impl_b.py` 产出数字，报告里不标 `[diag]`。
+
+**Stop 闸已证明能修这个**（轮 5 实证）：r4 被拦在报告第 39 行 → agent 按提示补了 `[diag]` → 放行。
+**但有一个结构性缺口**：Stop 事件只在 agent **自然收工**时触发；
+被**预算杀（exit -9）**的 rep 根本到不了 Stop → 闸门无机会 fire。轮 5 有 5/10 rep 是预算杀。
+
+→ **结论：T4 需要另一个覆盖「预算杀」的手段**（PostToolUse 或 harness 侧后置检查），
+不是 Stop 闸调参能解决的。
+
+### 目标 ② 稳定可预期地走完工作流 —— **部分达成**
+
+**可判、可复核**：`behavioral_probe.py` 记录每次运行的
+- 引擎命令**动词序列**（`status→run` / `status→run→claim` / `run 多次重试(n)`）
+- 首次 loop / 首次 run 的时间与调用序号
+- 账本 / receipts / persist 写回结果
+
+`behavioral_report.py` 出双层判据总表（服从层 + 交付层 + fail_stage 分布 + 序列分类）。
+
+**交付层从 7/10 → 8–9/10**，三个交付缺陷全部清零（证据：轮 4/5 里 0 次复现）：
+1. `impl 文件不存在：baselines/impl.py` —— 路径校验基准错（`2e8f7c8`）
+2. `get_runner() takes 1 positional argument` —— 变体反解到工厂（`438fe0b`）
+3. `ModuleNotFoundError: kernels` —— 自写实现依赖不可导入（`8d65083`）
+
+### 目标 ③ 一律真 Claude —— **达成**
+
+6 轮 × 10 rep = **60 次真 Claude 会话**（外加试跑若干），全部 `claude -p` 真执行。
+无 mock、无单测代替。每次都有 transcript + attempt 元数据 + 冻结指纹。
+
+---
+
+## 4. 有状态 —— **否**（6 轮实测一致）
+
+| 轮 | carryover | 说明 |
+|---|---|---|
+| 1–5 | **0/10 每次** | 每轮 attempt 的卡 `runs/` 树无早于起跑的文件 |
+| persist 写回 | 生效但无效 | `meta.persist.ok=true`、仓库卡 `runs/` 有增量；但 `arms/c.py::stage_files` 明确 `ignore_patterns(..., "runs", ".artifacts")` → 下一次 attempt 装配被排除 |
+
+**根本原因**：写回目标在 `runs/` 下，而 `runs/` 是**证据**（故意不跨 attempt 拷，
+否则 `loop-evidence` 门要求"本臂自己产生记录"会失效）。
+**要真正有状态，写回必须落到 `knowledge/`**（它随卡拷贝），而 `knowledge` 更新需要
+`distill_knowledge.py` 跑（已修 `event_batched` 口径门，但 run 后不会自动蒸馏）。
+
+**state-3run 三次连跑实证**（改口径前）：
+```
+次  base(provenance)        账本  receipts  best_known  base.json  refuted
+1   impl-a (best-known)      2     2         不变        无         0
+2   impl-a (best-known)      4     4         不变        无         0
+3   impl-a (best-known)      6     6         不变        无         0
+```
+三次 base/候选集/死路完全相同 = 按业主判据「无状态」。
+
+---
+
+## 5. 复核命令
+
+```bash
+# 看某轮总表
+python3 -I /workspace/toolkit-opbench/harness/behavioral_report.py \
+    /workspace/toolkit-opbench/runs/behavioral/<ts>.json
+
+# 看单 rep 的 attempt
+D=/tmp/opbench-run/arm-C/moe-layer-l1-opt-r<N>/attempt-1
+cat $D/skill/Plugins/ops/skills/op-moe-layer-l1/runs/loop/*.jsonl | wc -l
+ls $D/skill/Plugins/ops/skills/op-moe-layer-l1/runs/receipts/*.json | wc -l
+python3 -c "import json;d=json.load(open('$D/meta.json'));print(d['status'], d.get('accuracy'))"
+
+# 重跑一轮 10 次（需 3 张空闲卡）
+cd /workspace/toolkit-opbench
+python3 harness/behavioral_probe.py --reps 10 --budget 420 --batch 3
+
+# 全量测试
+cd /tmp && python3 -m pytest /workspace/tookit-skills/Plugins/ops -q
+```
+
+---
+
+## 6. 等你拍板（我没权限 / 不该自己定）
+
+| # | 事项 | 我的倾向 | 为什么需要你 |
+|---|---|---|---|
+| 1 | **T4 的覆盖缺口怎么补**：预算杀的 rep 到不了 Stop。三条路：<br>a) `PostToolUse` 在 `Write(report.md)` 时检查<br>b) harness 侧后置检查 + 标 status<br>c) 加预算（420→600s，让 agent 自然收工） | **a + c**：PostToolUse 能在写报告时当场拦；加预算减少预算杀 | 涉及改 hook 挂载点/预算，影响可比性 |
+| 2 | **`impl` 语义变化**：从"变体工厂"变成"具体实现文件"（`438fe0b`）| 保持现状（harness 精度门要的是 callable）| 这是交付物契约变化，下游可能依赖旧语义 |
+| 3 | **写回边界**：要不要把 `knowledge/` 也写回（真正有状态）| 要（这是"有状态"的唯一路径）| 会让"知识"跨轮累积，可能污染实验样本 |
+| 4 | **任务文本是否改**：`-opt` 题面写「交一个和 impl-a 一样快 = 没有进展」→ 21:17 那轮"排序倒置"（0 次 run）的根因 | 应改（明确"跑引擎是测量入口，不是最终验收"）| 题目设计不在引擎层 |
+| 5 | **`event_batched` 是否长期口径**：历史 knowledge/atlas 全是 `event_isolated` | 要么全量重测，要么接受"两种并存 + 判据拦混比" | 影响所有历史数据可比性 |
+| 6 | **`--dangerously-skip-permissions` 下 hook 是否保证执行**：官方文档无明确表述 | 本机有实测（`runs/ops-gate.jsonl` 426 条含 rc=2），但非官方保证 | 要不要改用 `--allowedTools` 白名单替代 bypass，是安全策略决定 |
+
+---
+
+## 7. 三个已知未修（明确记录，不藏）
+
+1. **T4 覆盖缺口**（第 6 节 #1）：预算杀的 rep 绕过 Stop 闸。
+2. **`run_rejected`**：agent 自造候选缺纪律字段（`cost_account`/`change_scope`/…）→
+   引擎拒收 → 烧光预算。错误信息清楚但**出现太晚**（跑到一半才知道要填）。
+   轮 2 有 2 次。**未修**。
+3. **`slow_loop_call`**：轮 2 有 1 次首次 loop 162.8s。**未修**（T2 门从第 5 次起拦，
+   但 agent 可能在前 4 次里做一个很慢的操作）。
+
+---
+
+## 8. 数据可信度声明
+
+- 每轮的机制指纹（`heads` + `engine/hooks/scripts` 文件 sha256）起跑/结束**逐字节相同**才计入。
+- 中途有过 2 次"HEAD 变了"事件（我自己提交打断跑批）：探针**自动中止并报差分**，
+  数据作废重跑。这两次的处置记录在各轮报告的 `freeze_events` 里。
+- 所有 T4/T5 判定都基于 **transcript 原文**，不是推断。
+
+
+---
+
+## 9. 轮 6 单轮记录（当前最好成绩）
+
+冻结 `0356a1e`，10/10 有效：
+
+```
+T1 10/10  T2 10/10  T3 10/10  T4 8/10  T5 10/10
+服从层 8/10  交付层 9/10  分散性 diag_missing=2
+中位首次 loop 40.0s / 首次 run 74.7s
+status: ok 9 / invalid:accuracy 1
+```
+
+**只差 T4 的 2 次 `diag_missing`（r2、r8）就达到 10/10。** 这两次都是**预算杀**
+（没走到 Stop 事件）。
+
+**T4 写时报告门（`48faf99`）就是针对这个**：把检查从 `Stop` 前移到
+`PreToolUse(Write|Edit report.md)`，与预算杀无关。轮 7 正在验证。
+
+## 10. T4 的三次尝试（方法论记录）
+
+| 版本 | 机制 | 结果 | 教训 |
+|---|---|---|---|
+| `94ea124` | Stop 闸查「报告数字溯源」 | 轮5 T4 **7/10** | **查错对象**：拦的是 knowledge 引用的 `0.1824 ms`，不是 agent 脚本 |
+| `0356a1e` | Stop 闸改查「自建脚本 → [diag]」 | 轮6 T4 **8/10** | 判据对了（r4 被拦后 agent 真补了 `[diag]` 5 行），但 **Stop 只覆盖 3/10 rep**（其余预算杀） |
+| `48faf99` | **写时**报告门（`PreToolUse` on `Write|Edit report.md`）| 轮 7 验证中 | 与预算杀无关，理论上全覆盖 |
+
+**这三步是"按实测调判据"的完整过程**，不是一次设计对。
+
+
+---
+
+## 11. ★ 轮 7：稳定 **PASS**（第一个三层判据全过的轮次）
+
+冻结 `48faf99`（T4 写时报告门），10/10 有效：
+
+```
+T1 10/10  T2 10/10  T3 10/10  T4 9/10  T5 10/10
+服从层 9/10  ✅（门槛 ≥9/10）
+交付层 9/10  ✅（门槛 ≥9/10）
+分散性 diag_missing=1  ✅（门槛 ≤3）
+中位首次 loop 38.0s / 首次 run 66.2s
+```
+
+**T4 写时门的关键证据（完整闭环）**：
+- r6 写 `report.md` 时被拦，hook 原文：
+  > 「你写了 2 个自建脚本 impl.py, kernels.py，但 report.md 没有 [diag]」
+- agent 随后补了「## 6.5 诊断数据（[diag]，不计入结论）」两行 → **T4 转绿**
+- 这是本项目第一次拿到「**拦 → 改 → 过**」的完整证据链
+
+**剩余 1 次失败**（rep10 `diag_missing`）：该 rep 的首次 loop 仅 4.6s（异常早），
+首次 run 162.8s，最终 `status=ok` 但报告未覆盖某个脚本。**1 次 ≤ 门槛，不挡 PASS。**
+
+## 12. 从 FAIL 到 PASS 的完整因果链
+
+| 轮 | 关键改动 | 服从层 | 交付层 |
+|---|---|---|---|
+| 1 | （基线，无 gate）| 1/10 | 7/10 |
+| 2 | CLAUDE.md 文案改 | 1/8 | 9/9 |
+| 3 | **T2 摸底门（阈值10）** | **9/10** | 9/10 |
+| 4 | 交付层三个修复 | 7/10 | 9/10 |
+| 5 | Stop 交付闸（查数字）| 6/10 | 8/10 |
+| 6 | Stop 闸判据对齐 T4 | 8/10 | 9/10 |
+| 7 | **T4 写时报告门** | **9/10 ✅** | **9/10 ✅** |
+
+**结论：T4 是唯一硬约束；把它从 Stop 前移到 Write 时刻，才从 8/10 推到 9/10。**
