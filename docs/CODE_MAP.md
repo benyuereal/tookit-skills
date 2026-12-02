@@ -66,7 +66,6 @@
 | `Plugins/ops/engine/propose.py` | 信号 → 候选（七条规则）+ 人读渲染。**对外文本是契约**，改话术要当改接口 |
 | `Plugins/ops/engine/ledger.py` | 记账：候选计划、判死/停滞流水、overlay、进度文件、judge 判定搬用 |
 | `Plugins/ops/engine/caliber.py` | 数字五元组：口径指纹 + 代码 md5 + sclk + 窗口 + 分母；缺一即不可比 |
-| `Plugins/ops/engine/templates/baseline_history.yaml` | 基线晋升历史模板：字段说明 + 只追加语义，promote 与 bootstrap 共用 |
 | `Plugins/ops/engine/cli.py` | explore / floor 的薄 CLI 层：只解析参数、打印、定退出码 |
 | `Plugins/ops/engine/judge.py` | 从 description+shapes 生成 judge、GPU 校准并**冻结容差**（fail-closed） |
 | `Plugins/ops/engine/ablate.py` | 消融流水线：champion 逐项删方法 → 引擎测 → 自动生成 ablate spec（归因仍由 scripts/ablate.py 算） |
@@ -92,6 +91,7 @@
 | `scripts/opcheck.py` | 算子卡的共用检查模板：正确性 / padding / 边界，别再给每张卡抄一份测试 |
 | `scripts/opverify.py` | 按 contract.yaml 判定一次 run 是否通过（done_when 的外部裁决点） |
 | `scripts/check_semantics.py` | 比较两个实现前，先断言它们干的活是一样的 |
+| `scripts/check_skill_names.py` | SKILL.md 的 frontmatter name 必须与目录名一致 —— 否则 Claude Code 静默丢弃该 skill（实测 25 个里丢 4 个） |
 | `scripts/check_means.py` | 手工候选必须先写清算理，再开跑 |
 | `scripts/check_expect.py` | 候选的 expect 必须是数值（散文要显式带 expect_confidence: low） |
 | `scripts/check_card_semantics.py` | 卡片与源文件语义一致性检查（D8 的机器判据） |

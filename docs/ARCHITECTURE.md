@@ -369,7 +369,12 @@ scripts/op_bootstrap.py  ← 出现 1 次
 | `isa_probe.py` | 让 agent 自己看汇编 |
 | `segment_profile.py` | 按 kernel 拆段 + 量段间空隙 |
 
-**→ 这是本次盘点最重要的数字：暴露率 2/70 = 2.9%。**
+**→ 这是本次盘点最重要的数字：暴露率 2/83 = 2.4%。**
+
+> **2026-12-02 18:29 更新**：`scripts/` 实测已 83 个（原写 70）。
+> 且 A-1/A-2 的「0 处提及」**已部分过期** —— `loop.py:1987`（cmd_next）与
+> `2064/2070`（cmd_status）已在打印 `advance.py` 命令（`4bde7ac`，12-02 16:31）。
+> 见下表 A-1 的「现状」列。
 
 ### 后果（实测）
 
@@ -466,8 +471,8 @@ scripts/op_bootstrap.py  ← 出现 1 次
 
 | # | 能力 | 现状 | 修法 |
 |---|---|---|---|
-| A-1 | 多轮编排 `advance.py` | `status`/`next` **0 处提及** | `status` 第一屏加一段 |
-| A-2 | 协调者 `coordinate.py` | **0 处提及**（它专治当前问题）| 要么暴露，要么删 |
+| A-1 | 多轮编排 `advance.py` | ✅ **已暴露（文案层）**：`cmd_next`/`cmd_status` 已在打印命令（`4bde7ac`）| 剩「代码级入口未接」→ 接成 `loop.py advance` 子命令 |
+| A-2 | 协调者 `coordinate.py` | **0 处提及**；**设计已由 `nextstep.py` 扩 12 类取代**（见 `ARCH-COORDINATOR.md`）| 不暴露独立 CLI，标 deprecated |
 | A-3 | 17 门禁 + 12 测量 + 8 评分器 | 0 处提及 | `engine/toolbox.py` 按状态暴露 3-5 条 |
 
 ### B 类 · 能力**真缺**
@@ -494,7 +499,7 @@ scripts/op_bootstrap.py  ← 出现 1 次
 
 | 优先级 | 做什么 | 预期效果 |
 |---|---|---|
-| **P0** | `status` 第一屏暴露 `advance.py` + `engine/toolbox.py` | 暴露率 2/70 → 8-10/70，直接决定 agent 走不走引擎 |
+| **P0** | `status` 第一屏暴露 `advance.py` + `engine/toolbox.py` | 暴露率 2/83 → 12/83（`c58ec5b` 已部分兑现：toolbox 12 条）|
 | **P0** | `engine/paired.py`（四轮 ABBA）| 测准能力从"单次"到"配对" |
 | **P0** | 口径硬规则（小 kernel 禁 `event_isolated` / JIT artifact 检测）| 12-02 已证明口径会骗出错误结论 |
 | P1 | `layer`/`ceiling`（模型层）+ registry（参照层）| 分析与参照补上 |
@@ -505,8 +510,8 @@ scripts/op_bootstrap.py  ← 出现 1 次
 
 ## A.9 一句话
 
-> 我们不是缺引擎。引擎有 **24 个模块 + 70 个脚本 + 20+ 检查器**，
-> 但把说明书只交给了使用者的 **2.9%**。
+> 我们不是缺引擎。引擎有 **24 个模块 + 83 个脚本 + 20+ 检查器**，
+> 但把说明书只交给了使用者的 **2.4%**（`c58ec5b` 后升到约 14%）。
 >
 > 而 4 天前就有人（`coordinate.py` 的作者）诊断出同一件事并写了修法，
 > 修法没接上，于是 12-02 又踩一遍。

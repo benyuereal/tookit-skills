@@ -34,7 +34,7 @@
 
 ## 目录导航
 
-本文件 + `Plugins/ops/skills/op-optimize/SKILL.md` 起步；完整用法 `docs/HOW-TO-USE.md`，架构边界 `docs/ENGINE.md`，技术债 D1–D11 `docs/DEBT.md`，历史决策 `updates/engineering-iteration/roadmap-history/`，交给评测方 `docs/OPBENCH-USAGE.md`，其他 DCU 域 `AGENTS.md`。
+本文件 + `Plugins/ops/skills/op-optimize/SKILL.md` 起步；完整用法 `docs/HOW-TO-USE.md`，架构边界 `docs/ENGINE.md`，技术债 D1–D24 `docs/DEBT.md`，历史决策 `updates/engineering-iteration/roadmap-history/`，交给评测方 `docs/OPBENCH-USAGE.md`，其他 DCU 域 `AGENTS.md`。
 
 ---
 

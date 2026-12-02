@@ -10,7 +10,7 @@
 |---|---|
 | [`../docs/HOW-TO-USE.md`](../docs/HOW-TO-USE.md) | **用的人** —— 从哪进、怎么驱动、什么时候该找别的 skill |
 | [`../docs/ENGINE.md`](../docs/ENGINE.md) | 改代码的人 —— 架构边界与依赖规则 |
-| [`../docs/DEBT.md`](../docs/DEBT.md) | 所有人 —— D1–D11 技术债，每条都有机器判据 |
+| [`../docs/DEBT.md`](../docs/DEBT.md) | 所有人 —— D1–D24 技术债，每条都有机器判据 |
 
 ## 为什么单独开这个目录
 
