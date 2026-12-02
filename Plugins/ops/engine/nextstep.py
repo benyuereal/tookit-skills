@@ -53,6 +53,9 @@ _REPO = Path(__file__).resolve().parents[3]
 FLOOR_STOP = 0.10          # 剩余空间低于这个就别再抠（与 advance.AT_FLOOR 同源）
 MAX_LISTED = 3
 
+# 知识层：卡作者维护的「已知最好成绩」。**不是证据**，见 read_knowledge 的说明。
+KNOWLEDGE_REL = Path("knowledge") / "best_known.json"
+
 
 def _load(name):
     """加载 engine/ 下的兄弟模块（key `_ns_<name>`；失败不留缓存）。"""
@@ -111,6 +114,67 @@ def claimable(rec: dict) -> bool:
         return False
     dec = str(rec.get("decision") or "")
     return dec.startswith("ACCEPTED") or dec == "CALIBRATION_ONLY"
+
+
+def rec_shape_name(rec: dict) -> str:
+    """这条记录属于哪个形状（知识层按 `pub-2048` 这种名字索引）。
+
+    账本里的 `shape` 是 ab.py 报的 dict：`_name` 是规范名，`shape` 有时是
+    同一个值、有时是 `default`。优先 `_name`。
+    """
+    s = rec.get("shape")
+    if isinstance(s, dict):
+        for k in ("_name", "shape"):
+            if s.get(k):
+                return str(s[k])
+        return ""
+    return str(s or "")
+
+
+def read_knowledge(card) -> dict:
+    """读卡作者维护的「已知最好成绩」：`<card>/knowledge/best_known.json`。
+
+    ## 为什么知识要单独一层（2026-12-02 的实测根因）
+
+    C 臂的工作目录里 `runs/` 被整目录排除 —— 这对**证据**是对的：loop-evidence
+    门要求本轮记录必须由本臂产生，不能白拿卡的历史账本。但排除 `runs/` 的
+    同时把「这张卡已经做到 0.1824 ms」这个**知识**也删了，于是 `status` 报
+    「共记录 0 条」、`next` 让 agent 去跑更慢的 `baseline-ref` 建基线。
+
+    所以把知识单独落成 `knowledge/best_known.json`，由卡作者维护、随卡拷贝。
+    边界是硬的：
+      * 只用于 `status` 显示、`next` 的 why 文案与候选排序；
+      * **绝不进 `calib`** —— 可 claim 记录、D4 轮次统计、claim 门只认本轮
+        `runs/loop/*.jsonl`；把历史最好当成"本轮的实测"就是把没干活算成干了；
+      * 读不到或格式不认识就返回 `{}`，绝不抛：status 不能因为知识文件崩掉。
+    """
+    p = Path(card) / KNOWLEDGE_REL
+    try:
+        if not p.is_file():
+            return {}
+        d = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(d, dict) or d.get("schema") != 1:
+        return {}                       # 版本不认识就别猜，等生成器升级
+    if not isinstance(d.get("best"), dict):
+        d["best"] = {}
+    return d
+
+
+def knowledge_best(know: dict) -> dict:
+    """`{形状名: 已知最好条目}`；条目必须是 dict。"""
+    return {str(k): v for k, v in ((know or {}).get("best") or {}).items()
+            if isinstance(v, dict)}
+
+
+def knowledge_ms(know: dict, shape: str):
+    """某形状的已知最好耗时；没测过（`ms: null`）返回 None —— 不猜。"""
+    e = knowledge_best(know).get(str(shape or "")) or {}
+    ms = e.get("ms")
+    if isinstance(ms, bool) or not isinstance(ms, (int, float)):
+        return None
+    return float(ms)
 
 
 def floor_state(card: Path):
@@ -291,6 +355,7 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
     cardio = _load("card")
     cands = cardio.load_candidates(card)
     recs = read_records(card)
+    know = read_knowledge(card)          # 知识层：只做提示/排序，**不是证据**
     variants = implementable_variants(card)
 
     pending = [c for c in cands.get("candidates") or []
@@ -298,7 +363,55 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
     proposed = [c for c in cands.get("candidates") or []
                 if isinstance(c, dict) and str(c.get("status")) == "proposed"]
     refuted = cands.get("refuted") or []
+    # 证据只认本轮账本。**knowledge 绝不能进 calib** —— 它一旦进来，D4 轮次
+    # 统计/claim 就会把「卡的历史」算成「本臂本轮的工作」。
     calib = [r for r in recs if claimable(r)]
+
+    # ---- 知识层（卡作者维护的已知最好）----
+    # 用途只有两个：`status` 显示、`next` 的 why 与候选排序。
+    # 它与 ① 的 stop 判据**无关**（见下面的注释）。
+    known = knowledge_best(know)
+    best_round = None
+    for r in calib:
+        _ms = r.get("cand_ms")
+        if isinstance(_ms, bool) or not isinstance(_ms, (int, float)):
+            continue
+        if best_round is None or _ms < best_round["cand_ms"]:
+            best_round = r
+    known_variants = {str(e.get("variant")) for e in known.values()
+                      if e.get("variant")}
+
+    def _kn_pair():
+        """第一个有数值的已知形状：(形状名, ms, variant)；没有返回 None。"""
+        for _s, _e in known.items():
+            if knowledge_ms(know, _s) is not None:
+                return _s, knowledge_ms(know, _s), (_e.get("variant") or "历史实现")
+        return None
+
+    def _kn_note():
+        """「本轮 vs 卡内已知」的一句话。只进 why，不改变任何判定。"""
+        if not known:
+            return ""
+        if best_round is not None:
+            shape = rec_shape_name(best_round)
+            kms = knowledge_ms(know, shape)
+            cur = best_round.get("cand_ms")
+            if kms is None or not isinstance(cur, (int, float)):
+                return ""
+            if float(cur) <= kms:
+                return ""                  # 已追平/超过历史，不用提醒
+            e = known.get(shape) or {}
+            return ("本轮最好 %.4f ms 还不如卡内已知 %.4f ms（%s）—— "
+                    "别把它当成起点" % (float(cur), kms,
+                                     e.get("variant") or "历史实现"))
+        pair = _kn_pair()
+        if pair is None:
+            return ""
+        _s, _kms, _kvar = pair
+        return ("本轮还没有可 claim 的实测，但卡内已知最好 %s = %.4f ms（%s），"
+                "别从零建基线" % (_s, _kms, _kvar))
+
+    _kn = _kn_note()
 
     base = {"card": cid, "n_records": len(recs), "n_claimable": len(calib),
             "n_pending": len(pending), "n_proposed": len(proposed),
@@ -322,12 +435,19 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
         return mk(
             "report",
             "已有交付物（results/bench_std.json）但**没有 report.md** —— "
-            "报告和数字并列是硬交付物，缺它按未完成。先补，再谈优化。",
+            "报告和数字并列是硬交付物，缺它按未完成。先补，再谈优化。"
+            + ((" " + _kn) if _kn else ""),
             "python3 -I <skill根>/Plugins/ops/engine/loop.py -C %s run %s "
             "--report report.md --deliver results/bench_std.json" % (card, _tag),
             required=["report.md"], missing=["report.md"])
 
     # ① 已有实测 → 看地板
+    #
+    # **stop 只由地板决定，与知识层无关**（2026-12-02 明确）：knowledge 记的是
+    # 「卡的历史最好」，本轮没超过它只说明还没追平历史，不说明已经收敛。
+    # 把「没超过 knowledge」写成 stop 判据，会把「该继续干」判成「收工」——
+    # stop 是"贴地板"，不是"没提升"，这是两件事。所以这里保持原判据：
+    # 只有 floor_state 的剩余空间 < FLOOR_STOP 才停，knowledge 不参与。
     if calib:
         fs = floor_state(card)
         if fs is not None:
@@ -349,12 +469,23 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
                 if c.get("variant") in variants
                 and str(c.get("variant")) not in done_variants]
     if runnable:
-        runnable.sort(key=lambda c: c.get("priority", 99))
+        # 已知最好的变体优先：卡里有历史成绩时，先复现历史最好，再谈新候选。
+        # 排序键第一项表达「这个变体在不在卡内已知最好里」，第二项仍是 priority。
+        runnable.sort(key=lambda c: (0 if str(c.get("variant")) in known_variants
+                                     else 1, c.get("priority", 99)))
         c = runnable[0]
         more = [x.get("id") for x in runnable[1:limit]]
         _why = ("有 %d 条候选的变体已实现且可跑；先跑优先级最高的那条"
                 "（跑完引擎会自己判定并记账，不需要你再解释结果）" % len(runnable))
-        if not calib:
+        if calib:
+            if _kn:
+                _why = _why + " " + _kn
+        elif known and _kn_pair():
+            _ks, _kms, _kvar = _kn_pair()
+            _why = ("本轮还没有可 claim 的实测，但卡内已知最好 %s = %.4f ms（%s）"
+                    "—— 别从零建基线：直接跑这条已实现的候选，先复现历史最好"
+                    % (_ks, _kms, _kvar))
+        else:
             _why = ("还没有任何可 claim 的实测，而这条候选的变体已经实现 —— "
                     "直接跑它，第一条记录就是基线")
         _rounds = int((cands.get("defaults") or {}).get("rounds") or 3)
@@ -406,7 +537,7 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
         return mk("implement",
                   "候选 %r 已登记但变体 %r 不可用 —— 这是唯一必须你来做的步骤："
                   "把它实现出来并登记进 _common.VARIANTS，之后 loop.py 接管度量与判定"
-                  % (c.get("id"), want),
+                  % (c.get("id"), want) + ((" " + _kn) if _kn else ""),
                   "编辑 %s/_common.py：把 %r 加进 VARIANTS 并给 get_runner 加分支"
                   % (card, want),
                   tag=c.get("id"), variant=want,
@@ -417,7 +548,8 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
     if proposed:
         ids = [c.get("id") for c in proposed[:limit]]
         return mk("implement",
-                  "队列里只有 %d 条「拟做」（还没有变体）；挑一条实现出来" % len(proposed),
+                  "队列里只有 %d 条「拟做」（还没有变体）；挑一条实现出来" % len(proposed)
+                  + ((" " + _kn) if _kn else ""),
                   "编辑 %s/_common.py：实现 %s 并把 status 改成 pending + 补 variant"
                   % (card, ", ".join(str(x) for x in ids)),
                   candidates=ids)
@@ -425,7 +557,8 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
     # ⑤ 全空 → 出题
     return mk("explore",
               "队列空了（待做 0、拟做 0）。从通用信号（roofline/带宽/占用率/LDS）出题，"
-              "生成的是「拟做」——还要你实现才能跑，这不是死胡同",
+              "生成的是「拟做」——还要你实现才能跑，这不是死胡同"
+              + ((" " + _kn) if _kn else ""),
               _command("explore", repo=_REPO, card=card))
 
 

@@ -139,6 +139,7 @@ GROUPS = [
         ("scripts/smoke_e2e.py", "端到端冒烟：候选→出数→主仓 ledger→证据→claim→计分器，六步串跑"),
         ("scripts/card_doctor.py", "卡片可复核性体检：口径/证据源/候选参数/精度门，离线可跑，有 FAIL 即非零退出"),
         ("scripts/baseline_history.py", "基线晋升历史（跨卡索引）：面对新题先查同族上谁赢过，只读"),
+        ("scripts/distill_knowledge.py", "从卡的 runs/loop 账本蒸馏 knowledge/best_known.json（知识/证据分离；幂等，--check 可校验）"),
         ("scripts/opbench_progress.py", "三臂进度一览：status/wall/bench_std/每档 ms+TF，并标 uuid 不合题面与缺 impl"),
         ("scripts/compare_bench.py", "只用五元组判断两份 bench_std 是否可比；缺字段/口径/代码/同频/窗口/分母任一不符即拒收"),
         ("scripts/caliber_stamp.py", "给旧 bench_std 标 comparable=false（不改数字）；缺字段就是不可比，不编造 sclk"),

@@ -1985,6 +1985,59 @@ def cmd_next(a):
     return 0 if plan.get("action") in ("run", "baseline", "implement", "explore") else 1
 
 
+def _knowledge_lines(know):
+    """`status` 的知识层行：每形状一行，形如
+
+        已知最好  pub-2048 0.1824 ms（impl-a, 50 iters, sclk 1200）
+                   pub-4096 未测
+
+    `ms: null` 的形状必须显示「未测」—— 不许把没测过的形状说成有数。
+    没有 knowledge 文件时返回空列表（`status` 保持原样，不打印噪声）。
+
+    为什么 status 要单独报它：2026-12-02 实测，C 臂工作目录里 `runs/` 被
+    排除（证据门要求），引擎于是报「共记录 0 条 / 先跑 baseline-ref」，
+    而这张卡历史上已经做到 0.1824 ms。知识层让「本轮没账本」不再等于
+    「这张卡没有历史」。
+    """
+    best = (know or {}).get("best") or {}
+    if not isinstance(best, dict) or not best:
+        return []
+    names = [str(n) for n in best]
+    width = max(len(n) for n in names) + 1
+    out, first = [], True
+    for name in names:
+        e = best.get(name)
+        e = e if isinstance(e, dict) else {}
+        head = "已知最好  " if first else "          "
+        first = False
+        ms = e.get("ms")
+        if isinstance(ms, bool) or not isinstance(ms, (int, float)):
+            out.append("%s%-*s未测" % (head, width, name))
+            continue
+        bits = []
+        if e.get("variant"):
+            bits.append(str(e["variant"]))
+        if e.get("iters") is not None:
+            bits.append("%s iters" % e["iters"])
+        if e.get("sclk_mhz") is not None:
+            bits.append("sclk %s" % e["sclk_mhz"])
+        out.append("%s%-*s%.4f ms（%s）"
+                   % (head, width, name, float(ms),
+                      ", ".join(bits) or "口径未记录"))
+    return out
+
+
+def _knowledge_json(know):
+    """`status --json` 的 knowledge 段：只给数，**不参与证据/轮次判定**。"""
+    best = (know or {}).get("best") or {}
+    if not isinstance(best, dict):
+        return {}
+    return {str(k): {"ms": (v or {}).get("ms"), "variant": (v or {}).get("variant"),
+                     "iters": (v or {}).get("iters"),
+                     "sclk_mhz": (v or {}).get("sclk_mhz")}
+            for k, v in best.items() if isinstance(v, dict)}
+
+
 def cmd_status(a):
     card, cands, recs = a.card, load_candidates(a.card), read_records(a.card)
     pend = [c for c in cands["candidates"]
@@ -1993,6 +2046,7 @@ def cmd_status(a):
     # **第一行就说下一步**。实测（2026-11-28）：C 臂唯一一次执行 loop.py 就是
     # `status`，读到「待做 0」就走了。它不会再读第二屏 —— 所以下一步必须在这儿。
     _plan = None
+    _ns = None
     try:
         _ns = _nextstep()
         _plan = _ns.plan_next(card)
@@ -2003,6 +2057,14 @@ def cmd_status(a):
         print("命令      %s" % _plan.get("cmd", ""))
     except Exception as _e:                      # noqa: BLE001
         print(_c("下一步    算不出来（%s: %s）" % (type(_e).__name__, _e), WARN))
+    # 知识层：卡作者维护的已知最好成绩。**不是本轮证据** —— 只显示，
+    # 不进 read_records/calib/轮次统计/claim 门（那些只认 runs/loop 账本）。
+    _know = {}
+    try:
+        _know = _ns.read_knowledge(card) if _ns is not None else {}
+    except Exception as _e:                      # noqa: BLE001
+        print(_c("已知最好  读 knowledge 失败（%s: %s）"
+                 % (type(_e).__name__, _e), WARN))
     _rounds, _reruns = round_stats(recs)
     _b = _budget_line()
     if _b:
@@ -2012,6 +2074,10 @@ def cmd_status(a):
     print("候选      待做 %d / 拟做 %d / 已判死 %d / 停滞可作父代 %d / 共记录 %d 条"
           % (len(pend), len(prop), len(cands["refuted"]),
              len(cands.get("stalled") or []), len(recs)))
+    # 紧跟着「共记录 N 条」报知识层：两者是两个独立的数（本轮证据 vs 卡的历史），
+    # 并排放才能一眼看出「本轮 0 条，但卡里知道 0.1824」。
+    for _ln in _knowledge_lines(_know):
+        print(_ln)
     # 轮次与重跑分开报：同一 tag 反复测不算多轮（P0-6）
     print("轮次      独立实验 %d 轮 / 重跑 %d 次（D4 只数前者）"
           % (len(_rounds), len(_reruns)))
@@ -2058,6 +2124,9 @@ def cmd_status(a):
                            "stalled": len(cands.get("stalled") or [])},
             "records": {"total": len(recs), "rounds": len(_rounds),
                         "reruns": len(_reruns)},
+            # 知识层（卡作者维护的已知最好）。**不是本轮证据**，不进上面
+            # records/rounds/best 任何一项 —— 调用方要区分「本轮」与「历史」。
+            "knowledge": _knowledge_json(_know),
             "directions": {k: {"refutes": v["refutes"],
                                "exhausted": bool(v["exhausted"])}
                            for k, v in sorted(table.items())},
@@ -3246,6 +3315,10 @@ def cmd_run(a):
                     "sclk_mhz": ((_doc.get("env") or {}).get("sclk_mhz")),
                     "contention": ((_doc.get("window") or {}).get("contention")),
                     "denominator_variant": ((_doc.get("denominator") or {}).get("variant")),
+                    # 迭代数是「这个中位数怎么来的」的一部分：iters=21 与
+                    # iters=50 的同名中位数不可比（迭代下限门只拦交付物）。
+                    # 旧记录没有这个字段，读取方必须容 None（distill 会跳过）。
+                    "iters": ((_doc.get("caliber") or {}).get("iters")),
                 },
                 # ---- 迭代链的 4 个字段（v4 §3）。少了它们，下一轮无法回读：
                 # 不知道该方向预期多少（expected_effect）、为什么试（root_cause_signal）、
