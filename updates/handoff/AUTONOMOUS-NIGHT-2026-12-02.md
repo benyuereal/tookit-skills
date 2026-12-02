@@ -237,3 +237,38 @@ run 启动只查 refuted 段（3624-3647），**不读历史记录**。
 
 **注意**：「10 次稳定」= 10 个别名任务各 `attempt-1` → **天然独立样本，不是迭代**。
 所以「稳定」与「有状态」是**两个正交目标**，不能用同一个实验证明。
+
+
+---
+
+## 13. 夜班执行进度（滚动更新）
+
+| 时刻 | 提交 | 内容 | 验证 |
+|---|---|---|---|
+| 00:10 | `438fe0b` | **P0-2 交付物 `impl` 反解变体真实实现** | 模拟臂目录关系 E2E：`harness enforce_accuracy → {"ok": true, "cos": 0.999994}`，`status=ok`（修前 TypeError → invalid）|
+| 00:25 | `b972a79` | **P0-1 写回模块** `engine/persist.py`（幂等 / 显式失败 / 读回验证）| `test_persist.py` 17 passed |
+| 待落 | — | T2 摸底门（`/tmp/add_t2_gate.py`，隔离验证 6/6）| 软提示 1–9 次 / 硬拦 10 次起 / transcript 计数 |
+| 待落 | — | `onFailure:"block"`（`/tmp/add_onfailure.py`）| JSON 合法性 + 需 ≥2.1.295（本机 2.1.332/2.1.333）|
+| 待落 | — | persist 接线（`/tmp/wire_persist.py`，由 **harness** 调，因臂内无 `.git`）| 写回失败 → `invalid:persist` |
+
+### P0-2 的关键发现（值得单独记）
+
+`_common.py:get_runner(tag)` 返回的是**一层 lambda 包装**：
+```python
+if name == "impl-a":
+    return _load_impl_a()            # 返回 lambda，closure 里是 _impl_a 模块
+return lambda *a, **kw: impl(*a)
+```
+所以只看 `fn.__code__.co_filename` 会得到 `_common.py`（没用的工厂文件）。
+**正确反解要两层**：lambda 的 `__closure__` 里有模块对象（`baselines/impl.py`），
+`co_names` 里有它调的函数名（`moe_layer`）→ 组合成 `baselines/impl.py:moe_layer`。
+
+### 试跑 2 次（冻结 `438fe0b`）
+
+- rep2: `status=ok`, `accuracy.ok=true` ← **impl 修复在真臂里生效**
+- rep1: `status=timeout`, 首次 loop.py 在 **354s**（超预算 420s 前几乎没剩时间）
+- T1 1/2, T2 0/2, T3 1/2, T4 2/2, T5 2/2
+- fail_stage: `slow_loop_call=1`, `late_loop_call=1`
+
+→ **T2（前 10 次调用内碰引擎）仍是主要失败点**，且出现新的 `slow_loop_call`
+（首次 loop.py 354s，远超 T1 的 120s 阈值）。这两条都要靠 T2 门 + 加速摸底解。
