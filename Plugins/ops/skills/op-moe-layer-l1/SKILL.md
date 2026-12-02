@@ -22,7 +22,9 @@ y   = Σ_k w[:,k] · (a @ w2[e].T)           # [M, H]
 | lightop 原生链（题面参考） | 0.943 ms | 1.356 ms |
 | `baselines/impl.py`（= impl-a，**本卡起点**） | **0.182–0.188 ms** | 待测 |
 
-- impl-a 的数是 50 iters / `event_isolated` 的中位数，出自 `runs/loop/20261202.jsonl`（26 条）。
+- impl-a 的数是 50 iters / `event_isolated` 的中位数，出自仓库里本卡的
+  `runs/loop/20261202.jsonl`（26 条）。**该目录不会拷进你的工作目录**
+  —— 扫不到是正常的，直接以上表的数为起点，别去 `find` 它。
 - **sclk 会漂（实测见过 600 / 1200 MHz）**，跨轮比较必须带 `sclk_mhz`，否则不可比。
 - 你的活是**在 impl-a 之上继续压**，不是重建基线。
 
@@ -52,7 +54,7 @@ y   = Σ_k w[:,k] · (a @ w2[e].T)           # [M, H]
 
 ## 状态
 
-已实测，26 条记录在 `runs/loop/20261202.jsonl`。已登记进
+已实测 26 轮（账本在仓库 `runs/loop/20261202.jsonl`，本目录不拷）。已登记进
 `data/ops/registry.json`、`Plugins/ops/SKILL.md` 索引表、
 `Plugins/ops/op-atlas/INDEX.md`；状态变化要三处一起改，
 `python3 -I scripts/card_sync.py` 会核对。
