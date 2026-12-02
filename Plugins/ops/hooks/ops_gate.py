@@ -293,17 +293,51 @@ def _find_card_dir(cwd):
 
 
 def _ledger_lines(card):
-    """账本里的记录**条数**（不是文件数）。读不到就返回 0。"""
-    d = card / "runs" / "loop"
-    if not d.is_dir():
-        return 0
+    """账本里的记录**条数**。读不到就返回 0。
+
+    ## 两个位置都要看（2026-12-03 轮7 实测）
+
+    主账本在 **`.artifacts/<arm>/<卡>_<cwd>/runs/loop/`**（按 cwd 名分），
+    卡内 `<卡>/runs/loop/` 只是**兼容镜像**、可能为空。
+
+    只看卡内那份 → agent 明明跑过引擎，这里仍判 0 条 → L4 持续拦长命令，
+    **把交付闸的修复动作也拦掉**（轮 7 r10：agent 补 `[diag]` 的 `cat >>` 被拒 → SIGKILL）。
+    """
     n = 0
-    for f in d.glob("*.jsonl"):
+
+    def _count(d):
+        m = 0
         try:
-            with open(f, encoding="utf-8", errors="replace") as fh:
-                n += sum(1 for line in fh if line.strip())
+            if not d.is_dir():
+                return 0
         except OSError:
-            continue
+            return 0
+        for f in d.glob("*.jsonl"):
+            try:
+                with open(f, encoding="utf-8", errors="replace") as fh:
+                    m += sum(1 for line in fh if line.strip())
+            except OSError:
+                continue
+        return m
+
+    # ① 卡内兼容镜像
+    n += _count(card / "runs" / "loop")
+    # ② 主账本：从卡往上找 `.artifacts`（最多 5 级），
+    #    只数目录名以 `<卡名>_` 开头的（即本卡本 cwd 的那一批）
+    try:
+        cur = card.resolve()
+        for _ in range(6):
+            cur = cur.parent
+            art = cur / ".artifacts"
+            if art.is_dir():
+                for sub in art.glob("*"):
+                    if not sub.is_dir():
+                        continue
+                    for d2 in sub.glob("%s_*" % card.name):
+                        n += _count(d2 / "runs" / "loop")
+                break
+    except (OSError, ValueError):
+        pass
     return n
 
 
@@ -335,8 +369,33 @@ def _budget_state(cwd=None):
     }
 
 
+def _strip_heredoc(cmd):
+    """剥掉 heredoc 正文，只留**实际执行**的那几行。
+
+    ## 为什么（轮 7 实测）
+
+    `cat > /tmp/sweep.py <<'EOF' ... timeout 300 ... EOF` —— 脚本**正文**里的
+    `timeout 300` 被 `_is_long_command` 当成"这条命令要跑 5 分钟" → 误拦。
+    **写脚本不是跑长任务。**
+    """
+    lines = str(cmd or "").splitlines()
+    out = []
+    marker = None
+    for ln in lines:
+        if marker is None:
+            out.append(ln)
+            m = re.search(r"<<-?\s*['\"]?([A-Za-z_][\w]*)['\"]?", ln)
+            if m:
+                marker = m.group(1)
+        else:
+            if ln.strip() == marker:
+                marker = None
+    return "\n".join(out)
+
+
 def _is_long_command(cmd):
     """这条命令预计会不会跑 >60s。**拿不准就判短**（宁松勿误伤）。"""
+    cmd = _strip_heredoc(cmd)
     m = re.search(r"timeout\s+(\d+)", cmd or "")
     if m:
         try:
