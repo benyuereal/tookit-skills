@@ -1,0 +1,242 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""ops_stop —— Stop 交付闸：收工前检查「报告里的数字能不能溯源」。
+
+## 为什么需要（4 轮真跑数据）
+
+| 轮 | 服从层 | 交付层 | 剩余失败 |
+|---|---|---|---|
+| 1 | 1/10 | 7/10 | slow_loop=4, late_loop=2, run_rejected=2, diag=1 |
+| 2 | 1/8 | 9/9 | late_loop=6 |
+| 3 | 9/10 | 9/10 | diag=1 |
+| 4 | 7/10 | 9/10 | **diag=2**, late_loop=1, timeout=1 |
+
+`diag_missing` 是**唯一跨轮反复出现**的真实违纪：agent 写 `probe_*.py` /
+`impl_b.py` 产出数字，报告里不标 `[diag]`。T4 判据就是查这个。
+
+L1–L4 的设计里，L3 有**三个出口**：`write_bench_std`（已做）、`report.md`、
+`claim --strict`。**报告这个出口一直没接** —— 所以 agent 在报告里写诊断数没人拦。
+
+## Stop hook 能做什么（官方语义）
+
+`code.claude.com/docs/en/hooks`：
+- `decision: "block"` + `reason` → **阻止 Claude 停止、强制继续**（reason 必填）
+- `hookSpecificOutput.additionalContext` → 非错误反馈，会话继续
+- `stop_hook_active` 输入 → 防自锁（已在 Stop 循环里就别再拦）
+- 8 连阻断上限（`CLAUDE_CODE_STOP_HOOK_BLOCK_CAP` 可调），有工具调用即重置
+
+**用 `decision: "block"` 而不是 exit 2**：官方文档明确 `Stop` 事件上
+「stdout 空 + stderr 含 `No such file`/`can't open` 时 exit 2 是**非阻断**」——
+脚本路径错会静默失效。JSON block 没这个坑。
+
+## 判据（三条，任一不过就拦）
+
+1. 有 `results/bench_std.json`（这轮真交付了）
+2. 报告里的**每个带时间单位的数字**要么能查到收据、要么标了 `[diag]`
+3. `bench_std.json` 带 `detail.delivered_by`（引擎生成的，不是手搓的）
+
+## 只管"有交付物"的轮次
+
+没跑引擎的轮次（无 bench_std）**不拦** —— 那种失败已经由 status/判分反映，
+Stop 闸不该二次惩罚。
+
+## 防自锁
+
+- `stop_hook_active` 为真 → 直接放行（已在 Stop 循环里）
+- 同一 cwd 拦过 3 次 → 放行（让轮次带着 fail 结束，别无限循环）
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import sys
+from pathlib import Path
+
+ALLOW = 0
+BLOCK = 2
+
+#: 同一 attempt 最多拦几次（防无限循环；超过就让它带着失败结束）
+MAX_BLOCKS_PER_ATTEMPT = 3
+
+
+def _find_card(cwd: str):
+    """找 cwd 这次跑用的卡。
+
+    两个方向都找（arm 里卡在**下面**）：
+      ① 向下：`<cwd>/skill/Plugins/ops/skills/*/candidates.yaml`（臂的形态）
+      ② 向上：父目录链上的 `candidates.yaml`（仓库直跑）
+
+    优先选**有账本或收据**的那张（臂里 bundle 有 10+ 张卡，只有一张本轮用了）。
+    """
+    try:
+        p = Path(cwd or ".").resolve()
+    except (OSError, ValueError):
+        return None
+    # ① 向下找臂内 bundle
+    try:
+        base = p / "skill" / "Plugins" / "ops" / "skills"
+        if base.is_dir():
+            cands = []
+            for d in sorted(base.iterdir()):
+                try:
+                    if not (d / "candidates.yaml").is_file():
+                        continue
+                except OSError:
+                    continue
+                used = False
+                for sub in ("runs/loop", "runs/receipts"):
+                    try:
+                        if any((d / sub).glob("*")):
+                            used = True
+                            break
+                    except OSError:
+                        pass
+                cands.append((used, d))
+            if cands:
+                cands.sort(key=lambda x: (not x[0], str(x[1])))
+                return cands[0][1]
+    except OSError:
+        pass
+    # ② 向上
+    for cand in [p] + list(p.parents):
+        try:
+            if (cand / "candidates.yaml").is_file():
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def _attempt_dir(cwd: str) -> Path:
+    try:
+        return Path(cwd or ".").resolve()
+    except (OSError, ValueError):
+        return Path(".")
+
+
+def _block_count_file(cwd: str) -> Path:
+    return _attempt_dir(cwd) / ".claude" / "ops_stop_blocks"
+
+
+def _read_blocks(cwd: str) -> int:
+    try:
+        return int(_block_count_file(cwd).read_text(encoding="utf-8").strip() or "0")
+    except (OSError, ValueError):
+        return 0
+
+
+def _bump_blocks(cwd: str) -> None:
+    p = _block_count_file(cwd)
+    try:
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(str(_read_blocks(cwd) + 1), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _load_receipts(card):
+    """加载 receipts 模块（与引擎同一实现）。"""
+    try:
+        import importlib.util
+        p = Path(__file__).resolve().parents[1] / "engine" / "receipts.py"
+        if not p.is_file():
+            return None
+        spec = importlib.util.spec_from_file_location("_op_rcpt_stop", str(p))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+    except Exception:                                   # noqa: BLE001
+        return None
+
+
+def check(cwd: str) -> tuple:
+    """返回 (rc, reason)。rc=ALLOW 表示可以收工。"""
+    cwd_p = _attempt_dir(cwd)
+
+    # ① 有没有交付物
+    bench = cwd_p / "results" / "bench_std.json"
+    if not bench.is_file():
+        return ALLOW, ""            # 没交付物的轮次不归 Stop 闸管
+    try:
+        doc = json.loads(bench.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ALLOW, ""
+
+    card = _find_card(cwd)
+    if card is None:
+        return ALLOW, ""
+
+    # ② 报告里的时间数字必须可溯源或标 [diag]
+    report = cwd_p / "report.md"
+    if report.is_file():
+        rcpt = _load_receipts(card)
+        if rcpt is not None:
+            try:
+                text = report.read_text(encoding="utf-8", errors="replace")
+                nums = rcpt.extract_timing_numbers(text)
+                bad = []
+                for orig, ms, line in nums:
+                    chk = rcpt.check_number(card, ms, what="report.md:%d" % line)
+                    if not chk["ok"]:
+                        bad.append((orig, line))
+                if bad:
+                    shown = ", ".join("%s（第 %d 行）" % (o, l) for o, l in bad[:5])
+                    return BLOCK, (
+                        "交付闸：报告里有 **%d 个数字没有引擎收据也没标 `[diag]`**：%s\n\n"
+                        "两条路：\n"
+                        "  ① 这个数来自 `loop.py run` → 它应当已有收据；若没有，重跑一次\n"
+                        "  ② 这个数来自你自己的脚本 → **在那一行标 `[diag]`**，例如：\n"
+                        "     `- [diag] per-kernel 拆解：gemm1 占 61.2%%（自建 probe 测的，不计入结论）`\n\n"
+                        "标了 `[diag]` 的数字允许存在、允许引用，只是**不计入结论**。"
+                        % (len(bad), shown))
+            except Exception:                           # noqa: BLE001
+                pass
+
+    # ③ 交付物必须是引擎生成的
+    detail = doc.get("detail") or {}
+    if not detail.get("delivered_by"):
+        return BLOCK, (
+            "交付闸：`results/bench_std.json` 不是引擎写的（缺 `detail.delivered_by`）。\n"
+            "手搓的交付物不满足「由引擎驱动」的可复现契约。\n\n"
+            "重跑一条：\n"
+            "  loop.py -C <卡> run <tag> --deliver results/bench_std.json --report report.md"
+        )
+
+    return ALLOW, ""
+
+
+def main() -> int:
+    try:
+        raw = sys.stdin.read()
+    except Exception:                                   # noqa: BLE001
+        return ALLOW
+    try:
+        payload = json.loads(raw) if raw.strip() else {}
+    except ValueError:
+        return ALLOW                                    # Stop 闸坏不锁死 agent
+    if (payload.get("hook_event_name") or "") != "Stop":
+        return ALLOW
+    # 防自锁：已经在 Stop 循环里 → 放行
+    if payload.get("stop_hook_active"):
+        return ALLOW
+    cwd = str(payload.get("cwd") or "")
+    if not cwd:
+        return ALLOW
+    if _read_blocks(cwd) >= MAX_BLOCKS_PER_ATTEMPT:
+        return ALLOW                                    # 拦够了，让它带着失败结束
+    try:
+        rc, why = check(cwd)
+    except Exception:                                   # noqa: BLE001
+        return ALLOW
+    if rc != BLOCK:
+        return ALLOW
+    _bump_blocks(cwd)
+    out = {"decision": "block", "reason": why}
+    print(json.dumps(out, ensure_ascii=False))
+    print(why, file=sys.stderr)
+    return BLOCK
+
+
+if __name__ == "__main__":
+    sys.exit(main())

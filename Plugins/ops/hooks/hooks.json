@@ -22,6 +22,18 @@
           }
         ]
       }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 ${CLAUDE_PLUGIN_ROOT}/hooks/ops_stop.py",
+            "_why": "交付闸：收工前检查报告里的数字能不能溯源（标了 [diag] 或引擎有收据）。用 JSON decision:block 而不是 exit 2 —— 官方文档说 Stop 上 exit 2 在脚本路径错时是非阻断（会静默失效）。",
+            "onFailure": "block"
+          }
+        ]
+      }
     ]
   }
 }
