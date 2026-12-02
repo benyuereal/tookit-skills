@@ -2,16 +2,24 @@
   "schema": 1,
   "card": "op-moe-layer-l1",
   "shape": "pub-2048",
-  "generated_at": "2026-12-02T15:50:11+08:00",
+  "generated_at": "2026-12-02T16:01:39+08:00",
   "generated_by": "op-roofline/derive.py + models/grouped_gemm.py",
-  "binding": "grid_quantization",
+  "binding": "occupancy",
   "bound": "mixed",
-  "layer": "interface_split",
-  "layer_why": "cta_per_cu=0.625 < 1：block 维 grid 只有 40 个 CTA 槽而 CU 有 64，机器先被钉在 62.5%；tile_sweep：最好 95.65 µs vs 当前 95.80 µs = -0.2%（4 组，极差 39.7%）⇒ tile 全平 ⇒ 多出来的时间是**当前拆分/接口**的交接，不是 implementation —— implementation 的判据是 cta_per_cu ≥ 2 却仍到不了 compute_floor，本形状 cta_per_cu=0.625 根本不满足；且「换 tile 有 >10% 收益」也不成立。动作：融合 / 重排 grid，不是继续调 tile。",
+  "layer": "implementation",
+  "layer_why": "launch 320 CTA ≥ 64 CU（grid 够），但 resident=1.00 CTA/CU —— 128×128×BK64×2stage 的 LDS 64KB 把驻留卡在 1，延迟掩盖不足 ⇒ 这是**当前实现**（资源配比）的问题，不是拆分/接口：改实现（降 LDS 抬驻留 / 换流水），不是重排 grid。tile_sweep：最好 95.65 µs vs 当前 95.80 µs = -0.2%（4 组，极差 39.7%）⇒ tile 全平",
+  "binding_confidence": "low",
   "nslot": 4096,
   "flops": 8589934592,
   "padding_waste": 0.078125,
+  "padding_waste_64row": 0.078125,
+  "padding_waste_block": 0.15625,
   "ctas": 40,
+  "ctas_block_dim": 40,
+  "launch_ctas": 320,
+  "launch_cta_per_cu": 5.0,
+  "resident_ctas_per_cu": 1,
+  "waves": 5,
   "cu_count": 64,
   "cta_per_cu": 0.625,
   "achieved_tf": 89.67,
@@ -22,21 +30,24 @@
     "max_tf_at_current_grid": 90.0,
     "formula": "min(achievable_tf × min(cta_per_cu, 1.0), occupancy_ceiling_tf(resident_cta_per_cu))",
     "grid_bound_formula": "achievable_tf × min(cta_per_cu, 1.0)",
+    "grid_bound_basis": "cta_per_cu = ctas_block_dim / CU（block 维打包上界）；**不是 launch grid 上界** —— launch_ctas 已 ≥ CU，grid 不是短板",
     "grid_bound_tf": 133.7,
     "occupancy_bound_tf": 90.0,
     "measured_tf": 89.67,
     "residual_pct": -0.4,
-    "upgrade_path": "grid 40 → 128 CTA（cta_per_cu 0.625→2）**且** LDS 压到 ≤32KB 让驻留到 2 CTA/CU，两个上限同时抬到 achievable_tf ≈ 213.9 TF；只加 grid 不改驻留，仍被 1 CTA/CU 的 90.0 TF 占空上限钉住",
-    "note": "occupancy 上限是**本卡两点经验锚**（1 CTA/CU ≈90 TF、2 CTA/CU ≈213.9 TF），不是物理定律；换 tile/换卡必须重测锚点"
+    "upgrade_path": "resident 1→2 CTA/CU（LDS 64KB→≤32KB）理论上可到 ~180 TF（**未实测**：2 CTA/CU 档没有本形状实测，仅方向估计，不许当结论；BK32/LDS32KB 的变体实测反而慢 2.2%，说明只降 LDS 不够）",
+    "note": "occupancy 上限来自「1 CTA/CU 时 ALU/MFMA 占空比约 42%%」这个**实测经验锚点**，不是从 cta_per_cu 算出来的；2 CTA/CU 档本形状**无实测** ⇒ 不发布上限、不线性外推。换 tile/换卡必须重测锚点"
   },
   "binding_evidence": {
     "compute_floor_us": 40.16,
     "padding_floor_us": 43.3,
-    "grid_floor_us": 69.27,
+    "grid_floor_us": 43.3,
+    "occupancy_floor_us": 95.44,
     "measured_us": 95.8,
-    "residual": 26.53,
-    "residual_ratio": 0.277,
-    "note": "grid_floor 按 block 维口径：只驻 min(ctas,cu_count) 个 CTA 的代价；真实 launch 是 ctas×n_n_tiles 个 CTA（见 launch 段），不要把 grid_floor 当真实 launch 的上界"
+    "residual": 0.36,
+    "residual_ratio": 0.004,
+    "grid_floor_note": "grid_floor 按**真实 launch**（launch_ctas=320，launch_cta_per_cu=5.000）；block 维 ctas 只作对账",
+    "occupancy_floor_note": "occupancy_floor = flops / 占空上限（1 CTA/CU 经验锚点约 90 TF）；它与实测贴合说明 binding=occupancy 自洽"
   },
   "not_accounted": [
     "lds_conflict",
@@ -65,10 +76,9 @@
     "padding_waste_block": 0.15625,
     "tile_flat": true,
     "tile_flat_basis": "tile_sweep：最好 95.65 µs vs 当前 95.80 µs = -0.2%（4 组，极差 39.7%）⇒ tile 全平",
-    "binding_reason": "cta_per_cu=0.625 < 2（ctas=40，cu=64）⇒ 网格不够 CU 填，多出来的时间先归 grid 量化；gather 对照实测已被否（间接 A 只慢 0.84%）",
+    "binding_reason": "launch_ctas=320 ≥ CU=64（grid 够，不是网格量化的锅），但 resident=1.00 CTA/CU < 2（1 CTA/CU 的占空锚点约 90 TF = achievable 的 42%）⇒ 每 CU 只有 1 个 CTA 在飞，8 个 wave 的延迟掩盖不足，属 occupancy 受限；gather 对照实测已被否（间接 A 只慢 0.84%）",
     "layer_actions": [
-      "fuse_kernels",
-      "regrid"
+      "rewrite_impl"
     ],
     "consumer_actions": [
       "gather_evidence"
@@ -81,7 +91,7 @@
       "model_must_not_infer": true
     },
     "warnings": [],
-    "model_limit": "只建模 行 padding + grid 量化 + 同形状可达算力地板；LDS bank conflict、非 MMA 指令发射/等待、DRAM 延迟与流水线填充、epilogue、sclk 档位、L2 复用均未建模（not_accounted，非 0）。ctas 是 block 维口径，真实 launch CTA 更多；padding_waste 的 64 行口径与 BM 块级口径不相等。layer 的「tile 全平」若无 tile_sweep 实测则是结构性推断。不做绝对耗时预测；换形状/精度/卡/时钟必须重标 achievable_tf。"
+    "model_limit": "只建模 行 padding + occupancy（1 CTA/CU 占空锚点）+ 真实 launch grid + 同形状可达算力地板；LDS bank conflict、非 MMA 指令发射/等待、DRAM 延迟与流水线填充、epilogue、sclk 档位、L2 复用均未建模（not_accounted，非 0）。口径：ctas/ctas_block_dim 是 M-block 维（=cdiv(nslot,BM)+E），真实 launch 是ctas_block_dim×n_n_tiles；padding_waste_64row(0.078) 是登记口径，padding_waste_block(0.156) 是 BM 块级真浪费（binding 用后者）。**占空锚点只有两个已知点**：1 CTA/CU → ~90 TF（opt 反推 + 实测验证）；2 CTA/CU → **unknown**（本形状无实测，不线性外推、不写「看起来 2 倍」）。反证：BK32/LDS32KB 变体（按 LDS 模型可驻 2）实测反而慢 2.2% ⇒ 只降 LDS 不够，occupancy 上限不能当精确预测。layer 的「tile 全平」若无 tile_sweep 实测则是结构性推断。不做绝对耗时预测；换形状/精度/卡/时钟必须重标 achievable_tf 与锚点。"
   },
   "input_provenance": {
     "route_counts_source": "measured 2026-12-02 node3/GPU0: 卡内 _common.build_inputs(seed=0) + _gate_route 跑一遍后读 counts（和=4096，无空专家）",

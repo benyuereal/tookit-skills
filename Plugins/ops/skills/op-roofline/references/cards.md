@@ -99,25 +99,29 @@ applies_to: gfx938
 status: verified
 ```
 ### 知识点
-`models/grouped_gemm.py` 的输入：E/H/I/M/TOPK、**每专家路由直方图（bincount 实测）**、tile（BM/BN/BK/warps/stages）、cu_count、**同形状实测** achievable_tf、实测 measured_us。输出：必要行/执行行/padding_waste、ctas（block 维）与真实 launch_ctas、achieved_tf/achievable_tf/gap、**binding**、**layer**、**ceiling**、binding_evidence、not_accounted、withheld_bound。
-binding 判据：`compute` = measured ≤ compute_floor×1.3；`grid_quantization` = cta_per_cu<2 或 ctas<CU；`padding` = padding_waste>10%；`gather` **只能**由「连续 A vs 间接 A」同内核同形状对照实测成立；`unknown` = 分母缺失。
-layer 判据：`necessary_work` = 贴算力地板；`interface_split` = cta_per_cu<1 且换 tile 不改变驻留 CTA 数（grid<CU，机器被钉死）；`implementation` = cta_per_cu≥2 却仍到不了 compute_floor；`measured` = 分母缺失/未归类。**binding 与 layer 必须一致**：grid_quantization ⇒ interface_split，模型有硬闸门，矛盾时强制改写并告警。
-ceiling = `min(achievable_tf × min(cta_per_cu,1), 占空上限)`：把「为什么只能跑到某个 TF」量化成可复算的一句话，下游据此才知道该改 grid/驻留而不是继续扫 tile。
-已知失效条件：① ctas 是 block 维口径，一个 blk 还会按 N 展开成多个 launch CTA，真实几何见 launch 段；② padding_waste 的 64 行登记口径与 tile.BM 块级口径不相等（同一组直方图下差约 2 倍），两个都输出；③「tile 扫参全平/全更慢」**只在 grid<CU 前提下成立**，不能把扫参饱和当硬件极限，要判 tile 是不是杠杆必须先把 grid 抬到 ≥CU 再重扫；④ 换形状/精度/卡/时钟必须重标 achievable_tf 与占空锚点；⑤ 1 CTA/CU 与 2 CTA/CU 的占空锚点是本卡两点的经验式，不是物理定律。
+`models/grouped_gemm.py` 的输入：E/H/I/M/TOPK、**每专家路由直方图（bincount 实测）**、tile（BM/BN/BK/warps/stages）、cu_count、**同形状实测** achievable_tf、实测 measured_us。输出：必要行/执行行、两个 padding 口径、**block 维 vs 真实 launch 几何**、achieved_tf/achievable_tf/gap、**binding**、**layer**、**ceiling**、binding_evidence、not_accounted、withheld_bound、binding_confidence。
+**网格口径（2026-12-02 核实更正，此前诊断过）**：现状 Triton 的 `nbm = cdiv(nslot, BM) + E` 只是 **M-block 维**（=40）；真实 launch 是 `nbm × (2I//BN)` = **320 CTA**（CU 64、resident 1 ⇒ 5 波）。所以「grid=40 < 64 CU，机器闲置」是**错的**；判据一律用 `launch_ctas` / `resident_ctas_per_cu`，`ctas`/`ctas_block_dim` 只作对账。
+binding 判据（顺序有讲究）：`compute` = measured ≤ compute_floor×1.3；**`occupancy` = launch_ctas ≥ CU 且 resident_ctas_per_cu < 2（每 CU 只驻 1 个 CTA，延迟掩盖不足；本卡 320 CTA / resident 1）**；`grid_quantization` = 真实 launch_ctas < CU（只有这才叫网格量化）；`padding` = **block 级** padding_waste_block > 10%（排在 occupancy 之后：1 CTA/CU 的影响约 2×，远大于 16% padding）；`gather` **只能**由「连续 A vs 间接 A」对照实测成立；`unknown` = 分母缺失。
+layer 判据：`necessary_work` = 贴算力地板；`implementation` = occupancy 受限（grid 够但 resident<2）或 block 维 cta_per_cu≥2 却仍到不了 compute_floor 或 tile 还有 >10% 可挖；`interface_split` = **真实 launch_ctas < CU** 且换 tile 不改变驻留 CTA 数；`measured` = 分母缺失/未归类。**binding 与 layer 必须一致**：occupancy ⇒ implementation，grid_quantization ⇒ interface_split；模型有硬闸门，矛盾时强制改写并告警。
+ceiling = `min(block 打包上界, 1 CTA/CU 占空上界)`。本卡：block 打包上界 = achievable×min(cta_per_cu_block,1) = 133.7 TF；**1 CTA/CU 占空上界 = achievable × 0.42 ≈ 90 TF**（opt 反推 + 实测 89.7 TF 验证）⇒ ceiling 90 TF，与实测残差 −0.4%。它把「为什么只能跑 89.7 TF」量化成一句可复算的话：不是 tile 不行，是 resident=1 的占空只有 42%。
+已知失效条件：① **占空锚点只有两个已知点：1 CTA/CU ≈ 90 TF；2 CTA/CU 本形状无实测 = unknown**，不许写「看起来是 2 倍」、不许线性外推；BK32/LDS32KB（按 LDS 模型可驻 2）实测反而慢 2.2%，说明只降 LDS 不够，occupancy 上限不能当精确预测。② padding 两个口径不相等（64 行登记口径 vs BM 块级真浪费），binding 用 block 口径。③「tile 扫参全平/全更慢」是在当前网格与驻留下测的，不能当硬件极限；要判 tile 是不是杠杆必须先把 occupancy/网格改到目标档再重扫。④ 换形状/精度/卡/时钟必须重标 achievable_tf 与占空锚点。⑤ 不建模 LDS bank conflict、非 MMA 发射等待、DRAM 延迟与流水线填充（not_accounted，非 0）。
 ### 错误写法
-反例：把「tile/stage 扫了几组全更慢」当硬结论（那是在 grid<CU、机器被钉死的条件下测的）；把 grid 受限判成 `implementation`，让 agent 去删多余拷贝而不是改 grid；用标称峰值或大形状峰值当同形状分母算达成率；把构造数写进 roofline.json 的 measured_us（来源不明必须写 null）；not_accounted 非空却把 withbound 当 false 继续 explore。
+反例：把 `cdiv(nslot,BM)+E = 40` 当成 launch 的 CTA 数，得出「grid 只有 40、机器闲置 62.5%、binding 必判 grid_quantization」——这是 2026-12-02 被核实推翻的诊断；把 occupancy 受限判成 `interface_split`（会让 agent 去重排 grid 而不是抬驻留/降 LDS）；把 `implementation` 判成「多余拷贝」（本卡是资源配比问题）；用标称峰值/大形状峰值当同形状分母；把构造数写进 roofline.json 的 measured_us（来源不明写 null）；not_accounted 非空却把 withheld_bound 当 false；把 2 CTA/CU 的收益线性外推成「2 倍」。
 ### 正确写法
-先由 `derive.py` + `models/grouped_gemm.py` 出 binding + layer + ceiling，再决定动作：`interface_split` → 融合 / 重排 grid（先把 grid 抬到 ≥CU 再重扫 tile）；`implementation` → 改实现；`necessary_work` → 只能换算法。gate 判三件事：binding 与 layer 是否矛盾、achievable_tf 是否有同形状实测来源、not_accounted 非空时是否 `withheld_bound: true`。`<卡>/roofline.json` 由 `derive.py -C <卡> --shape <shape>` 生成，**不许手写**。
+先由 `derive.py` + `models/grouped_gemm.py` 出 `binding` + `layer` + `ceiling` + `binding_confidence`，再决定动作：`occupancy` → 改实现（降 LDS 抬驻留 / 换流水，先确认 VGPR 与 LDS 都对得上）；`interface_split` → 融合 / 重排 grid；`necessary_work` → 只能换算法。gate 判四件事：binding 与 layer 是否矛盾、achievable_tf 是否有同形状实测来源、not_accounted 非空时 withheld_bound 是否为 true（此时 diagnose 看到 layer 已知可走但标 low，layer=measured/unknown 才拒绝）、padding 是否用 block 口径。`<卡>/roofline.json` 由 `derive.py -C <卡> --shape <shape>` 生成，**不许手写**。
 ### 识别方法
-1. binding 与 layer 矛盾（grid_quantization 却 implementation）⇒ 命中。
-2. 达成率分母是大形状峰值/标称值，不是同形状实测 ⇒ 命中。
-3. not_accounted 非空却没有 withheld_bound=true ⇒ 命中。
-4. 把「扫参全平/全更慢」当硬件极限、直接下「tile 不是杠杆」结论 ⇒ 命中（必须先把 grid 抬到 ≥ CU 再判）。
-5. padding_waste 只有单一数字、没标口径 ⇒ 命中（64 行登记口径与 BM 块级口径必须分开）。
+1. `ctas`/`cta_per_cu` 被直接当 launch 几何用（没有 `launch_ctas`/`resident_ctas_per_cu`）⇒ 命中。
+2. binding 与 layer 矛盾（occupancy 却 interface_split，或 grid_quantization 却 implementation）⇒ 命中。
+3. 达成率分母是大形状峰值/标称值，不是同形状实测 ⇒ 命中。
+4. not_accounted 非空却没有 withheld_bound=true ⇒ 命中。
+5. 把「扫参全平/全更慢」当硬件极限、或把 2 CTA/CU 的收益说成「2 倍」⇒ 命中（无实测 = unknown）。
+6. padding 只有单一数字、没标 64row/block 口径 ⇒ 命中。
 ### 证据要求
-- 路由直方图（bincount）与和；tile 配置；cu_count 来源；achievable_tf 的同形状测量方法（graph replay / iters / median）与 measured_us 来源。
-- cta_per_cu、launch_ctas、resident CTA/CU 的推导；tile 扫描表（最好成绩 vs 当前）以及该扫描发生时的 grid 值。
-- binding / layer 判定链与一致性检查输出；roofline.json 路径与内容。
+- 路由直方图（bincount）与和；tile 配置；cu_count 来源；achievable_tf 的同形状测量方法（graph replay / iters / median）与 measured_us 来源；两者都要标 `measured_source` / `achievable_source`。
+- **落盘 launch 几何**：`ctas_block_dim`（M-block 维）、`launch_ctas`（=block 维 × N-tile 数）、`resident_ctas_per_cu`（LDS/VGPR 推导）、`waves`；判据必须引用后三者。
+- padding 两个口径各自的数（64 行登记口径与 BM 块级口径）与 binding 用的是哪个。
+- ceiling 的两项分解（block 打包上界 / 1 CTA/CU 占空锚点）、锚点来源、以及 2 CTA/CU 为什么是 unknown 的依据。
+- binding/layer 判定链与一致性检查输出；tile 扫描表（最好成绩 vs 当前）以及扫描发生时的 grid/驻留档位；roofline.json 路径与内容。
 ### 参考
 - Plugins/ops/skills/op-roofline/models/grouped_gemm.py（模型 + roofline.json 落盘）
 - Plugins/ops/skills/op-roofline/models/_calibrate_grouped_gemm.py（校准脚本，8 项验收）

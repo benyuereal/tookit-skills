@@ -27,13 +27,16 @@
      间接 A 慢 >10% 时才可能判 gather；无对照实测时 gather.attributable 恒为 False。
 
 口径陷阱（本模型显式分两个口径，别混）：
-  * `ctas` / `cta_per_cu` 是 **block 维口径**：现状 Triton grid 的 blk 维 =
-    `cdiv(nslot, BM) + E`（=40；+E 覆盖「每专家各有一个尾部不满块」的最坏情况）。
-    该 kernel 每个 blk 还要按 N 展开成 `(2I)//BN` 个程序，所以**真实 launch 的 CTA 数**是
-    `launch_ctas = ctas × n_n_tiles`（M=2048 时 320，64 CU 上 5 波）。两个数都输出：
-    binding 判据按任务卡口径用 `ctas`；`launch` 段给真实几何，供 op-opt / profiling 对账。
-  * `padding_waste` 是**登记口径**（行粒度 64，见 `_row_padding`）；当前 tile.BM=128 的
-    块级口径另列为 `padding_waste_block`（同一组路由直方图下 7.8% vs 15.6%）。
+  * **`ctas` 只是 M-block 维，不是真实 launch 的 CTA 数**（2026-12-02 核实更正）。
+    现状 Triton：`nbm = cdiv(nslot, BM) + E` = 40 是 blk 维；grid 是
+    `nbm × (2I//BN)` = 40×8 = **320 CTA**（64 CU、resident=1 ⇒ 5 波）。
+    因此判据一律用 `launch_ctas` / `resident_ctas_per_cu`：
+    `launch_ctas ≥ CU` ⇒ grid 够，问题不在「机器闲置」，而在 **occupancy**（每 CU 只驻 1 个 CTA，
+    8 个 wave 藏不住延迟）；`ctas`（block 维）只留作对账，**不再用于判 grid_quantization**。
+  * `padding_waste` 是**登记口径 64 行**（与 opt 的历史数对账）；当前 tile.BM=128 的
+    **块级口径**（真浪费）是 `padding_waste_block`（同一组直方图下 7.8% vs 15.6%）。
+    binding 判据用 block 口径，但 `occupancy` 的判断排在 `padding` 之前
+    （驻留 1 CTA/CU 的影响约 2×，远大于 15.6% padding）。
 
 **ceiling（算力上限）由本模型给**，不是事后拿实测填：
     ceiling = min(achievable_tf × min(cta_per_cu, 1.0),  occupancy_ceiling_tf(resident))
@@ -84,6 +87,9 @@ PAD_CALIBER_ALIGN = 64
 #   occupancy_ceiling(1 CTA/CU)  = achievable_tf × OCCUPANCY_RATIO_1_CTA  ≈ 90 TF
 #   occupancy_ceiling(≥2 CTA/CU) = achievable_tf                         ≈ 213.9 TF
 # **这是本卡两点的经验式，不是物理定律**：换 tile / 换卡 / 换精度必须重测这两个锚点。
+# 1 CTA/CU 时的 ALU/MFMA 占空比经验锚点：opt 2026-12-02 反推 1 CTA/CU 下 ~90 TF，
+# 同形状 dense 实测可达 213.9 TF ⇒ 90/213.9 ≈ 0.42。**只对 1 CTA/CU 这一档成立**；
+# 2 CTA/CU 档本形状**没有实测**，本模型不给上限、不线性外推（discipline：预算不是结论）。
 OCCUPANCY_RATIO_1_CTA = 90.0 / 213.9
 
 # 结构性 binding 枚举 —— **故意不含 gather**：gather 只能由对照实测给出，不许模型算。
@@ -204,38 +210,46 @@ def _launch_geometry(tile, nslot, E, n_n_tiles):
 
 
 def _floors(flops, achievable_tf, measured_us, executed_rows, necessary_rows,
-            ctas, cu_count):
-    """三个地板 + 残差。时间单位 µs。
+            launch_ctas, launch_cta_per_cu, cu_count, occupancy_ceiling_tf):
+    """四个地板 + 残差。时间单位 µs。
 
-    compute_floor : 按**同形状实测可达**算的算力地板
-    padding_floor : 把行 padding 的额外工作也算进去（必要工作量 × executed/necessary）
-    grid_floor    : 只驻 min(ctas, cu_count) 个 CTA 时的地板（网格把机器钉住的代价）
+    compute_floor   : 按**同形状实测可达**算的算力地板
+    padding_floor   : 把行 padding 的额外工作也算进去（必要工作量 × executed/necessary）
+    grid_floor      : 只驻 min(launch_ctas, cu_count) 个 CTA 时的地板（真实 launch 口径）
+    occupancy_floor : 按**占空上限**（1 CTA/CU 的实测锚点）折算的算力地板 —— occupancy 受限时
+                      这才是能解释实测的那个上限（本卡 8.59 GFLOP / 90 TF ≈ 95.4 µs ≈ 实测 95.8）
+    残差 = measured - max(以上四者)（负 = 实测低于任何阈值，判据需重查）
     """
     compute_us = flops / (achievable_tf * 1e12) * 1e6
     pad_ratio = (executed_rows / float(necessary_rows)) if necessary_rows else 1.0
     padding_us = compute_us * pad_ratio
-    engaged = max(1, min(ctas, cu_count))
+    engaged = max(1, min(launch_ctas, cu_count))
     grid_us = padding_us * (cu_count / float(engaged))
-    resid = measured_us - max(compute_us, padding_us, grid_us)
+    occ_us = (flops / (occupancy_ceiling_tf * 1e12) * 1e6
+              if occupancy_ceiling_tf else None)
+    cands = [x for x in (compute_us, padding_us, grid_us, occ_us) if x is not None]
+    resid = measured_us - max(cands)
     return {
         "compute_floor_us": round(compute_us, 2),
         "padding_floor_us": round(padding_us, 2),
         "grid_floor_us": round(grid_us, 2),
+        "occupancy_floor_us": round(occ_us, 2) if occ_us is not None else None,
         "measured_us": round(measured_us, 2),
         "residual": round(resid, 2),
         "residual_ratio": round(resid / measured_us, 3) if measured_us else None,
-        "note": ("grid_floor 按 block 维口径：只驻 min(ctas,cu_count) 个 CTA 的代价；"
-                 "真实 launch 是 ctas×n_n_tiles 个 CTA（见 launch 段），"
-                 "不要把 grid_floor 当真实 launch 的上界"),
+        "grid_floor_note": ("grid_floor 按**真实 launch**（launch_ctas=%d，launch_cta_per_cu=%.3f）；"
+                            "block 维 ctas 只作对账" % (launch_ctas, launch_cta_per_cu)),
+        "occupancy_floor_note": ("occupancy_floor = flops / 占空上限（1 CTA/CU 经验锚点约 90 TF）；"
+                                 "它与实测贴合说明 binding=occupancy 自洽"),
     }
 
 
-def _tile_flatness(tile_sweep, measured_us, ctas, cu_count):
+def _tile_flatness(tile_sweep, measured_us, launch_ctas, cu_count):
     """判断「换 tile 是不是杠杆」。返回 (tile_flat, basis, best_cfg, spread)。
 
     flat = 最好的一组其它配置相对当前也拿不到 >10% 收益。
-    没有扫描证据时：grid < CU 则结构性推断 flat（grid 已小于 CU 时，换 tile 不改变
-    能驻留的 CTA 数）；否则返回 None（不知道）。
+    没有扫描证据时：真实 launch < CU 则结构性推断 flat（grid 已小于 CU 时，换 tile 不改变
+    能驻留的 CTA 数）；否则返回 None（不知道，不硬猜）。
     """
     if tile_sweep:
         rows = []
@@ -256,27 +270,26 @@ def _tile_flatness(tile_sweep, measured_us, ctas, cu_count):
                      % (best_us, cur, -gain * 100, len(rows),
                         (spread or 0) * 100, "tile 全平" if flat else "tile 有杠杆"))
             return flat, basis, best_cfg, spread
-    if ctas < cu_count:
-        return True, ("grid（block 维）= %d < CU %d ⇒ 换 tile 不改变可驻留 CTA 数，"
-                      "结构性推断 tile 全平（无扫描证据）" % (ctas, cu_count)), None, None
-    return None, "无 tile 扫描证据，且 grid ≥ CU，无法判断 tile 是否全平", None, None
+    if launch_ctas < cu_count:
+        return True, ("真实 launch = %d CTA < CU %d ⇒ 换 tile 不改变可驻留 CTA 数，"
+                      "结构性推断 tile 全平（无扫描证据）" % (launch_ctas, cu_count)), None, None
+    return None, ("无 tile 扫描证据，且 launch（%d CTA）≥ CU，无法判断 tile 是否全平 —— "
+                  "不硬猜" % launch_ctas), None, None
 
 
 def _occupancy_ceiling_tf(resident_cta_per_cu, achievable_tf):
-    """每 CU 驻留 resident 个 CTA 时的占空算力上限（TF）。
+    """每 CU 驻留 resident 个 CTA 时的占空算力上限（TF）。**只对 1 CTA/CU 有锚点。**
 
-    锚点（2026-12-02 本卡实测两点，见 OCCUPANCY_RATIO_1_CTA 注释）：
-      1 CTA/CU  → achievable_tf × 0.4208（≈ 90 TF，opt 反推 + 89.7 TF 实测验证）
-      ≥2 CTA/CU → achievable_tf（同形状 dense 实测可达 213.9 TF）
-    resident=1 与 2 之间线性插值（整数驻留一般只取 1/2/3）。**经验式，不是物理定律。**
+    锚点（2026-12-02 本卡实测/反推，见 OCCUPANCY_RATIO_1_CTA 注释）：
+      1 CTA/CU  → achievable_tf × 0.42 ≈ 90 TF（opt 反推，89.7 TF 实测验证）
+      ≥2 CTA/CU → **None（unknown）**：本形状没有 2 CTA/CU 的实测，
+                  不许线性外推（「预算是建议，不能据此宣布 bound」）。
     """
     if not resident_cta_per_cu or resident_cta_per_cu <= 0 or not achievable_tf:
         return None
-    r = float(resident_cta_per_cu)
-    if r >= 2.0:
-        return achievable_tf
-    ratio = OCCUPANCY_RATIO_1_CTA + (1.0 - OCCUPANCY_RATIO_1_CTA) * (r - 1.0)
-    return achievable_tf * max(0.0, min(1.0, ratio))
+    if float(resident_cta_per_cu) >= 2.0:
+        return None
+    return achievable_tf * OCCUPANCY_RATIO_1_CTA
 
 
 def _ceiling(achievable_tf, cta_per_cu, resident_cta_per_cu, achieved_tf):
@@ -293,6 +306,9 @@ def _ceiling(achievable_tf, cta_per_cu, resident_cta_per_cu, achieved_tf):
                            "occupancy_ceiling_tf(resident_cta_per_cu))",
                 "measured_tf": achieved_tf, "residual_pct": None,
                 "upgrade_path": "缺 achievable_tf 分母，不发布上限"}
+    # grid_bound 用 **block 维打包** 的 cta_per_cu（ctas_block_dim/CU）：它回答「一个 M-block 的
+    # N-tile 打包能榨出多少并行」。**不是 launch grid 上界**——真实 launch_ctas 已 ≥ CU，
+    # 所以 grid 不是本卡的短板（见 binding=occupancy）。
     grid_bound = achievable_tf * min(float(cta_per_cu), 1.0)
     occ_bound = _occupancy_ceiling_tf(resident_cta_per_cu, achievable_tf)
     cands = [x for x in (grid_bound, occ_bound) if x is not None]
@@ -300,34 +316,43 @@ def _ceiling(achievable_tf, cta_per_cu, resident_cta_per_cu, achieved_tf):
     residual = None
     if max_tf and achieved_tf:
         residual = (achieved_tf - max_tf) / max_tf * 100.0
-    up = ("grid 40 → 128 CTA（cta_per_cu 0.625→2）**且** LDS 压到 ≤32KB 让驻留到 2 CTA/CU，"
-          "两个上限同时抬到 achievable_tf ≈ %.1f TF；只加 grid 不改驻留，仍被 1 CTA/CU 的 "
-          "%.1f TF 占空上限钉住" % (achievable_tf, occ_bound if occ_bound else 0.0))
+    up = ("resident 1→2 CTA/CU（LDS 64KB→≤32KB）理论上可到 ~180 TF"
+          "（**未实测**：2 CTA/CU 档没有本形状实测，仅方向估计，不许当结论；"
+          "BK32/LDS32KB 的变体实测反而慢 2.2%，说明只降 LDS 不够）")
     return {
         "kind": "cta_per_cu_bound",
         "max_tf_at_current_grid": round(max_tf, 1) if max_tf is not None else None,
         "formula": "min(achievable_tf × min(cta_per_cu, 1.0), "
                    "occupancy_ceiling_tf(resident_cta_per_cu))",
         "grid_bound_formula": "achievable_tf × min(cta_per_cu, 1.0)",
+        "grid_bound_basis": ("cta_per_cu = ctas_block_dim / CU（block 维打包上界）；"
+                             "**不是 launch grid 上界** —— launch_ctas 已 ≥ CU，grid 不是短板"),
         "grid_bound_tf": round(grid_bound, 1),
         "occupancy_bound_tf": round(occ_bound, 1) if occ_bound is not None else None,
         "measured_tf": round(achieved_tf, 2) if achieved_tf is not None else None,
         "residual_pct": round(residual, 1) if residual is not None else None,
         "upgrade_path": up,
-        "note": ("occupancy 上限是**本卡两点经验锚**（1 CTA/CU ≈90 TF、2 CTA/CU ≈213.9 TF），"
-                 "不是物理定律；换 tile/换卡必须重测锚点"),
+        "note": ("occupancy 上限来自「1 CTA/CU 时 ALU/MFMA 占空比约 42%%」这个**实测经验锚点**，"
+                 "不是从 cta_per_cu 算出来的；2 CTA/CU 档本形状**无实测** ⇒ 不发布上限、"
+                 "不线性外推。换 tile/换卡必须重测锚点"),
     }
 
 
-def _binding(measured_us, compute_floor_us, ctas, cu_count, cta_per_cu,
-             padding_waste, denom_issue):
-    """binding 判定表（严格按任务卡）：
+def _binding(measured_us, compute_floor_us, launch_ctas, launch_cta_per_cu,
+             resident_ctas_per_cu, cu_count, ctas_block_dim, padding_waste_block,
+             denom_issue):
+    """binding 判定表（2026-12-02 口径更正后）：
 
-      compute           measured ≤ compute_floor × 1.3
-      grid_quantization cta_per_cu < 2 或 ctas < cu_count
-      padding           padding_waste > 0.10
-      gather            **只能**由 a_layout_probe 对照实测提升（见主函数）
-      unknown           分母缺失 / 缺实测 / 其它都不成立
+      compute            measured ≤ compute_floor × 1.3
+      occupancy          **真实 launch grid 够**（launch_ctas ≥ CU）**且** resident < 2 CTA/CU
+                         ⇒ 不是「机器闲置」，是每 CU 只驻 1 个 CTA、延迟掩盖不住
+      grid_quantization  真实 launch grid 不够（launch_ctas < CU）—— 只有这种情况才叫 grid 量化
+      padding            block 级真浪费 padding_waste_block > 10%（**排在 occupancy 之后**：
+                         1 CTA/CU 的影响约 2×，远大于 15.6% 的 padding）
+      gather             **只能**由 a_layout_probe 对照实测提升（见主函数）
+      unknown            分母缺失 / 缺实测 / 其它都不成立
+
+    注意：block 维 `ctas_block_dim`（=40）**不再**参与判据 —— 它不是 launch 的 CTA 数。
     """
     if denom_issue:
         return "unknown", "分母不可用：%s" % denom_issue
@@ -336,14 +361,20 @@ def _binding(measured_us, compute_floor_us, ctas, cu_count, cta_per_cu,
     if measured_us <= compute_floor_us * 1.3:
         return "compute", ("measured %.2f µs ≤ compute_floor %.2f µs × 1.3 ⇒ 已贴同形状可达"
                            "算力地板（分母=同形状实测可达）" % (measured_us, compute_floor_us))
-    if cta_per_cu < 2 or ctas < cu_count:
-        return "grid_quantization", ("cta_per_cu=%.3f < 2（ctas=%d，cu=%d）⇒ 网格不够 CU 填，"
-                                     "多出来的时间先归 grid 量化"
-                                     % (cta_per_cu, ctas, cu_count))
-    if padding_waste is not None and padding_waste > 0.10:
-        return "padding", ("padding_waste=%.1f%% > 10%% ⇒ 按专家切块的尾部浪费是主因"
-                           % (padding_waste * 100))
-    return "unknown", "compute / grid / padding 三条结构性判据都不成立，差距归未建模项"
+    if launch_ctas >= cu_count and resident_ctas_per_cu < 2:
+        return "occupancy", (
+            "launch_ctas=%d ≥ CU=%d（grid 够，不是网格量化的锅），但 resident=%.2f CTA/CU < 2"
+            "（1 CTA/CU 的占空锚点约 90 TF = achievable 的 42%%）⇒ 每 CU 只有 1 个 CTA 在飞，"
+            "8 个 wave 的延迟掩盖不足，属 occupancy 受限"
+            % (launch_ctas, cu_count, resident_ctas_per_cu))
+    if launch_ctas < cu_count:
+        return "grid_quantization", (
+            "launch_ctas=%d < CU=%d ⇒ 真实 launch 填不满机器（grid 量化，靠重排 grid / 融合修）"
+            % (launch_ctas, cu_count))
+    if padding_waste_block is not None and padding_waste_block > 0.10:
+        return "padding", ("padding_waste_block=%.1f%% > 10%% ⇒ 按专家切块的尾部浪费是主因"
+                           % (padding_waste_block * 100))
+    return "unknown", "compute / occupancy / grid / padding 四条结构性判据都不成立，差距归未建模项"
 
 
 def _bound_of(binding):
@@ -351,50 +382,56 @@ def _bound_of(binding):
 
     引擎的口径只有 compute / memory / mixed 三值：
       binding=compute                 → compute
-      binding=grid_quantization/padding/unknown/gather → mixed
-        （compute 与 memory 两个地板都没顶到 = 挡路的是第三样东西：拆分/延迟/占用率）
+      binding=occupancy/grid_quantization/padding/unknown/gather → mixed
+        （compute 与 memory 两个地板都没顶到 = 挡路的是第三样东西：占用率/拆分/延迟）
     """
     if binding == "compute":
         return "compute"
     return "mixed"
 
 
-def _layer_of(binding, measured_us, compute_floor_us, ctas, cu_count,
-              tile_flat, tile_is_lever, tile_basis):
-    """layer 判定（hygon 分层成本模型，判据严格按 EXECUTION-PLAN §10.4 / T-A）：
+def _layer_of(binding, measured_us, compute_floor_us, ctas_block_dim, cu_count,
+              launch_ctas, resident_ctas_per_cu, tile_flat, tile_is_lever, tile_basis):
+    """layer 判定（hygon 分层成本模型，2026-12-02 口径更正后）：
 
-      interface_split : cta_per_cu < 1 且换 tile 不改变驻留 CTA 数（grid < CU，机器被钉死）
-      implementation  : cta_per_cu ≥ 2 但仍到不了 compute_floor（实现多做了工作）
-      necessary_work  : measured ≈ compute_floor（贴着算力地板）
-      measured        : 分母缺失 / 落在 1~2 之间 / 判据都不成立，未归类
+      necessary_work  : measured ≈ compute_floor（贴着算力地板，只能换算法）
+      implementation  : **occupancy 受限**（launch grid 够但 resident=1 CTA/CU，LDS 把驻留卡住）
+                        或 cta_per_cu(block)=≥2 却仍到不了 compute_floor、tile 还有 >10% 可挖
+                        —— 当前实现多做了工作 / 资源没配好，改实现
+      interface_split : 真实 launch grid < CU（launch_ctas < CU）且换 tile 不改变驻留 CTA 数
+                        —— 这才是「重排 grid / 融合」的场景
+      measured        : 分母缺失 / 判据都不成立，未归类
 
-    **interface_split 与 implementation 的分界是 cta_per_cu**，不是「谁看着像」：
-    判错会让下游去删多余拷贝（收益小）而不是改 grid（预期 1.6×）。
+    分界是**真实 launch 几何**：`launch_ctas < CU` ⇒ interface_split；grid 够但驻留不足
+    （resident < 2）⇒ implementation。**不许再拿 block 维 cta_per_cu 判 interface_split**
+    （2026-12-02 更正：block 维 40 不是 launch CTA 数）。
     """
     if measured_us is None or not compute_floor_us:
         return "measured", "分母或实测缺失，无法归类：先补证据（%s）" % (tile_basis or "")
-    cta_per_cu = ctas / float(cu_count)
     if measured_us <= compute_floor_us * 1.3:
         return "necessary_work", (
             "measured %.2f µs ≈ compute_floor %.2f µs（≤1.3×）⇒ 剩下的是**算法必要工作量**"
             "（同样 FLOPs，换 tile / 改实现都到不了更低；只能换算法）"
             % (measured_us, compute_floor_us))
-    if cta_per_cu < 1 and tile_flat:
-        return "interface_split", (
-            "cta_per_cu=%.3f < 1：block 维 grid 只有 %d 个 CTA 槽而 CU 有 %d，机器先被钉在 "
-            "%.1f%%；%s ⇒ 多出来的时间是**当前拆分/接口**的交接，不是 implementation "
-            "—— implementation 的判据是 cta_per_cu ≥ 2 却仍到不了 compute_floor，"
-            "本形状 cta_per_cu=%.3f 根本不满足；且「换 tile 有 >10%% 收益」也不成立。"
-            "动作：融合 / 重排 grid，不是继续调 tile。"
-            % (cta_per_cu, ctas, cu_count, cta_per_cu * 100, tile_basis, cta_per_cu))
-    if cta_per_cu >= 2:
+    if launch_ctas >= cu_count and resident_ctas_per_cu < 2:
         return "implementation", (
-            "cta_per_cu=%.2f ≥ 2（网格/驻留都够）却仍到不了 compute_floor ⇒ 这是**当前实现**"
-            "多做了工作（多余拷贝 / 重复计算 / 低效数据通路），先改实现：%s"
-            % (cta_per_cu, tile_basis))
+            "launch %d CTA ≥ %d CU（grid 够），但 resident=%.2f CTA/CU —— "
+            "128×128×BK64×2stage 的 LDS 64KB 把驻留卡在 1，延迟掩盖不足 ⇒ 这是**当前实现**"
+            "（资源配比）的问题，不是拆分/接口：改实现（降 LDS 抬驻留 / 换流水），"
+            "不是重排 grid。%s"
+            % (launch_ctas, cu_count, resident_ctas_per_cu, tile_basis or ""))
+    if launch_ctas < cu_count and tile_flat:
+        return "interface_split", (
+            "真实 launch 只有 %d CTA < %d CU，且换 tile 不改变可驻留 CTA 数（%s）⇒ "
+            "机器先被网格钉住，属拆分/接口交接：融合 / 重排 grid。"
+            % (launch_ctas, cu_count, tile_basis or ""))
+    if launch_ctas < cu_count:
+        return "interface_split", (
+            "真实 launch %d CTA < %d CU ⇒ 网格不够（拆分/接口层）；%s"
+            % (launch_ctas, cu_count, tile_basis or ""))
     if tile_is_lever:
         return "implementation", (
-            "tile 扫描显示还有 >10%% 可挖（%s）⇒ 这是**当前实现**的问题：先改实现，别换算法/拆分"
+            "tile 扫描显示还有 >10%% 可挖（%s）⇒ 当前实现的问题：先改实现，别换算法/拆分"
             % tile_basis)
     if binding == "padding":
         return "interface_split", (
@@ -402,8 +439,9 @@ def _layer_of(binding, measured_us, compute_floor_us, ctas, cu_count,
     if binding == "gather":
         return "implementation", (
             "对照实测显示间接 A 明显更慢 ⇒ 当前实现的 gather 数据通路问题，改实现")
-    return "measured", ("cta_per_cu=%.2f 落在 1~2 之间、四条判据都不成立 —— 未归类，"
-                        "先补证据（%s）" % (cta_per_cu, tile_basis or ""))
+    return "measured", ("四条判据都不成立（launch_ctas=%d, resident=%.2f）—— 未归类，"
+                        "先补证据（%s）"
+                        % (launch_ctas, resident_ctas_per_cu, tile_basis or ""))
 
 
 def derive_grouped_gemm(E, H, I, M, TOPK, route_counts, tile, cu_count,
@@ -518,12 +556,19 @@ def derive_grouped_gemm(E, H, I, M, TOPK, route_counts, tile, cu_count,
     else:
         warnings.append("缺 measured_us：只能出预测态，binding=unknown")
 
+    launch_ctas = launch["launch_ctas"]
+    launch_cta_per_cu = launch["launch_cta_per_cu"]
+    resident = launch["resident_cta_per_cu"]
+    occ_ceiling_tf = (_occupancy_ceiling_tf(resident, achievable_tf)
+                      if (denom_issue is None and achievable_tf) else None)
+
     if denom_issue is None and measured_us:
         evidence = _floors(flops, achievable_tf, float(measured_us),
-                           executed_rows, necessary_rows, ctas, cu_count)
+                           executed_rows, necessary_rows,
+                           launch_ctas, launch_cta_per_cu, cu_count, occ_ceiling_tf)
     else:
         evidence = {"compute_floor_us": None, "grid_floor_us": None,
-                    "padding_floor_us": None,
+                    "padding_floor_us": None, "occupancy_floor_us": None,
                     "measured_us": (float(measured_us) if measured_us else None),
                     "residual": None, "residual_ratio": None,
                     "note": "分母或实测缺失，地板不发布"}
@@ -531,7 +576,8 @@ def derive_grouped_gemm(E, H, I, M, TOPK, route_counts, tile, cu_count,
     binding, binding_reason = _binding(
         float(measured_us) if measured_us else None,
         (evidence["compute_floor_us"] if evidence["compute_floor_us"] is not None else 0.0),
-        ctas, cu_count, cta_per_cu, padding_waste, denom_issue)
+        launch_ctas, launch_cta_per_cu, resident, cu_count, ctas,
+        padding_waste_block, denom_issue)
 
     # ---- gather：只认对照实测（discipline ③）-----------------------------
     gather_penalty = None
@@ -556,23 +602,23 @@ def derive_grouped_gemm(E, H, I, M, TOPK, route_counts, tile, cu_count,
 
     # ---- layer（hygon 四层）---------------------------------------------
     tile_flat, tile_basis, tile_best_cfg, tile_spread = _tile_flatness(
-        tile_sweep, float(measured_us) if measured_us else None, ctas, cu_count)
+        tile_sweep, float(measured_us) if measured_us else None, launch_ctas, cu_count)
     tile_is_lever = (tile_flat is False)
     layer, layer_why = _layer_of(
         binding, float(measured_us) if measured_us else None,
         evidence["compute_floor_us"] or 0.0, ctas, cu_count,
-        tile_flat, tile_is_lever, tile_basis)
+        launch_ctas, resident, tile_flat, tile_is_lever, tile_basis)
 
-    # ---- 一致性硬约束：grid 受限 ⇒ layer 必须是 interface_split -----------
-    # 两条判据分开算，但语义上不许矛盾：binding=grid_quantization 说明先撞的是
-    # 「网格/拆分」而不是「实现多做工作」，layer 若是 implementation 就是自相矛盾。
-    if binding == "grid_quantization" and layer != "interface_split":
-        warnings.append("一致性强制：binding=grid_quantization 但判据给出 layer=%s，"
-                        "按『grid 受限 ⇒ interface_split』强制改写（两者不许矛盾）" % layer)
-        layer = "interface_split"
-        layer_why = ("cta_per_cu=%.3f < 1 且 grid<CU ⇒ 先撞的是拆分/接口，"
-                     "不是实现多做工作（由一致性硬约束强制，判据不允许矛盾）"
-                     % (ctas / float(cu_count)))
+    # ---- 一致性硬约束：binding 与 layer 不许矛盾 -------------------------
+    # grid 受限 ⇒ interface_split；occupancy 受限 ⇒ implementation。
+    _EXPECT_LAYER = {"grid_quantization": "interface_split", "occupancy": "implementation"}
+    if binding in _EXPECT_LAYER and layer != _EXPECT_LAYER[binding]:
+        warnings.append("一致性强制：binding=%s 但判据给出 layer=%s，"
+                        "按『%s ⇒ %s』强制改写（两者不许矛盾）"
+                        % (binding, layer, binding, _EXPECT_LAYER[binding]))
+        layer = _EXPECT_LAYER[binding]
+        layer_why = ("由一致性硬约束强制：binding=%s ⇒ layer=%s（判据不允许矛盾）"
+                     % (binding, layer))
 
     # ---- ceiling（算力上限推导）------------------------------------------
     ceiling = _ceiling(achievable_tf if denom_issue is None else None,
@@ -588,6 +634,14 @@ def derive_grouped_gemm(E, H, I, M, TOPK, route_counts, tile, cu_count,
         consumer_actions = ["gather_evidence"]
     else:
         consumer_actions = list(LAYER_ACTIONS[layer])
+    # diagnose 的放行规则（2026-12-02 lead）：withheld=true + layer 已知 ⇒ 可以走但标 low；
+    # withheld=true + layer unknown/measured ⇒ 拒绝 explore。模型只负责给出这两个量。
+    if layer in ("unknown", "measured"):
+        binding_confidence = "none"
+    elif withheld:
+        binding_confidence = "low"
+    else:
+        binding_confidence = "medium"
 
     result = {
         # --- 形状与 tile
@@ -596,15 +650,23 @@ def derive_grouped_gemm(E, H, I, M, TOPK, route_counts, tile, cu_count,
         # --- 行 padding（两个口径都出）
         "necessary_rows": necessary_rows,
         "executed_rows": executed_rows,
+        # padding 两个口径：64 行登记口径（对历史数）+ BM 块级口径（真浪费，判据用它）
         "padding_waste": round(padding_waste, 6) if padding_waste is not None else None,
+        "padding_waste_64row": round(padding_waste, 6) if padding_waste is not None else None,
         "executed_rows_block": executed_rows_block,
         "padding_waste_block": (round(padding_waste_block, 6)
                                 if padding_waste_block is not None else None),
-        "padding_caliber": ("executed_rows/padding_waste = 行粒度 %d 的登记口径；"
-                            "tile.BM=%d 的块级口径见 *_block" % (align, BM)),
-        # --- 网格（block 维口径 + 真实 launch 几何）
-        "ctas": ctas,
-        "cta_per_cu": round(cta_per_cu, 6),
+        "padding_caliber": ("padding_waste/padding_waste_64row = 行粒度 %d 的登记口径；"
+                            "padding_waste_block = tile.BM=%d 块级口径（真浪费，binding 用它）"
+                            % (align, BM)),
+        # --- 网格：block 维（仅对账）vs 真实 launch（判据用后者）
+        "ctas": ctas,                    # 兼容旧字段 = M-block 维，不是 launch CTA 数
+        "ctas_block_dim": ctas,          # M-block 维：cdiv(nslot,BM)+E
+        "cta_per_cu": round(cta_per_cu, 6),   # block 维 / CU（仅对账）
+        "launch_ctas": launch_ctas,      # 真实 launch CTA 数 = ctas_block_dim × n_n_tiles
+        "launch_cta_per_cu": launch_cta_per_cu,
+        "resident_ctas_per_cu": resident,
+        "waves": launch["waves"],
         "cu_count": cu_count,
         "rounds": rounds,
         "launch": launch,
@@ -619,6 +681,7 @@ def derive_grouped_gemm(E, H, I, M, TOPK, route_counts, tile, cu_count,
         # 引擎（loop.py 的 bound-to-class.yaml）只认 compute/memory/mixed，这里给它可消费的别名
         "bound": _bound_of(binding),
         "binding_reason": binding_reason,
+        "binding_confidence": binding_confidence,
         "binding_evidence": evidence,
         "layer": layer,
         "layer_why": layer_why,
@@ -660,12 +723,17 @@ def derive_grouped_gemm(E, H, I, M, TOPK, route_counts, tile, cu_count,
         },
         "warnings": warnings,
         "model_limit": (
-            "只建模 行 padding + grid 量化 + 同形状可达算力地板；LDS bank conflict、"
-            "非 MMA 指令发射/等待、DRAM 延迟与流水线填充、epilogue、sclk 档位、L2 复用"
-            "均未建模（not_accounted，非 0）。ctas 是 block 维口径，真实 launch CTA 更多；"
-            "padding_waste 的 64 行口径与 BM 块级口径不相等。layer 的「tile 全平」若无 "
-            "tile_sweep 实测则是结构性推断。不做绝对耗时预测；换形状/精度/卡/时钟必须重标 "
-            "achievable_tf。"),
+            "只建模 行 padding + occupancy（1 CTA/CU 占空锚点）+ 真实 launch grid + "
+            "同形状可达算力地板；LDS bank conflict、非 MMA 指令发射/等待、DRAM 延迟与"
+            "流水线填充、epilogue、sclk 档位、L2 复用均未建模（not_accounted，非 0）。"
+            "口径：ctas/ctas_block_dim 是 M-block 维（=cdiv(nslot,BM)+E），真实 launch 是"
+            "ctas_block_dim×n_n_tiles；padding_waste_64row(0.078) 是登记口径，"
+            "padding_waste_block(0.156) 是 BM 块级真浪费（binding 用后者）。"
+            "**占空锚点只有两个已知点**：1 CTA/CU → ~90 TF（opt 反推 + 实测验证）；"
+            "2 CTA/CU → **unknown**（本形状无实测，不线性外推、不写「看起来 2 倍」）。"
+            "反证：BK32/LDS32KB 变体（按 LDS 模型可驻 2）实测反而慢 2.2% ⇒ 只降 LDS 不够，"
+            "occupancy 上限不能当精确预测。layer 的「tile 全平」若无 tile_sweep 实测则是"
+            "结构性推断。不做绝对耗时预测；换形状/精度/卡/时钟必须重标 achievable_tf 与锚点。"),
         "confidence": ("low" if (withheld or gap is None) else "medium"),
     }
     return result
@@ -676,8 +744,10 @@ def derive_grouped_gemm(E, H, I, M, TOPK, route_counts, tile, cu_count,
 # --------------------------------------------------------------------------- #
 ROOFLINE_SCHEMA = 1
 ROOFLINE_FIELDS = (
-    "binding", "bound", "layer", "layer_why",
-    "nslot", "flops", "padding_waste", "ctas", "cu_count", "cta_per_cu",
+    "binding", "bound", "layer", "layer_why", "binding_confidence",
+    "nslot", "flops", "padding_waste", "padding_waste_64row", "padding_waste_block",
+    "ctas", "ctas_block_dim", "launch_ctas", "launch_cta_per_cu",
+    "resident_ctas_per_cu", "waves", "cu_count", "cta_per_cu",
     "achieved_tf", "achievable_tf", "gap", "ceiling", "binding_evidence",
     "not_accounted", "withheld_bound",
 )
@@ -747,10 +817,11 @@ def verdict(r, measured_us=None):
                 r.get("tile", {}).get("BK"), r.get("tile", {}).get("warps"),
                 r.get("tile", {}).get("stages")))
     lines.append(shape)
-    lines.append("  CTA(block 维)=%s  cta_per_cu=%.3f  cu=%s  rounds=%s | 真实 launch CTA=%s waves=%s"
-                 % (r.get("ctas"), r.get("cta_per_cu") or 0, r.get("cu_count"),
-                    r.get("rounds"), r.get("launch", {}).get("launch_ctas"),
-                    r.get("launch", {}).get("waves")))
+    lines.append("  CTA block 维=%s  launch_ctas=%s  resident=%.1f CTA/CU  waves=%s  cu=%s"
+                 % (r.get("ctas_block_dim"), r.get("launch_ctas"),
+                    r.get("resident_ctas_per_cu") or 0, r.get("waves"), r.get("cu_count")))
+    lines.append("  cta_per_cu(block)=%.3f  cta_per_cu(launch)=%s  rounds=%s"
+                 % (r.get("cta_per_cu") or 0, r.get("launch_cta_per_cu"), r.get("rounds")))
     lines.append("  padding=%s（64 行口径） / %s（BM 块级）  necessary_rows=%s executed_rows=%s"
                  % (r.get("padding_waste"), r.get("padding_waste_block"),
                     r.get("necessary_rows"), r.get("executed_rows")))
@@ -762,9 +833,10 @@ def verdict(r, measured_us=None):
                     ce.get("grid_bound_tf"), ce.get("occupancy_bound_tf"),
                     ce.get("measured_tf"), ce.get("residual_pct")))
     ev = r.get("binding_evidence") or {}
-    lines.append("  地板：compute=%s µs  padding=%s µs  grid=%s µs  实测=%s µs  残差=%s"
+    lines.append("  地板：compute=%s  padding=%s  grid=%s  occupancy=%s µs  实测=%s µs  残差=%s"
                  % (ev.get("compute_floor_us"), ev.get("padding_floor_us"),
-                    ev.get("grid_floor_us"), ev.get("measured_us"), ev.get("residual")))
+                    ev.get("grid_floor_us"), ev.get("occupancy_floor_us"),
+                    ev.get("measured_us"), ev.get("residual")))
     lines.append("  ⇒ binding = **%s**（layer = %s）" % (r.get("binding"), r.get("layer")))
     lines.append("     %s" % r.get("binding_reason"))
     lines.append("     layer：%s" % r.get("layer_why"))

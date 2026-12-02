@@ -52,13 +52,16 @@ EXPECTED = {
     "padding_waste_range": (0.07, 0.09),
     "ctas": 40,
     "cta_per_cu": 0.625,
-    "binding": "grid_quantization",
+    "binding": "occupancy",
     "achieved_tf": 89.7,
     "achieved_tf_tol": 0.05,
     "gap": 2.39,
     "gap_tol": 0.10,
-    "layer": "interface_split",
+    "layer": "implementation",
     "ceiling_tf_range": (85.0, 95.0),
+    "launch_ctas": 320,
+    "resident_ctas_per_cu": 1,
+    "ctas_block_dim": 40,
 }
 
 
@@ -113,8 +116,14 @@ def main():
     chk("ctas == 40", r["ctas"] == EXPECTED["ctas"], EXPECTED["ctas"], r["ctas"])
     chk("cta_per_cu == 0.625", abs(r["cta_per_cu"] - EXPECTED["cta_per_cu"]) < 1e-9,
         EXPECTED["cta_per_cu"], r["cta_per_cu"])
-    chk("binding == grid_quantization", r["binding"] == EXPECTED["binding"],
+    chk("binding == occupancy", r["binding"] == EXPECTED["binding"],
         EXPECTED["binding"], r["binding"])
+    chk("launch_ctas == 320 且 ≥ CU", r["launch_ctas"] == EXPECTED["launch_ctas"]
+        and r["launch_ctas"] >= r["cu_count"], EXPECTED["launch_ctas"], r["launch_ctas"])
+    chk("resident_ctas_per_cu == 1 < 2", r["resident_ctas_per_cu"] == EXPECTED["resident_ctas_per_cu"],
+        EXPECTED["resident_ctas_per_cu"], r["resident_ctas_per_cu"])
+    chk("ctas_block_dim == 40（仅对账，不参与判据）", r["ctas_block_dim"] == EXPECTED["ctas_block_dim"],
+        EXPECTED["ctas_block_dim"], r["ctas_block_dim"])
     dev = abs(r["achieved_tf"] - EXPECTED["achieved_tf"]) / EXPECTED["achieved_tf"]
     chk("achieved_tf ≈ 89.7 (±5%)", dev <= EXPECTED["achieved_tf_tol"],
         "%.1f±%.0f%%" % (EXPECTED["achieved_tf"], EXPECTED["achieved_tf_tol"] * 100),
@@ -122,8 +131,11 @@ def main():
     gdev = abs(r["gap"] - EXPECTED["gap"]) / EXPECTED["gap"]
     chk("gap ≈ 2.39 (±10%)", gdev <= EXPECTED["gap_tol"],
         "%.2f±%.0f%%" % (EXPECTED["gap"], EXPECTED["gap_tol"] * 100), r["gap"])
-    chk("layer == interface_split", r["layer"] == EXPECTED["layer"],
+    chk("layer == implementation", r["layer"] == EXPECTED["layer"],
         EXPECTED["layer"], r["layer"])
+    chk("binding/layer 一致：occupancy ⇒ implementation",
+        r["binding"] == "occupancy" and r["layer"] == "implementation",
+        "occupancy/implementation", "%s/%s" % (r["binding"], r["layer"]))
     ceil_tf = (r.get("ceiling") or {}).get("max_tf_at_current_grid")
     clo, chi = EXPECTED["ceiling_tf_range"]
     chk("ceiling.max_tf_at_current_grid ∈ [90±5]", ceil_tf is not None and clo <= ceil_tf <= chi,
@@ -132,9 +144,11 @@ def main():
         (r.get("ceiling") or {}).get("measured_tf") is not None
         and abs(r["ceiling"]["measured_tf"] - r["achieved_tf"]) < 0.005,
         r["achieved_tf"], (r.get("ceiling") or {}).get("measured_tf"))
-    chk("binding 与 layer 不矛盾",
-        not (r["binding"] == "grid_quantization" and r["layer"] != "interface_split"),
-        "grid_quantization ⇒ interface_split", "%s / %s" % (r["binding"], r["layer"]))
+    chk("occupancy_floor ≈ 实测（自洽）",
+        abs(r["binding_evidence"]["occupancy_floor_us"] - r["binding_evidence"]["measured_us"])
+        / r["binding_evidence"]["measured_us"] < 0.05,
+        "±5%", "occ_floor=%.2f vs measured=%.2f"
+        % (r["binding_evidence"]["occupancy_floor_us"], r["binding_evidence"]["measured_us"]))
     chk("gather 不被模型自己算出", r["gather"]["attributable"] is False,
         False, r["gather"]["attributable"])
     chk("not_accounted 非空 ⇒ withheld_bound", r["withheld_bound"] is True,
@@ -169,9 +183,11 @@ def main():
     # data caliber (不是验收项，但必须可见)
     chk("route_counts 和 == nslot", sum(ROUTE_COUNTS) == r["nslot"],
         r["nslot"], sum(ROUTE_COUNTS))
-    chk("padding 两口径分离（登记 7.8% / 块级 15.6%）",
-        abs(r["padding_waste_block"] - 0.15625) < 1e-6,
-        0.15625, r["padding_waste_block"])
+    chk("padding 两口径分离（64row 0.078 / block 0.156）",
+        abs(r["padding_waste_64row"] - 0.078125) < 1e-6
+        and abs(r["padding_waste_block"] - 0.15625) < 1e-6,
+        "0.078125 / 0.15625",
+        "%s / %s" % (r["padding_waste_64row"], r["padding_waste_block"]))
 
     print("=" * 96)
     print("grouped_gemm 模型校准 · 真实实测输入 · %s" % os.path.basename(MODEL))
@@ -204,7 +220,10 @@ def main():
     print("          floors: compute=%.2f  padding=%.2f  grid=%.2f µs  measured=%.2f  residual=%.2f"
           % (ev["compute_floor_us"], ev["padding_floor_us"], ev["grid_floor_us"],
              ev["measured_us"], ev["residual"]))
-    print("          binding=%s  layer=%s" % (r["binding"], r["layer"]))
+    print("          launch_ctas=%d resident=%d waves=%d | ctas_block_dim=%d（仅对账）"
+          % (r["launch_ctas"], r["resident_ctas_per_cu"], r["waves"], r["ctas_block_dim"]))
+    print("          binding=%s (%s)  layer=%s" % (r["binding"], r["binding_confidence"],
+                                                   r["layer"]))
     print("          binding_reason=%s" % r["binding_reason"])
     print("          layer_why=%s" % r["layer_why"])
     print("          tile_flat=%s  basis=%s" % (r["tile_flat"], r["tile_flat_basis"]))
