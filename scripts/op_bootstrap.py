@@ -1167,6 +1167,117 @@ def generate(name, title, family, math, shape_text, inputs_text,
     return out
 
 
+def adopt(src_dir, do_register=True):
+    """把**已存在**的一张卡（通常是沙箱里 pyd 出来的）领养进仓库。
+
+    ## 为什么需要它（2026-12-02，卡了 10 小时）
+
+    `generate()` 只能注册**它自己刚建**的卡：三个 sync_* 全在 generate 内部调用，
+    没有外部入口。于是沙箱 `/tmp/e2e/.../op-moe-layer-l1` 跑出 24 条迭代记录后，
+    没有任何一条命令能把它搬进仓库 —— 手搬目录 + 手改 registry/SKILL 必然
+    漏一处，而 `Plugins/ops/tests/test_doc_links.py` 强制三方一致，漏一处就红。
+    代价：这张卡在 /tmp 里躺了 10 小时，24 条记录随时可能随容器重启消失。
+
+    ## 做什么
+
+    1. 读 `contract.yaml` 的 `op:` 得卡名（回退目录名）
+    2. 拷卡目录 → `Plugins/ops/skills/<name>`（排除 __pycache__）
+    3. 拷 atlas 卡 → `Plugins/ops/op-atlas/cards/<name>.yaml`（向上找源仓的 atlas）
+    4. 跑 `register()`：registry.json / ops/SKILL.md / op-atlas/INDEX.md 三处登记
+    5. 写卡内索引 `INDEX.md`
+
+    **不覆盖任何已存在的目标**：宁可报错，也不要把仓库里的东西冲掉。
+    """
+    import shutil
+
+    src = Path(src_dir).resolve()
+    if not src.is_dir():
+        raise ValueError("不是目录：%s" % src)
+    if not (src / "contract.yaml").is_file():
+        raise ValueError("没有 contract.yaml，不像一张卡：%s" % src)
+
+    # 1) 卡名：contract 的 op: 优先
+    name = None
+    for line in (src / "contract.yaml").read_text(encoding="utf-8").splitlines():
+        if line.strip().startswith("op:"):
+            name = line.split(":", 1)[1].strip().strip("\"'")
+            break
+    name = name or src.name
+    if not name.startswith("op-"):
+        name = "op-" + name
+    skill_name = name[3:] if name.startswith("op-") else name
+
+    out = {"src": str(src), "name": name, "written": [],
+           "registered": None, "register_problems": None, "index_error": None}
+
+    # 2) 拷卡目录
+    dst = SKILLS / name
+    if dst.exists():
+        raise ValueError("目标已存在，不覆盖：%s" % dst)
+    shutil.copytree(src, dst,
+                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc", ".pytest_cache"))
+    out["written"].append(str(dst))
+
+    # 3) 找源仓的 atlas 卡（从 src 向上找 op-atlas/cards/<name>.yaml）
+    atlas_src = None
+    # atlas 卡文件名**不带 op- 前缀**（cards/moe-pipeline-fusion.yaml 对应
+    # skills/op-moe-pipeline-fusion），这是本仓的实际约定，别想当然。
+    for p in src.parents:
+        cand = p / "op-atlas" / "cards" / ("%s.yaml" % skill_name)
+        if cand.is_file():
+            atlas_src = cand
+            break
+    card = None
+    if atlas_src is not None:
+        import yaml as _yaml
+        card = _yaml.safe_load(atlas_src.read_text(encoding="utf-8")) or {}
+        # atlas 卡文件名**不带 op- 前缀**（cards/moe-pipeline-fusion.yaml 对应
+        # skills/op-moe-pipeline-fusion），这是本仓的实际约定。
+        cf = CARDS / ("%s.yaml" % skill_name)
+        if not cf.exists():
+            CARDS.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(atlas_src, cf)
+            out["written"].append(str(cf))
+    if card is None:
+        # 没有 atlas 卡就现造一个最小可注册的
+        card = {"id": skill_name, "family": "unknown", "status": "draft",
+                "title": name,
+                "note": "adopt 生成：源目录没有找到 atlas 卡，字段待人工补全"}
+        cf = CARDS / ("%s.yaml" % skill_name)
+        if not cf.exists():
+            CARDS.mkdir(parents=True, exist_ok=True)
+            import yaml as _yaml2
+            cf.write_text(_yaml2.safe_dump(card, allow_unicode=True,
+                                           sort_keys=False), encoding="utf-8")
+            out["written"].append(str(cf))
+        out["written"].append("(atlas 卡缺失，已生成最小卡；字段待人工补全)")
+
+    # 4) 登记（registry / ops/SKILL.md / atlas INDEX）
+    if do_register:
+        import yaml as _yaml
+        skv = []
+        vf = dst / "variants.yaml"
+        if vf.is_file():
+            try:
+                skv = (_yaml.safe_load(vf.read_text(encoding="utf-8")) or {}).get("variants") or []
+            except Exception:                        # noqa: BLE001
+                skv = []
+        probs = register(card, skill_variants=skv)
+        out["registered"] = not probs
+        out["register_problems"] = probs
+
+    # 5) 卡内索引
+    try:
+        idx = write_card_index(dst)
+        if idx.get("path"):
+            out["written"].append(str(idx["path"]))
+        elif idx.get("error"):
+            out["index_error"] = idx["error"]
+    except Exception as e:                           # noqa: BLE001
+        out["index_error"] = str(e)[:200]
+    return out
+
+
 def selftest():
     """**反向优先**：先证明它拦得住那些会让分母出错的输入。"""
     # ① 正常：add 类，2 读 1 写
@@ -1278,10 +1389,21 @@ def main(argv=None):
     ap.add_argument("--no-register", action="store_true",
                     help="只建卡，不登记进 registry / ops/SKILL.md / op-atlas/INDEX.md"
                          "（会导致全仓一致性测试变红；只在调试时用）")
+    ap.add_argument("--adopt", metavar="CARD_DIR",
+                    help="把已存在的一张卡领养进仓库（拷目录 + 三处登记）。"
+                         "给沙箱里 pyd 出来的卡用；不覆盖已存在目标")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest()
+    if a.adopt:
+        try:
+            r = adopt(a.adopt, do_register=not a.no_register)
+        except (ValueError, OSError) as e:
+            print("拒绝：%s" % e, file=sys.stderr)
+            return 1
+        print(json.dumps(r, ensure_ascii=False, indent=2))
+        return 0 if not (r.get("register_problems") or []).__len__() else 1
 
     shapes, task_tag, tol = None, None, None
     if a.from_task:

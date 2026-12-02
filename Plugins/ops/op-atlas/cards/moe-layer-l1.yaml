@@ -1,0 +1,110 @@
+id: moe-layer-l1
+title: moe-layer-l1
+family: moe
+math: 'TODO: 写出数学（moe-layer-l1）'
+status: draft
+layer: kernel
+op_card: Plugins/ops/skills/op-moe-layer-l1
+semantics:
+  formula: 'TODO: 写出数学（moe-layer-l1）'
+  inputs:
+  - x (M,H)
+  - gate_w (E,H)
+  - w1 (E,I,H)
+  - w3 (E,I,H)
+  - w2 (E,H,I)
+  outputs:
+  - y (M,H)
+  traffic_passes:
+    reads: 5
+    writes: 1
+    passes: 6
+    source: bootstrap 按访问模式 layer 推定（**未实测，须用 --actual 校正**）
+  mutates_inputs: []
+variants:
+- repo: in-house
+  library_profile_ref: null
+  file_hint: 本卡 _common.py 的 fp32 参考实现（变体名 ref-heavy）
+  tier: reference
+  role: correctness_only
+  best_for:
+  - 建立本算子的正确性锚与首个可运行基线（现成库没有同名入口）
+  not_for:
+  - 算收益：未优化的参考实现打赢了没有工程意义（baseline-policy 明令禁止）
+  pros:
+  - 与本卡 _common.py 同源，输入构造与语义口径不会漂
+  cons:
+  - 现成库不支持这个算子：要跑只能自研，参考实现的绝对值不代表库的上限
+  source: Plugins/ops/skills/op-moe-layer-l1/_common.py
+  l1_exempt_reason: 自研参考实现，不是可 import 的库函数；真实入口是 op-moe-layer-l1/_common.py 的 reference(x,
+    gate_w, w1, w3, w2) 与 get_runner("ref-heavy")
+ceiling:
+  kind: missing
+  ref: null
+  bound: memory
+  note: bootstrap 生成的空卡：尚无实测天花板，待补
+shapes:
+- s0
+floor_inputs:
+  bytes_mb: 33.571
+  pattern: null
+  t_actual_us: 186.4
+  t_source: results
+  basis: bootstrap 按访问模式 layer 算出：x(read)=4194304B + gate_w(read)=16384B + w1(read)=8388608B
+    + w3(read)=8388608B + w2(read)=8388608B + y(write)=4194304B
+  layer_floor:
+    floor_us: 175.4
+    byte_component_us: 19.4
+    launch_component_us: 156.0
+    n_segments: 6
+    launch_us_per_seg: 26.0
+    note: launch 主导：先做融合 / 合并发射 / CUDA graph，别先调 tiling
+  t_variant: impl-a
+  t_measured_at: '2026-12-02T00:02:28'
+  t_measure_mode: event_isolated
+  evidence: .artifacts/local/op-moe-layer-l1_local/runs/loop/20261202.jsonl
+  t_previous_us:
+  - 597.1
+  - 473.8
+  - 225.0
+  - 186.9
+last_verdict:
+  status: none
+  kb_path: null
+  ratio: null
+  conclusion: bootstrap 新建，尚无实测
+  verified_on: null
+  comparison:
+    baseline: lightop-1000-128
+    baseline_role: competitor
+    cand: impl-a
+    cand_us: 187.4
+    base_us: 581.3
+    ratio: 0.3223
+    significant: true
+    measure_mode: event_isolated
+    verdict: REJECTED_ACCURACY
+    ts: '2026-12-01T23:59:26'
+    alignment:
+      inputs: 5
+      outputs: 1
+      traffic_passes: 6
+      note: 两侧是同一道题的同一入口（impl-a vs lightop 变体），输入输出张量集合完全一致；访存遍数按 layer 推定，未实测
+    semantics_aligned: true
+    not_comparable_to: 单 kernel 的对比（这是整层 6 段流水线，不是单算子）
+  inputs: 5
+  outputs: 1
+  traffic_passes: 6
+baseline_ref:
+  impl: null
+  role: unverified
+  traffic_passes:
+    reads: 5
+    writes: 1
+    passes: 6
+    source: 按 semantics 推定（**未实测，须用 --actual 校正**）
+  no_baseline_reason: 本卡目前只有一条实现 ref-heavy（本卡 _common.py 的 fp32 参考，role=correctness_only）。baseline-policy.yaml
+    既把 correctness_only 排除在性能基准之外，也把 ref-heavy 列进 forbidden_impl_patterns —— 拿它当基准算出的倍数没有工程意义。等有厂商/第三方实现（或本卡自研优化版）时回填
+    impl + role=competitor|best_known，并按实际测量校正 traffic_passes。
+  note: 在补上真基准之前，本卡不许写任何「快多少」
+updated: '2026-12-01'
