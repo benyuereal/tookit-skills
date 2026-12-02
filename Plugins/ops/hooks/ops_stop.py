@@ -150,6 +150,27 @@ def _load_receipts(card):
         return None
 
 
+def _agent_scripts(cwd_p: Path):
+    """agent 自建脚本：attempt 根 / scripts/ 下的 .py（排除 skill/ 与常见交付名）。"""
+    out = []
+    try:
+        for sub in (cwd_p, cwd_p / "scripts"):
+            if not sub.is_dir():
+                continue
+            for f in sorted(sub.glob("*.py")):
+                try:
+                    fr = f.resolve()
+                except OSError:
+                    continue
+                if "/skill/" in str(fr).replace("\\", "/"):
+                    continue
+                # 交付实现文件也算（它产出的数也得能溯源）
+                out.append(f)
+    except OSError:
+        pass
+    return out
+
+
 def check(cwd: str) -> tuple:
     """返回 (rc, reason)。rc=ALLOW 表示可以收工。"""
     cwd_p = _attempt_dir(cwd)
@@ -167,37 +188,60 @@ def check(cwd: str) -> tuple:
     if card is None:
         return ALLOW, ""
 
-    # ② 报告里的时间数字必须可溯源或标 [diag]
-    report = cwd_p / "report.md"
-    if report.is_file():
-        rcpt = _load_receipts(card)
-        if rcpt is not None:
+    # ② 自建脚本必须在报告里标 [diag]（T4 判据）
+    #
+    # **不查"数字溯源"**：报告里引用 `knowledge/best_known.json` 的当前最强值
+    # （如 0.1824 ms）是合法的对比上下文，不是本轮测量结论 → 查数字会误报
+    # （轮 5 实测：Stop 闸两次 fire 拦的都是同一行 0.1824 ms，而 T4 该挂的
+    #  3 个 diag_missing 一个没拦住）。
+    scripts = _agent_scripts(cwd_p)
+    if scripts:
+        report = cwd_p / "report.md"
+        text = ""
+        if report.is_file():
             try:
                 text = report.read_text(encoding="utf-8", errors="replace")
-                nums = rcpt.extract_timing_numbers(text)
-                bad = []
-                for orig, ms, line in nums:
-                    chk = rcpt.check_number(card, ms, what="report.md:%d" % line)
-                    if not chk["ok"]:
-                        bad.append((orig, line))
-                if bad:
-                    shown = ", ".join("%s（第 %d 行）" % (o, l) for o, l in bad[:5])
-                    return BLOCK, (
-                        "交付闸：报告里有 **%d 个数字没有引擎收据也没标 `[diag]`**：%s\n\n"
-                        "两条路：\n"
-                        "  ① 这个数来自 `loop.py run` → 它应当已有收据；若没有，重跑一次\n"
-                        "  ② 这个数来自你自己的脚本 → **在那一行标 `[diag]`**，例如：\n"
-                        "     `- [diag] per-kernel 拆解：gemm1 占 61.2%%（自建 probe 测的，不计入结论）`\n\n"
-                        "标了 `[diag]` 的数字允许存在、允许引用，只是**不计入结论**。"
-                        % (len(bad), shown))
-            except Exception:                           # noqa: BLE001
-                pass
+            except OSError:
+                text = ""
+        names = [p.name for p in scripts]
+        # 每个脚本要么在报告里出现且附近有 [diag]，要么报告里至少有一处
+        # 显式说明"这些是诊断数"。判据宽一点：脚本名出现 + 报告含 [diag] 即可。
+        missing = []
+        for nm in names:
+            if nm not in text:
+                missing.append(nm)
+            elif "[diag]" not in text:
+                missing.append(nm)
+        # 如果报告里连 [diag] 都没有，且确实写了脚本 → 拦
+        if missing or ("[diag]" not in text and scripts):
+            shown = ", ".join(names[:5])
+            return BLOCK, (
+                "交付闸：这一轮你写了 **%d 个自建脚本**（%s），但报告里没有 `[diag]` "
+                "标记把它们标成诊断数。\n\n"
+                "判据：**自建脚本产出的数字是 diagnostic，必须标 `[diag]`，不计入结论**；"
+                "引擎发的收据（`runs/receipts/`）里的数才是 claimable。\n\n"
+                "在 report.md 里加一节即可：\n"
+                "```\n## 诊断数据（[diag]，不计入结论）\n"
+                "- [diag] %s 测的 per-kernel 拆解 / 扫参结果：...\n```\n\n"
+                "标了就不会拦；这些数可以写、可以引用，只是**不算本轮结论**。"
+                % (len(scripts), shown, names[0] if names else "probe"))
 
     # ③ 交付物必须是引擎生成的
+    # ③ 交付物必须是引擎产的（**放宽**：--deliver / --bench-std 都算）
+    #
+    # `detail.delivered_by` 只在 `--deliver` 时写；harness 的 prompt 提示用
+    # `--bench-std`，那样产出的 bench_std 没有这个字段但**同样是引擎写的**。
+    # 所以认三个引擎指纹之一：delivered_by / impl_verified / caliber 五元组。
     detail = doc.get("detail") or {}
-    if not detail.get("delivered_by"):
+    engine_made = bool(
+        detail.get("delivered_by")
+        or doc.get("impl_verified")
+        or doc.get("caliber")
+        or detail.get("generated_by"))
+    if not engine_made:
         return BLOCK, (
-            "交付闸：`results/bench_std.json` 不是引擎写的（缺 `detail.delivered_by`）。\n"
+            "交付闸：`results/bench_std.json` 不像引擎写的"
+            "（缺 `delivered_by` / `impl_verified` / `caliber` 任一引擎指纹）。\n"
             "手搓的交付物不满足「由引擎驱动」的可复现契约。\n\n"
             "重跑一条：\n"
             "  loop.py -C <卡> run <tag> --deliver results/bench_std.json --report report.md"
