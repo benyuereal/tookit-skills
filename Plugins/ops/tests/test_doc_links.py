@@ -85,7 +85,9 @@ NAMES = _index_names()
 
 
 def _skill_dirs():
-    return sorted(p for p in SKILLS.iterdir() if (p / "SKILL.md").is_file())
+    # 夹具卡/夹具 skill 按约定用 zz- 前缀（测试并发时可能尚未 cleanup）
+    return sorted(p for p in SKILLS.iterdir()
+                  if (p / "SKILL.md").is_file() and not p.name.startswith("zz-"))
 
 
 def _path_tokens(text):
@@ -263,7 +265,9 @@ class TestRegistry(unittest.TestCase):
 
 
 def _card_dirs():
-    return [p for p in _skill_dirs() if (p / "contract.yaml").is_file()]
+    # 夹具卡/夹具 skill 按约定用 zz- 前缀（测试并发时可能尚未 cleanup）
+    _skip_fixture = lambda p: not p.name.startswith("zz-")
+    return [x for x in ([p for p in _skill_dirs() if (p / "contract.yaml").is_file()]) if _skip_fixture(x)]
 
 
 def _registered_cards():

@@ -44,7 +44,7 @@
 | 查「这个操作以前谁做过」 | `scripts/atlas_query.py` / `scripts/recall.py` | 图谱查询 / 跨卡检索 |
 | 算分：深度/覆盖/质量 | `scripts/scorecard.py` / `scripts/depth.py` | 三维可机检 |
 
-## 四、全量清单（按角色分组，共 106 个文件）
+## 四、全量清单（按角色分组，共 109 个文件）
 
 ### ① 驱动一次优化（入口）
 
@@ -119,6 +119,8 @@
 |---|---|
 | `scripts/pmc.py` | PMC CSV 的可执行解析器（唯一权威实现） |
 | `scripts/pmc_probe.py` | 逐个数一遍：这个 PMC 字段在本机到底采不采得到 |
+| `scripts/pmc_tools.py` | PMC/XCompute 工具的探测→真采→证据落盘（「确实分析过」的证据链） |
+| `scripts/pmc_kernel_driver.py` | PMC 采集用的真实 kernel 驱动（从卡内 baselines/impl.py 加载） |
 | `scripts/probe_pattern.py` | 访存 run-length 扫描：拿到「这个访问模式自己的带宽上限」 |
 | `scripts/probe_stream.py` | 本机流式带宽实测（只读 / copy / 纯写三种口径分开命名） |
 | `scripts/bw_calibrate.py` | 标定「访存模式 → 可达带宽」的阶梯，产出 bw-ladder.yaml |
@@ -135,6 +137,7 @@
 | `scripts/variant_forge.py` | 从现有 Triton 模板生成**参数化变体** |
 | `scripts/forge_step.py` | 「诊断 → 造变体 → 编译 → 测量」里造+编译的那一环 |
 | `scripts/design_space.py` | 枚举 tile 配置并预测哪个好 |
+| `scripts/method_options.py` | 从方法目录里挑「当前瓶颈轴该试哪些方法」：只排序、不判定 |
 | `scripts/fmla_patch.py` | 给 FlashMLA-das 打 d=512 支持补丁 |
 | `scripts/minimal_repro.py` | kernel 崩了/算错了，用递减实验定位到根因 |
 | `scripts/ablate.py` | 消融归因（纯读：不跑 bench / 不写 runs/ / 不改卡片） |
