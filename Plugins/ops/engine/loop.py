@@ -2543,7 +2543,13 @@ def cmd_status(a):
         last = recs[-1]
         print("最近一次  %s %s → %s" % (last.get("ts"), last.get("tag"), last.get("decision")))
     best = {}
+    _vs_task = []
     for r in recs:
+        # 漏洞1：ACCEPTED_VS_TASK_BASELINE 只赢了题目基线，**不是**当前最强 ——
+        # 不能混进「最强」（混进去就等于把假胜利再展示一遍）。
+        if r.get("decision") == DECISION_VS_TASK_BASELINE:
+            _vs_task.append(r)
+            continue
         if r.get("decision", "").startswith("ACCEPTED") and r.get("decision") != "ACCEPTED_NUMERICS_PENDING_E2E":
             key = r["skv"]
             if key not in best or r["cand_ms"] < best[key]["cand_ms"]:
@@ -2552,6 +2558,10 @@ def cmd_status(a):
         r = best[skv]
         print("最强      SKV=%-7d %-14s %.4f（base %.4f，%+.1f%%）"
               % (skv, r["tag"], r["cand_ms"], r["base_ms"], r["delta_pct"]))
+    if _vs_task:
+        print(_c("caveat  有 %d 条记录判定 %s（只赢了题目基线，不是当前最强）——"
+                 "不进「最强」列表、不可晋升；要声称打赢最强，请换当前最强作 base 重测"
+                 % (len(_vs_task), DECISION_VS_TASK_BASELINE), WARN))
     runnable = [c for c in pend if not budget_problems(cands, tags={c.get("id")})]
     if runnable:
         print("\n下一步：")
@@ -3392,6 +3402,12 @@ def can_promote(card, tag):
     mad = max(float(rec.get("mad") or rec.get("base_mad") or 0.0), 1e-6)
     if new_ms > old_ms - 3 * mad:
         return False, "新基线更慢（%.4f → %.4f ms），这是降级" % (old_ms, new_ms), {}
+    # ④' 只赢题目基线的记录不许晋升（漏洞1：base≠当前最强时判定已降级，
+    #     这里再兜一层 —— 否则手工 promote 能把弱参照写回基线）。
+    if rec.get("base_is_best") is False:
+        return False, ("记录判定 %s（base=%s 不是该 shape 的当前最强），不许晋升："
+                       "先换当前最强作 base 重测"
+                       % (rec.get("decision"), rec.get("base_variant")), {})
     # ④ 不能是同一份代码（防自己跟自己比）
     hist = _read_history(card)
     new_sha = (five.get("code") or {}).get("impl_sha256")
