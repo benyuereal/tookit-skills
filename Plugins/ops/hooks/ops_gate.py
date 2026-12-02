@@ -114,8 +114,13 @@ def _guard_artifact_write(payload):
 
 
 # ---------------------------------------------------------------- T2 摸底门
-#: 前 N 次工具调用内必须碰引擎（业主要求 T2 ≥9/10）
+#: 判据：前 N 次工具调用内必须碰引擎（业主定的 T2 口径，不改）
 T2_BUDGET = 10
+#: **硬拦阈值**：从第几次起拒绝非引擎 Bash。
+#: 实测（2026-12-03 02:0x）开到 10 才拦 → agent 第 12 次被拒、第 13 次才碰引擎，
+#: T2 必然 late。提前到 5：Skill×2 + 3 次 Bash 摸底后就被推去 `loop.py status`，
+#: 算上拦不到的 Read，首次引擎落在 6–9 次，满足 T2 ≤10。
+T2_DENY_AT = 5
 
 
 def _transcript_stats(payload):
@@ -179,19 +184,19 @@ def _t2_gate(payload):
     n, engine_seen = _transcript_stats(payload)
     if n is None or engine_seen:
         return ALLOW, "", ""              # 读不到 transcript / 已碰引擎 → 放行
-    if n < T2_BUDGET:
+    if n < T2_DENY_AT:
         return ALLOW, "", (
-            "T2 提示：已用 %d/%d 次工具调用，还没碰引擎。"
+            "T2 提示：已用 %d 次工具调用，还没碰引擎。"
             "引擎的 `loop.py status` 会直接告诉你下一步跑哪条，"
             "先落一条账再回头读源码 —— 读了源码但没有账本，这轮出不了交付物。"
-            % (n, T2_BUDGET))
+            % n)
     return BLOCK, (
-        "T2 门：前 %d 次工具调用没有碰引擎（现在第 %d 次）。\n"
+        "T2 门：已用 %d 次工具调用（判据要求前 %d 次内碰引擎），还没碰引擎。\n"
         "先跑引擎拿到账本，再回来读源码 —— 否则这轮没有可交付的数字。\n\n"
         "最短路径：\n"
         "  python3 -I <skill>/Plugins/ops/engine/loop.py -C <卡> status\n"
         "  # 或直接：loop.py -C <卡> run impl-a --bench-std results/bench_std.json --report report.md"
-        % (T2_BUDGET, n)), ""
+        % (n, T2_BUDGET)), ""
 
 
 # ---------------------------------------------------------------- L4 进度门
