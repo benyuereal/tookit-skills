@@ -197,6 +197,52 @@ def check_card(card):
                 add("--shapes 与某道题面一致", None,
                     "WARN: shapes=%s 在题面里找不到（复用到别的题会判 "
                     "invalid:deliverable_schema）" % sorted(keys)[:6])
+
+    # 8) 候选里有没有「预期更快」的方向（ASSESS-op-moe-layer-l1 §5）
+    # 一张卡可以永远只跑「预期更慢」的负对照：每次都得 REJECTED_NO_GAIN，
+    # 而所有门禁全绿 —— 因为「正确拒绝」和「找不到更好的」在现有指标下无法区分。
+    # 负对照是合法阶段，所以只 WARN，不 FAIL；但必须让它可见。
+    exps = _candidate_expects(card)
+    if exps is None:
+        add("候选里有预期更快的方向", None, "candidates.yaml 不可解析，未校验")
+    elif not exps:
+        add("候选里有预期更快的方向", None,
+            "WARN: 候选都没写 expect，无法判断有没有增长方向")
+    else:
+        grew = [e for e in exps if ("快" in e and "慢" not in e)]
+        if grew:
+            add("候选里有预期更快的方向", True, "%d 条预期更快" % len(grew))
+        else:
+            add("候选里有预期更快的方向", None,
+                "WARN: %d 条候选无一条预期更快（全是负对照）——能拒绝，但没在试变快"
+                % len(exps))
+    return out
+
+
+def _candidate_expects(card):
+    """candidates.yaml 里所有候选的 `expect` 字段；不可解析返回 None，没有返回 []。
+
+    卡有两种顶层格式（见 engine/card.py），这里只认 dict + `candidates` 列表。
+    """
+    cand = card / "candidates.yaml"
+    if not cand.is_file():
+        return []
+    try:
+        cd = _parse_yaml(cand)
+    except Exception:                                # noqa: BLE001
+        return None
+    if not isinstance(cd, dict):
+        return []
+    rows = cd.get("candidates")
+    if not isinstance(rows, list):
+        return []
+    out = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        e = r.get("expect")
+        if e:
+            out.append(str(e))
     return out
 
 
