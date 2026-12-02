@@ -8,8 +8,9 @@
   4. 地板判定按「达成率 ≥ 阈值」判 at_floor，阈值默认 85%
 
 用法（库）：
-    from opbench import bench_fn, significant, floor_status, emit_metric
+    from opbench import bench_fn, timeit, significant, floor_status, emit_metric
     s = bench_fn(lambda: kernel(...), warmup_ms=25, rep_ms=100, repeats=3)
+    t = timeit(lambda: kernel(...))          # 官方计时入口：计时 + 自动发收据
     ok, ratio, why = significant(base, s)
     print(floor_status(1020, 1200))
 
@@ -105,7 +106,7 @@ def _cuda_available():
 
 
 def _time_batch(fn, iters):
-    """执行 iters 次 fn 并返回每次的平均毫秒数。"""
+    """执行 iters 次 fn 并返回每次的平均毫秒数（event_batched：一轮一个 event 对）。"""
     if _cuda_available():
         import torch
         torch.cuda.synchronize()
@@ -161,6 +162,196 @@ def _read_clock_mhz(device=None):
     if device is not None and 0 <= device < len(vals):
         return vals[device]
     return max(vals)
+
+
+# ---------------------------------------------------------------- 收据（L2a）
+
+#: receipts.py 相对仓库根的位置（scripts/ 不是包，engine/ 也不在 sys.path 上）
+_RECEIPTS_REL = ("Plugins", "ops", "engine", "receipts.py")
+#: 卡的标记文件：从 cwd 往上找最近一张卡
+_CARD_MARKER = "candidates.yaml"
+#: 本函数能真实施加的计时口径（**不许**标一个自己没实现的口径）
+TIMEIT_MODES = ("event_batched", "event_isolated", "wall_clock")
+
+_receipts_mod = None
+
+
+def _receipts():
+    """懒加载 `Plugins/ops/engine/receipts.py`（唯一真源，本文件不重复实现）。"""
+    global _receipts_mod
+    if _receipts_mod is not None:
+        return _receipts_mod
+    import importlib.util
+    from pathlib import Path
+    path = Path(__file__).resolve().parents[1] / Path(*_RECEIPTS_REL)
+    spec = importlib.util.spec_from_file_location("opbench_receipts", str(path))
+    if spec is None or spec.loader is None:
+        raise ImportError("opbench.timeit 找不到收据实现：%s" % path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    _receipts_mod = mod
+    return mod
+
+
+def find_card(start=None):
+    """从 start（默认 cwd）往上找最近一张卡：含 `candidates.yaml` 的目录。找不到 → None。"""
+    import os
+    from pathlib import Path
+    p = Path(str(start or os.getcwd())).expanduser()
+    if not p.is_absolute():
+        p = Path(os.getcwd()) / p
+    p = Path(os.path.abspath(os.path.normpath(str(p))))
+    if p.is_file():
+        p = p.parent
+    for d in (p, *p.parents):
+        if (d / _CARD_MARKER).is_file():
+            return d
+    return None
+
+
+def _resolve_card(card, cwd=None):
+    """收据写到哪张卡。显式 card 优先；否则 cwd 往上找；找不到 → None（**不编假 card**）。"""
+    import os
+    from pathlib import Path
+    if card is not None:
+        p = Path(str(card)).expanduser()
+        if not p.is_absolute():
+            p = Path(str(cwd or os.getcwd())) / p
+        p = Path(os.path.abspath(os.path.normpath(str(p))))
+        if p.is_dir() and (p / _CARD_MARKER).is_file():
+            return p
+        return None                       # 给了卡但找不到 → 不写，绝不凭空建卡
+    return find_card(cwd)
+
+
+def _time_batch_mode(fn, iters, mode):
+    """按声明口径跑一轮；口径必须是本函数真的实现了的。"""
+    if mode == "wall_clock":
+        t0 = time.perf_counter()
+        for _ in range(iters):
+            fn()
+        return (time.perf_counter() - t0) * 1000.0 / max(iters, 1)
+    if not _cuda_available():
+        raise RuntimeError("measure_mode=%s 需要 GPU（torch.cuda 不可用）" % mode)
+    if mode == "event_batched":
+        return _time_batch(fn, iters)
+    if mode == "event_isolated":
+        import torch
+        torch.cuda.synchronize()
+        total = 0.0
+        for _ in range(iters):
+            start = torch.cuda.Event(enable_timing=True)
+            end = torch.cuda.Event(enable_timing=True)
+            start.record()
+            fn()
+            end.record()
+            torch.cuda.synchronize()
+            total += start.elapsed_time(end)
+        return total / max(iters, 1)
+    raise ValueError("未实现的测量口径：%r" % mode)
+
+
+def timeit(fn, *, name=None, warmup=5, iters=30, repeats=3, card=None,
+           cwd=None, measure_mode=None, shape=None, base_ms=None,
+           base_variant=None, cand_variant=None, run_stdout=None,
+           env=None, extra=None):
+    """**官方计时入口**：多轮中位 + 自动发收据（调用者写不了收据，只有这里能发）。
+
+    参数：
+      fn            无参可调用对象
+      warmup        预热次数（不计入样本）
+      iters         每轮迭代次数
+      repeats       轮数；取各轮中位数（median across rounds）
+      card          卡名或路径。None → 从 cwd 往上找 `candidates.yaml`；
+                    找不到就**不写收据**，返回 `receipt_skipped: "no card"`（不编假卡）
+      measure_mode  计时口径。None → GPU 上 event_batched，CPU 上 wall_clock；
+                    只接受本文件真的实现了的口径（不实现的不许标）
+      run_stdout    绑定到收据的 stdout 文本；None → 自动捕获本次计时期间的 stdout
+      env/shape/base_variant/cand_variant/base_ms/extra  原样写进收据
+
+    返回 dict：median_ms / mad_ms / min_ms / max_ms / n / iters / warmup /
+    measure_mode / stdout / caliber / ts，以及
+      - `receipt_path`（写成功）或 `receipt_skipped`（没卡，数字只能 diagnostic）
+    收据落在 `<卡>/runs/receipts/<receipt_id>.json`，含 `run_stdout_sha256`
+    —— 把这张收据钉到**这一次**测量的 stdout 上（借旧收据证新数会对不上）。
+    写收据失败会抛异常（fail-closed：没有收据就没有 claimable 数）。
+    """
+    import contextlib
+    import io
+
+    if not callable(fn):
+        raise TypeError("opbench.timeit 需要无参可调用对象")
+    iters, warmup, repeats = int(iters), int(warmup), int(repeats)
+    if iters < 1 or repeats < 1 or warmup < 0:
+        raise ValueError("iters/repeats 必须 >=1，warmup 必须 >=0（得到 %r/%r/%r）"
+                         % (iters, repeats, warmup))
+    mode = measure_mode or ("event_batched" if _cuda_available() else "wall_clock")
+    if mode not in TIMEIT_MODES:
+        raise ValueError("未知 measure_mode=%r（支持：%s）"
+                         % (mode, " / ".join(TIMEIT_MODES)))
+    card_dir = _resolve_card(card, cwd)
+
+    def _run():
+        if warmup:
+            _time_batch_mode(fn, warmup, mode)
+        return [_time_batch_mode(fn, iters, mode) for _ in range(repeats)]
+
+    buf = io.StringIO() if run_stdout is None else None
+    if buf is not None:
+        with contextlib.redirect_stdout(buf):
+            samples = _run()
+        stdout_text = buf.getvalue()
+    else:
+        samples = _run()
+        stdout_text = run_stdout
+
+    out = summarize(samples)
+    result = {
+        "name": name,
+        "median_ms": out["median_ms"],
+        "mad_ms": out["mad_ms"],
+        "min_ms": out.get("min_ms"),
+        "max_ms": out.get("max_ms"),
+        "n": out["n"],
+        "repeats": repeats,
+        "iters": iters,
+        "warmup": warmup,
+        "measure_mode": mode,
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "stdout": stdout_text,
+        "caliber": {"what": "callable", "alloc": "depends_on_fn", "state": "hot",
+                    "timer": mode},
+    }
+    if card_dir is None:
+        # **不编假 card**：没卡就没有收据，这批数只能是 diagnostic
+        result["receipt_skipped"] = "no card"
+        return result
+
+    receipts = _receipts()
+    env_full = dict(env or {})
+    if mode.startswith("event_") and "sclk_mhz" not in env_full:
+        env_full["sclk_mhz"] = _read_clock_mhz()
+    receipt = receipts.build(
+        issued_by="opbench.timeit",
+        card=card_dir.name,
+        measure_mode=mode,
+        base_ms=base_ms,
+        cand_ms=result["median_ms"],
+        iters=iters,
+        warmup=warmup,
+        shape=shape,
+        base_variant=base_variant,
+        cand_variant=cand_variant,
+        env=env_full,
+        run_stdout=stdout_text,
+        extra=dict(extra or {}, repeats=repeats, name=name) if (extra or name) else None,
+    )
+    path = receipts.write(card_dir, receipt)      # fail-closed：写不出就抛
+    result["receipt_path"] = str(path)
+    result["receipt_id"] = receipt["receipt_id"]
+    result["card"] = str(card_dir)
+    return result
 
 
 # ---------------------------------------------------------------- 输出
@@ -221,6 +412,16 @@ def selftest():
     t = bench_fn(lambda: sum(range(1000)), warmup_ms=5, rep_ms=20, repeats=2, min_iters=2)
     assert t["median_ms"] is not None and t["n"] == 2, t
     print("[ok] bench_fn      median=%.4f ms (timer=%s)" % (t["median_ms"], t["caliber"]["timer"]))
+
+    # timeit：计时 + 「没卡不编假卡」；用临时 cwd 保证不会往真卡写收据
+    import tempfile
+    with tempfile.TemporaryDirectory() as td:
+        tt = timeit(lambda: sum(range(100)), warmup=1, iters=3, repeats=2,
+                    cwd=td, measure_mode="wall_clock")
+        assert tt["median_ms"] is not None and tt["n"] == 2, tt
+        assert tt.get("receipt_skipped") == "no card", tt
+    print("[ok] timeit        median=%.6f ms，无卡 -> receipt_skipped=no card"
+          % tt["median_ms"])
 
     line = emit_metric(op="demo", variant="v1", shape="s1", ms=1.2345, status="ok")
     assert line.startswith("METRIC ") and "ms=1.2345" in line, line
