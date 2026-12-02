@@ -113,6 +113,75 @@ def _guard_artifact_write(payload):
                    "你要记的结论请走 loop.py record / run。")
 
 
+# ---------------------------------------------------------------- T4 报告门
+def _agent_py_files(cwd):
+    """attempt 里 agent 自建的 .py（排除 skill/ 与常见交付名）。"""
+    out = []
+    try:
+        base = pathlib.Path(str(cwd or ".")).resolve()
+    except (OSError, ValueError):
+        return out
+    for sub in (base, base / "scripts"):
+        try:
+            if not sub.is_dir():
+                continue
+        except OSError:
+            continue
+        for f in sorted(sub.glob("*.py")):
+            try:
+                fr = f.resolve()
+            except OSError:
+                continue
+            if "/skill/" in str(fr).replace("\\", "/"):
+                continue
+            out.append(f)
+    return out
+
+
+def _t4_report_gate(payload):
+    """T4：写 `report.md` 时，若 attempt 里有自建脚本，报告必须标 `[diag]`。
+
+    返回 (rc, reason)。**只在目标文件是 report.md 时生效。**
+    """
+    tool = payload.get("tool_name") or ""
+    if tool not in WRITE_TOOLS:
+        return ALLOW, ""
+    ti = payload.get("tool_input") or {}
+    target = str(ti.get("file_path") or ti.get("notebook_path") or ti.get("path") or "")
+    if not target or not target.replace("\\", "/").endswith("report.md"):
+        return ALLOW, ""
+    cwd = payload.get("cwd") or ""
+    if not cwd:
+        try:
+            cwd = str(pathlib.Path(target).resolve().parent)
+        except (OSError, ValueError):
+            return ALLOW, ""
+    scripts = _agent_py_files(cwd)
+    if not scripts:
+        return ALLOW, ""                       # 没自建脚本 → 不归 T4 管
+    # 本次要写的内容（Write 用 content；Edit 用 new_string）
+    body = str(ti.get("content") or ti.get("new_string") or "")
+    if "[diag]" in body:
+        return ALLOW, ""
+    # Edit 可能不改那一节：读现有文件看有没有
+    try:
+        cur = pathlib.Path(target)
+        if cur.is_file() and "[diag]" in cur.read_text(encoding="utf-8", errors="replace"):
+            return ALLOW, ""
+    except OSError:
+        pass
+    names = ", ".join(p.name for p in scripts[:5])
+    return BLOCK, (
+        "T4 门：这一轮你写了 **%d 个自建脚本**（%s），但 `report.md` 里没有 `[diag]` 标记。\n\n"
+        "判据：**自建脚本产出的数字是 diagnostic，必须标 `[diag]`，不计入结论**；"
+        "引擎发的收据（`runs/receipts/`）里的数才是 claimable。\n\n"
+        "在报告里加一节再写：\n"
+        "```\n## 诊断数据（[diag]，不计入结论）\n"
+        "- [diag] %s 测的 per-kernel 拆解 / 扫参结果：...\n```\n\n"
+        "加了 `[diag]` 这个写操作就放行。这些数可以写、可以引用，只是不算本轮结论。"
+        % (len(scripts), names, scripts[0].name))
+
+
 # ---------------------------------------------------------------- T2 摸底门
 #: 判据：前 N 次工具调用内必须碰引擎（业主定的 T2 口径，不改）
 T2_BUDGET = 10
@@ -577,6 +646,14 @@ def main():
     if _grc == BLOCK:
         print(_gwhy, file=sys.stderr)
         _emit_decision(_gwhy)
+        return BLOCK
+    # T4 报告门：写 report.md 时检查自建脚本有没有标 [diag]
+    # **前移到写报告时刻**，因为 Stop 事件在被预算杀的 rep 上根本不触发
+    # （轮 5 实测：10 个 rep 只有 3 个到达 Stop）。
+    _t4rc, _t4why = _t4_report_gate(payload)
+    if _t4rc == BLOCK:
+        print(_t4why, file=sys.stderr)
+        _emit_decision(_t4why)
         return BLOCK
     # T2 摸底门：前 10 次工具调用内必须碰引擎（针对失效 B「根本没试」）
     _t2rc, _t2why, _t2ctx = _t2_gate(payload)
