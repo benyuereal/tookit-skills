@@ -1,10 +1,34 @@
 # ARCHITECTURE —— 算子优化引擎的实际形状
 
+> 文档索引见 [`README.md`](README.md)。本文是**唯一架构入口**：静态结构、组件、数据流、约束。
+
 > 配套的可视化版本：[`architecture.html`](./architecture.html)（单文件、内联 SVG）。
 >
 > 本文只写**在仓库里核实过**的事实：文件存在、函数存在、调用关系存在。
 > 架构边界与禁令的完整论证见 [`ENGINE.md`](./ENGINE.md)；按任务找文件的清单见
 > [`CODE_MAP.md`](./CODE_MAP.md)；给人用的操作说明见 [`HOW-TO-USE.md`](./HOW-TO-USE.md)。
+
+---
+
+## 〇、三层分离：本文的骨架
+
+> 整合自原 `ARCH-SUMMARY.md`（已归档）。这是理解全文的钥匙。
+
+| 层 | 职责 | 我们对应什么 | 不变量 |
+|---|---|---|---|
+| **Skill**（聪明地做）| 流程知识、判断规则、步骤依赖 | 169 个 `SKILL.md`（`op-optimize` 主入口）+ `CLAUDE.md` | `name` 必须 == 目录名；`description` 写用户口语 |
+| **脚本**（可信地做）| 输入输出确定、结果必须可信 | `engine/loop.py`（六道门）+ 88 个 `scripts/` | 测量只能走 `loop.py run`；判定只有一份实现 |
+| **Hook**（必须做）| 生命周期触发，100% 确定性 | `Plugins/ops/hooks/`（SessionStart + PreToolUse）| 提示词是请求，Hook 才是保证 |
+
+**三条铁律**：
+1. **正确性先于性能** —— 精度不过的候选不许计时
+2. **计时必须可信** —— 五元组 + 同进程 A/B + 配对裁决，不许用单次最快值
+3. **一次只改一个变量** —— 多个同时改无法归因
+
+**同一件事的三种问法**：
+- 「系统长什么样」→ 本文
+- 「一个需求进来怎么走」→ [`FLOW.md`](FLOW.md)
+- 「下一步该干什么」→ [`ARCH-COORDINATOR.md`](ARCH-COORDINATOR.md)
 
 ---
 

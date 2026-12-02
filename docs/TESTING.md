@@ -7,7 +7,7 @@
 > 会不会按流程做事」才进 L3。反着用 —— 拿 L3 去测一个 `assert os.path.isfile`
 > 能回答的问题 —— 就是把钱烧在语义检查上，而且一次跑 40 分钟。
 
-> 2026-12-02 立项背景（见 `docs/ARCH-SUMMARY.md`）：我们原来只有「176 个
+> 2026-12-02 立项背景（见 `updates/archive/docs-2026-12-02/ARCH-SUMMARY.md`）：我们原来只有「176 个
 > pytest」这一层，没分层、缺「已知会错 fixture 必须被拒」的负例；Hook 刚有
 > 第一个成员（`Plugins/ops/hooks/gate_check.py`），没有 L1/L2 覆盖。
 > 本文档把四层定下来，并给出每层的命令、成本与现有覆盖。
@@ -196,7 +196,7 @@ python3 -m harness.launch --task moe-gating-l1 --arm C --budget 1800
 
 ## 7. 现有「176 个 pytest」归类
 
-**先澄清口径**：`docs/ARCH-SUMMARY.md` 里写的「176 个 pytest」是**测试文件数**
+**先澄清口径**：`updates/archive/docs-2026-12-02/ARCH-SUMMARY.md` 里写的「176 个 pytest」是**测试文件数**
 （`find Plugins -name 'test_*.py' | wc -l`），不是用例数。`pytest.ini` 的
 `testpaths = Plugins/ops`，默认只收集 ops 插件 —— 2026-12-02 实测收集 **1391 条
 用例**（含本轮新增 100 条）。本轮新增 3 个文件后文件总数为 **179**：
@@ -318,4 +318,4 @@ Python 3.10.12、pytest 9.1.1。
 - `Plugins/dcu-*` 的 71 个测试文件不在默认 `testpaths`；直接跨插件收集有
   63 个 import 错误（依赖各自插件运行环境），故未纳入每提交 CI。
 - L3 的单臂验证（`Skill` 是否真被调用、hook 是否真拦住）尚未跑 —— 这是
-  `docs/ARCH-SUMMARY.md` §7 的关键验收，改实验条件后三臂必须一起重跑。
+  `updates/archive/docs-2026-12-02/ARCH-SUMMARY.md` §7 的关键验收，改实验条件后三臂必须一起重跑。
