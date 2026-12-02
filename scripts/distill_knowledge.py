@@ -49,6 +49,23 @@ import sys
 import time
 from pathlib import Path
 
+
+def _claimable_mode(m) -> bool:
+    """口径是否可 claim。**唯一真源**是 `scripts/measure_mode.py`。"""
+    try:
+        import importlib.util
+        from pathlib import Path
+        p = Path(__file__).resolve().parent / "measure_mode.py"
+        spec = importlib.util.spec_from_file_location("_dm_claim", str(p))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return bool(mod.claimable(m))
+    except Exception:                       # noqa: BLE001
+        # 兜底：两种 claimable 口径（与 measure_mode.py 的 MODES 一致）
+        return str(m) in ("event_isolated", "event_batched")
+
+
+
 REPO = Path(__file__).resolve().parents[1]
 
 # 五元组：口径指纹 / 实现哈希 / 时钟 / 争用 / 分母变体。
@@ -125,7 +142,7 @@ def _accepted(decision) -> bool:
 
 def candidates_of(rec: dict) -> list:
     """一条记录能贡献的候选测量（0~2 个），见模块 docstring 的采纳规则。"""
-    if str(rec.get("measure_mode")) != "event_isolated":
+    if not _claimable_mode(rec.get("measure_mode")):  # event_batched 与 event_isolated 都可 claim（见 measure_mode.py）
         return []
     five = _five(rec)
     if five is None:

@@ -142,6 +142,8 @@ def _measure_mode(card_dir: Path) -> str:
             if i + 1 < len(args) and args[i + 1].strip():
                 return args[i + 1].strip()
     # 取不到不是「没有口径」，而是「按唯一可 claim 的口径」。
+    # 2026-12-02：口径不是只有 event_isolated —— event_batched 同样可 claim
+    # （与 opbench/harness 同协议）。这里返回**当前卡的**口径，取不到再回落。
     return "event_isolated"
 
 
