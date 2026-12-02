@@ -1,5 +1,5 @@
 ---
-name: moe-layer-l1
+name: op-moe-layer-l1
 description: "整层 MoE（E=8, topk=2, H=1024, I=512）。输入 x[M,H] / gate_w[E,H] / w1,w3[E,I,H] / w2[E,H,I]，输出 y[M,H]。gfx938 已实测 26 轮，起点实现见 baselines/impl.py。"
 ---
 

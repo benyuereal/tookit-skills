@@ -1,5 +1,5 @@
 ---
-name: gated-add
+name: op-gated-add
 description: "门控残差加。输入 x:bf16[M,H], gate:bf16[M,H]，输出 y:bf16[M,H]。用途：(bootstrap 生成，待补真实场景描述)。触发场景：(待补)。不适用：(待补)。"
 ---
 

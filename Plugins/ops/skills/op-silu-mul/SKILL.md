@@ -1,5 +1,5 @@
 ---
-name: silu-mul
+name: op-silu-mul
 description: "SiLU 门控乘。输入 x1:bf16[M,H], x2:bf16[M,H]，输出 y:bf16[M,H]。用途：(bootstrap 生成，待补真实场景描述)。触发场景：(待补)。不适用：(待补)。"
 ---
 

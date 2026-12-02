@@ -1,5 +1,5 @@
 ---
-name: op-moe-gating-softmax-topk
+name: op-moe-gating-curated
 description: "MoE gating: row softmax then top-k (raw probs, no renorm)。输入 gating_output:float32[M,E]，输出 topk_weights:float32[M,TOPK], topk_indices:int32[M,TOPK]。用途：(bootstrap 生成，待补真实场景描述)。触发场景：(待补)。不适用：(待补)。"
 ---
 
