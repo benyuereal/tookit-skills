@@ -2769,6 +2769,39 @@ def _shape_name_of(card, params):
 
 
 
+def _same_file_sha_in_card(path, card):
+    """卡内有没有和 `path` **内容完全相同**的 .py？有就返回那份（可导入）。
+
+    ## 为什么（2026-12-03 轮 2 实测 rep10）
+
+    agent 常把卡内 `baselines/impl.py` 拷成 `scripts/impl_b.py` 再改一点。
+    拷贝件保留 `import kernels`，但 kernels 只在 `baselines/` —— harness 精度门
+    只把 impl 所在目录加 sys.path → `ModuleNotFoundError: No module named 'kernels'`。
+
+    内容完全相同的拷贝件 → 直接用卡内原件（兄弟依赖就在旁边，导得进）。
+    """
+    try:
+        import hashlib as _h
+        src = Path(str(path))
+        if not src.is_file():
+            return None
+        want = _h.sha256(src.read_bytes()).hexdigest()
+        card_p = Path(str(card))
+        if not card_p.is_dir():
+            return None
+        for f in card_p.rglob("*.py"):
+            try:
+                if not f.is_file() or f.resolve() == src.resolve():
+                    continue
+                if _h.sha256(f.read_bytes()).hexdigest() == want:
+                    return f
+            except OSError:
+                continue
+    except (OSError, ValueError):
+        return None
+    return None
+
+
 def _agent_impl_candidates(cwd=None, card=None):
     """扫 agent 自己写的实现文件，返回 [(Path, entry, nargs)]。
 
@@ -2831,7 +2864,13 @@ def _agent_impl_candidates(cwd=None, card=None):
                     nargs = len(node.args.args) + len(node.args.kwonlyargs)
                     if nargs >= 4:
                         out.append((fr, node.name, nargs))
-    return out
+    # **内容相同就用卡内那份**：agent 拷贝卡内实现时，兄弟依赖（kernels 等）
+    # 在卡内是就位的，harness 的精度门才导得进（rep10 实测 ModuleNotFoundError）。
+    fixed = []
+    for (_f, _n, _a) in out:
+        _orig = _same_file_sha_in_card(_f, card) if card is not None else None
+        fixed.append((_orig if _orig is not None else _f, _n, _a))
+    return fixed
 
 
 def _impl_from_variant_runner(card, variants):
