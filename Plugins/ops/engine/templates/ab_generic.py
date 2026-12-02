@@ -102,6 +102,10 @@ def _measure(fn, inp, rounds, warmup_ms, rep_ms, mode):
         for _ in range(5):          # warmup
             _timed()
         vals = [_timed() for _ in range(max(3, rounds * 7))]
+        # **必须记下真实迭代数**：不记的话 bench_std.iters 会退回 rounds(=3)，
+        # 而实际测了 21 次 —— 「0.1864 是 3 次还是 21 次的中位」就答不出来
+        # （2026-12-02 评估实测：24 条记录里 iters 全缺）。
+        _LAST_ITERS["n"] = len(vals)
         med, mad = _median(vals)
         return med, mad, min(vals)
 
