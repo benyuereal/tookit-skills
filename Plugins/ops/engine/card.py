@@ -314,13 +314,3 @@ def atlas_id(card):
     return n[3:] if n.startswith("op-") else n
 
 
-def atlas_card_path(card, repo_root):
-    """atlas 卡路径。`repo_root` 由调用方传（engine 不知道自己被装到哪）。"""
-    return _as_path(repo_root) / "Plugins/ops/op-atlas/cards" / ("%s.yaml" % atlas_id(card))
-
-
-def load_atlas_card(card, repo_root):
-    """读 atlas 卡（floor_inputs / variants 的登记处）。读不到返回 {}。"""
-    p = atlas_card_path(card, repo_root)
-    d = read_yaml(p, {})
-    return d if isinstance(d, dict) else {}

@@ -370,23 +370,6 @@ def build_card(name, title, family, math, shape, inputs, outputs, pattern):
     }
 
 
-def build_contract(name, math, inputs, outputs):
-    """最小 contract：ULP 容差（bf16 输出按量级判）+ 三条不变量。"""
-    tol = {"mode": "ulp_bound", "max_ulp": 2, "max_abs": 3.125e-2,
-           "cosine": 0.99999} if any(t["dtype"] == "bf16" for t in outputs) else \
-          {"max_abs": 1e-5, "cosine": 0.999999}
-    return {
-        "op": name, "version": 1, "math": math,
-        "shapes": {t["name"]: t["dims"] for t in inputs + outputs},
-        "dtypes": {t["name"]: t["dtype"] for t in inputs + outputs},
-        "tolerance": {"vs_fp32_ref": tol,
-                      "variant_vs_variant": {"mode": "tolerance"}},
-        "invariants": [
-            {"name": "determinism", "mode": "bit_exact", "repeats": 5},
-        ],
-    }
-
-
 def render_contract(name, math, inputs, outputs, task_tol=None):
     """contract 文本走 scripts/templates/contract.md，本函数只拼动态块。
 

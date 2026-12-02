@@ -140,10 +140,6 @@ class ParamError(ValueError):
 
 # ---------------------------------------------------------------- 参数解析
 
-def supported_params(template):
-    """返回该模板支持的参数名集合（有序）。不认识的模板返回空集。"""
-    return tuple(PARAM_SPECS.get(str(template), {}).keys())
-
 
 def defaults(template):
     spec = PARAM_SPECS.get(str(template), {})

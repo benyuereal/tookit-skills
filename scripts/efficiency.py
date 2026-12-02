@@ -362,63 +362,6 @@ def ridge_point(precision="bf16", pattern="rw_2to1",
     }
 
 
-def classify_by_launch(t_actual_us, launch_us=43.0, threshold=0.30):
-    """判据 B：延迟占比。**先于 roofline 判**。
-
-    为什么 roofline 判不了 launch-bound：launch 是**加性固定成本**，
-    而 roofline 的两个地板（带宽/算力）都是**可分摊成本**。
-    topk 34.2 µs 的算子按 roofline 算字节只要 0.3 µs，AI 毫无意义，
-    ridge 判不出它被 launch 主导——但实测就是 34 µs。
-
-    所以顺序是：先扣 launch，再谈利用率。
-
-    LFU（Launch Fraction Utilization）= 有效工作耗时 / 总耗时。
-    接近 1 = 有效工作占主导；接近 0 = 全是 launch 开销。
-    """
-    if not t_actual_us or t_actual_us <= 0:
-        return {"error": "判 launch 占比需要实测耗时"}
-    frac = float(launch_us) / float(t_actual_us)
-    lfu = max(0.0, 1.0 - frac)
-    is_launch = frac > threshold
-    return {
-        "launch_us": float(launch_us),
-        "t_actual_us": float(t_actual_us),
-        "launch_fraction": round(frac, 3),
-        "threshold": threshold,
-        "lfu": round(lfu, 3),
-        "is_launch_bound": is_launch,
-        "why": ("launch %.0f µs / 实测 %.1f µs = %.0f%% > 阈值 %.0f%% ⇒ launch 主导"
-                % (launch_us, t_actual_us, frac * 100, threshold * 100)) if is_launch
-               else ("launch 占 %.0f%% ≤ 阈值 %.0f%% ⇒ 不是 launch 主导，继续按 roofline 判"
-                     % (frac * 100, threshold * 100)),
-        "primary_metric": "LFU" if is_launch else None,
-    }
-
-
-def decide_metric(t_actual_us, flops=None, bytes_moved=None,
-                  launch_us=43.0, precision="bf16", pattern="rw_2to1", **kw):
-    """**总入口**：先判 launch，再判 roofline。
-
-    顺序不可反：一个 40 µs 的算子若先按 roofline 判成 memory-bound，
-    agent 会去优化访存，可 43 µs 的 launch 已经超过整个耗时——白干。
-    """
-    lb = classify_by_launch(t_actual_us, launch_us)
-    if "error" in lb:
-        return lb
-    if lb["is_launch_bound"]:
-        return {"bound": "launch", "launch": lb,
-                "primary_metric": "LFU",
-                "direction": "融合（把 N 次 launch 合成 1 次是唯一有效手段）",
-                "note": "launch-bound 下 MBU/MFU 都无意义——先扣掉固定成本再谈利用率"}
-    rb = classify_bound(flops, bytes_moved, precision, pattern, **kw)
-    if "error" in rb:
-        return {"bound": "unknown", "launch": lb, "error": rb["error"],
-                "note": "不够 launch-bound，但 roofline 也算不出（缺 flops 或 bytes）"}
-    return {"bound": rb["primary_metric"].lower() if rb["primary_metric"] != "both" else "mixed",
-            "launch": lb, "roofline": rb,
-            "primary_metric": rb["primary_metric"], "report": rb["report"]}
-
-
 def classify_bound(flops, bytes_moved, precision="bf16", pattern="rw_2to1",
                    band=0.15, **kw):
     """按算术强度判该看 MFU 还是 MBU。

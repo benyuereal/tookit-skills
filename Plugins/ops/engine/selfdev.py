@@ -1043,24 +1043,6 @@ def cmd_diagnose(a) -> int:
 # 本模块是库，**不自带 CLI**（分层约定：engine/ 里唯一允许自带 CLI 的是 loop.py）。
 # 人读入口是 `loop.py -C <卡> diagnose`，见 loop.py 的 handler 表。
 
-def _render_standings(st) -> str:
-    lines = ["status %s" % st["status"]]
-    if st.get("why"):
-        lines.append(st["why"])
-    ch = st.get("champion")
-    if ch:
-        lines.append("冠军 %s  %.5f ms  decision=%s" % (ch["tag"], ch["ms"], ch["decision"]))
-    for f in st.get("frontier") or []:
-        lines.append("frontier %-22s %.5f ms  delta=%s  decision=%s"
-                     % (f["tag"], f["ms"],
-                        ("%+.5f" % f["delta_vs_champion_ms"])
-                        if f.get("delta_vs_champion_ms") is not None else "-",
-                        f.get("decision")))
-    if st.get("tied"):
-        lines.append("噪声内并列：%s" % ", ".join(t["tag"] for t in st["tied"]))
-        lines.append("复测命令：%s" % st.get("paired_cmd"))
-    return "\n".join(lines)
-
 
 # 本模块是库，**不自带 CLI**（分层约定：engine/ 里唯一允许自带 CLI 的是 loop.py）。
 # 入口是 `loop.py -C <卡> diagnose`，见 loop.py 的 handler 表。

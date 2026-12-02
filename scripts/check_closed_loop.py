@@ -146,16 +146,6 @@ def check_deliverable_traceable(globs=BENCH_GLOBS) -> dict:
     return {"ok": not bad, "checked": len(rows), "violations": bad, "rows": rows}
 
 
-def _pairs_by_variant(bench: dict) -> dict:
-    """把同目录的 engine_bench_std*.json 与 bench_std 按 impl/变体配对。
-
-    只有**同一变体**才允许比较：实测 2026-11-29，C 臂交付入口 0.0443 与引擎测的
-    `aiter-topk-softmax` 0.0269 是**两个变体**（前者每次分配输出），差 65% 并不代表
-    "不信引擎"。
-    """
-    return {}
-
-
 def check_self_vs_engine(globs=BENCH_GLOBS, tol=0.20) -> dict:
     """④ 自量 vs 引擎（同变体）差 ≤ tol；变体不同判"不可比"。"""
     # 交付物若由 `loop.py run --deliver` 写出，就不存在"agent 自量 vs 引擎"

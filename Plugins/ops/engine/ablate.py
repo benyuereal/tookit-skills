@@ -350,10 +350,6 @@ def run_ablation(backend, card, champion_tag: str, methods) -> dict:
 TOP_N = 2          # 只做冠军 top-2 改动（控制成本，hygon 同款）
 
 
-def _change_name(m) -> str:
-    return _method_id(m)
-
-
 def pick_changes(methods, changes=None, limit: int = TOP_N) -> tuple:
     """选出要归因的改动（≤2 个）。返回 (selected, dropped, bad)。
 

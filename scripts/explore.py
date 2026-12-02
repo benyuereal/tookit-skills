@@ -72,11 +72,6 @@ def explore(card, shape=None, limit=5):
     return _engine("cli").explore_report(card, shape, limit)
 
 
-def apply_overlay(card, props):
-    """写进 runs/advance/overlay.yaml（与 advance 的 forge 共用同一个实现）。"""
-    return _engine("ledger").write_overlay(card, props)
-
-
 def main(argv=None):
     return _engine("cli").main_explore(argv)
 
