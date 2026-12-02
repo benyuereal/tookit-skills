@@ -23,7 +23,7 @@
 
 ## 分档
 
-- 无 GPU（5 条）：gate_check / claim / write_bench_std / status 知识层 / 12 类产物链
+- 无 GPU（5 条）：gate G/H 规矩 / claim / write_bench_std / status 知识层 / 12 类产物链
 - GPU（2 条，`@pytest.mark.gpu` + `torch.cuda.is_available()` 条件 skip）：
   derive.py 真出 roofline、loop.py run 真出账本记录
 
@@ -110,7 +110,7 @@ def _write(p: Path, text: str) -> Path:
 
 
 def _candidates_yaml(*, bottleneck=True, candidates=()):
-    """手写 candidates.yaml 文本（**不用 safe_dump**：gate_check 按文本找 `- id:`）。"""
+    """手写 candidates.yaml 文本（**不用 safe_dump**：roofline 门按文本找 `- id:`）。"""
     head = ""
     if bottleneck:
         head = ("bottleneck:\n"
@@ -200,7 +200,7 @@ def _run_in_process(fn, *args, **kwargs):
 def test_analyze_produces_roofline(tmp_path):
     """[分析] derive.py 必须把 roofline.json 落进卡目录，且带三个消费方要的键。
 
-    防什么回归：`bottleneck_problems` / `selfdev.diagnose` / gate_check 都读
+    防什么回归：`bottleneck_problems` / `selfdev.diagnose` / ops_gate 都读
     roofline.json 的 binding/layer/ceiling；文件写得出来但缺键 = 下游全瘫。
     用真卡副本（不在真卡上写）证明「复制 → 补分析」这条链第一步可执行。
     """
@@ -219,14 +219,14 @@ def test_analyze_produces_roofline(tmp_path):
     out = card / "roofline.json"
     assert out.is_file(), "derive.py 没写出 roofline.json（分析层产物缺失）"
     doc = json.loads(out.read_text(encoding="utf-8"))
-    # 防回归：三个键是下游（diagnose/gate_check/交付）的分母来源，少一个整条链读不了。
+    # 防回归：三个键是下游（diagnose/ops_gate/交付）的分母来源，少一个整条链读不了。
     for k in ("binding", "layer", "ceiling"):
         assert k in doc, "roofline.json 缺 %r（下游消费方会读空）" % k
     assert doc["binding"], "binding 为空 —— 下游无法判方向"
     assert doc["layer"] in (
         "implementation", "interface_split", "necessary_work",
         "compute", "memory", "latency", "measured"), \
-        "layer=%r 不在已知枚举里，gate_check 会拦掉所有优化实验" % doc["layer"]
+        "layer=%r 不在已知枚举里，ops_gate 的 roofline 门会拦掉所有优化实验" % doc["layer"]
 
 
 # =====================================================================
@@ -239,30 +239,37 @@ def test_roofline_gates_experiment(tmp_path):
     防什么回归：提示词写「先做 roofline」不是保证（C 臂 0 次 roofline 就直接
     手写 bench 出数）。hook 必须对「优化类 run」硬拦，对 baseline 豁免。
     """
-    gate = _load("_flow_gate_check", HOOKS / "gate_check.py")
+    # 2026-12-02：gate_check.py 已合并进 ops_gate（唯一 PreToolUse hook）、原文件
+    # 删除；两条流程规矩（G 绕过引擎直跑 / H 优化前缺 roofline）的检查函数在
+    # scripts/opgate_checks.py —— 这里直接调检查函数，不依赖 hook 进程。
+    checks = _load("_flow_opgate_checks", SCRIPTS / "opgate_checks.py").Checks(REPO)
+    BLOCK, ALLOW = 2, 0
     card = _minimal_card(tmp_path)
     loop_cmd = ("python3 -I %s -C %s run %s"
                 % (LOOP_PY, card, "c-impl"))
 
     def check(cmd):
-        return gate.check({"hook_event_name": "PreToolUse", "tool_name": "Bash",
-                           "tool_input": {"command": cmd}}, cwd=str(card))
+        """先查 G（绕过引擎直跑测量脚本），没命中再查 H（roofline 门）。"""
+        probs = checks.check_direct_measure(cmd)
+        if not probs:
+            probs, _notes = checks.check_roofline(cmd, cwd=str(card))
+        return (BLOCK if probs else ALLOW), "\n".join(m for _, m in probs)
 
     # ① 没有 roofline.json → 优化类 run 必须被拦（rc=2，理由说明缺 roofline）。
     rc, msg = check(loop_cmd)
-    assert rc == gate.BLOCK, "缺 roofline 时优化实验没被拦：%r" % msg
+    assert rc == BLOCK, "缺 roofline 时优化实验没被拦：%r" % msg
     assert "roofline" in msg.lower(), "拦截理由没说清是缺 roofline：%r" % msg
 
     # ② 补上 roofline（layer 已知）→ 放行。
     _write(card / "roofline.json", json.dumps(
         {"binding": "compute", "layer": "implementation", "ceiling": {}}))
     rc, msg = check(loop_cmd)
-    assert rc == gate.ALLOW, "roofline 已存在但实验仍被拦：%r" % msg
+    assert rc == ALLOW, "roofline 已存在但实验仍被拦：%r" % msg
 
     # ③ layer=unknown（分析没做完）→ 仍要拦：unknown 不许猜（hygon 纪律）。
     _write(card / "roofline.json", json.dumps({"layer": "unknown"}))
     rc, msg = check(loop_cmd)
-    assert rc == gate.BLOCK, "layer=unknown 时优化实验被放行（跳步成功）：%r" % msg
+    assert rc == BLOCK, "layer=unknown 时优化实验被放行（跳步成功）：%r" % msg
 
     # ④ baseline 类候选豁免：首轮还没有实测数，算不出 roofline。
     _write(card / "roofline.json", json.dumps({"layer": "implementation"}))
@@ -271,11 +278,11 @@ def test_roofline_gates_experiment(tmp_path):
                {"id": "base-ref", "direction": "baseline", "status": "pending",
                 "priority": 1, "variant": "v-impl"},)))
     rc, msg = check("python3 -I %s -C %s run base-ref" % (LOOP_PY, card))
-    assert rc == gate.ALLOW, "baseline 被 roofline 门误伤（首轮永远跑不了）：%r" % msg
+    assert rc == ALLOW, "baseline 被 roofline 门误伤（首轮永远跑不了）：%r" % msg
 
     # ⑤ 绕过 loop.py 直接跑 bench 也必须拦：测量只能走引擎（防自出数）。
     rc, msg = check("python3 bench/ab.py --json /tmp/x.json")
-    assert rc == gate.BLOCK, "直接跑 bench/ab.py 没被拦（引擎被绕过）：%r" % msg
+    assert rc == BLOCK, "直接跑 bench/ab.py 没被拦（引擎被绕过）：%r" % msg
     assert "测量脚本" in msg, "拦截理由没说明「测量必须由引擎做」：%r" % msg
 
 

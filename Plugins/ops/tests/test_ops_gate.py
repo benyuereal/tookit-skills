@@ -2,6 +2,10 @@
 # -*- coding: utf-8 -*-
 """P0-4 唯一的 PreToolUse hook —— ops_gate.py 的测试。
 
+2026-12-02 合并 gate_check 后：直接跑 bench 脚本会被 G 规矩拦（测量必须走
+引擎），本文件的 `bench()` 因此改走 `loop.py … run`；直跑的拦法见
+`hooks/test_ops_gate_rules.py`。
+
 三类证据：
   ① 触发面：只有 3 个动作会进闸，别的工具/命令一律 exit 0（不然会挡住正常干活）；
   ② 验收：改源码不重建 / 删 result.json 字段 / 直接 commit ⇒ 三次都被拦（exit 2）；
@@ -194,9 +198,17 @@ class Fixture:
     def bash_payload(self, cmd):
         return {"tool_name": "Bash", "tool_input": {"command": cmd}, "cwd": str(self.root)}
 
-    def bench(self):
+    def bench(self, tag="c1"):
+        """走引擎入口跑一次 bench：`loop.py -C <卡> run <tag>`。
+
+        2026-12-02 起，绕过引擎直接跑 `bench/ab.py` 会被 ops_gate 的 G 规矩
+        直接拦下（测量必须走引擎）—— 那测不到本文件的契约/身份闸。所以这里
+        走引擎入口；直跑测量脚本的拦截另由 `hooks/test_ops_gate_rules.py` 覆盖。
+        """
+        eng = self.root / "Plugins" / "ops" / "engine" / "loop.py"
         return self.hook_rc(self.bash_payload(
-            "%s %s" % (sys.executable, self.card / "bench" / "ab.py")))
+            "%s -I %s -C %s run %s"
+            % (sys.executable, eng, self.card, tag)))
 
     def commit(self):
         return self.hook_rc(self.bash_payload("git add -A && git commit -m 'x'"))

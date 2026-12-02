@@ -14,6 +14,7 @@ import json
 import os
 import pathlib
 import re
+import shlex
 import subprocess
 import sys
 
@@ -24,6 +25,223 @@ VERIFIED_WORD_RE = re.compile(r"已验证|\b[Vv]erified\b")
 
 # 超过这个天数的 manifest 只提示不拦截：结论本身已经过期，该重新量而不是继续引用。
 STALE_DAYS = 7
+
+# ======================================================================
+# 流程规矩（G/H，2026-12-02 从 hooks/gate_check.py 合并进来）
+#
+# 为什么合并：gate_check.py 曾作为「第二个 PreToolUse hook」挂在臂的
+# `.claude/settings.local.json` 里，与插件自带的 ops_gate 同时 fire —— 两条
+# hook 各维护一套命令解析，误报/漏报的口子会随两边漂移，而且 agent 看到两个
+# 不同名字的门禁不知道以谁为准。规矩本身没变，只是搬进 ops_gate 唯一那条链：
+# `_worth_checking` 预筛 → 本模块的检查函数 → 失败关闭。
+#
+#   G · 测量只能走引擎：绕过 loop.py 直接跑 bench/ab.py / acc_probe.py ⇒ 拦
+#   H · 优化类实验前必须有 roofline 分析（direction=baseline 首轮豁免）⇒ 拦
+# ======================================================================
+
+# 测量脚本：必须经 engine/loop.py 调用，不许直接跑（裸跑的数字没有五元组）。
+MEASURE_SCRIPTS = ("ab.py", "acc_probe.py")
+# 引擎入口与它的测量子命令（shim 与迁后的真身都叫 loop.py）。
+LOOP_ENTRY_NAMES = ("loop.py",)
+LOOP_MEASURE_SUBCOMMANDS = ("run", "probe")
+# roofline.json 的 layer 合法枚举（与 engine/selfdev.py::_KNOWN_LAYERS 同义）。
+KNOWN_LAYERS = {"implementation", "interface_split", "necessary_work",
+                "compute", "memory", "latency", "mixed"}
+_UNKNOWN_LAYERS = ("", "unknown", "measured")
+# 复合命令分割：`a && b`、`a; b`、`a | b`、换行。逐段判断，避免
+# `loop.py run tag && python3 bench/ab.py` 这种「前门合法、后门绕过」漏拦。
+_SEGMENT_RE = re.compile(r"(?:&&|\|\||;|\n|\|)")
+_CARD_FLAGS = ("-C", "--card")
+_PYTHON_RE = re.compile(r"^python(?:[0-9]+(?:\.[0-9]+)*)?$")
+# shell 包装器的可执行名；只有它们后面的字符串才当成「内层命令」再解析。
+_SHELL_NAMES = ("bash", "sh", "zsh", "dash", "ksh", "fish", "env")
+
+
+def tokens_of(text):
+    """shlex 分词；引号不配对等坏输入退化成空白切分（不能因解析失败放行）。"""
+    try:
+        return shlex.split(text, posix=True)
+    except ValueError:
+        return (text or "").split()
+
+
+_SEPARATOR_TOKENS = {"&&", "||", ";", "|", "\n"}
+
+
+def _segments(cmd):
+    """把命令切成「小段」（每段一个 token 列表）。
+
+    **必须 quote-aware**：`bash -lc 'cd /tmp && python3 bench/ab.py'` 里的 `&&`
+    属于内层命令，不能把外层切成两半（否则第二段只剩半截引号，分词失败就漏拦）。
+    做法：先用 shlex 分词（引号自然聚成一个 token），再按分隔符 token 切段。
+    shlex 解析失败时退化成按正则切字符串。
+    """
+    text = cmd or ""
+    toks = tokens_of(text)
+    segs, cur = [], []
+    for tok in toks:
+        if tok in _SEPARATOR_TOKENS:
+            if cur:
+                segs.append(cur)
+                cur = []
+        else:
+            cur.append(tok)
+    if cur:
+        segs.append(cur)
+    if not segs and text.strip():
+        segs = [[part] for part in _SEGMENT_RE.split(text) if part.strip()]
+    return segs
+
+
+def _is_python_token(tok):
+    return bool(_PYTHON_RE.match(os.path.basename(tok or "").lower()))
+
+
+def _measure_hits_in_segment(toks):
+    """这一小段里被 python 直接执行的测量脚本名（递归一层 shell 包装）。"""
+    if isinstance(toks, str):
+        toks = tokens_of(toks)
+    hits = []
+    for i, tok in enumerate(toks):
+        # shell 包装：整段内层命令是同一个 token（如 `bash -lc '… ab.py …'`）。
+        # 必须先于「按 basename 认测量脚本」判断 ——
+        # `os.path.basename("python3 bench/ab.py") == "ab.py"` 会被误认成脚本本身。
+        # 只对 shell 包装器后面的字符串递归，否则
+        # `git commit -m "python3 bench/ab.py"` 这种提交信息会被误拦。
+        if (" " in tok or "\t" in tok) and ".py" in tok:
+            if any(os.path.basename(t).lower() in _SHELL_NAMES or t in ("-c", "-lc")
+                   for t in toks[:i]):
+                hits += _measure_hits_in_segment(tok)
+            continue
+        if os.path.basename(tok) in MEASURE_SCRIPTS:
+            # 必须是「python X/ab.py」形态；`cat bench/ab.py` 只是读文件，不拦。
+            if any(_is_python_token(t) for t in toks[:i]):
+                hits.append(os.path.basename(tok))
+    return hits
+
+
+def _segment_runs_engine(toks):
+    """这一段是不是 `loop.py … run|probe …`（引擎自己的测量入口，合法）。"""
+    for i, tok in enumerate(toks):
+        if os.path.basename(tok) not in LOOP_ENTRY_NAMES:
+            continue
+        j = i + 1
+        while j < len(toks):
+            if toks[j] in _CARD_FLAGS:      # -C <卡>：跳过选项和它的值
+                j += 2
+                continue
+            if toks[j] in LOOP_MEASURE_SUBCOMMANDS:
+                return True
+            j += 1
+    return False
+
+
+def direct_measure_scripts(cmd):
+    """命令是否**绕过 loop.py** 直接跑测量脚本；返回命中的脚本名列表。"""
+    hits = []
+    for seg in _segments(cmd):
+        if _segment_runs_engine(seg):
+            continue
+        hits += _measure_hits_in_segment(seg)
+    return hits
+
+
+def _loop_run_tag(cmd):
+    """从 `loop.py … run <tag>` 里抠出 tag；不是 run 或没 tag 返回 None。"""
+    toks = tokens_of(cmd)
+    for i, tok in enumerate(toks):
+        if os.path.basename(tok) not in LOOP_ENTRY_NAMES:
+            continue
+        j = i + 1
+        while j < len(toks):
+            if toks[j] in _CARD_FLAGS:
+                j += 2
+                continue
+            if toks[j] == "run":
+                k = j + 1
+                while k < len(toks):
+                    if toks[k] in _CARD_FLAGS:
+                        k += 2
+                        continue
+                    if not toks[k].startswith("-"):
+                        return toks[k]
+                    k += 1
+                return None
+            j += 1
+    return None
+
+
+def _card_flag_value(cmd):
+    """命令里的 -C / --card / -C= / --card= 值（原样，未解析相对路径）。"""
+    toks = tokens_of(cmd)
+    for i, tok in enumerate(toks):
+        if tok in _CARD_FLAGS and i + 1 < len(toks):
+            return toks[i + 1]
+        if tok.startswith("--card="):
+            return tok.split("=", 1)[1]
+        if tok.startswith("-C="):
+            return tok.split("=", 1)[1]
+    return None
+
+
+def _resolve_card(cmd, cwd):
+    """命令/当前目录指向的卡目录；找不到返回 None（交给 loop.py 自己报错）。"""
+    raw = _card_flag_value(cmd)
+    base = pathlib.Path(cwd or os.getcwd())
+    if raw:
+        p = pathlib.Path(raw)
+        return p if p.is_absolute() else (base / p)
+    try:
+        p = base.resolve()
+    except OSError:
+        return None
+    for q in [p] + list(p.parents):
+        if (q / "candidates.yaml").is_file():
+            return q
+    return None
+
+
+def _candidate_direction(card, tag):
+    """读 candidates.yaml，返回该 tag 的 direction（找不到返回 None）。
+
+    不依赖 PyYAML：按 `- id: <tag>` 分段，只取该段里的 direction 行。
+    hook 是毫秒级路径，不能在这里 import 重型依赖。
+    """
+    p = pathlib.Path(card) / "candidates.yaml"
+    if not p.is_file():
+        return None
+    try:
+        text = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    blocks = re.split(r"^\s*-\s+id:\s*", text, flags=re.M)
+    for block in blocks[1:]:
+        lines = block.splitlines()
+        first = lines[0].strip().strip("\"'") if lines else ""
+        if first != tag:
+            continue
+        m = re.search(r"^\s*direction:\s*(\S+)", block, re.M)
+        return m.group(1).strip("\"'").rstrip(",") if m else None
+    return None
+
+
+def roofline_state(card):
+    """返回 (roofline.json 是否存在, layer, 阻塞原因)。原因空 = 分析已归类。"""
+    p = pathlib.Path(card) / "roofline.json"
+    if not p.is_file():
+        return False, None, "roofline.json 不存在"
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (ValueError, OSError) as e:
+        return True, None, "roofline.json 读不出来（%s）" % type(e).__name__
+    if not isinstance(data, dict):
+        return True, None, "roofline.json 不是 JSON 对象"
+    layer = str(data.get("layer") or "").strip()
+    if layer in _UNKNOWN_LAYERS:
+        return True, layer or None, "roofline.json 的 layer=%r（未知/未归类）" % (layer or None)
+    if layer not in KNOWN_LAYERS:
+        return True, layer, "roofline.json 的 layer=%r 不在已知枚举里" % layer
+    return True, layer, ""
 
 
 def _manifest_age_days(man):
@@ -284,3 +502,35 @@ class Checks:
                       "\"approved_by\": \"<人名或标记>\"}"
                  % (self._rel(proposal), self._rel(target), len(added), sample,
                     "\n    ".join(probs), target.name))]
+
+    # ------------------------------------------------- 流程规矩 G：测量入口
+    def check_direct_measure(self, command):
+        """绕过 loop.py 直接跑测量脚本 ⇒ G。返回问题清单，空 = 没绕过。"""
+        probs = []
+        for name in direct_measure_scripts(command):
+            probs.append(("G", "禁止直接调用测量脚本 %s：测量、判定、记账必须由引擎"
+                          "完成，裸跑出来的数字没有五元组、不可 claim" % name))
+        return probs
+
+    # ------------------------------------------- 流程规矩 H：优化前的 roofline
+    def check_roofline(self, command, cwd=None):
+        """优化类实验前必须有已归类的 roofline.json；baseline 首轮豁免。
+
+        返回 (问题清单, 提示清单)：问题非空 ⇒ 拦；提示只说明 hull 已通过。
+        `direction=baseline` / 未知 tag / 找不到卡 一律放行 —— hook 不越权，
+        让 loop.py 自己报它更具体的错。
+        """
+        tag = _loop_run_tag(command)
+        if not tag:
+            return [], []
+        card = _resolve_card(command, cwd)
+        if card is None or not (pathlib.Path(card) / "candidates.yaml").is_file():
+            return [], []
+        direction = _candidate_direction(card, tag)
+        if direction is None or direction.strip("\"'").lower() in ("baseline", "base"):
+            return [], []      # 首轮基线：还没有实测数，roofline 算不出来
+        exists, layer, why = roofline_state(card)
+        if not exists or why:
+            return [("H", "候选 %r 的 direction=%r（不是 baseline），但 %s"
+                     % (tag, direction, why))], []
+        return [], ["roofline layer=%r 已归类" % layer]

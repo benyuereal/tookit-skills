@@ -2,6 +2,9 @@
 # -*- coding: utf-8 -*-
 """L1 · Claude Code Hook 协议契约测试（不调模型、不碰 GPU）。
 
+被测对象：`Plugins/ops/hooks/ops_gate.py` —— 本项目**唯一**的 PreToolUse hook。
+2026-12-02 合并前这里测的是 `gate_check.py`（第二个 hook，已删）；协议契约不变。
+
 和 L0 的分工：
   L0 问「规矩判得对不对」（直接调 check() 的返回）；
   L1 问「按 Claude Code 的协议接得对不对」——stdin 事件形状、退出码语义、
@@ -25,7 +28,7 @@ from pathlib import Path
 import pytest
 
 HOOK_DIR = Path(__file__).resolve().parent
-HOOK = HOOK_DIR / "gate_check.py"
+HOOK = HOOK_DIR / "ops_gate.py"
 
 # 触发规矩 ① 的已知违规命令（直接跑测量脚本，绕过 loop.py）
 BENCH_CMD = "python3 Plugins/ops/skills/op-gemm-bf16/bench/ab.py --shape 1"
@@ -174,21 +177,24 @@ class TestToolInputShapes:
 # ──────────────────────────── 垃圾 stdin：失败开放 ────────────────────────────
 
 class TestGarbageStdin:
-    @pytest.mark.parametrize("payload", [
-        "这不是 JSON {",
-        "",
-        "   \n\t ",
-        "null",
-        "[1, 2, 3]",
-    ])
-    def test_garbage_stdin_never_blocks(self, payload, tmp_path):
-        """stdin 是垃圾/空/null/数组 ⇒ 都不能 exit 2，也不能输出 decision。
-        防：hook 自己坏掉时把整个 agent 锁死（Claude Code 只在 exit=2 阻断，
-        但 hook 若「猜」出 exit 2 就是灾难）。"""
+    @pytest.mark.parametrize("payload", ["", "   \n\t ", "null", "[1, 2, 3]"])
+    def test_non_event_stdin_never_blocks(self, payload, tmp_path):
+        """stdin 是空/null/数组 ⇒ 都不能 exit 2，也不能输出 decision。
+        防：hook 把「没有事件」误判成恶意动作，把整个 agent 锁死。"""
         p = _run_payload(payload, tmp_path)
         assert p.returncode != 2, (
-            "垃圾 stdin 不能误阻断，实际 exit=%r" % (p.returncode,))
-        assert "decision" not in p.stdout, "垃圾 stdin 不能输出 block decision"
+            "非事件 stdin 不能误阻断，实际 exit=%r" % (p.returncode,))
+        assert "decision" not in p.stdout, "非事件 stdin 不能输出 block decision"
+
+    def test_invalid_json_stdin_blocks_fail_closed(self, tmp_path):
+        """stdin 不是 JSON ⇒ exit 2（失败关闭）：门禁自己坏了不能静默放行。
+        防：解析异常被当成「放行」—— ops_gate 的设计是失败关闭
+        （tests/test_ops_gate.py::TestFailClosed 守这条）。"""
+        p = _run_payload("这不是 JSON {", tmp_path)
+        assert p.returncode == 2, "无效 stdin 必须失败关闭（exit 2）"
+        assert "自己坏了" in p.stderr
+        d = json.loads(p.stdout.strip())
+        assert d.get("decision") == "block"
 
 
 # ──────────────────────────── matcher=Bash 下的命令形态矩阵 ────────────────────────────

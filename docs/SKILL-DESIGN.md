@@ -12,7 +12,7 @@
 |---|---|---|---|
 | **Skill** | 聪明地做：流程知识、判断规则、步骤依赖 | 26 个 `SKILL.md`（`op-optimize` 是主入口）+ `CLAUDE.md` | ⚠️ **CLAUDE.md 写反了，见 §7** |
 | **脚本** | 可信地做：输入输出确定、结果必须可信 | `engine/loop.py`（4400 行，六道门）+ 70 个 `scripts/` | ✅ 最强的一层 |
-| **Hook** | 必须做：生命周期触发、100% 确定性 | `Plugins/ops/hooks/gate_check.py` | ✅ 今天新建 |
+| **Hook** | 必须做：生命周期触发、100% 确定性 | `Plugins/ops/hooks/ops_gate.py`（唯一 PreToolUse；内含 G/H 两条流程规矩） | ✅ 已合并（`gate_check.py` 2026-12-02 并入后删除） |
 
 **核心纪律**（业主原话）：**提示词是"请求，而不是保证"**。
 所以「必须做」的事不能只写在 SKILL.md 里，要有 Hook 或退出码兜底。
@@ -35,8 +35,8 @@ operator-optimizer/
 ```
 Plugins/ops/
 ├── hooks/
-│   └── gate_check.py             ✅ 新增（PreToolUse）
-│   └── test_gate_check.py        ✅ L0（43 用例）
+│   └── ops_gate.py               ✅ 唯一 PreToolUse（含 G/H 流程规矩）
+│   └── test_ops_gate_rules.py    ✅ L0（59 用例）
 │   └── test_hook_protocol.py     ✅ L1（37 用例）
 │   └── test_hook_assembly.py     ✅ L2（20 用例）
 ├── engine/                       24 个模块（判定/地板/记账/编排）
@@ -61,7 +61,8 @@ Plugins/ops/
 **关键差异**：
 - 方案是**一个 skill 包打天下**；我们是**一个主 skill（op-optimize）+ 26 个卡 skill**
 - 方案的 references 是"分类规则 + 优化模式库"；我们的 references 是**每张卡自己的知识**
-- 方案只有一个 `gate_check.py`；我们有**六道门的机械实现**（更强）
+- 方案只有一个 `gate_check.py`；我们有**六道门的机械实现**（更强）+ 唯一的 `ops_gate.py`
+  （2026-12-02 起 `gate_check.py` 的两条流程规矩已并入 `ops_gate.py`，原文件删除）
 
 **不需要改造目录结构。** 需要补的是 §7 的 CLAUDE.md 和 §5 的编号+产物链。
 
@@ -131,7 +132,7 @@ Claude Code 会**静默丢弃** `name` 与目录名不一致的 skill：不报�
 | `measure_peak.py` | `probe_stream.py`（带宽四档：纯读/纯写/1:1/2:1）+ `probe_pattern.py` + `op-roofline/constants.yaml`（带实测来源）| 读写比**分档**，不是单一峰值 |
 | `verify.py` | `bench/acc_probe.py` + `scripts/opverify.py` + `judge.py`（fail-closed）| 判据**单一实现**，被 ablate 复用 |
 | `benchmark.py` | `bench/ab.py`（同进程 A/B）+ `judge.py`（3×MAD）+ `engine/paired.py`（四轮 ABBA）| 同口径 + 四轮配对 |
-| `gate_check.py` | **`loop.py` 六道门**（candidates 登记 / bottleneck 归因 / done_when / 方向预算 / refuted 拒跑 / allowed_actions）+ `guard.py` + `hooks/gate_check.py` | 六道 vs 一道 |
+| `ops_gate.py`（原 gate_check） | **`loop.py` 六道门**（candidates 登记 / bottleneck 归因 / done_when / 方向预算 / refuted 拒跑 / allowed_actions）+ `guard.py` + `hooks/ops_gate.py` 的 G/H 流程规矩 | 六道 + 一道 |
 
 **→ 这一层我们比方案强，不需要改造。**
 需要补的是**统一 `--json` 输出契约**（部分脚本有，没统一）。
@@ -141,6 +142,9 @@ Claude Code 会**静默丢弃** `name` 与目录名不一致的 skill：不报�
 ## 五、Hook 配置（已落地）
 
 ### 5.1 已实现
+
+> 2026-12-02 晚：`gate_check.py` 已合并进 `ops_gate.py` 并删除；下面这段保留为
+> 当天的设计记录（协议与规矩仍然成立，只是入口只剩一个 hook）。
 
 `Plugins/ops/hooks/gate_check.py`（7629 B，`4792e4e`）：
 
@@ -161,7 +165,7 @@ Claude Code 会**静默丢弃** `name` 与目录名不一致的 skill：不报�
   "enabledPlugins": {"ops@dcu-toolkit-marketplace": true},
   "hooks": {"PreToolUse": [{"matcher": "Bash",
     "hooks": [{"type": "command",
-               "command": "python3 <cwd>/skill/Plugins/ops/hooks/gate_check.py"}]}]}
+               "command": "python3 ${CLAUDE_PLUGIN_ROOT}/hooks/ops_gate.py"}]}]}
 }
 ```
 
@@ -249,7 +253,7 @@ CLAUDE.md 必须改成：
 
 | 层 | 测什么 | 调模型 | 成本 | 我们的覆盖 |
 |---|---|---|---|---|
-| **L0** | 脚本输入输出与退出码 | 否 | 免费毫秒级 | `hooks/test_gate_check.py` 43 用例 + 现有 1391 用例 |
+| **L0** | 脚本输入输出与退出码 | 否 | 免费毫秒级 | `hooks/test_ops_gate_rules.py` 59 用例 + 现有全量用例 |
 | **L1** | Hook 对给定事件阻断/放行 | 否 | 免费毫秒级 | `hooks/test_hook_protocol.py` 37 用例 |
 | **L2** | Hook 是否装配进插件；产物链顺序 | 否（scripted）| 免费无 API key | `hooks/test_hook_assembly.py` 20 用例 + `tests/test_workflow_chain.py` |
 | **L3** | 真实 Claude 是否按 Skill 走完流程 | 是 | 付费 | 三臂跑批（A/C/D）|

@@ -9,14 +9,25 @@
     write_artifact  写 manifest 里 role=build/loaded 的产物
     write_verified  写 SKILL.md / references/*.md 且这次新增或改写了 verified 标记
     run_bench       Bash 跑卡片 bench 脚本 / loop.py … run / scripts/opbench.py
+                    其中另含两条**流程规矩**（2026-12-02 从 `gate_check.py` 合并，
+                    那个 hook 已删 —— 它曾是「第二个 PreToolUse hook」，与这里
+                    同时 fire，两套命令解析必然漂移）：
+                      G · 测量只能走引擎：绕过 loop.py 直跑 `bench/ab.py` /
+                          `acc_probe.py` 一律拦（裸跑的数字没有五元组、不可 claim）
+                      H · 优化类实验前必须有已归类的 `roofline.json`；
+                          `direction=baseline` 的首轮实验豁免（还没有实测数）
     git_commit      Bash 跑 git commit
 
 检查函数在 `scripts/opgate_checks.py`；本文件只负责「什么时候问、问到了怎么拦」。
 C/D 只在 commit 时查，不挂在 Write/Edit 路径上。
 
-**门禁自己坏了失败关闭**：任何内部异常 ⇒ exit 2 并说清坏在哪。
+**门禁自己坏了失败关闭**：解析事件之后任何内部异常 ⇒ exit 2 并说清坏在哪。
+（事件本身不是 JSON / 不是 PreToolUse 事件 ⇒ 放行：那种输入门禁判不了，
+锁死 agent 的代价比漏一次大。）
 
-协议：stdin 收 {"tool_name","tool_input","cwd"}；exit 0 = 放行，exit 2 = 拦下。
+协议：stdin 收 {"hook_event_name","tool_name","tool_input","cwd"}；
+exit 0 = 放行，exit 2 = 拦下；阻断时原因同时写 stderr（Claude Code 回给 agent）
+和 stdout 的 `{"decision":"block","reason":...}`（部分客户端只读 stdout）。
 没有环境变量开关——要停就改 .claude/settings.json，那是显式、看得见的动作。
 """
 
@@ -26,6 +37,11 @@ import pathlib
 import shlex
 import sys
 import traceback
+
+# Claude Code Hook 退出码协议：0 = 放行，2 = 阻断。
+# 其它值会被当成「hook 自己出错」而放行 —— 所以不能用 1 表示拦。
+ALLOW = 0
+BLOCK = 2
 
 ROOT = pathlib.Path(__file__).resolve().parents[3]
 LOG = ROOT / "runs" / "ops-gate.jsonl"
@@ -43,6 +59,12 @@ HELP = {
     "E": "不许手改编译产物 → 改源码后重建，别动 build/loaded 文件",
     "F": "写 verified 需要提案 → 同目录补 <目标文件名>.proposal.json"
          "（target / evidence[] / approved_by），evidence 要能回到现场",
+    "G": "测量只能走引擎 → python3 -I <plugin>/engine/loop.py -C <卡> run <tag>；"
+         "只想量个临时数就用 loop.py 的 probe 子命令，别手搓 bench",
+    "H": "先做 roofline 分析再跑优化实验 → python3 -I <plugin>/skills/op-roofline/derive.py "
+         "<模型> -C <卡> --shape <形状>，它会写出 roofline.json（binding + layer）；"
+         "layer 必须是 implementation/interface_split/necessary_work/compute/memory/latency/mixed 之一。"
+         "direction=baseline 的首轮实验豁免",
 }
 
 
@@ -156,10 +178,13 @@ class Gate:
             p = pathlib.Path(os.path.realpath(p))
             if p.name == "opbench.py" and p.parent == self.scripts:
                 hit = True
-            elif p in (self.skills / "op-optimize" / "loop.py",   # shim（保留期）
-                       self.skills.parent / "engine" / "loop.py"):  # 迁后的真身
-                # 两个路径都要认：实现已迁到 engine/，但 shim 还在，
-                # 用户从任一入口调 run 都必须被 hook 拦到。
+            elif p.name == "loop.py":
+                # 按 basename 认，不锁死仓库内路径（2026-12-02 合并 gate_check 时
+                # 实测）：插件根是「本臂 cwd 里的副本」，agent 命令里的绝对路径
+                # 与 hook 自己的 ROOT 可能不是同一个物理路径（副本/符号链接），
+                # 锁路径会漏拦 —— 而漏拦的后果是 roofline 门形同虚设。
+                # shim（skills/op-optimize/loop.py）与迁后的真身
+                # （Plugins/ops/engine/loop.py）都叫 loop.py，两个入口都认。
                 hit = hit or "run" in toks[i + 1:]
             else:
                 for parent in p.parents:
@@ -174,6 +199,20 @@ class Gate:
     # ---------------------------------------------------------------- 判定
     def decide(self, payload):
         """返回 (exit_code, 消息, 动作名)。exit 0 = 放行，2 = 拦下。"""
+        ti = payload.get("tool_input") or {}
+        cmd = str(ti.get("command") or "") if payload.get("tool_name") == "Bash" else ""
+
+        # 规矩 G 必须先于 classify：classify 只认「卡里的 bench」，而裸跑的
+        # 测量脚本可能根本不在任何卡目录下 —— 按脚本名认才拦得住。
+        bypass = self.check_direct_measure(cmd) if cmd else []
+        if bypass:
+            lines = ["ops-gate 拦下了 run_bench_bypass（绕过引擎直接测量）：%d 项不过"
+                     % len(bypass)]
+            lines += ["  - " + msg for _, msg in bypass]
+            lines.append("怎么解：")
+            lines.append("  - " + HELP["G"])
+            return BLOCK, "\n".join(lines), "run_bench_bypass"
+
         action, card_list, note = self.classify(payload)
         if action is None:
             return 0, "", None
@@ -191,6 +230,10 @@ class Gate:
                 ip, seen, notes = self.check_identity(card_list)
                 probs += ip
         elif action == "run_bench":
+            # 规矩 H：优化类实验前必须有已归类的 roofline（baseline 豁免）。
+            rprobs, rnotes = self.check_roofline(cmd, payload.get("cwd"))
+            probs += rprobs
+            notes += rnotes
             probs += self.check_contracts(card_list)
             ip, seen, notes = self.check_identity(card_list)
             probs += ip
@@ -207,7 +250,7 @@ class Gate:
             lines.append("怎么解：")
             for code in list(dict.fromkeys(c for c, _ in probs)):
                 lines.append("  - " + HELP[code])
-            return 2, "\n".join(lines), action
+            return BLOCK, "\n".join(lines), action
         if action == "write_verified":
             return 0, ("ops-gate ✓ %s（%s）：verified 提案门通过"
                        "（无新增标记，或标记有提案背书）" % (action, note)), action
@@ -226,20 +269,72 @@ def _log(entry):
         pass
 
 
+def _normalize_payload(payload):
+    """把 tool_input 收敛成 dict。
+
+    非常规客户端/手工调用会把 tool_input 直接给成命令字符串；把它当 command
+    处理（防守），而数字等标量当成「没有可判输入」（别误拦）。
+    """
+    ti = payload.get("tool_input")
+    if isinstance(ti, dict):
+        return payload
+    out = dict(payload)
+    if isinstance(ti, str):
+        out["tool_input"] = {"command": ti}
+    else:
+        out["tool_input"] = {}
+    return out
+
+
+def _emit_decision(reason):
+    """阻断时把原因也写到 stdout（部分客户端只读 stdout 的 decision JSON）。"""
+    try:
+        sys.stdout.write(json.dumps({"decision": "block", "reason": reason},
+                                    ensure_ascii=False) + "\n")
+        sys.stdout.flush()
+    except Exception:
+        pass
+
+
 def main():
     try:
         raw = sys.stdin.read()
+    except Exception:
+        return ALLOW
+    try:
         payload = json.loads(raw) if raw.strip() else {}
-        if not isinstance(payload, dict) or not _worth_checking(payload):
-            return 0
+    except ValueError:
+        # 读不出事件 = 门禁自己坏了 → 失败关闭（exit 2）。既有测试
+        # tests/test_ops_gate.py::TestFailClosed 明确守这条；Claude Code 永远
+        # 送合法 JSON，坏掉说明链路出了问题，不能静默放行。
+        reason = ("ops-gate 自己坏了（stdin 不是 JSON）—— 失败关闭，拦下这次动作。\n"
+                  "先修门禁，别绕过。")
+        print(reason, file=sys.stderr)
+        _emit_decision(reason)
+        return BLOCK
+    if not isinstance(payload, dict) or not payload:
+        return ALLOW
+    # 只处理 PreToolUse：hook 虽然只挂在 PreToolUse 上，但显式判一下，
+    # 免得别的客户端/包装器把无关事件也送进来时误拦。
+    name = payload.get("hook_event_name")
+    if name and name != "PreToolUse":
+        return ALLOW
+    payload = _normalize_payload(payload)
+    if not _worth_checking(payload):
+        return ALLOW
+    try:
         rc, msg, action = Gate(ROOT).decide(payload)
     except Exception as e:
-        print("ops-gate 自己坏了（%s: %s）—— 失败关闭，拦下这次动作。\n"
-              "先修门禁，别绕过。" % (type(e).__name__, e), file=sys.stderr)
-        print(traceback.format_exc(), file=sys.stderr)
-        return 2
+        reason = ("ops-gate 自己坏了（%s: %s）—— 失败关闭，拦下这次动作。\n"
+                  "先修门禁，别绕过。\n%s"
+                  % (type(e).__name__, e, traceback.format_exc()))
+        print(reason, file=sys.stderr)
+        _emit_decision(reason)
+        return BLOCK
     if msg:
         print(msg, file=sys.stderr)
+    if rc == BLOCK and msg:
+        _emit_decision(msg)
     if action:
         import datetime
         _log({"ts": datetime.datetime.now().astimezone().strftime("%Y-%m-%dT%H:%M:%S%z"),
