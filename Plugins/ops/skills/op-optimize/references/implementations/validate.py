@@ -65,6 +65,11 @@ ENTRY_KEYS = {
     "id", "family", "solves_binding", "source", "readable", "entry",
     "hardware_scope", "measurement", "study_status", "priority",
     "structure", "not_for", "abandoned_routes", "evidence", "study_note",
+    # 深读文档指针：该实现有没有一份人类可读的整篇分析（不是逐行注释）。
+    # 例：hbird 的四层流水手册 docs/HBIRD-GEMM-PIPELINE.md。
+    # 为什么要这个字段：`structure` 六字段只是骨架，流水线/约束链/代价账本
+    # 讲不清；没有指针的话每次都要重读 6000 行 DESIGN.md。
+    "pipeline_doc",
 }
 STRUCT_KEYS = {"work_distribution", "expert_parallel", "gather_position",
                "lds_staging", "split_k", "epilogue"}
@@ -445,6 +450,22 @@ def count_lines(path):
         return None
 
 
+def _repo_root(start):
+    """从 start 向上找含 .git 的目录；找不到返回 None。
+
+    为什么不硬编码 parents[N]：registry 在
+    Plugins/ops/skills/op-optimize/references/implementations/ 下，
+    `docs/...` 是相对**仓库根**的 —— 层数一改就断。
+    """
+    if start is None:
+        return None
+    p = Path(start).resolve()
+    for cand in [p] + list(p.parents):
+        if (cand / ".git").exists():
+            return cand
+    return None
+
+
 def check_refs_exist(entries, registry_dir):
     checked = 0
     unresolved = 0
@@ -456,6 +477,21 @@ def check_refs_exist(entries, registry_dir):
         src_path = Path(src) if src else None
         if src_path is not None and not src_path.exists():
             err("R9", f"{sid}: source 路径不存在: {src}")
+        # pipeline_doc：深读文档指针（可选字段）。必须真实存在，否则是死指针。
+        # 变异验证过：不加这段时，指向不存在的路径仍 PASS。
+        pd = ent.get("pipeline_doc")
+        if pd:
+            pd_rel = str(pd).split("#", 1)[0].strip()
+            cands = [Path(pd_rel)]
+            root = _repo_root(registry_dir)
+            if registry_dir is not None:
+                cands.append(Path(registry_dir) / pd_rel)
+            if root is not None:
+                cands.append(root / pd_rel)
+            if not any(c.exists() for c in cands):
+                err("R9", f"{sid}: pipeline_doc 指向的文件不存在: {pd_rel}")
+            else:
+                checked += 1
         bases = _candidate_bases(src, registry_dir)
         texts = [ent.get("evidence", "")]
         for a in (ent.get("abandoned_routes") or []):

@@ -218,6 +218,7 @@ entries:
   # 1. hbird grouped：一个 launch 覆盖所有专家 —— 但 m-tile 只有 16 行、且收益靠删 launch
   # ---------------------------------------------------------------------------
   - id: hbird-gemm-grouped
+    pipeline_doc: docs/HBIRD-GEMM-PIPELINE.md  # 四层流水 + 六带宽来源 + 约束链 + 本卡启示（2026-12-02 核实）
     family: [gemm, grouped-gemm, moe]
     solves_binding: [grid_quantization, memory]
     source: /workspace/hbird-gemm/grouped
