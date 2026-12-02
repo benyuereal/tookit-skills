@@ -2769,6 +2769,107 @@ def _shape_name_of(card, params):
 
 
 
+def _impl_from_variant_runner(card, variants):
+    """从变体的 runner 反解**真实实现文件:入口**（交付物 `impl` 兜底用）。
+
+    ## 为什么（2026-12-02 实测）
+
+    没有 `--impl-str` 时引擎回落成 `_common.py:get_runner`。它过了 impl 契约三关
+    （文件在、entry 在），但 `get_runner(name, **kwargs)` 是**变体工厂** ——
+    harness 精度门按算子 callable 调用 `fn(x, gate_w, w1, w3, w2)` → TypeError
+    → 整份交付物 `invalid:accuracy`（实测 r1/r2/r3 全中）。
+
+    ## 怎么反解（实测验证）
+
+    卡里的 `get_runner` 常返回**一层 lambda 包装**：
+
+        if name == "impl-a":
+            return _load_impl_a()      # 返回 lambda，closure 里是 _impl_a 模块
+        return lambda *a, **kw: impl(*a)
+
+    所以只看 `fn.__code__.co_filename` 会得到 `_common.py`（没用的工厂文件）。
+    要看两层：
+      ① lambda 的 **closure** 里有模块对象（`baselines/impl.py`）
+      ② lambda 的 `co_names` 里有它调的函数名（`moe_layer`）
+    → 组合出 `baselines/impl.py:moe_layer`（真 callable）。
+
+    返回 (文件 Path, 入口名)；任何一步失败返回 (None, None)，调用方保持原兜底。
+    """
+    if not variants:
+        return None, None
+    card_p = Path(str(card))
+    card_r = card_p.resolve()
+    common = card_p / "_common.py"
+    if not common.is_file():
+        return None, None
+
+    def _inside_card(p):
+        try:
+            Path(str(p)).resolve().relative_to(card_r)
+            return True
+        except (ValueError, OSError):
+            return False
+
+    try:
+        import importlib.util as _ilu
+        import sys as _sys
+        _spec = _ilu.spec_from_file_location("_impl_probe_common", str(common))
+        if _spec is None or _spec.loader is None:
+            return None, None
+        _mod = _ilu.module_from_spec(_spec)
+        _card_s = str(card_r)
+        _added = _card_s not in _sys.path
+        if _added:
+            _sys.path.insert(0, _card_s)
+        try:
+            _spec.loader.exec_module(_mod)
+        finally:
+            if _added:
+                try:
+                    _sys.path.remove(_card_s)
+                except ValueError:
+                    pass
+        _get = getattr(_mod, "get_runner", None)
+        if _get is None:
+            return None, None
+
+        for _tag in sorted(set(variants)):
+            try:
+                _fn = _get(_tag)
+            except Exception:                          # noqa: BLE001
+                continue
+            _code = getattr(_fn, "__code__", None)
+            if _code is None:
+                continue
+            _f = getattr(_code, "co_filename", None)
+            _nm = getattr(_fn, "__name__", None)
+            # ① 直接就是卡内实现（不是 _common.py）→ 直接用
+            if _f and _inside_card(_f) and Path(_f).name != "_common.py":
+                return Path(_f), _nm
+            # ② 一层 lambda 包装：closure 里的模块 + co_names 里的函数名
+            _names = tuple(getattr(_code, "co_names", ()) or ())
+            for _cell in (getattr(_fn, "__closure__", None) or ()):
+                try:
+                    _v = _cell.cell_contents
+                except ValueError:
+                    continue
+                _vf = getattr(_v, "__file__", None)
+                if not _vf or not _inside_card(_vf):
+                    continue
+                if Path(_vf).name == "_common.py":
+                    continue
+                for _n in _names:
+                    _obj = getattr(_v, _n, None)
+                    if _obj is None or not callable(_obj):
+                        continue
+                    _oc = getattr(_obj, "__code__", None)
+                    _of = getattr(_oc, "co_filename", None) if _oc else None
+                    if _of and Path(_of).resolve() == Path(_vf).resolve():
+                        return Path(_vf), _n
+    except Exception:                                  # noqa: BLE001
+        return None, None
+    return None, None
+
 def _impl_file_for(card, impl_str=None):
     """被测实现的文件。优先**本次实际跑的**那个（`--impl-str`），再回落卡声明。
 
@@ -2952,12 +3053,41 @@ def _verify_impl_contract(card, impl_str, variants):
             note = _n or note
             shown = _decl
         else:
-            # 回落②：卡内 `_common.py:get_runner`（变体都从它解析）。
-            _common = card / "_common.py"
-            if _common.is_file() and _ast_entry_ok(_common, "get_runner"):
-                head = "%s:get_runner" % _common.name
+            # 回落②：先问**变体 runner 的真实现**（harness 精度门要 callable）。
+            # `_common.py:get_runner` 是变体工厂（吃变体名），harness 按算子调
+            # （吃 5 个张量）→ TypeError → 交付物 invalid:accuracy（2026-12-02 实测）。
+            _vp, _vn = _impl_from_variant_runner(card, variants)
+            if _vp is not None and _vn:
+                # **相对 cwd**：harness 的精度门按 cwd 解析 impl 路径。
+                # 在臂里 cwd=attempt 根，实现在 `skill/Plugins/.../baselines/impl.py`；
+                # 用卡的父目录相对化会得到 `op-xxx/baselines/impl.py`（从 cwd 解析不到）。
+                import os as _os
+                # 逐级尝试相对化基准，**用 `_resolve_impl_file` 验证能解析**才算数。
+                # 顺序：cwd（臂里=attempt 根，实现在 cwd/skill/... 下）
+                #      → 仓库根（repo 内直接跑）
+                #      → 卡的父目录（兜底）
+                _vrel = None
+                for _base in (Path.cwd(), Path(REPO_ROOT), card.resolve().parent):
+                    try:
+                        _cand = _os.path.relpath(str(_vp.resolve()), str(_base))
+                    except (ValueError, OSError):
+                        continue
+                    if _cand.startswith(".."):
+                        continue
+                    if _resolve_impl_file(card, _cand) is not None:
+                        _vrel = _cand
+                        break
+                if _vrel is None:
+                    _vrel = str(_vp.resolve())
+                head = "%s:%s" % (_vrel, _vn)
                 shown = head
+                note = "%s（由变体 runner 反解）" % _default_note
             else:
+                _common = card / "_common.py"
+                if _common.is_file() and _ast_entry_ok(_common, "get_runner"):
+                    head = "%s:get_runner" % _common.name
+                    shown = head
+            if not head:
                 raise ImplContractError(
                     "无法确定交付物 impl 入口：没有 `--impl-str <路径>:<入口>`，卡的 "
                     "candidates.yaml 也没声明 `defaults.impl: <路径>:<入口>`，且卡内"
