@@ -2,8 +2,8 @@
   "schema": 1,
   "card": "op-moe-layer-l1",
   "shape": "pub-2048",
-  "generated_at": "2026-12-02T16:01:39+08:00",
-  "generated_by": "op-roofline/derive.py + models/grouped_gemm.py",
+  "generated_at": "2026-12-02T19:33:36+08:00",
+  "generated_by": "scripts/pmc_tools.py + models/grouped_gemm.py（PMC-informed：tool=hipprof）",
   "binding": "occupancy",
   "bound": "mixed",
   "layer": "implementation",
@@ -54,8 +54,90 @@
     "issue_stall"
   ],
   "withheld_bound": true,
-  "measured_source": "opt-report-2026-12-02: gemm1 单 kernel graph replay 实测（同形状 dense 与 gemm1 同窗口）",
-  "achievable_source": "opt-report-2026-12-02: 同形状 dense bf16 GEMM (4096x1024x1024) graph replay 实测可达；不是大形状峰值 279 TF",
+  "gaps": {
+    "compute": 0.5808,
+    "memory": 0.8089,
+    "latency": 0.0093
+  },
+  "gap_kind": "advisory",
+  "gap_note": "只用于排序，**不用于宣布 bound / near_peak**；三轴都小也不许 early-stop（到顶由 op-gate 两级天花板门另判）",
+  "gap_semantics": "Δ = 该轴上未达成比例（0=已贴该轴估计上限，1=完全未利用）；大 ⇒ 建议先看该轴。advisory，不是判据",
+  "gaps_degraded": false,
+  "gaps_unknown_axes": [],
+  "gap_evidence": {
+    "compute": {
+      "value": 0.5808,
+      "unit": "ratio",
+      "definition": "1 − achieved_tf/achievable_tf：算力轴上**未达成**的比例（分母=同形状实测可达）",
+      "source": "achieved_tf=flops/measured_us（本模型算）；achievable_tf=213.9",
+      "scope": "本卡/本形状/本次实测窗口",
+      "denominator": {
+        "kind": "same_shape_achievable_tf",
+        "tf": 213.9,
+        "source": "调用方传入（discipline ①：必须是同形状实测可达）"
+      },
+      "achieved_tf": 89.67
+    },
+    "memory": {
+      "value": 0.8089,
+      "unit": "ratio",
+      "definition": "1 − 实测 DRAM 读带宽/纯读可达峰值；DRAM 读字节 = ΣTCC_MISS × 128B，时间 = PMC dispatch 跨度 EndNs−BeginNs。**只计读、不含写** ⇒ 是内存利用率的下界、Δm 的上界",
+      "source": "PMC(TCC_MISS)+constants.yaml:stream_read_peak=1870 GB/s",
+      "scope": "本卡/本 kernel/本次采集（tool=hipprof）",
+      "denominator": {
+        "kind": "streaming_read",
+        "gbps": 1870.0,
+        "source": "constants.yaml:memory.stream_read_peak（纯读实测档，sclk 1350；与 write 1692 不可混用）"
+      },
+      "measured": {
+        "dram_read_bytes": 33787648,
+        "read_gbs": 357.3,
+        "time_ns": 94560.0,
+        "time_caliber": "PMC dispatch 跨度 EndNs-BeginNs（不是 bench 耗时）"
+      }
+    },
+    "latency": {
+      "value": 0.0093,
+      "unit": "ratio",
+      "definition": "1 − 空闲占比 = stall fraction：Σ TCP_TCP_TA_DATA_STALL_CYCLES / (CU × GRBM_COUNT)，即 TA 数据缺失停顿的周期占比（op-profiling SKILL §三/§五 定义；只覆盖访存数据等待这一路，不含依赖/发射等待 —— 本机 PMC CSV 没有这两路的可比分母计数器）",
+      "source": "PMC(TCP_TCP_TA_DATA_STALL_CYCLES/GRBM_COUNT)+cu_count=64",
+      "scope": "本卡/本 kernel/本次采集（tool=hipprof）",
+      "denominator": {
+        "kind": "cu_x_grbm_cycles",
+        "value": 9174912.0,
+        "source": "CU 数×GRBM_COUNT（cycle 口径）"
+      },
+      "aux_metrics": {
+        "sq_wait_inst_lds_per_grbm": 20.44,
+        "sq_wait_inst_lds_per_cu_cycle": 0.319,
+        "note": "wave 级等待事件，**未归一成 fraction**；只作变体间相对比较，不许当绝对值或当占用率"
+      }
+    }
+  },
+  "gap_order": [
+    "memory",
+    "compute",
+    "latency"
+  ],
+  "pmc_crosscheck": {
+    "tool": "hipprof",
+    "kernel": "_gemm1_swiglu",
+    "lds_bytes_model": 65536,
+    "lds_bytes_pmc": 32768,
+    "lds_match": false,
+    "wave_size_model": 64,
+    "wave_size_pmc": 64,
+    "wgr_threads_pmc": 512,
+    "arch_vgpr_pmc": 80,
+    "residency_by_lds": 2,
+    "residency_by_vgpr": 1,
+    "vgpr_budget_note": "这里用 constants.yaml:vgpr_per_cu=65536（非 768-VGPR 模式）；本仓 kernel 若走 768-VGPR 预算需重算，故只作信号不作结论",
+    "note": "PMC 实测放置条件 vs 模型公式；不一致 ⇒ 回模型核对，**不许**在此改判据。residency_* 是「按该资源单独算的上限」，不是实测驻留数",
+    "likely_limiter": "vgpr",
+    "min_residency_bound": 1
+  },
+  "measured_source": null,
+  "achievable_source": null,
   "context": {
     "tile": {
       "BM": 128,
@@ -91,12 +173,6 @@
       "model_must_not_infer": true
     },
     "warnings": [],
-    "model_limit": "只建模 行 padding + occupancy（1 CTA/CU 占空锚点）+ 真实 launch grid + 同形状可达算力地板；LDS bank conflict、非 MMA 指令发射/等待、DRAM 延迟与流水线填充、epilogue、sclk 档位、L2 复用均未建模（not_accounted，非 0）。口径：ctas/ctas_block_dim 是 M-block 维（=cdiv(nslot,BM)+E），真实 launch 是ctas_block_dim×n_n_tiles；padding_waste_64row(0.078) 是登记口径，padding_waste_block(0.156) 是 BM 块级真浪费（binding 用后者）。**占空锚点只有两个已知点**：1 CTA/CU → ~90 TF（opt 反推 + 实测验证）；2 CTA/CU → **unknown**（本形状无实测，不线性外推、不写「看起来 2 倍」）。反证：BK32/LDS32KB 变体（按 LDS 模型可驻 2）实测反而慢 2.2% ⇒ 只降 LDS 不够，occupancy 上限不能当精确预测。layer 的「tile 全平」若无 tile_sweep 实测则是结构性推断。不做绝对耗时预测；换形状/精度/卡/时钟必须重标 achievable_tf 与锚点。"
-  },
-  "input_provenance": {
-    "route_counts_source": "measured 2026-12-02 node3/GPU0: 卡内 _common.build_inputs(seed=0) + _gate_route 跑一遍后读 counts（和=4096，无空专家）",
-    "cu_count_source": "torch.cuda.get_device_properties(0).multi_processor_count = 64（与 constants.yaml:compute.cu_count 一致）",
-    "tile_sweep_source": "model-a 2026-12-02 fresh-process CUDA graph batch 均值（60 iters，含 ~3.8 us graph replay 固定开销；结论在相对比较上）。所有配置都在 grid=40 前提下测，故只能证明『grid<CU 时 tile 不是杠杆』，不能当硬件极限",
-    "a_layout_probe_source": "opt-report-2026-12-02: 连续 A vs 间接 A 对照实测，连续 A 只快 0.84% => 反证 gather 不是绑定约束"
+    "model_limit": "只建模 行 padding + occupancy（1 CTA/CU 占空锚点）+ 真实 launch grid + 同形状可达算力地板；LDS bank conflict、非 MMA 指令发射/等待、DRAM 延迟与流水线填充、epilogue、sclk 档位、L2 复用均未建模（not_accounted，非 0）。口径：ctas/ctas_block_dim 是 M-block 维（=cdiv(nslot,BM)+E），真实 launch 是ctas_block_dim×n_n_tiles；padding_waste_64row(0.078) 是登记口径，padding_waste_block(0.156) 是 BM 块级真浪费（binding 用后者）。**占空锚点只有两个已知点**：1 CTA/CU → ~90 TF（opt 反推 + 实测验证）；2 CTA/CU → **unknown**（本形状无实测，不线性外推、不写「看起来 2 倍」）。反证：BK32/LDS32KB 变体（按 LDS 模型可驻 2）实测反而慢 2.2% ⇒ 只降 LDS 不够，occupancy 上限不能当精确预测。layer 的「tile 全平」若无 tile_sweep 实测则是结构性推断。不做绝对耗时预测；换形状/精度/卡/时钟必须重标 achievable_tf 与锚点。三轴 gaps 只用于排序（advisory），不是 bound 判据、不构成 early-stop；是否到顶由 op-gate 的两级天花板门另判（四个分母齐全才允许说）。"
   }
 }

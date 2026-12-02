@@ -21,7 +21,7 @@
 | **L0** | 脚本纯函数 / 静态契约 / 数据与文档一致性 | ❌ 否 | 免费；毫秒～分钟级 | `python3 -m pytest Plugins/ops -q` | **1459 例**（2026-12-02 实测收集，含并行任务新增；hook 三文件另列） |
 | **L1** | Claude Code Hook 协议契约（stdin 形状 / 退出码 / decision JSON / 失败开放） | ❌ 否 | 免费；**秒级** | `python3 -m pytest Plugins/ops/hooks/test_hook_protocol.py -q` | **37 例**（`hooks/test_hook_protocol.py`） |
 | **L2** | 装配：settings / matcher / 路径存在 / 工具白名单 / 知识库 / 产物链顺序 | ❌ 否（scripted，不调模型） | 免费；**秒级**（约 2.4s，含 38MB 拷贝） | `python3 -m pytest Plugins/ops/hooks/test_hook_assembly.py -q` | **20 例**（`hooks/test_hook_assembly.py`）+ 流程测试 `tests/test_workflow_chain.py` |
-| **L3** | 真实 Claude 是否加载 Skill、是否按流程走、三臂对比 | ✅ **是** | **付费**：API token（历史单臂约 $5 量级）+ GPU 墙钟（默认预算 1800s/臂） | `cd /workspace/toolkit-opbench && python3 -m harness.launch --task <任务> --arm C` | 三臂跑批 A/C/D（非 pytest） |
+| **L3** | 真实 Claude 是否加载 Skill、是否按流程走、三臂对比；**agent 是否真的采了 PMC** | ✅ **是** | **付费**：API token（历史单臂约 $5 量级；PMC L3 是极小分析题，约 $0.1–0.3/次）+ GPU 墙钟 | 三臂：`cd /workspace/toolkit-opbench && python3 -m harness.launch --task <任务> --arm C`；PMC：`OPS_L3=1 python3 -m pytest Plugins/ops/tests/test_perf_l3_real_claude.py -q -s` | 三臂跑批 A/C/D（非 pytest）+ **PMC L3（2026-12-02 新增）** |
 
 一句话记住四层的边界：
 
@@ -178,6 +178,47 @@ python3 -m harness.launch --task moe-gating-l1 --arm C --budget 1800
 
 **纪律**：L3 是「合并前/发版前」档，不是每次提交都跑；能用 L0–L2 回答的问题
 不许下沉到 L3。
+
+### 5.1 PMC L3：agent 是否真的采了 PMC（2026-12-02 新增，pytest）
+
+业主 2026-12-02 追加的硬验收：「得让他通过跑 claude 实测一下真正跑到了 PMC 分析，
+不是我们单元测试」。
+
+**为什么单列**：本仓 `scripts/pmc.py` / `pmc_probe.py` / `op-profiling/tools/pmc_collect.py`
+三件都在，但 `harness/arms/c.py` 的 CLAUDE.md 里 grep `pmc|hipprof|profiling` = 0 命中
+⇒ 真实优化会话里 agent **从不知道有 PMC**（和「Skill 没注册」同一个病）。
+单元测试只能证明「函数能跑」，证明不了「agent 会调用」，所以必须真开一次模型。
+
+```bash
+# 默认 skip（不烧钱）。只在改动了 PMC 采集链路 / op-profiling 文案后跑一次：
+OPS_L3=1 python3 -m pytest Plugins/ops/tests/test_perf_l3_real_claude.py -q -s
+```
+
+**成本**：单次约 **$0.1–0.3、2–10 分钟**（最小分析题；§5 的 $5 量级是完整优化题）。
+每次会话带 `--max-budget-usd 0.5` 封顶；主会话超时（默认 300s，`OPS_L3_TIMEOUT` 可调）
+还没写出 `evidence.json` 时，会用一条**针对性续跑**（只补写 evidence，默认 240s，
+`OPS_L3_FOLLOWUP_TIMEOUT`）——模型单轮没做完是常态，续跑是「补最后一步」，不是重做。
+需要 `/opt/opbench-node/bin/claude` + 用户 `opb_c` + 一份 `/tmp/opb-env-opb_c-*` 环境文件
+（含 `ANTHROPIC_*`，可用 `OPS_L3_ENV_GLOB` 覆盖）。**默认不进 CI**。
+
+**判据（全部看 transcript，不看模型自述）**：
+
+- `~/.claude/projects/<slug>/*.jsonl` 里出现同时含 `hipprof` 与 `--pmc` 的 Bash 调用；
+- workspace 里有 `evidence.json`：`tool == "hipprof"`（不许是 xprof——本机没有）、
+  `source_csv` 存在、`kernels[].lds` 是 PMC CSV 里的真实数字（>0，且 `wave_size=64`）；
+- 证据归档到 `runs/l3/pmc-claude-<ts>/`（`runs/` 是 gitignored 运行态目录）。
+
+**失败时不许伪造**：把 transcript 路径写进断言信息，如实报「文档改了但 agent 仍未调用」。
+
+### 5.2 GPU 用例与 marker 约定
+
+- 需要真 GPU 的用例标 `@pytest.mark.gpu`，无卡时在用例内**声明式 skip**
+  （`torch.cuda.is_available()` 为假即 skip）——这是 task-24 对采卡类用例的明确要求；
+- 但**工具不可用不是 skip**：本机 `xprof/xcompute/xcu` 不存在时，XCompute 用例
+  **必须断言**「明确报不可用 + 落 `explicit-unavailable` 证据」（`tool` 为 null），
+  不许静默跳过、不许拿别的工具冒充；
+- `@pytest.mark.l3` 的用例默认 skip（`OPS_L3=1` 才跑）；两个 marker 已登记进
+  `pytest.ini`，不再触发 `PytestUnknownMarkWarning`。
 
 ---
 

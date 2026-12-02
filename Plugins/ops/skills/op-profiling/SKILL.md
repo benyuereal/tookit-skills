@@ -1,7 +1,7 @@
 ---
 name: op-profiling
-description: "算子性能剖析：PMC 计数器采回来以后怎么读、怎么判瓶颈——判据（稳态行怎么选、噪声 kernel 怎么排、TA_* 怎么跨 SE 求和、哪些计数器不存在、三级证据纪律）在本文，可执行解析器是 scripts/pmc.py（唯一权威实现，只打印原值、不下结论）。触发场景：拿 PMC 读数判断「卡在算力还是内存还是指令发射」、外包或自己写一个 PMC CSV 解析、决定哪几组计数器能拼成一条证据、跨变体找区分项。不适用：PMC/trace 怎么采、hipprof 工具本身怎么跑走 dcu-hipprof；先算上界/地板（不测、按机器模型推导）、能不能宣布到顶走 op-roofline；bench 报告口径与统计走 op-bench；契约容差与 floor 写法走 op-contract。"
-version: 3.1.0
+description: "算子性能剖析：PMC 计数器采回来以后怎么读、怎么判瓶颈——判据（稳态行怎么选、噪声 kernel 怎么排、TA_* 怎么跨 SE 求和、哪些计数器不存在、三级证据纪律）在本文，可执行解析器是 scripts/pmc.py（唯一权威实现，只打印原值、不下结论）。触发场景：**遇到 kernel 优化瓶颈必须先采一次 PMC**（采集入口 `scripts/pmc_tools.py`：探测→真采→解析→证据落盘一条命令）、拿 PMC 读数判断「卡在算力还是内存还是指令发射」、外包或自己写一个 PMC CSV 解析、决定哪几组计数器能拼成一条证据、跨变体找区分项。不适用：PMC/trace 怎么采、hipprof 工具本身怎么跑走 dcu-hipprof；先算上界/地板（不测、按机器模型推导）、能不能宣布到顶走 op-roofline；bench 报告口径与统计走 op-bench；契约容差与 floor 写法走 op-contract。"
+version: 3.2.0
 author: DCU Toolkit Contributors
 license: MIT
 kind: tool
@@ -31,6 +31,36 @@ kind: tool
 | 某段指令占多少 ⇒ 删掉省多少 | **都不该这么问** | 见 §五 陷阱 6 |
 
 ## 三、采集与解析
+
+### 3.0 硬规矩：瓶颈没采过 PMC，不许下结论（2026-12-02 业主验收追加）
+
+**遇到 kernel 优化瓶颈必须采 PMC**：只靠计时、扫 tile、读源码、ISA grep 都不算完成
+瓶颈诊断（cuda-opt-skill 的硬规则，工具方法论见 `dcu-hipprof`）。
+一次采集用本仓唯一封装（探测 → 真采 → 解析 → 证据落盘，一条命令）：
+
+```bash
+# 1) 先看本机到底有什么（不烧卡）：hipprof/rocprof 有没有、xprof/xcompute 缺不缺
+python3 -I scripts/pmc_tools.py probe
+
+# 2) 真采一次（默认采卡内 <卡>/baselines/impl.py 的真实 kernel；用 --device 挑空闲卡）
+python3 -I scripts/pmc_tools.py collect --card Plugins/ops/skills/op-moe-layer-l1 --device 7
+
+# 3) 证据落在 <卡>/runs/pmc/<ts>.json：tool / source_csv / csv_sha256 /
+#    profiled_source_sha256 / gpu_fingerprint / collector_overhead_s 全在里面。
+#    **采集完成 ≠ 分析完成**（analysis_status=not_reviewed），指标怎么读见 §四。
+```
+
+**证据纪律**：报告里引用 PMC 必须同时给出三样——工具真名（本机只有 `hipprof`；
+`xprof`/`xcompute`/`xcu` 实测**不存在**，以 `pmc_tools.py probe` 的输出为准）、
+`source_csv`、被采集源码的 `profiled_source_sha256`。采集期间的耗时**不能**当性能结论
+（`collector_overhead_s` 单列，最终收益用未开 profiler 的 `op-bench` 计时）。
+
+**XProf/XCompute 不可用时的处理**：本机没有 `xprof/xcompute/xcu` ⇒ section 视图
+（speed_of_light / memory_workload / occupancy …）做不了；`scripts/pmc_tools.py xcompute`
+会落 `explicit-unavailable` 证据并明确报不可用。**不许静默跳过，也不许拿别的工具冒充**
+（`tool` 字段只写真正调用的那个）。
+
+### 3.1 手采（不经封装时）
 
 ```bash
 # 本版 hipprof **不认 `--` 分隔符**（加了报 `Invalid arg: --`，2026-11-24 实测）。

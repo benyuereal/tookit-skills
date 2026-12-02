@@ -51,6 +51,18 @@ grid < CU 时机器被钉在 ctas/cu 的占空上，换 tile 不改变能驻留�
 不是 tile 决定的。**不能把扫参饱和直接当作硬件极限**（hygon 原话）；要判 tile 是不是杠杆，
 必须先把 grid 抬到 ≥ CU 再重扫。
 
+**三轴 gap（compute / memory / latency）—— 只做 advisory 排序，不做判据**：
+  借鉴 cuda-optimized-skill 的 Δc/Δm/Δl（`roofline.py:84-162`）与它的 DCU 移植版
+  `hygon/scripts/roofline.py:19-46` 的 `compute_deltas`，**但不抄它的硬 early-stop**：
+  该移植版自己已把 near_peak 废掉（同文件 :100-102 固定 `near_peak:False`、
+  `budget_kind:"advisory_maximum"`），且本仓 OP-GATE-001 规定「当前结构到顶 ≠ 物理到顶」。
+  因此本模型**不输出 near_peak 布尔、不 early-stop**；`gaps` 只回答「建议先看哪一轴」，
+  消费方只能拿它排序（`advisory_axis_order()`），三轴都小也**不许**据此停。
+  语义：Δ = 该轴上未达成比例 ∈ [0,1]，大 = 该轴越没被利用 ⇒ 建议先查；缺度量 ⇒ None
+  （`gaps_degraded=True`，**未知不是 0**）。Δm/Δl 有 PMC 证据时走实测计数器
+  （TCC_MISS×128B 读带宽比 / TCP_TCP_TA_DATA_STALL_CYCLES÷(CU×GRBM_COUNT) stall fraction），
+  没 PMC 时 Δm 退回「必要字节下限 ÷ 实测」的建模口径、Δl 直接 None。
+
 不预测绝对耗时。它给的是「先撞哪个上限 + 撞在哪一层」，这足以决定下一刀往哪切，
 且每个输入都能用可数的量复核（FLOPs / 直方图 / tile / 实测耗时 / 同形状可达分母）。
 """
@@ -91,6 +103,19 @@ PAD_CALIBER_ALIGN = 64
 # 同形状 dense 实测可达 213.9 TF ⇒ 90/213.9 ≈ 0.42。**只对 1 CTA/CU 这一档成立**；
 # 2 CTA/CU 档本形状**没有实测**，本模型不给上限、不线性外推（discipline：预算不是结论）。
 OCCUPANCY_RATIO_1_CTA = 90.0 / 213.9
+
+# ---- 三轴 gap（advisory）用的带宽/颗粒常数 ----------------------------------
+# 与 constants.yaml / op-atlas/bw-ladder.yaml 同源；出处写在 gap_evidence 的 source 里。
+# 纪律：**达标率/利用率的分母只能是同口径实测值，不许用型号标称 1100 GB/s**。
+PEAK_READ_GBS = 1870.0      # constants.yaml:memory.stream_read_peak（纯读实测，sclk 1350）
+PEAK_WRITE_GBS = 1692.0     # constants.yaml:memory.measured_bandwidth.by_mode_gbs.write_only
+DDR_GRANULE_B = 128        # constants.yaml:memory.ddr_access_granule（miss 项 × 128 B）
+GAP_AXES = ("compute", "memory", "latency")
+GAP_AXIS_DOC = {
+    "compute": "1 − achieved_tf/achievable_tf：算力轴上**未达成**的比例（分母=同形状实测可达）",
+    "memory": "1 − 内存地板/实测（带宽口径）：内存轴上还有多少比例不是访存撑住的",
+    "latency": "有分母的 stall fraction（仅 PMC 实测可给）：等待占比，模型自己不算",
+}
 
 # 结构性 binding 枚举 —— **故意不含 gather**：gather 只能由对照实测给出，不许模型算。
 _STRUCTURAL_BINDINGS = ("compute", "grid_quantization", "padding", "unknown")
@@ -444,11 +469,266 @@ def _layer_of(binding, measured_us, compute_floor_us, ctas_block_dim, cu_count,
                         % (launch_ctas, resident_ctas_per_cu, tile_basis or ""))
 
 
+# --------------------------------------------------------------------------- #
+# 三轴 gap（compute / memory / latency）—— **advisory only**
+# --------------------------------------------------------------------------- #
+# 借鉴来源：cuda-optimized-skill 的 Δc/Δm/Δl（roofline.py:84-162）+ 它的 DCU 移植版
+# `skills/hygon-hip-kernel-optimizer/scripts/roofline.py:19-46`（compute_deltas）。
+# **只借语义，不借硬 early-stop**：该移植版自己已经废掉了 near_peak
+# （同上 :100-102 固定 `near_peak:False` / `budget_kind:"advisory_maximum"`），
+# 且本仓 OP-GATE-001 明文规定「当前结构到顶 ≠ 物理到顶」。
+# ⇒ 本模型只输出「建议先看哪一轴」的排序输入，**不输出任何布尔到顶判据、
+#    不产出 early-stop、不许消费方据此 block**。
+#
+# 语义（与移植版一致）：Δ = 该轴上**未达成比例**，落在 [0,1]；越大 = 该轴越没被利用。
+#   缺度量 ⇒ 该轴 None 且 gaps_degraded=True（**未知不是 0**，移植版 degraded 同义）。
+
+
+def _pmc_counter(pmc, name):
+    """从结构化 PMC 证据里取一个计数器的**原值**；取不到返回 None。
+
+    兼容两种形状：
+      · 证据 JSON（`<卡>/runs/pmc/<ts>.json`）的 `counters: {key: {value: …}}`
+      · `scripts/pmc.py` 的返回值（同上形状）
+    缺失/空/非数 ⇒ None。**不许把「没采到」当 0**（op-profiling §五 的硬事实）。
+    """
+    if not isinstance(pmc, dict):
+        return None
+    counters = pmc.get("counters") or pmc.get("metrics") or {}
+    item = counters.get(name)
+    if item is None:
+        return None
+    value = item.get("value") if isinstance(item, dict) else item
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    return v if v == v else None                                   # NaN → None
+
+
+def _necessary_bytes(nslot, H, I, E):
+    """本形状的**必要内存字节下限**（不是实测流量，是下限口径）。
+
+    读：A（被 gather 的 token 行）nslot×H×2B + 权重 B（每专家 H×2I）E×H×2I×2B
+    写：输出 C nslot×2I×2B
+    **只算必要量**：没有计 padding 重复读、L2 未命中放大、epilogue 额外写。
+    因此 memory floor 是**下限**，由它算出的 Δm 是「内存侧最多还有多少头寸」的上界。
+    """
+    read_b = nslot * H * BF16_BYTES + E * H * (2 * I) * BF16_BYTES
+    write_b = nslot * (2 * I) * BF16_BYTES
+    return read_b, write_b
+
+
+def _three_axis_gaps(*, achieved_tf, achievable_tf, measured_us, nslot, H, I, E,
+                     cu_count, pmc=None, measured_basis=None):
+    """算三轴 gap。返回 (gaps, meta)。**advisory：只给排序方向，不是判据。**
+
+    参数口径见 GAP_AXIS_DOC；pmc 给了就用实测计数器（否则该轴可能 None）。
+
+    **分母纪律（hbird-gemm DESIGN.md:2142-2148 / op-profiling §八）**：
+    带宽利用率的分母必须与访问模式同口径，且**分母要与数字一起报** ——
+    纯读 1870 / 纯写 1692 是两档不同实测值，混用会虚高约 11%。
+    所以每轴 evidence 里都带 `denominator`，不给「一个数没有分母」的机会。
+    """
+    gaps, evidence = {}, {}
+
+    def _put(axis, value, definition, source, scope, unit="ratio", **extra):
+        node = {"value": None if value is None else round(max(0.0, min(1.0, float(value))), 4),
+                "unit": unit, "definition": definition, "source": source, "scope": scope}
+        node.update(extra)
+        if value is None:
+            node["why_missing"] = "本口径所需度量缺失（不是 0）"
+            gaps[axis] = None
+        else:
+            gaps[axis] = node["value"]
+        evidence[axis] = node
+
+    # ---- Δc：算力轴（分母=同形状实测可达，已被 discipline ① 闸门检查过）---------
+    if achieved_tf is not None and achievable_tf:
+        _put("compute", 1.0 - float(achieved_tf) / float(achievable_tf),
+             GAP_AXIS_DOC["compute"],
+             "achieved_tf=flops/measured_us（本模型算）；achievable_tf=%s"
+             % (achievable_tf),
+             "本卡/本形状/本次实测窗口",
+             denominator={"kind": "same_shape_achievable_tf", "tf": float(achievable_tf),
+                          "source": "调用方传入（discipline ①：必须是同形状实测可达）"},
+             achieved_tf=round(float(achieved_tf), 2))
+    else:
+        _put("compute", None, GAP_AXIS_DOC["compute"],
+             "缺 achieved_tf 或 achievable_tf", "本卡/本形状/本次实测窗口")
+
+    # ---- Δm：内存轴 ---------------------------------------------------------
+    # 优先用 PMC 实测（TCC_MISS×128B / 时间 / **纯读**峰值）；没有 PMC 就用必要字节下限。
+    tcc_miss = _pmc_counter(pmc, "TCC_MISS")
+    wall_ns = None
+    if isinstance(pmc, dict):
+        try:
+            wall_ns = float(pmc.get("wall_ns"))
+        except (TypeError, ValueError):
+            wall_ns = None
+    if tcc_miss is not None and wall_ns and wall_ns > 0:
+        dram_read_b = tcc_miss * DDR_GRANULE_B
+        read_gbs = dram_read_b / (wall_ns * 1e-9) / 1e9
+        _put("memory", 1.0 - read_gbs / PEAK_READ_GBS,
+             "1 − 实测 DRAM 读带宽/纯读可达峰值；"
+             "DRAM 读字节 = ΣTCC_MISS × %dB，时间 = PMC dispatch 跨度 EndNs−BeginNs。"
+             "**只计读、不含写** ⇒ 是内存利用率的下界、Δm 的上界" % DDR_GRANULE_B,
+             "PMC(TCC_MISS)+constants.yaml:stream_read_peak=%.0f GB/s" % PEAK_READ_GBS,
+             "本卡/本 kernel/本次采集（tool=%s）" % ((pmc or {}).get("tool") or "unknown"),
+             denominator={"kind": "streaming_read", "gbps": PEAK_READ_GBS,
+                          "source": "constants.yaml:memory.stream_read_peak（纯读实测档，"
+                                    "sclk 1350；与 write 1692 不可混用）"},
+             measured={"dram_read_bytes": int(dram_read_b),
+                       "read_gbs": round(read_gbs, 1),
+                       "time_ns": wall_ns,
+                       "time_caliber": "PMC dispatch 跨度 EndNs-BeginNs（不是 bench 耗时）"})
+    elif measured_us is not None and measured_us > 0:
+        read_b, write_b = _necessary_bytes(nslot, H, I, E)
+        floor_us = read_b / (PEAK_READ_GBS * 1e3) + write_b / (PEAK_WRITE_GBS * 1e3)
+        _put("memory", 1.0 - floor_us / float(measured_us),
+             "1 − 必要字节内存地板/实测。必要字节= A(nslot×H×2B)+B(E×H×2I×2B) 读 "
+             "+ C(nslot×2I×2B) 写；读分母=纯读 %.0f、写分母=纯写 %.0f GB/s（同口径实测档，"
+             "不混用）。**下限口径**：未计 padding 重复读/L2 未命中放大/epilogue 额外写"
+             % (PEAK_READ_GBS, PEAK_WRITE_GBS),
+             "模型必要字节 + constants.yaml 实测带宽；measured_us 来源=%s"
+             % (measured_basis or "未声明"),
+             "本卡/本形状/本次实测窗口（未采 PMC ⇒ 不是实测带宽）",
+             denominator={"kind": "streaming_read+write",
+                          "gbps": {"read": PEAK_READ_GBS, "write": PEAK_WRITE_GBS},
+                          "source": "constants.yaml:memory.stream_read_peak / "
+                                    "measured_bandwidth.by_mode_gbs.write_only"},
+             bytes_model={"read": int(read_b), "write": int(write_b),
+                          "note": "必要字节下限（payload 口径），不是实测流量"})
+    else:
+        _put("memory", None, GAP_AXIS_DOC["memory"],
+             "缺 measured_us 且无 PMC", "本卡/本形状/本次实测窗口")
+
+    # ---- Δl：延迟轴（有分母的 stall fraction，只认 PMC 实测）-------------------
+    stall = _pmc_counter(pmc, "TCP_TCP_TA_DATA_STALL_CYCLES")
+    grbm = _pmc_counter(pmc, "GRBM_COUNT")
+    if stall is not None and grbm and grbm > 0:
+        frac = stall / (float(cu_count) * grbm)
+        extra = {"denominator": {"kind": "cu_x_grbm_cycles",
+                                 "value": float(cu_count) * grbm,
+                                 "source": "CU 数×GRBM_COUNT（cycle 口径）"}}
+        # 辅助观察（**不是 fraction，不许当绝对值**）：SQ_WAIT_INST_LDS 是 wave 级等待事件，
+        # 分母口径不同（hbird-gemm DESIGN.md 用它估 barrier/LDS 读的代价）。
+        wait_lds = _pmc_counter(pmc, "SQ_WAIT_INST_LDS")
+        if wait_lds is not None:
+            extra["aux_metrics"] = {
+                "sq_wait_inst_lds_per_grbm": round(wait_lds / grbm, 2),
+                "sq_wait_inst_lds_per_cu_cycle": round(wait_lds / (float(cu_count) * grbm), 3),
+                "note": "wave 级等待事件，**未归一成 fraction**；只作变体间相对比较，"
+                        "不许当绝对值或当占用率",
+            }
+        _put("latency", frac,
+             "1 − 空闲占比 = stall fraction：Σ TCP_TCP_TA_DATA_STALL_CYCLES / "
+             "(CU × GRBM_COUNT)，即 TA 数据缺失停顿的周期占比"
+             "（op-profiling SKILL §三/§五 定义；只覆盖访存数据等待这一路，"
+             "不含依赖/发射等待 —— 本机 PMC CSV 没有这两路的可比分母计数器）",
+             "PMC(TCP_TCP_TA_DATA_STALL_CYCLES/GRBM_COUNT)+cu_count=%d" % cu_count,
+             "本卡/本 kernel/本次采集（tool=%s）" % ((pmc or {}).get("tool") or "unknown"),
+             **extra)
+    else:
+        _put("latency", None, GAP_AXIS_DOC["latency"],
+             "无 PMC 采集 ⇒ 本机模型算不出有分母的 stall fraction（不许拿指令条数冒充）",
+             "本卡/本形状/本次窗口")
+
+    known = [a for a in GAP_AXES if gaps[a] is not None]
+    meta = {
+        "gap_kind": "advisory",
+        "gap_note": ("只用于排序，**不用于宣布 bound / near_peak**；"
+                     "三轴都小也不许 early-stop（到顶由 op-gate 两级天花板门另判）"),
+        "gap_semantics": "Δ = 该轴上未达成比例（0=已贴该轴估计上限，1=完全未利用）；"
+                         "大 ⇒ 建议先看该轴。advisory，不是判据",
+        "gaps_degraded": len(known) != len(GAP_AXES),
+        "gaps_unknown_axes": [a for a in GAP_AXES if gaps[a] is None],
+        "gaps_known_count": len(known),
+        "gap_evidence": evidence,
+        "gap_order": advisory_axis_order({"gaps": gaps})["order"],
+    }
+    return gaps, meta
+
+
+def _pmc_crosscheck(pmc, tile, cu_count):
+    """PMC 实测的放置条件 vs 模型假设的交叉核对（**证据，不是结论**）。
+
+    本模型按 `(BM*BK + BK*BN) × 2B × stages` 估每 CTA 的 LDS，再判驻留。真实编译器
+    的分配可能与公式不一致（Triton 可能复用/压缩 buffer），而**驻留上限的短板也可能
+    是 VGPR 而不是 LDS**。PMC CSV 自带 `lds / wgr / arch_vgpr / wave_size` 真值，
+    所以这里把两边并排记录下来：`lds_match=False` 是要回去复核模型的信号，
+    **不许**在这里偷偷改 resident 判据（那会变成第二套真值源）。
+    """
+    if not isinstance(pmc, dict):
+        return None
+    geo = pmc.get("geometry") or pmc.get("csv_metric_row") or {}
+    def _num(k):
+        try:
+            return int(float(geo.get(k)))
+        except (TypeError, ValueError):
+            return None
+    lds_pmc, wgr_pmc = _num("lds"), _num("wgr")
+    vgpr_pmc, wave_pmc = _num("arch_vgpr"), _num("wave_size")
+    BM, BK, BN = tile["BM"], tile["BK"], tile["BN"]
+    lds_model = (BM * BK + BK * BN) * BF16_BYTES * tile["stages"]
+    out = {
+        "tool": pmc.get("tool"), "kernel": pmc.get("kernel"),
+        "lds_bytes_model": int(lds_model),
+        "lds_bytes_pmc": lds_pmc,
+        "lds_match": (lds_pmc == lds_model) if lds_pmc is not None else None,
+        "wave_size_model": WAVE_SIZE,
+        "wave_size_pmc": wave_pmc,
+        "wgr_threads_pmc": wgr_pmc,
+        "arch_vgpr_pmc": vgpr_pmc,
+        "residency_by_lds": (LDS_PER_CU // lds_pmc) if lds_pmc else None,
+        "residency_by_vgpr": (65536 // (wgr_pmc * vgpr_pmc)
+                              if wgr_pmc and vgpr_pmc else None),
+        "vgpr_budget_note": "这里用 constants.yaml:vgpr_per_cu=65536（非 768-VGPR 模式）；"
+                            "本仓 kernel 若走 768-VGPR 预算需重算，故只作信号不作结论",
+        "note": ("PMC 实测放置条件 vs 模型公式；不一致 ⇒ 回模型核对，**不许**在此改判据。"
+                 "residency_* 是「按该资源单独算的上限」，不是实测驻留数"),
+    }
+    limits = [x for x in (out["residency_by_lds"], out["residency_by_vgpr"]) if x is not None]
+    out["likely_limiter"] = ("vgpr" if out["residency_by_vgpr"] is not None
+                             and out["residency_by_lds"] is not None
+                             and out["residency_by_vgpr"] < out["residency_by_lds"]
+                             else ("lds" if out["residency_by_lds"] is not None
+                                   and out["residency_by_vgpr"] is not None else None))
+    if limits:
+        out["min_residency_bound"] = min(limits)
+    return out
+
+
+def advisory_axis_order(result):
+    """按 gap 从大到小给出**建议排查顺序** —— 只排序，不判停、不阻断。
+
+    消费方（nextstep / diagnose 的建议段）只能拿它决定「先看哪一轴」。
+    **三轴都小也不构成 early-stop 依据**：本函数返回里没有 block/stop/near_peak
+    任何判据字段（`blocks` 恒为 False）；到顶必须走 op-gate 的两级天花板门，
+    且四个分母（FLOPs / DRAM 字节 / 同 SoC 实测峰值 / CU 数）齐全才允许说。
+    """
+    gaps = (result or {}).get("gaps") or {}
+    known = []
+    for axis in GAP_AXES:
+        v = gaps.get(axis)
+        if isinstance(v, bool) or not isinstance(v, (int, float)):
+            continue
+        known.append((axis, float(v)))
+    known.sort(key=lambda kv: (-kv[1], GAP_AXES.index(kv[0])))
+    return {"order": [a for a, _ in known],
+            "gaps": {a: v for a, v in known},
+            "kind": "advisory",
+            "blocks": False,
+            "usage": "只决定先看哪一轴；不许据此 early-stop",
+            "unknown_axes": [a for a in GAP_AXES if a not in dict(known)]}
+
+
 def derive_grouped_gemm(E, H, I, M, TOPK, route_counts, tile, cu_count,
                         achievable_tf, measured_us, *, achievable_basis=None,
                         a_layout_probe=None, tile_sweep=None,
                         pad_granularity=None, not_accounted=None,
-                        measured_source=None, achievable_source=None):
+                        measured_source=None, achievable_source=None,
+                        pmc=None):
     """grouped GEMM（gate/up）的 binding + layer 判定。返回 dict（JSON 可序列化）。
 
     参数
@@ -470,6 +750,10 @@ def derive_grouped_gemm(E, H, I, M, TOPK, route_counts, tile, cu_count,
     tile_sweep       : [{"cfg":…,"measured_us":…}, …] tile/stage 扫描实测，用于判 tile 是否全平。
     pad_granularity  : 行 padding 粒度；缺省用登记口径 PAD_CALIBER_ALIGN=64。
     not_accounted    : 未建模项，缺省 ["lds_conflict","issue_stall"]；非空 ⇒ withheld_bound=True。
+    pmc              : `<卡>/runs/pmc/<ts>.json` 的结构化证据（dict，可含
+                       counters/tool/wall_ns）。给了 ⇒ Δm 走实测 DRAM 读带宽、
+                       Δl 走有分母的 stall fraction；不给 ⇒ 该轴按模型口径或 None。
+                       **只影响 gaps（advisory 排序），不影响 binding/layer/consumer_actions**。
     """
     E, H, I, M, TOPK = int(E), int(H), int(I), int(M), int(TOPK)
     if min(E, H, I, M, TOPK) <= 0:
@@ -624,6 +908,16 @@ def derive_grouped_gemm(E, H, I, M, TOPK, route_counts, tile, cu_count,
     ceiling = _ceiling(achievable_tf if denom_issue is None else None,
                        cta_per_cu, launch["resident_cta_per_cu"], achieved_tf)
 
+    # ---- 三轴 gap（advisory）---------------------------------------------
+    # **只影响 sorting，不影响 binding / layer / consumer_actions / withheld**
+    # （测试 test_gaps_used_only_for_ordering 会验证：给不给 pmc，下游判定完全一致）。
+    gaps, gap_meta = _three_axis_gaps(
+        achieved_tf=achieved_tf, achievable_tf=achievable_tf,
+        measured_us=float(measured_us) if measured_us else None,
+        nslot=nslot, H=H, I=I, E=E, cu_count=cu_count, pmc=pmc,
+        measured_basis=measured_source)
+    pmc_crosscheck = _pmc_crosscheck(pmc, tile, cu_count)
+
     # ---- 发布纪律（discipline ②）----------------------------------------
     if not_accounted is None:
         not_accounted = list(DEFAULT_NOT_ACCOUNTED)
@@ -676,6 +970,17 @@ def derive_grouped_gemm(E, H, I, M, TOPK, route_counts, tile, cu_count,
         "gap": round(gap, 2) if gap is not None else None,
         # --- 算力上限推导（把「为什么只能跑 X TF」量化）
         "ceiling": ceiling,
+        # --- 三轴 gap（advisory：只排序，不是判据；无 near_peak 布尔）
+        "gaps": gaps,
+        "gap_kind": gap_meta["gap_kind"],
+        "gap_note": gap_meta["gap_note"],
+        "gap_semantics": gap_meta["gap_semantics"],
+        "gaps_degraded": gap_meta["gaps_degraded"],
+        "gaps_unknown_axes": gap_meta["gaps_unknown_axes"],
+        "gap_evidence": gap_meta["gap_evidence"],
+        "gap_order": gap_meta["gap_order"],
+        # --- PMC 实测放置条件 vs 模型假设（证据，不是结论）
+        "pmc_crosscheck": pmc_crosscheck,
         # --- 判定
         "binding": binding,
         # 引擎（loop.py 的 bound-to-class.yaml）只认 compute/memory/mixed，这里给它可消费的别名
@@ -733,7 +1038,9 @@ def derive_grouped_gemm(E, H, I, M, TOPK, route_counts, tile, cu_count,
             "2 CTA/CU → **unknown**（本形状无实测，不线性外推、不写「看起来 2 倍」）。"
             "反证：BK32/LDS32KB 变体（按 LDS 模型可驻 2）实测反而慢 2.2% ⇒ 只降 LDS 不够，"
             "occupancy 上限不能当精确预测。layer 的「tile 全平」若无 tile_sweep 实测则是"
-            "结构性推断。不做绝对耗时预测；换形状/精度/卡/时钟必须重标 achievable_tf 与锚点。"),
+            "结构性推断。不做绝对耗时预测；换形状/精度/卡/时钟必须重标 achievable_tf 与锚点。"
+            "三轴 gaps 只用于排序（advisory），不是 bound 判据、不构成 early-stop；"
+            "是否到顶由 op-gate 的两级天花板门另判（四个分母齐全才允许说）。"),
         "confidence": ("low" if (withheld or gap is None) else "medium"),
     }
     return result
@@ -750,6 +1057,9 @@ ROOFLINE_FIELDS = (
     "resident_ctas_per_cu", "waves", "cu_count", "cta_per_cu",
     "achieved_tf", "achievable_tf", "gap", "ceiling", "binding_evidence",
     "not_accounted", "withheld_bound",
+    # 三轴 gap（advisory）：只用于排序方向，**不是 bound 判据、没有 near_peak**
+    "gaps", "gap_kind", "gap_note", "gap_semantics", "gaps_degraded",
+    "gaps_unknown_axes", "gap_evidence", "gap_order", "pmc_crosscheck",
 )
 
 
@@ -840,6 +1150,12 @@ def verdict(r, measured_us=None):
     lines.append("  ⇒ binding = **%s**（layer = %s）" % (r.get("binding"), r.get("layer")))
     lines.append("     %s" % r.get("binding_reason"))
     lines.append("     layer：%s" % r.get("layer_why"))
+    gp = r.get("gaps") or {}
+    if gp:
+        lines.append("  三轴 gap（advisory，只排序不判停）：compute=%s memory=%s latency=%s"
+                     "  degraded=%s  建议顺序=%s"
+                     % (gp.get("compute"), gp.get("memory"), gp.get("latency"),
+                        r.get("gaps_degraded"), r.get("gap_order")))
     lines.append("  withheld_bound=%s  consumer_actions=%s  not_accounted=%s"
                  % (r.get("withheld_bound"), r.get("consumer_actions"),
                     r.get("not_accounted")))
@@ -865,7 +1181,7 @@ def analyze(*args, **kwargs):
     allowed = set(MODEL_SPEC["args"]) | {
         "achievable_basis", "a_layout_probe", "tile_sweep",
         "pad_granularity", "not_accounted",
-        "measured_source", "achievable_source"}
+        "measured_source", "achievable_source", "pmc"}
     unknown = sorted(set(kwargs) - allowed)
     if unknown:
         raise SystemExit("grouped_gemm.analyze 不认参数 %s（可用：%s）"
