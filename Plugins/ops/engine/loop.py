@@ -3906,6 +3906,66 @@ def cmd_run(a):
                 if "=" in part:
                     k, v = part.split("=", 1)
                     _umap[k.strip()] = v.strip()
+        # ---- L2：**先发收据，再写交付物** ----
+        # 顺序是硬要求：write_bench_std 里的 L3 校验要能查到本次的收据，
+        # 否则一律 `receipts_missing`（实测：0.186079 ms 无收据被拒）。
+        _rcpt_mod = _engine("receipts")
+        if _rcpt_mod is not None:
+            _mode_r = ab.get("measure_mode")
+            _stdout_json = json.dumps(ab, ensure_ascii=False, sort_keys=True)
+            _env_r = {**(ab.get("env") or {}), **_env_fingerprint()}
+            for _run in ab.get("runs") or []:
+                _shp_r = (_run.get("shape") or (ab.get("shape") or {}).get("shape")
+                          or (ab.get("shape") or {}).get("_name") or "")
+                for _v in _run.get("variants") or []:
+                    if _v.get("tag") not in tags:
+                        continue
+                    _ms_r = _v.get("ms")
+                    if not isinstance(_ms_r, (int, float)):
+                        continue
+                    try:
+                        _rcpt_mod.write(card, _rcpt_mod.build(
+                            issued_by="loop.py::run", card=card.name,
+                            measure_mode=_mode_r,
+                            base_ms=_run.get("base_ms"), cand_ms=float(_ms_r),
+                            iters=(_cal.get("iters") or _cal.get("iters_per_round")
+                                   or ab.get("rounds")),
+                            warmup=10, shape=str(_shp_r),
+                            base_variant=_base_name, cand_variant=_v["tag"],
+                            env=_env_r, run_stdout=_stdout_json))
+                    except Exception as _e:          # noqa: BLE001
+                        print(_c("警告：收据写失败（%s: %s）—— 交付物将被 L3 拒绝"
+                                 % (type(_e).__name__, _e), WARN), flush=True)
+        # ---- L3：写交付物之前，自检本次每档的 ms 都有收据（fail-closed）----
+        # 放在 cmd_run 而不是 write_bench_std：后者也被单测直接调用来测「impl 契约」
+        # 「五元组」等别的性质，那里没有真实测量、不该要求收据。
+        # **生产路径（这里）永远检查。**
+        _rcpt_chk = _engine("receipts")
+        if _rcpt_chk is not None:
+            _mode_chk = ab.get("measure_mode")
+            _bad_chk = []
+            for _run_c in ab.get("runs") or []:
+                for _v_c in _run_c.get("variants") or []:
+                    if _v_c.get("tag") not in tags:
+                        continue
+                    _ms_c = _v_c.get("ms")
+                    if not isinstance(_ms_c, (int, float)):
+                        continue
+                    _r_c = _rcpt_chk.check_number(
+                        card, float(_ms_c), measure_mode=_mode_chk,
+                        what="%s" % _v_c.get("tag"))
+                    if not _r_c["ok"]:
+                        _bad_chk.append((_v_c.get("tag"), float(_ms_c), _r_c))
+            if _bad_chk:
+                for _t_c, _m_c, _r_c in _bad_chk:
+                    print(_c(
+                        "unbacked_number: %.6g ms（%s）\n"
+                        "这个数没有引擎收据（runs/receipts/ 找不到同值 ±0.50%%）。\n"
+                        "  reason=%s：%s"
+                        % (_m_c, _t_c, _r_c["reason"], _r_c["why"]), WARN), flush=True)
+                print(_c("[bench_std] ✗ 交付物拒写（fail-closed）：%d 个变体的数无收据"
+                         % len(_bad_chk), WARN), flush=True)
+                return 2
         _doc = {}
         try:
             _p = write_bench_std(a.bench_std, card, ab,

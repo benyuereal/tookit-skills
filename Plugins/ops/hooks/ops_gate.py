@@ -34,8 +34,10 @@ exit 0 = 放行，exit 2 = 拦下；阻断时原因同时写 stderr（Claude Cod
 import json
 import os
 import pathlib
+import re
 import shlex
 import sys
+import time
 import traceback
 
 # Claude Code Hook 退出码协议：0 = 放行，2 = 阻断。
@@ -66,6 +68,169 @@ HELP = {
          "layer 必须是 implementation/interface_split/necessary_work/compute/memory/latency/mixed 之一。"
          "direction=baseline 的首轮实验豁免",
 }
+
+
+# ---------------------------------------------------------------- L1 写权边界
+def _guard_mod():
+    """加载 `engine/guard.py`（写权边界的唯一实现）。失败返回 None（不锁死）。"""
+    p = pathlib.Path(__file__).resolve().parents[1] / "engine" / "guard.py"
+    if not p.is_file():
+        return None
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("_op_engine_guard", str(p))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+    except Exception:                       # noqa: BLE001
+        return None
+
+
+def _guard_artifact_write(payload):
+    """写引擎产物 → (BLOCK, reason)；否则 (ALLOW, "")。
+
+    判据在 `engine/guard.py::engine_artifact_reason`（唯一实现）。
+    """
+    if (payload.get("tool_name") or "") not in WRITE_TOOLS:
+        return ALLOW, ""
+    ti = payload.get("tool_input") or {}
+    target = ti.get("file_path") or ti.get("notebook_path") or ti.get("path") or ""
+    if not target:
+        return ALLOW, ""
+    mod = _guard_mod()
+    if mod is None:
+        return ALLOW, ""                    # 门禁部件缺失不锁死 agent
+    try:
+        why = mod.engine_artifact_reason(target)
+    except Exception:                       # noqa: BLE001
+        return ALLOW, ""
+    if not why:
+        return ALLOW, ""
+    return BLOCK, (why + "\n\n这不是「禁止跑」，是「不许伪造」：\n"
+                   "  · 账本只能由 loop.py run 追加（它会发收据）\n"
+                   "  · 交付物只能由 loop.py run --deliver 生成\n"
+                   "  · 收据只能由引擎发（没有收据的数字不能 claim，标 [diag] 即可）\n"
+                   "你要记的结论请走 loop.py record / run。")
+
+
+# ---------------------------------------------------------------- L4 进度门
+#: 剩余预算低于这个比例、且账本还是 0 条时，开始拦长命令
+BUDGET_GATE_RATIO = 0.50
+#: 低于这个比例只告警不拦（由 loop.py status/next 输出）
+BUDGET_WARN_RATIO = 0.60
+#: 「长命令」门槛（秒）：命令里 `timeout N` 的 N 大于它就算
+LONG_CMD_S = 60
+
+
+def _find_card_dir(cwd):
+    """从 cwd 向上找最近的含 `candidates.yaml` 的目录。找不到返回 None。"""
+    try:
+        p = pathlib.Path(cwd or ".").resolve()
+    except (OSError, ValueError):
+        return None
+    for cand in [p] + list(p.parents):
+        try:
+            if (cand / "candidates.yaml").is_file():
+                return cand
+        except OSError:
+            continue
+    return None
+
+
+def _ledger_lines(card):
+    """账本里的记录**条数**（不是文件数）。读不到就返回 0。"""
+    d = card / "runs" / "loop"
+    if not d.is_dir():
+        return 0
+    n = 0
+    for f in d.glob("*.jsonl"):
+        try:
+            with open(f, encoding="utf-8", errors="replace") as fh:
+                n += sum(1 for line in fh if line.strip())
+        except OSError:
+            continue
+    return n
+
+
+def _budget_state(cwd=None):
+    """返回预算状态 dict；**不在跑批环境里返回 None**（不判）。"""
+    dl = os.environ.get("OPBENCH_DEADLINE_TS") or ""
+    total = os.environ.get("OPBENCH_BUDGET_S") or ""
+    if not dl or not total:
+        return None                      # 手工跑/单测：没有预算概念，不判
+    try:
+        deadline = float(dl)
+        budget = float(total)
+    except ValueError:
+        return None
+    if budget <= 0:
+        return None
+    remain = deadline - time.time()
+    try:
+        used_ratio = 1.0 - (remain / budget)
+    except ZeroDivisionError:
+        return None
+    card = _find_card_dir(cwd)
+    return {
+        "remain_s": remain,
+        "remain_ratio": remain / budget,
+        "used_ratio": used_ratio,
+        "card": str(card) if card else None,
+        "ledger_lines": _ledger_lines(card) if card else 0,
+    }
+
+
+def _is_long_command(cmd):
+    """这条命令预计会不会跑 >60s。**拿不准就判短**（宁松勿误伤）。"""
+    m = re.search(r"timeout\s+(\d+)", cmd or "")
+    if m:
+        try:
+            if int(m.group(1)) > LONG_CMD_S:
+                return True
+        except ValueError:
+            pass
+    # 明显长跑：多轮编排 / 指定轮数 / 直接跑 bench
+    for kw in ("advance.py", "--max-rounds", "bench/ab.py", "acc_probe.py"):
+        if kw in (cmd or ""):
+            return True
+    return False
+
+
+def _is_engine_run(cmd):
+    """是不是引擎的实验入口（唯一无条件放行的东西）。"""
+    c = cmd or ""
+    return "loop.py" in c and re.search(r"\brun\b", c) is not None
+
+
+def _budget_gate(payload):
+    """L4：没有引擎收据之前，不许把预算烧在长任务上。返回 (rc, reason)。"""
+    if (payload.get("tool_name") or "") != "Bash":
+        return ALLOW, ""
+    cmd = str((payload.get("tool_input") or {}).get("command") or "")
+    if not cmd:
+        return ALLOW, ""
+    st = _budget_state(payload.get("cwd"))
+    if st is None:
+        return ALLOW, ""
+    # 账本非空 → 已经进入引擎链路，探针/分析随便跑
+    if st["ledger_lines"] > 0:
+        return ALLOW, ""
+    if st["remain_ratio"] >= BUDGET_GATE_RATIO:
+        return ALLOW, ""
+    # 唯一无条件放行：引擎实验入口
+    if _is_engine_run(cmd):
+        return ALLOW, ""
+    if not _is_long_command(cmd):
+        return ALLOW, ""
+    return BLOCK, (
+        "budget_gate: 已用 %.0f%% 预算（剩 %.0fs），账本 **0 条**。\n"
+        "在拿到第一条引擎收据之前，长任务（>%ds）被拒绝——\n"
+        "因为事后没有收据的数进不了结论，先把测量链路走通再做大分析。\n\n"
+        "最短路径：\n"
+        "  python3 -I <skill>/Plugins/ops/engine/loop.py -C <卡> run <tag>\\\n"
+        "      --bench-std results/bench_std.json --report report.md\n\n"
+        "账本一旦非空，本门自动放行（写探针、做归因都不受影响）。"
+        % (st["used_ratio"] * 100, max(0.0, st["remain_s"]), LONG_CMD_S))
 
 
 def _worth_checking(payload):
@@ -320,6 +485,20 @@ def main():
     if name and name != "PreToolUse":
         return ALLOW
     payload = _normalize_payload(payload)
+    # L4 进度门：**在 _worth_checking 之前判**。它管的是"时间"，不是"动作类型"——
+    # `timeout 900 hipprof ...` 这种命令不含 .py，_worth_checking 会直接放行。
+    _grc, _gwhy = _budget_gate(payload)
+    if _grc == BLOCK:
+        print(_gwhy, file=sys.stderr)
+        _emit_decision(_gwhy)
+        return BLOCK
+    # L1 写权边界：**也在 _worth_checking 之前** —— 它只看路径是不是引擎产物，
+    # 不看后缀（`runs/loop/x.jsonl` 不在 `_worth_checking` 的源码后缀里）。
+    _wrc, _wwhy = _guard_artifact_write(payload)
+    if _wrc == BLOCK:
+        print(_wwhy, file=sys.stderr)
+        _emit_decision(_wwhy)
+        return BLOCK
     if not _worth_checking(payload):
         return ALLOW
     try:

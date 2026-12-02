@@ -40,6 +40,7 @@ GROUPS = [
         ("Plugins/ops/engine/propose.py", "信号 → 候选（七条规则）+ 人读渲染。**对外文本是契约**，改话术要当改接口"),
         ("Plugins/ops/engine/ledger.py", "记账：候选计划、判死/停滞流水、overlay、进度文件、judge 判定搬用"),
         ("Plugins/ops/engine/caliber.py", "数字五元组：口径指纹 + 代码 md5 + sclk + 窗口 + 分母；缺一即不可比"),
+        ("Plugins/ops/engine/receipts.py", "测量收据的唯一实现：写/读/校验；没收据的数字不能 claim（diagnostic vs claimable 的界）"),
         ("Plugins/ops/engine/decisions.py", "判定字符串的唯一解释处：is_accepted() 排除 ACCEPTED_VS_TASK_BASELINE（只赢题目基线不算接受，防假胜利从冠军层漏回）"),
         ("Plugins/ops/engine/cli.py", "explore / floor 的薄 CLI 层：只解析参数、打印、定退出码"),
         ("Plugins/ops/engine/judge.py", "从 description+shapes 生成 judge、GPU 校准并**冻结容差**（fail-closed）"),

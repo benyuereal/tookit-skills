@@ -1,15 +1,20 @@
 defaults:
   base: lightop-1000-128
   rounds: 3
+  # **2026-12-02：口径改 event_batched（业主定）**
+  # event_isolated 每次调用同步，会把 Python 派发算进区间（小算子上 38.6µs vs 9.3µs）；
+  # event_batched 与 opbench/harness 完全同协议：每轮一个 event 对、循环内不同步、
+  # L2 flush 在 event 对之外、末尾只同步一次。两者**不可混比**（见 measure_mode.py）。
+  # rounds 3 -> 10：给采样留足余量（→ ~70 iters/档，远高于引擎 50 下限）。
   bench_args:
   - --base
   - lightop-1000-128
   - --shapes
   - pub-2048,pub-4096
   - --measure-mode
-  - event_isolated
+  - event_batched
   - --rounds
-  - '3'
+  - '10'
   acc_args:
   - --shape
   - pub-2048

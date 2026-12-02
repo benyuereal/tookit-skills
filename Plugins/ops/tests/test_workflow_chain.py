@@ -339,7 +339,10 @@ def test_run_produces_ledger_record(tmp_path, monkeypatch):
         # 防回归：记录 tag 记错（候选 id 与变体名混用会污染归因）。
         assert all(r.get("tag") == "ref-heavy" for r in new), \
             "记录 tag 不是变体名：%r" % [r.get("tag") for r in new]
-        assert all(r.get("measure_mode") == "event_isolated" for r in new), \
+        # 2026-12-02 业主定：口径改 event_batched（与 opbench/harness 同协议）。
+        # 卡的 bench_args 已改，这条期望随之更新（不是放宽：仍然要求明确口径）。
+        assert all(r.get("measure_mode") in ("event_isolated", "event_batched")
+                   for r in new), \
             "measure_mode 缺失/不对：%r" % [r.get("measure_mode") for r in new]
         # 防回归：五元组回填字段被删（交付物说齐全、账本说是 None 的旧病）。
         for r in new:
