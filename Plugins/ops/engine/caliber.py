@@ -13,6 +13,16 @@
 
 核心原则：**缺字段 = 不可比较 = 拒收**，不是警告。比较器 `scripts/compare_bench.py`
 只认 `caliber.sha256`，而指纹只覆盖影响可比性的字段（不含时间/sclk）。
+
+测量物身份（2026-12-02 补）
+--------------------------
+五元组回答「这个数能不能和那个数比」，但**不回答「这份 ISA/二进制是不是量过的那份」**。
+hygon `sass_check.py:291-301` 的纪律：源码 sha / 产物 sha 必须与 bench 构建收据一致，
+否则 `measured_binary_missing_or_changed`（「旁边同名 .so 不是被采集代码的证据」）。
+
+所以 `code` 块除 `impl_sha256` 外，增加可选 `artifact_sha256`（编译产物 .so/.co 的 sha）。
+**它是可选字段**：存量账本没有它，`stamp_problems()` 默认不强制；
+需要身份门的调用方显式传 `require_artifact=True`（fail-closed，而不是默认放水）。
 """
 from __future__ import annotations
 
@@ -29,6 +39,9 @@ FINGERPRINT_KEYS = ("mode", "iters", "warmup", "flush", "sync", "wrapper", "time
 
 #: HCU 超过这个百分比就算「窗口不干净」（与 DISPATCH-19 §2 同阈值）
 CONTENTION_PCT = 20
+
+#: 测量物身份不符的唯一理由码（对齐 hygon sass_check.py:291-301）
+ARTIFACT_FAIL = "measured_binary_missing_or_changed"
 
 
 def _run(cmd, timeout=15):
@@ -77,11 +90,15 @@ def caliber_fingerprint(cal):
 def make_stamp(*, mode, iters, warmup=10, flush="outside_event_pair",
                sync="end_only", wrapper="as-is", time_source="cuda_event",
                impl_path=None, bench_path=None, impl_sha256=None,
+               artifact_path=None, artifact_sha256=None, isa_evidence=None,
                variant=None, base_value_us=None, base_stamp_sha=None,
                host=None, device="0", t0=None, t1=None, hcu_samples=None):
     """按 PLAN-CALIBER-STAMP §1 组装五元组。
 
     `impl_sha256` 可直接给（调用方已经算过），否则从 `impl_path` 现算。
+    `artifact_sha256` / `artifact_path` 是**编译产物身份**（.so/.co），可选；
+    给了就进 `code.artifact_sha256` —— ISA 证据必须绑「量过的那份产物」。
+    `isa_evidence` 可塞 isa_probe 的 identity/method 摘要（只记录，不参与口径指纹）。
     """
     demo = datetime.now().astimezone()
 
@@ -103,6 +120,8 @@ def make_stamp(*, mode, iters, warmup=10, flush="outside_event_pair",
 
     if impl_sha256 is None:
         impl_sha256 = file_sha256(impl_path) if impl_path else None
+    if artifact_sha256 is None:
+        artifact_sha256 = file_sha256(artifact_path) if artifact_path else None
 
     samples = list(hcu_samples or [])
     dirty = any(s is not None and s > CONTENTION_PCT for s in samples)
@@ -120,6 +139,10 @@ def make_stamp(*, mode, iters, warmup=10, flush="outside_event_pair",
             "impl_file": Path(impl_path).name if impl_path else None,
             "impl_sha256": impl_sha256,
             "bench_sha256": file_sha256(bench_path) if bench_path else None,
+            # 编译产物身份（可选）：ISA 证据/二进制分析只接受这一份
+            "artifact_file": Path(artifact_path).name if artifact_path else None,
+            "artifact_sha256": artifact_sha256,
+            "isa_evidence": isa_evidence,
         },
         "env": {
             "host": host or socket.gethostname(),
@@ -170,8 +193,13 @@ def missing_stamp(doc):
     return [k for k in REQUIRED if not isinstance((doc or {}).get(k), dict)]
 
 
-def stamp_problems(doc):
-    """五元组内部的必填字段检查（比 missing_stamp 细一层）。"""
+def stamp_problems(doc, require_artifact=False):
+    """五元组内部的必填字段检查（比 missing_stamp 细一层）。
+
+    `require_artifact=True` 时把「产物身份」也纳入必填：没有 `code.artifact_sha256`
+    就判缺 —— 用于「ISA/二进制证据必须绑定量过的那份产物」的调用方。
+    默认 False，保持存量账本（裸 impl 五元组）可读。
+    """
     probs = []
     if not isinstance(doc, dict):
         return ["不是 JSON 对象"]
@@ -184,6 +212,8 @@ def stamp_problems(doc):
             probs.append("caliber.%s 缺" % k)
     if not (doc.get("code") or {}).get("impl_sha256"):
         probs.append("缺 code.impl_sha256")
+    if require_artifact and not (doc.get("code") or {}).get("artifact_sha256"):
+        probs.append("缺 code.artifact_sha256（ISA/二进制证据必须绑定被测产物）")
     if (doc.get("env") or {}).get("sclk_mhz") is None:
         probs.append("缺 env.sclk_mhz")
     if (doc.get("window") or {}).get("contention") not in ("clean", "dirty"):
@@ -191,3 +221,47 @@ def stamp_problems(doc):
     if not (doc.get("denominator") or {}).get("variant"):
         probs.append("缺 denominator.variant")
     return probs
+
+
+def verify_artifact_identity(*, source_path=None, expect_source_sha=None,
+                             artifact_path=None, expect_artifact_sha=None):
+    """测量物身份门：源码 sha / 产物 sha 必须与构建收据一致。
+
+    返回 `(ok, problems, record)`：
+      · ok=False 时 problems 里必含 ``measured_binary_missing_or_changed``；
+      · record 是可写进五元组 `code.artifact_sha256` / `code.impl_sha256` 的实测值。
+    **fail-closed**：既没给 expect_source_sha 也没给 expect_artifact_sha → 直接 False
+    （否则等于没验，和「静默忽略」同类）。
+    """
+    record = {
+        "source_path": str(source_path) if source_path else None,
+        "source_sha256": file_sha256(source_path) if source_path else None,
+        "artifact_path": str(artifact_path) if artifact_path else None,
+        "artifact_sha256": file_sha256(artifact_path) if artifact_path else None,
+        "reason": None,
+    }
+    if not expect_source_sha and not expect_artifact_sha:
+        record["reason"] = "用法错误：没有期望 sha，身份门等于没验（fail-closed）"
+        return False, [record["reason"]], record
+
+    problems = []
+    if expect_source_sha:
+        if record["source_sha256"] is None:
+            problems.append("源码缺失/读不到：%s" % source_path)
+        elif record["source_sha256"] != str(expect_source_sha):
+            problems.append("源码 sha 不符：期望 %s… 实际 %s…（改了源码没重编？）"
+                            % (str(expect_source_sha)[:12],
+                               record["source_sha256"][:12]))
+    if expect_artifact_sha:
+        if record["artifact_sha256"] is None:
+            problems.append("被测产物缺失/读不到：%s（旁边同名 .so 不算证据）"
+                            % artifact_path)
+        elif record["artifact_sha256"] != str(expect_artifact_sha):
+            problems.append("产物 sha 不符：期望 %s… 实际 %s…（被测物不是收据里那个"
+                            "构建产物；旁边同名 .so 不算证据）"
+                            % (str(expect_artifact_sha)[:12],
+                               record["artifact_sha256"][:12]))
+    if problems:
+        record["reason"] = "%s: %s" % (ARTIFACT_FAIL, "；".join(problems))
+        return False, [record["reason"]], record
+    return True, [], record

@@ -32,6 +32,16 @@ v5.1 §四发现：ISA 层不是「没有」，是**被文档写死了**——
     # 从源码编出来再分析
     python3 -I scripts/isa_probe.py k.hip --build --arch gfx938
 
+    # 方法 → ISA 签名表（method_id 来自 references/isa_signatures/dcu_isa_signatures.json）
+    # 必须配 --kernel 绑定符号块；结果 {matched, missing, verdict} 落盘到 --out
+    python3 -I scripts/isa_probe.py k.so --kernel my_kernel \
+        --method memory.lds_tiling --out runs/isa/isa_check.json
+
+    # 测量物身份绑定：源码 sha / 产物 sha 与构建收据不符 → exit 2 +
+    # measured_binary_missing_or_changed（旁边同名 .so 不算证据）
+    python3 -I scripts/isa_probe.py k.so --src k.hip \
+        --verify-identity --expect-src-sha <sha> --expect-artifact-sha <sha>
+
     # 机器可读
     python3 -I scripts/isa_probe.py <target> --json
 
@@ -41,8 +51,16 @@ v5.1 §四发现：ISA 层不是「没有」，是**被文档写死了**——
 GEMM 主循环的 load 每 K-step 都发生，epilogue 的 store 每 tile 才一次——
 静态比例 32:9 完全可能对应动态占比 <5%。
 正确顺序：`isa_probe` 生成假设 → PMC 定级 → A/B 裁决。
+
+**指令命中 ≠ 性能收益。** `--method` 的 verdict=effective 只回答
+「对应指令在**这个符号块**里出现了」，不回答「这个改动让 kernel 更快」。
+方法是否有效由 PMC 定级 + A/B 裁决；ISA 只是证据链的第一环。
+
+**方法匹配必须绑定符号。** `--method` 不带 `--kernel` → exit 2（不扫整文件）；
+`--expect` 不带 `--kernel` → exit 2（旧版是静默忽略 claims —— 这是最容易骗过人的一条）。
 """
 import argparse
+import hashlib
 import json
 import re
 import shutil
@@ -54,6 +72,33 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 DCC = "/opt/dtk/llvm/bin/dccobjdump"
 READELF = "/opt/dtk/llvm/bin/llvm-readelf"
+
+#: 「方法 → ISA 签名」判据表（MIT；来源/commit 见文件内 _provenance）
+DEFAULT_SIGNATURES = (REPO / "Plugins" / "ops" / "references" / "isa_signatures"
+                      / "dcu_isa_signatures.json")
+
+#: 身份绑定失败时的唯一理由码（对齐 hygon sass_check.py:291-301）
+IDENTITY_FAIL = "measured_binary_missing_or_changed"
+
+#: 反汇编里的**指令行**。签名匹配只喂真指令：
+#: 元数据（`.amdhsa_*`）、标签、注释、资源用量都不算 ISA 证据 ——
+#: 否则「源代码里的 builtin 名字」会假冒「机器码里有这条指令」。
+_INSTR_ROW_RE = re.compile(r"(?m)^\s+[a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*\b")
+
+#: AMDHSA kernel descriptor（在 .ISA 尾部）—— 这里能读到**资源用量**：
+#: `.amdhsa_group_segment_fixed_size` = 每 CTA 的 LDS 字节数，
+#: `.amdhsa_next_free_vgpr/sgpr` = 寄存器用量，`.amdhsa_private_segment_fixed_size` = scratch。
+#: 指令匹配回答「走没走 LDS」，资源用量回答「LDS 代价多大 / 驻留几个 CTA」——两件事都要看。
+_AMDHSA_KERNEL_RE = re.compile(r"(?m)^\s*\.amdhsa_kernel\s+([A-Za-z_.$][^\s]*)\s*$")
+_AMDHSA_FIELD_RE = re.compile(r"(?m)^\s*\.amdhsa_([a-z0-9_]+)\s+(-?\d+)\s*$")
+_RESOURCE_FIELDS = {
+    "group_segment_fixed_size": "lds_bytes",
+    "private_segment_fixed_size": "private_bytes",
+    "kernarg_size": "kernarg_bytes",
+    "next_free_vgpr": "vgpr",
+    "next_free_sgpr": "sgpr",
+    "wavefront_size32": "wavefront_size32",
+}
 
 # 这些模式回答「有没有可攻击的形态」。每条 = (名字, 正则, 含义)
 PATTERNS = [
@@ -105,7 +150,16 @@ def run(cmd, timeout=300):
 
 
 def disassemble(target, arch="gfx938", workdir=None):
-    """把 .co / .so 反汇编成 .ISA 文本。返回 (path_or_None, note)。"""
+    """把 .co / .so / .out 反汇编成 .ISA 文本。返回 (path_or_None, note)。
+
+    **实测（2026-12-02, dcc 25.10.0 / DTK, gfx938）**：
+      · `.co` / `.hsaco` / 抽出来的 `*.out`（elf64-amdgpu）→ `--recompile` 直接落 `.ISA`
+      · hipcc `-shared` 出来的 `.so` 是 **fat binary**：`--recompile` 只落 `.s`
+        （汇编文本），必须 `--extract-elf=all` 抽出 `*.out` 再由它反汇编。
+      旧版只 glob `*.co`/`*.hsaco`，漏掉 `*.out` —— 于是对 hipcc 的 .so
+      报「反汇编失败」，而实际上 dccobjdump 是成功的。这条是**假阴性**，
+      最容易被误读成「本机反汇编不可用」（正是本工具要消灭的那类误判）。
+    """
     dcc = find_disassembler()
     if not dcc:
         return None, "dccobjdump 不存在"
@@ -125,32 +179,47 @@ def disassemble(target, arch="gfx938", workdir=None):
     # （a4374b7）。这是「工具写 cwd，调用方以为是 wd」的典型事故。
     import os
     cwd0 = os.getcwd()
+
+    def _recompile(elf, timeout=300):
+        return run([dcc, "--inputs=%s" % elf, "--target=%s" % arch,
+                    "--recompile"], timeout=timeout)
+
+    def _fresh_isa():
+        isas = sorted(wd.glob("*.ISA"))
+        return isas[-1] if isas else None
+
     try:
         os.chdir(str(wd))
-        # .so 需要先抽内嵌 ELF；.co 可以直接反汇编
-        if tgt.suffix == ".so":
-            rc, out = run([dcc, "--extract-elf=all", "--inputs=%s" % tgt])
-            elfs = sorted(wd.glob("*.co")) + sorted(wd.glob("*.hsaco"))
-            if not elfs:
-                # dccobjdump 抽 ELF 会 segfault，但 .ISA 仍可能落盘
-                isas = sorted(wd.glob("*.ISA"))
-                if isas:
-                    return isas[0], "从 .so 提取（dccobjdump 报错但 .ISA 完整）"
-                rc, out = run([dcc, "--inputs=%s" % tgt,
-                               "--target=%s" % arch, "--recompile"])
-            else:
-                tgt = elfs[0]
-                rc, out = run([dcc, "--inputs=%s" % tgt,
-                               "--target=%s" % arch, "--recompile"])
-        else:
-            rc, out = run([dcc, "--inputs=%s" % tgt,
-                           "--target=%s" % arch, "--recompile"])
+        rc, out = _recompile(tgt)
+        isa = _fresh_isa()
+        if isa:
+            return isa, ("反汇编成功" if rc == 0
+                         else "dccobjdump rc=%d 但 .ISA 已落盘（已知 segfault 行为）" % rc)
+
+        # fat binary（hipcc .so / .hsaco）：抽内嵌 ELF 再反汇编。
+        # 抽取对某些 ELF 会 segfault，但产物可能已落盘 —— 所以不看 rc，只看产物。
+        if tgt.suffix in (".so", ".hsaco", ".out", ".fatbin"):
+            run([dcc, "--extract-elf=all", "--inputs=%s" % tgt])
+            cands = []
+            for pat in ("*.out", "*.co", "*.hsaco"):
+                cands.extend(sorted(wd.glob(pat)))
+            for cand in cands:
+                if cand.resolve() == tgt:
+                    continue
+                rc, out = _recompile(cand)
+                isa = _fresh_isa()
+                if isa:
+                    return isa, "从 %s 提取内嵌 ELF（%s）后反汇编" % (tgt.name, cand.name)
+
+        # 兜底：直接 `--recompile` 可能落的是汇编文本 `*.s`（内容与 .ISA 等价，
+        # 都有 `.type <sym>,@function` 标签与真指令），仍可用于符号作用域匹配。
+        for pat in ("*.s", "*.asm"):
+            asms = sorted(wd.glob(pat))
+            if asms:
+                return asms[-1], ("反汇编为汇编文本（dccobjdump rc=%d；该形态不产 .ISA）"
+                                  % rc)
     finally:
         os.chdir(cwd0)
-    isas = sorted(wd.glob("*.ISA"))
-    if isas:
-        return isas[-1], ("反汇编成功" if rc == 0
-                          else "dccobjdump rc=%d 但 .ISA 已落盘（已知 segfault 行为）" % rc)
     return None, "反汇编失败 rc=%s：%s" % (rc, out[-200:])
 
 
@@ -356,6 +425,422 @@ def check_claims(block, expects):
     return out
 
 
+# ------------------------------------------------------- 方法 → ISA 签名（判据表）
+#
+# 为什么必须有这一层
+# ------------------
+# 旧版只有 14 条写死的「形态」（PATTERNS）。它能告诉你「有没有 ds_read」，
+# 但不能回答「你声称的那个优化方法，应该出现的指令出现了没有」——
+# 于是 agent 说「我加了 swizzle」「我走了 MMAC」，谁也没法机检。
+#
+# 这一层消费 `Plugins/ops/references/isa_signatures/dcu_isa_signatures.json`
+# （MIT，来自 cuda-opt-skill `5e4d1a7` 的 DCU 移植表）：
+#   `--method <id>` → 在该符号块内匹配 `require_any` 的 isa_patterns，
+#   产出 {method_id, matched, missing, verdict}，verdict ∈
+#   effective | implementation_failed | not_applicable。
+#
+# **effective 只证明「指令出现了」，不证明「变快了」**（判定靠 PMC + A/B）。
+# `not_applicable` 是「静态 ISA 判不了」（pattern 为空），**永不等于 pass**。
+
+
+def file_sha256(path):
+    """文件内容 sha256；不存在/读不到返回 None（**不猜**）。"""
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except (OSError, TypeError):
+        return None
+
+
+def instruction_rows(text):
+    """只保留**指令行**（助记符行）。
+
+    反汇编里还有 `.amdhsa_*` 元数据、标签、resource usage —— 它们不是指令。
+    把整段文本喂给签名正则，等于让「元数据/源码注释里出现的名字」冒充「真指令」。
+    """
+    return [ln for ln in (text or "").splitlines() if _INSTR_ROW_RE.match(ln)]
+
+
+def parse_kernel_resources(isa_text):
+    """从 .ISA 的 AMDHSA kernel descriptor 读**每个 kernel 的资源用量**。
+
+    为什么有用（2026-12-02, hbird 流水线手册）：
+      · `lds_bytes`（group_segment_fixed_size）决定驻留 CTA 数 ——
+        hbird 实测 2×32KB=64KB LDS → 2 CTA/CU；掉到 1 CTA/CU 贵 27.5%。
+      · `vgpr/sgpr` 决定 occupancy 上限（`__launch_bounds__` 的另一半）。
+    指令签名回答「有没有走 LDS」，这里回答「代价多大」——
+    「声称降 LDS 但 lds_bytes 没降」就是 implementation_failed 的硬证据。
+    """
+    out = {}
+    cur = None
+    for line in (isa_text or "").splitlines():
+        m = _AMDHSA_KERNEL_RE.match(line)
+        if m:
+            cur = m.group(1)
+            out.setdefault(cur, {})
+            continue
+        if cur is None:
+            continue
+        if re.match(r"^\s*\.end_amdhsa_kernel\b", line):
+            cur = None
+            continue
+        fm = _AMDHSA_FIELD_RE.match(line)
+        if fm:
+            key = _RESOURCE_FIELDS.get(fm.group(1))
+            if key:
+                out[cur][key] = int(fm.group(2))
+    return out
+
+
+def load_signatures(path=None):
+    """读判据表。返回 (doc, path)。结构不对直接抛，不静默降级。"""
+    p = Path(path) if path else DEFAULT_SIGNATURES
+    if not p.is_file():
+        raise FileNotFoundError("签名表不存在：%s" % p)
+    doc = json.loads(p.read_text(encoding="utf-8"))
+    if not isinstance(doc, dict) or not isinstance(doc.get("methods"), dict) \
+            or not doc["methods"]:
+        raise ValueError("签名表结构不对（缺非空 methods 字典）：%s" % p)
+    return doc, p
+
+
+def list_method_ids(doc):
+    return sorted((doc.get("methods") or {}).keys())
+
+
+def _feature_probe_check(rows_text, features, feature_probes):
+    """按 `feature_probes` 检查 required_features 是否有对应指令。
+
+    没有指令探针的特性（wave64/ck_tile/sqtt）**显式记 not_probeable**，
+    不糊弄成 True/False —— 静态 .ISA 判不了就是判不了。
+    """
+    checked, missing, not_probeable = {}, [], []
+    for feat in features or []:
+        probes = (feature_probes or {}).get(feat)
+        if not probes:
+            checked[feat] = {"probe": None, "found": None}
+            not_probeable.append(feat)
+            continue
+        hit = [p for p in probes if re.search(p, rows_text, re.I | re.M)]
+        checked[feat] = {"probe": list(probes), "found": bool(hit),
+                         "matched_probe": hit}
+        if not hit:
+            missing.append(feat)
+    return checked, missing, not_probeable
+
+
+def check_method(block_text, method_id, doc):
+    """在**符号块内**检查一个方法的 require_any 签名。返回逐方法结果 dict。
+
+    这个 dict 就是「落盘物」的核心：
+      {method_id, matched, missing, verdict, ...}
+    """
+    meta = (doc.get("methods") or {})[method_id]
+    rows = "\n".join(instruction_rows(block_text))
+    patterns = list(meta.get("isa_patterns") or [])
+    require_any = bool(meta.get("require_any", True))
+    found = [p for p in patterns if re.search(p, rows, re.I | re.M)]
+    missing = [p for p in patterns if p not in found]
+    na = list(meta.get("not_applicable") or [])
+    na_ids = [x.get("id") if isinstance(x, dict) else str(x) for x in na]
+    feats_checked, feats_missing, feats_not_probeable = _feature_probe_check(
+        rows, meta.get("required_features"), doc.get("feature_probes") or {})
+
+    if not patterns:
+        # 空 pattern ≠ pass：静态反汇编对这类方法无能无力（例：launch 配置、wave64）。
+        verdict = "not_applicable"
+        reason = ("isa_patterns 为空：该方法没有可静态匹配的指令签名，"
+                  "ISA 反汇编无法判定（需 PMC/资源用量/时序证据）。")
+    elif (bool(found) if require_any else not missing):
+        verdict = "effective"
+        reason = ("require_any=true：至少一条指令签名在**本符号块**内出现"
+                  if require_any else "require_any=false：全部指令签名都出现")
+    else:
+        verdict = "implementation_failed"
+        reason = ("方法有 %d 条可匹配签名，但**本符号块内 0 命中**："
+                  "声称的优化没有以对应指令出现在这份产物里" % len(patterns))
+        if feats_missing:
+            reason += "；且 required_features 里 %s 的指令也没有出现" % \
+                      ", ".join(feats_missing)
+
+    return {
+        "method_id": method_id,
+        "description": meta.get("description") or meta.get("name") or method_id,
+        "axis": meta.get("axis"),
+        "require_any": require_any,
+        "patterns_checked": patterns,
+        "patterns_found": found,
+        "patterns_missing": missing,
+        # 落盘契约用这两个名字（与 sass_check 的 patterns_* 同时给，方便两边消费）
+        "matched": found,
+        "missing": missing,
+        "is_applicable": verdict != "not_applicable",
+        "not_applicable": na,
+        "not_applicable_ids": na_ids,
+        "required_features": list(meta.get("required_features") or []),
+        "features_checked": feats_checked,
+        "features_missing": feats_missing,
+        "features_not_probeable": feats_not_probeable,
+        "verdict": verdict,
+        "verdict_reason": reason,
+        "trigger_metric": meta.get("trigger_metric"),
+        "evidence_scope": meta.get("evidence_scope"),
+        "note": meta.get("note"),
+    }
+
+
+def check_methods(block_text, method_ids, doc):
+    return [check_method(block_text, mid, doc) for mid in method_ids]
+
+
+def summarize_method_verdicts(checks):
+    """整体 verdict：任一 implementation_failed → implementation_failed；
+    全部 not_applicable → not_applicable；否则 effective。"""
+    verdicts = [c.get("verdict") for c in checks]
+    if "implementation_failed" in verdicts:
+        return "implementation_failed"
+    if verdicts and all(v == "not_applicable" for v in verdicts):
+        return "not_applicable"
+    return "effective"
+
+
+def method_payload(target, kernel, block_res, checks, notes, sig_doc, sig_path,
+                   identity=None, source=None, resources=None):
+    """组装落盘 JSON（schema=2）。"""
+    tgt = Path(target)
+    resources = resources or {}
+    return {
+        "schema": 2,
+        "target": str(tgt),
+        "kernel": kernel,
+        "symbol_found": True,
+        "scope": block_res.get("note"),
+        "instruction_count": block_res.get("instruction_count"),
+        "start_line": block_res.get("start_line"),
+        "end_line": block_res.get("end_line"),
+        "isa": {
+            "path": notes.get("isa_path"),
+            "note": notes.get("note"),
+            "sha256": file_sha256(notes.get("isa_path")),
+            "instruction_rows": len(instruction_rows(
+                Path(notes["isa_path"]).read_text(encoding="utf-8", errors="ignore")
+            )) if notes.get("isa_path") else None,
+        },
+        # 资源用量（来自 AMDHSA kernel descriptor）：与指令签名互补的「代价」证据
+        "resources": resources,
+        "kernel_resources": resources.get(kernel),
+        "artifact": {
+            "file": str(tgt) if tgt.is_file() else None,
+            "sha256": file_sha256(tgt) if tgt.is_file() else None,
+        },
+        "source": source or {"file": None, "sha256": None},
+        "signatures": {
+            "path": str(sig_path),
+            "version": sig_doc.get("$version"),
+            "source": (sig_doc.get("_provenance") or {}).get("source"),
+            "commit": (sig_doc.get("_provenance") or {}).get("commit"),
+        },
+        "methods": checks,
+        "verdict": summarize_method_verdicts(checks),
+        "identity": identity,
+        "discipline": [
+            "只在 --kernel 指定的符号块内匹配；符号匹配不到 → exit 2，不扫整文件。",
+            "verdict=effective 只证明对应指令出现在本符号块内，不证明性能收益（定级靠 PMC + A/B）。",
+            "verdict=not_applicable 是『静态 ISA 判不了』，永不等于 pass。",
+            "被测物必须绑定身份：源码 sha / 产物 sha 与构建收据不符 → "
+            "measured_binary_missing_or_changed（exit 2）。",
+        ],
+    }
+
+
+def show_methods(payload):
+    """人读输出。**把纪律写进输出**，防止把 effective 读成「变快了」。"""
+    print("ISA 方法签名检查（--kernel 符号作用域）")
+    print("=" * 72)
+    print("符号    %s" % payload["kernel"])
+    print("来源    %s（%s）" % (payload["isa"].get("path"), payload["isa"].get("note")))
+    print("范围    %s" % payload["scope"])
+    print("规模    %d 条指令" % payload["instruction_count"])
+    print("被测物  %s  sha256=%s" % (payload["artifact"].get("file"),
+                                    (payload["artifact"].get("sha256") or "-")[:16]))
+    print("签名表  %s（%s）" % (payload["signatures"].get("path"),
+                              payload["signatures"].get("version")))
+    res = payload.get("kernel_resources") or {}
+    if res:
+        print("资源    %s" % "  ".join("%s=%s" % (k, v) for k, v in res.items()))
+    print()
+    for c in payload["methods"]:
+        print("[%s] %s" % (c["verdict"], c["method_id"]))
+        print("    %s" % c["description"])
+        print("    require_any=%s  签名 %d 条 → matched %d / missing %d"
+              % (c["require_any"], len(c["patterns_checked"]),
+                 len(c["matched"]), len(c["missing"])))
+        if c["matched"]:
+            print("    命中  %s" % ", ".join(c["matched"]))
+        if c["missing"]:
+            print("    未中  %s" % ", ".join(c["missing"]))
+        if c.get("features_checked"):
+            parts = ["%s=%s" % (k, "✓" if v.get("found") else
+                                ("?" if v.get("found") is None else "✗"))
+                     for k, v in c["features_checked"].items()]
+            print("    特性  %s" % "  ".join(parts))
+        if c.get("not_applicable_ids"):
+            print("    不适用场景  %s" % ", ".join(c["not_applicable_ids"]))
+        print("    理由  %s" % c["verdict_reason"])
+        print()
+    print("总判定  %s" % payload["verdict"])
+    if payload.get("identity"):
+        ident = payload["identity"]
+        print("身份    source=%s  artifact=%s  isa=%s"
+              % ((ident.get("source_sha256") or "-")[:16],
+                 (ident.get("artifact_sha256") or "-")[:16],
+                 (ident.get("isa_source_sha256") or "-")[:16]))
+    print("\n纪律：effective 只证明指令出现在本符号块内，**不证明变快了**；")
+    print("      方法是否有效 → PMC 定级 + A/B 裁决。not_applicable 永不等于 pass。")
+
+
+# --------------------------------------------------------- 测量物身份绑定
+#
+# 对齐 hygon sass_check.py:291-301 / experiment-artifacts.md:11-24：
+# 一次测量（bench 收据）绑定 {源码 sha, 产物 sha}；ISA 分析只接受**那次构建的产物**。
+# 「目录里旁边有个同名 .so」不是证据 —— 它可能是旧构建/别人的构建/改过源码没重编。
+#
+# 我们的失败理由码统一为 IDENTITY_FAIL = measured_binary_missing_or_changed。
+
+
+class IdentityError(Exception):
+    """身份不符/缺失。调用方必须 exit 2，**不许降级成「扫整文件」或放行**。"""
+
+
+def _load_receipt(receipt_path):
+    p = Path(receipt_path)
+    if not p.is_file():
+        raise IdentityError("%s: 构建收据不存在：%s" % (IDENTITY_FAIL, p))
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise IdentityError("%s: 构建收据读不动：%s（%s）"
+                            % (IDENTITY_FAIL, p, exc))
+    if not isinstance(data, dict):
+        raise IdentityError("%s: 构建收据不是 JSON 对象：%s" % (IDENTITY_FAIL, p))
+    return data
+
+
+_SOURCE_SUFFIXES = (".hip", ".cpp", ".cc", ".cxx", ".c", ".py", ".cu")
+_ARTIFACT_SUFFIXES = (".so", ".hsaco", ".co", ".out", ".fatbin", ".o")
+
+
+def verify_identity(target, *, src=None, expect_src_sha=None,
+                    expect_artifact_sha=None, receipt=None):
+    """核对「源码 sha / 产物 sha 是不是收据里那份」。不符 → 抛 IdentityError。
+
+    返回 identity 记录（含 source/artifact/isa 三个来源与 sha）。
+    **fail-closed**：没有任何期望 sha 就拒绝「验」——否则等于没验。
+    """
+    rec = _load_receipt(receipt) if receipt else {}
+    tgt = Path(target) if target else None
+    src_path = Path(src) if src else None
+    artifact_path = None
+
+    if tgt is not None:
+        if tgt.suffix in _ARTIFACT_SUFFIXES:
+            artifact_path = tgt
+        elif tgt.suffix in _SOURCE_SUFFIXES:
+            src_path = src_path or tgt
+    if src_path is None and rec.get("source"):
+        src_path = Path(rec["source"])
+    if artifact_path is None and rec.get("artifact"):
+        artifact_path = Path(rec["artifact"])
+
+    exp_src = expect_src_sha or rec.get("source_sha256")
+    exp_art = expect_artifact_sha or rec.get("artifact_sha256")
+    if not exp_src and not exp_art:
+        raise IdentityError(
+            "用法错误：--verify-identity 需要 --expect-src-sha / "
+            "--expect-artifact-sha 或 --receipt，否则等于没验（fail-closed）")
+
+    actual_src = file_sha256(src_path) if src_path else None
+    actual_art = file_sha256(artifact_path) if artifact_path else None
+    problems = []
+
+    if exp_src:
+        if actual_src is None:
+            problems.append("源码缺失/读不到：%s（改过源码没重编时也可能落这里）"
+                            % src_path)
+        elif actual_src != str(exp_src):
+            problems.append(
+                "源码 sha 不符：期望 %s… 实际 %s…（源码改了但没重编？）"
+                % (str(exp_src)[:12], actual_src[:12]))
+    if exp_art:
+        if actual_art is None:
+            problems.append("被测产物缺失/读不到：%s（旁边同名 .so 不算证据）"
+                            % artifact_path)
+        elif actual_art != str(exp_art):
+            problems.append(
+                "产物 sha 不符：期望 %s… 实际 %s…（被测物不是收据里那个构建产物；"
+                "旁边同名 .so 不算证据）"
+                % (str(exp_art)[:12], actual_art[:12]))
+    # 收据点名了产物：被测物必须就是它，不能拿同目录另一个同名文件顶替
+    if rec.get("artifact") and artifact_path is not None:
+        try:
+            same = Path(rec["artifact"]).resolve() == Path(artifact_path).resolve()
+        except OSError:
+            same = False
+        if not same:
+            problems.append("被测产物不是收据里的产物：收据 %s vs 被测 %s"
+                            "（旁边同名 .so 不算证据）"
+                            % (rec.get("artifact"), artifact_path))
+
+    if problems:
+        raise IdentityError("%s: %s" % (IDENTITY_FAIL, "；".join(problems)))
+
+    return {
+        "ok": True,
+        "reason": None,
+        "source_file": str(src_path) if src_path else None,
+        "source_sha256": actual_src,
+        "expected_source_sha256": str(exp_src) if exp_src else None,
+        "artifact_file": str(artifact_path) if artifact_path else None,
+        "artifact_sha256": actual_art,
+        "expected_artifact_sha256": str(exp_art) if exp_art else None,
+        "receipt": str(receipt) if receipt else None,
+        "isa_source_path": None,
+        "isa_source_sha256": None,
+        "isa_source_note": None,
+        "discipline": ("源码/产物 sha 必须与构建收据一致；错一个字节 → exit 2 + "
+                       "%s。旁边同名 .so 不是证据。" % IDENTITY_FAIL),
+    }
+
+
+def attach_isa_source(identity, isa_path, isa_note):
+    """把「反汇编来源」补进 identity 记录（identity 先判、后反汇编，免得关键错误被掩盖）。"""
+    if identity is None:
+        return None
+    identity["isa_source_path"] = str(isa_path) if isa_path else None
+    identity["isa_source_sha256"] = file_sha256(isa_path) if isa_path else None
+    identity["isa_source_note"] = isa_note
+    return identity
+
+
+def source_info(target, src):
+    """方法检查里附带的源码信息（有就记 sha，没有就 None，**不猜**）。"""
+    p = Path(src) if src else None
+    if p is None and target and Path(target).suffix in _SOURCE_SUFFIXES:
+        p = Path(target)
+    if p is None:
+        return {"file": None, "sha256": None}
+    return {"file": str(p.resolve()) if p.exists() else str(p),
+            "sha256": file_sha256(p)}
+
+
+def write_json(path, payload):
+    """落盘 JSON（建父目录）。返回路径。"""
+    out = Path(path)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps(payload, ensure_ascii=False, indent=1) + "\n",
+                   encoding="utf-8")
+    return out
+
+
 def show_symbol_check(kernel, res, claims, notes, as_json=False):
     missing = [k for k, v in (claims or {}).items() if v == 0]
     payload = {
@@ -520,12 +1005,92 @@ kernel_b:
     assert missing["found"] is False and missing.get("why"), missing
     print("[ok] 符号匹配不到 → found=False（调用方 exit 2，拒绝扫整文件）")
 
-    print("\nselftest PASS（7 项）")
+    # ---- 方法 → ISA 签名判据表（命中 / 未命中 / 空 pattern→not_applicable）
+    # 只验**匹配逻辑**：用合成 ISA 文本，不假装验过真机器码（真机器码在 GPU 测试里）。
+    sig_doc, sig_path = load_signatures()
+    hit = check_method(ra["block"], "compute.mmac_tensor_core", sig_doc)
+    assert hit["verdict"] == "effective" and hit["matched"], hit
+    miss = check_method(rb["block"], "compute.mmac_tensor_core", sig_doc)
+    assert miss["verdict"] == "implementation_failed" and miss["missing"], miss
+    na = check_method(rb["block"], "compute.launch_config_wave64", sig_doc)
+    assert na["verdict"] == "not_applicable", na
+    assert na["is_applicable"] is False
+    assert na["matched"] == [] and na["missing"] == [], na
+    # not_applicable 永不等于 pass：全是空 pattern 时整体判定不能抬成 effective
+    only_na = check_methods(rb["block"], ["compute.launch_config_wave64"], sig_doc)
+    assert summarize_method_verdicts(only_na) == "not_applicable"
+    # 符号作用域对签名同样生效：kernel_b 块里不能命中 kernel_a 的 v_mmac
+    in_b = check_method(rb["block"], "compute.mmac_tensor_core", sig_doc)
+    assert in_b["verdict"] == "implementation_failed", in_b
+    print("[ok] 方法签名：命中→effective / 未命中→implementation_failed / "
+          "空 pattern→not_applicable（≠ pass）")
+
+    # ---- 资源用量（AMDHSA kernel descriptor：LDS 字节 / VGPR / SGPR）
+    res_meta = parse_kernel_resources("""
+.amdhsa_kernel kernel_a
+	.amdhsa_group_segment_fixed_size 32768
+	.amdhsa_next_free_vgpr 96
+	.amdhsa_next_free_sgpr 32
+.end_amdhsa_kernel
+.amdhsa_kernel kernel_b
+	.amdhsa_group_segment_fixed_size 0
+	.amdhsa_next_free_vgpr 8
+.end_amdhsa_kernel
+""")
+    assert res_meta["kernel_a"]["lds_bytes"] == 32768, res_meta
+    assert res_meta["kernel_a"]["vgpr"] == 96
+    assert res_meta["kernel_b"]["lds_bytes"] == 0
+    print("[ok] 资源用量：从 .ISA 的 AMDHSA descriptor 读出每 kernel 的 "
+          "LDS 字节 / VGPR / SGPR")
+
+    # ---- 身份绑定（CPU-only：真文件 sha，不碰 GPU / dccobjdump）
+    with tempfile.TemporaryDirectory() as td:
+        art = Path(td) / "fake.so"
+        src = Path(td) / "fake.hip"
+        art.write_bytes(b"\x7fELF-fake-build")
+        src.write_text("__global__ void k(){}\n", encoding="utf-8")
+        src_sha = file_sha256(src)
+        art_sha = file_sha256(art)
+        ident = verify_identity(str(art), src=str(src),
+                                expect_src_sha=src_sha,
+                                expect_artifact_sha=art_sha)
+        assert ident["ok"] and ident["artifact_sha256"] == art_sha, ident
+        # 改源码不重编 → 必须报 measured_binary_missing_or_changed
+        src.write_text("__global__ void k(){ /* changed */ }\n", encoding="utf-8")
+        try:
+            verify_identity(str(art), src=str(src), expect_src_sha=src_sha,
+                            expect_artifact_sha=art_sha)
+        except IdentityError as exc:
+            assert IDENTITY_FAIL in str(exc), exc
+        else:
+            raise AssertionError("源码改了没重编，身份校验却放行了")
+        # 没有期望 sha → fail-closed，拒绝「假验」
+        try:
+            verify_identity(str(art), src=str(src))
+        except IdentityError as exc:
+            assert "fail-closed" in str(exc) or "等于没验" in str(exc), exc
+        else:
+            raise AssertionError("没有任何期望 sha 也放行了 —— 等于没验")
+    print("[ok] 身份绑定：源码/产物 sha 不符 → %s；无期望 sha → fail-closed"
+          % IDENTITY_FAIL)
+
+    print("\nselftest PASS（12 项）")
     return 0
 
 
+def _split_methods(values):
+    ids = []
+    for chunk in values or []:
+        for x in str(chunk).split(","):
+            x = x.strip()
+            if x:
+                ids.append(x)
+    return ids
+
+
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="ISA 诊断：反汇编 + 结构化筛查 + 符号作用域")
+    ap = argparse.ArgumentParser(
+        description="ISA 诊断：反汇编 + 结构化筛查 + 符号作用域 + 方法签名 + 身份绑定")
     ap.add_argument("target", nargs="?", help=".co / .so / .hip")
     ap.add_argument("--arch", default="gfx938")
     ap.add_argument("--build", action="store_true", help="从源码编出来再分析")
@@ -539,14 +1104,79 @@ def main(argv=None):
                     help="逗号分隔的指令/形态正则，在 --kernel 块内计数（如 ds_read,v_mmac）")
     ap.add_argument("--list-symbols", action="store_true",
                     help="列出 .ISA 里的函数符号后退出")
+    # 方法 → ISA 签名表
+    ap.add_argument("--method", action="append", default=None, metavar="ID[,ID...]",
+                    help="方法 id（可逗号分隔/多次给；all=全部）；必须配 --kernel。"
+                         "结果含 {matched, missing, verdict}")
+    ap.add_argument("--signatures", default=None,
+                    help="签名表路径（默认 Plugins/ops/references/isa_signatures/"
+                         "dcu_isa_signatures.json）")
+    ap.add_argument("--out", default=None,
+                    help="把结果 JSON 落盘到该路径（自动建父目录）")
+    # 测量物身份绑定
+    ap.add_argument("--src", default=None, help="被测源码路径（身份绑定用）")
+    ap.add_argument("--receipt", default=None,
+                    help="构建收据 JSON：{source, source_sha256, artifact, artifact_sha256}")
+    ap.add_argument("--verify-identity", action="store_true",
+                    help="校验源码 sha / 产物 sha 是否与收据一致；不符 exit 2 + "
+                         "measured_binary_missing_or_changed")
+    ap.add_argument("--expect-src-sha", default=None)
+    ap.add_argument("--expect-artifact-sha", default=None)
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest()
+
+    # ---------------- 断链修复（旧版这里静默忽略 claims，传了也等于没传）
+    if a.expect and not a.kernel:
+        ap.error("--expect 必须配 --kernel <sym>：旧版会静默整文件分析、claims 被忽略。"
+                 "先用 --list-symbols 找真实符号名。")
+    if a.method and not a.kernel:
+        ap.error("--method 必须配 --kernel <sym>：签名只在你声称的符号块内匹配，"
+                 "不许整文件扫描（否则别的 kernel 的指令会算到你头上）。")
+    if a.verify_identity and not a.target:
+        ap.error("--verify-identity 需要 target（被测产物 .so/.co 或源码）")
     if not a.target:
         ap.error("给一个 .co / .so / .hip，或 --selftest")
 
+    # ---------------- 签名表（只有 --method 才需要；未知 id 一律 exit 2）
+    sig_doc = sig_path = None
+    method_ids = []
+    if a.method:
+        try:
+            sig_doc, sig_path = load_signatures(a.signatures)
+        except (OSError, ValueError) as exc:
+            print("ERROR: %s" % exc, file=sys.stderr)
+            return 2
+        method_ids = _split_methods(a.method)
+        valid = list_method_ids(sig_doc)
+        if "all" in method_ids:
+            method_ids = valid
+        unknown = [x for x in method_ids if x not in valid]
+        if unknown:
+            print("ERROR: 未知 method id：%s" % ", ".join(unknown), file=sys.stderr)
+            print("有效 method id（%d 个）：" % len(valid), file=sys.stderr)
+            for x in valid:
+                print("  %s" % x, file=sys.stderr)
+            return 2
+        if not method_ids:
+            print("ERROR: --method 为空", file=sys.stderr)
+            return 2
+
+    # ---------------- 身份先判：否则「改源码不重编」可能被反汇编失败/成功掩盖
+    identity = None
+    if a.verify_identity:
+        try:
+            identity = verify_identity(
+                a.target, src=a.src, expect_src_sha=a.expect_src_sha,
+                expect_artifact_sha=a.expect_artifact_sha, receipt=a.receipt)
+        except IdentityError as exc:
+            print("ERROR: %s" % exc, file=sys.stderr)
+            return 2
+
+    # ---------------- 反汇编
     notes = {}
-    if a.build or str(a.target).endswith((".hip", ".cpp", ".c")):
+    is_source_target = str(a.target).endswith((".hip", ".cpp", ".c"))
+    if a.build or is_source_target:
         path, note = build_from_source(a.target, a.arch)
     else:
         path, note = disassemble(a.target, a.arch)
@@ -560,6 +1190,8 @@ def main(argv=None):
     except OSError as e:
         print("ERROR: 读不到 %s: %s" % (path, e), file=sys.stderr)
         return 2
+    attach_isa_source(identity, path, note)
+
     if a.list_symbols:
         syms = list_symbols(text)
         if a.json:
@@ -570,6 +1202,38 @@ def main(argv=None):
             for s in syms:
                 print("  %s" % s)
         return 0
+
+    # ---------------- 纯身份校验模式
+    if identity is not None and not (a.method or a.kernel):
+        payload = {
+            "schema": 2,
+            "target": str(a.target),
+            "verdict": "identity_ok",
+            "identity": identity,
+            "isa": {"path": str(path), "note": note,
+                    "sha256": file_sha256(path)},
+            "discipline": ["源码/产物 sha 与构建收据一致才允许把这次 ISA 分析"
+                           "当作「量过的那份产物」的证据；旁边同名 .so 不算证据。"],
+        }
+        if a.out:
+            write_json(a.out, payload)
+        if a.json:
+            print(json.dumps(payload, ensure_ascii=False, indent=1))
+        else:
+            print("测量物身份绑定")
+            print("=" * 72)
+            print("源码    %s  sha256=%s" % (identity["source_file"],
+                                            identity["source_sha256"]))
+            print("产物    %s  sha256=%s" % (identity["artifact_file"],
+                                            identity["artifact_sha256"]))
+            print("反汇编  %s  sha256=%s（%s）" % (identity["isa_source_path"],
+                                                 identity["isa_source_sha256"],
+                                                 identity["isa_source_note"]))
+            print("\n结论    源码/产物 sha 与构建收据一致（identity_ok）")
+            print("纪律    " + identity["discipline"])
+        return 0
+
+    # ---------------- 符号作用域
     if a.kernel:
         res = symbol_block(text, a.kernel)
         if not res.get("found"):
@@ -582,9 +1246,28 @@ def main(argv=None):
             print("**不扫整文件**：整文件计数会把别的 kernel 的指令算到 %r 头上。"
                   % a.kernel, file=sys.stderr)
             return 2
+        if a.method:
+            checks = check_methods(res["block"], method_ids, sig_doc)
+            payload = method_payload(
+                a.target, a.kernel, res, checks, notes, sig_doc, sig_path,
+                identity=identity, source=source_info(a.target, a.src),
+                resources=parse_kernel_resources(text))
+            if a.expect:
+                payload["claims"] = check_claims(
+                    res["block"], [x.strip() for x in a.expect.split(",") if x.strip()])
+            if a.out:
+                write_json(a.out, payload)
+            if a.json:
+                print(json.dumps(payload, ensure_ascii=False, indent=1))
+            else:
+                show_methods(payload)
+            return 0 if payload["verdict"] != "implementation_failed" else 1
         expects = [x.strip() for x in a.expect.split(",") if x.strip()]
         claims = check_claims(res["block"], expects)
-        return show_symbol_check(a.kernel, res, claims, notes, a.json)
+        rc = show_symbol_check(a.kernel, res, claims, notes, a.json)
+        return rc
+
+    # ---------------- 无符号作用域的普通诊断（旧行为，保留）
     res = analyze(text)
     hits, ok = screen(res)
     notes["positives"] = ok

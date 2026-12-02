@@ -1,0 +1,775 @@
+{
+  "$note": "Non-exhaustive heuristic instruction discovery, not a target capability matrix. For new forms, consult current target release notes via HCU-Knowledge and actual compiler output (hcu-isa-guide.md). Symbol/target/build identity, data hazards and semantic mechanism require separate review; missing patterns are inconclusive.",
+  "$version": "2.1-merged",
+  "license": {
+    "spdx": "MIT",
+    "copyright": "Copyright (c) 2026 aa24aa",
+    "source_repo": "https://github.com/yuguo-Jack/cuda-optimized-skill",
+    "source_commit": "5e4d1a7",
+    "upstream_license_file": "LICENSE"
+  },
+  "_provenance": {
+    "source": "https://github.com/yuguo-Jack/cuda-optimized-skill",
+    "commit": "5e4d1a7",
+    "borrowed_at": "2026-12-02",
+    "license": "MIT (Copyright (c) 2026 aa24aa)",
+    "upstream_files": {
+      "skills/hygon-hip-kernel-optimizer/references/dcu_isa_signatures.json": "e0554d74de25301fc4a5948bf6159d805dcedf243b3cacdc2b741f89f01d1b36",
+      "skills/hygon-hip-kernel-optimizer/references/method_registry.json": "16ad9391d22e7cb6b5b3442a2aa4d7878cae39bcd15dc651bc4d493fec2abde7"
+    },
+    "note": "两张上游表合并：dcu_isa_signatures.json 提供 isa_patterns/require_any/note，method_registry.json 提供 description(axis/priority)/required_features/trigger_metric/evidence_scope。指令模式（isa_patterns）与 require_any 语义未改。",
+    "our_changes": [
+      "顶层加 license / _provenance / verdict_rules / feature_probes",
+      "每条 method 加 method_id / description / not_applicable 字段",
+      "required_features 经 feature_probes 映射为可静态匹配的指令探针；映射不了的显式记 null（不瞎猜）"
+    ]
+  },
+  "verdict_rules": {
+    "effective": "require_any=true 时 require_any 的指令签名在 --kernel 符号块内至少命中一个。只证明 ISA 证据存在，不等于性能收益（定级靠 PMC + A/B）。",
+    "implementation_failed": "方法有可匹配签名，但符号块内 0 命中 —— 声称的优化没有以对应指令出现在这份产物里（实现失败/没走那条路），不是『方法无效』。",
+    "not_applicable": "该方法没有静态指令签名（isa_patterns 为空）或命中声明的不适用场景；ISA 反汇编无法判定。not_applicable 永不等于 pass。"
+  },
+  "feature_probes": {
+    "hcu_mmac": [
+      "\\bv_mmac"
+    ],
+    "lds": [
+      "\\bds_(?:read|write)",
+      "\\blds\\b"
+    ],
+    "global_to_lds": [
+      "\\bbuffer_load_[a-z0-9x_]+\\b.*\\blds\\b",
+      "\\bglobal_load_[a-z0-9x_]+\\b.*\\blds\\b"
+    ],
+    "matrix_load": [
+      "\\bmatrix_load"
+    ],
+    "mls": [
+      "\\bmatrix_load"
+    ],
+    "ds_matrix_read": [
+      "\\bds_read_m\\d+x\\d+_b\\d+",
+      "\\bds_read_matrix"
+    ],
+    "ds_permute": [
+      "\\bds_bpermute",
+      "\\bds_permute"
+    ],
+    "cache_modifiers": [
+      "\\bglc\\b",
+      "\\bslc\\b"
+    ],
+    "fp8_bf8": [
+      "\\bv_(?:cvt|mmac)[a-z0-9_]*(?:fp8|bf8|tf32)"
+    ],
+    "tf32": [
+      "\\bv_(?:cvt|mmac)[a-z0-9_]*tf32"
+    ],
+    "wave64": null,
+    "ck_tile": null,
+    "sqtt": null
+  },
+  "discipline": [
+    "静态指令出现 ≠ 动态权重：本表回答『代码长什么样 / 走没走那条指令』，不回答『跑起来占多少时间』。",
+    "符号作用域：只是在 --kernel 指定符号块内匹配；匹配不到唯一符号时拒绝扫整文件（exit 2）。",
+    "所选产物必须是量过的那份：源码 sha / 产物 sha 与构建收据不符 → measured_binary_missing_or_changed。",
+    "证据不足时标记 not_applicable / inconclusive，不许当成 pass。"
+  ],
+  "methods": {
+    "compute.mmac_tensor_core": {
+      "method_id": "compute.mmac_tensor_core",
+      "description": "HCU MMOP / MMAC matrix core utilization",
+      "axis": "compute",
+      "priority": 1,
+      "isa_patterns": [
+        "\\bv_mmac(?:_[a-z0-9]+)+\\b"
+      ],
+      "require_any": true,
+      "not_applicable": [
+        {
+          "id": "precision_scope_mismatch",
+          "reason": "Verify instruction formats on the exact target; gfx946 scale-aware FP4/FP6 uses the separate scoped strategy"
+        }
+      ],
+      "required_features": [
+        "hcu_mmac"
+      ],
+      "trigger_metric": "SQ_INSTS_MMOP",
+      "trigger_direction": "low_is_bad",
+      "requires_target_probe": true,
+      "reference_impl": "CK Tile HCU GEMM/conv/attention path, source-backed HCU/AMD-named MMAC builtin with exact signature, or target-compiled inline asm; final proof is v_mmac/MMOP ISA",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "HCU matrix instructions are discovery evidence. Review actual v_mmac operand/layout semantics and scoped measurements; builtin names alone prove no lowering."
+    },
+    "compute.mixed_precision_fp8_bf8": {
+      "method_id": "compute.mixed_precision_fp8_bf8",
+      "description": "gfx938 FP8/BF8/TF32 mixed precision",
+      "axis": "compute",
+      "priority": 2,
+      "isa_patterns": [
+        "\\bv_(?:cvt|mmac)[a-z0-9_]*(?:fp8|bf8|tf32)[a-z0-9_]*\\b"
+      ],
+      "require_any": true,
+      "not_applicable": [
+        {
+          "id": "precision_scope_mismatch",
+          "reason": "FP8/BF8/TF32 strategy; do not infer other formats from this entry"
+        },
+        {
+          "id": "target_arch_out_of_scope",
+          "reason": "该方法条目只覆盖 gfx946 文档范围；目标不是 gfx946 时该条目不适用（须在精确目标上重新编译探针后再判）。"
+        }
+      ],
+      "required_features": [
+        "fp8_bf8",
+        "tf32",
+        "hcu_mmac"
+      ],
+      "trigger_metric": "SQ_INSTS_VALU_F32",
+      "trigger_direction": "high_is_bad",
+      "requires_target_probe": true,
+      "reference_impl": "compiled CK Tile low-precision path or source-backed gfx938 FP8/BF8 conversion/MMAC forms from paged_attention_938.cu when tolerance permits",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "Legacy FP8/BF8/TF32 strategy. gfx946 scale-aware FP4/FP6 requires its separate scoped strategy and exact compiler validation."
+    },
+    "compute.launch_config_wave64": {
+      "method_id": "compute.launch_config_wave64",
+      "description": "Launch geometry and target wave width (legacy method ID)",
+      "axis": "compute",
+      "priority": 3,
+      "isa_patterns": [],
+      "require_any": true,
+      "not_applicable": [
+        {
+          "id": "no_static_isa_signature",
+          "reason": "isa_patterns 为空：该方法没有可静态匹配的指令签名，ISA 反汇编无法判定（需 PMC/资源用量/时序/采集产物）。空 pattern 不等于通过。"
+        }
+      ],
+      "required_features": [],
+      "trigger_metric": "launch geometry, grid coverage and target occupancy/resource evidence",
+      "trigger_direction": "manual",
+      "requires_target_probe": true,
+      "reference_impl": "Historical method ID retained. Query actual target wave width and resource allocation granularity; sweep launch geometry within the operator contract. Do not hard-code CUDA warp32 or assume all HCU modes use wave64.",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "Launch geometry is verified by timing and occupancy/PMC evidence."
+    },
+    "compute.thread_coarsening": {
+      "method_id": "compute.thread_coarsening",
+      "description": "Thread coarsening / register tile",
+      "axis": "compute",
+      "priority": 4,
+      "isa_patterns": [
+        "\\bv_fma",
+        "\\bv_fmac",
+        "\\bv_add",
+        "\\bv_add_lshl",
+        "\\bv_mul",
+        "\\bv_pk_(?:add|mul|fma)",
+        "\\bv_mad",
+        "\\bvop3r"
+      ],
+      "require_any": true,
+      "not_applicable": [],
+      "required_features": [],
+      "trigger_metric": "SQ_BUSY_CYCLES",
+      "trigger_direction": "low_is_bad",
+      "requires_target_probe": false,
+      "reference_impl": "per-thread multiple elements, register tiles, fixed-loop unroll",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "Dense VALU arithmetic after coarsening or register tiling."
+    },
+    "compute.register_pressure_control": {
+      "method_id": "compute.register_pressure_control",
+      "description": "VGPR/SGPR pressure control",
+      "axis": "compute",
+      "priority": 5,
+      "isa_patterns": [],
+      "require_any": true,
+      "not_applicable": [
+        {
+          "id": "no_static_isa_signature",
+          "reason": "isa_patterns 为空：该方法没有可静态匹配的指令签名，ISA 反汇编无法判定（需 PMC/资源用量/时序/采集产物）。空 pattern 不等于通过。"
+        }
+      ],
+      "required_features": [],
+      "trigger_metric": "VGPR|SGPR|OCCUPANCY",
+      "trigger_direction": "manual",
+      "requires_target_probe": false,
+      "reference_impl": "scalarize local arrays, reduce live ranges, tune __launch_bounds__, avoid spills",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "Verified by dccobjdump resource usage, hipcc resource usage, occupancy, and timing."
+    },
+    "compute.fast_math_intrinsics": {
+      "method_id": "compute.fast_math_intrinsics",
+      "description": "Fast math / intrinsic replacement",
+      "axis": "compute",
+      "priority": 6,
+      "isa_patterns": [
+        "\\bv_rcp",
+        "\\bv_rsq",
+        "\\bv_sqrt",
+        "\\bv_sin",
+        "\\bv_cos",
+        "\\bv_exp",
+        "\\bv_log"
+      ],
+      "require_any": true,
+      "not_applicable": [],
+      "required_features": [],
+      "trigger_metric": "SFU|DIV|SQRT|TRANS",
+      "trigger_direction": "high_is_bad",
+      "requires_target_probe": false,
+      "reference_impl": "HIP fast math intrinsics or reciprocal/multiply transforms with explicit tolerance",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "Fast math lowering is instruction- and tolerance-specific."
+    },
+    "compute.inline_asm_builtin": {
+      "method_id": "compute.inline_asm_builtin",
+      "description": "Inline asm / low-level escape hatch",
+      "axis": "compute",
+      "priority": 7,
+      "isa_patterns": [],
+      "require_any": true,
+      "not_applicable": [
+        {
+          "id": "no_static_isa_signature",
+          "reason": "isa_patterns 为空：该方法没有可静态匹配的指令签名，ISA 反汇编无法判定（需 PMC/资源用量/时序/采集产物）。空 pattern 不等于通过。"
+        }
+      ],
+      "required_features": [],
+      "trigger_metric": "dccobjdump",
+      "trigger_direction": "manual",
+      "requires_target_probe": true,
+      "reference_impl": "small asm volatile or source-backed builtin only after higher-level paths fail and a minimal target compile probe passes",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "Case-specific; compare dccobjdump against intended asm or target-compiled low-level code."
+    },
+    "memory.coalesced_access": {
+      "method_id": "memory.coalesced_access",
+      "description": "Coalesced global memory access",
+      "axis": "memory",
+      "priority": 1,
+      "isa_patterns": [
+        "\\bglobal_(?:load|store)_[a-z0-9x_]+\\b",
+        "\\bbuffer_(?:load|store)_[a-z0-9x_]+\\b",
+        "\\bflat_(?:load|store)_[a-z0-9x_]+\\b"
+      ],
+      "require_any": true,
+      "not_applicable": [],
+      "required_features": [],
+      "trigger_metric": "TD_COALESCABLE_WAVEFRONT_sum",
+      "trigger_direction": "low_is_bad",
+      "requires_target_probe": false,
+      "reference_impl": "contiguous wavefront lanes; SoA or hot-dimension-contiguous layout",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "Global/buffer/flat memory path should be visible; coalescing quality also needs address mapping and counters."
+    },
+    "memory.vectorized_global_access": {
+      "method_id": "memory.vectorized_global_access",
+      "description": "Vectorized global load/store",
+      "axis": "memory",
+      "priority": 2,
+      "isa_patterns": [
+        "\\b(?:global|buffer|flat)_(?:load|store)_dwordx[234]\\b",
+        "\\b(?:global|buffer|flat)_(?:load|store)_b(?:64|128)\\b"
+      ],
+      "require_any": true,
+      "not_applicable": [],
+      "required_features": [],
+      "trigger_metric": "TCC_EA_RDREQ_sum",
+      "trigger_direction": "high_is_bad",
+      "requires_target_probe": false,
+      "reference_impl": "aligned float2/float4 or packed global load/store operations",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "Packed global-memory operations should be visible when vectorization survives lowering."
+    },
+    "memory.aligned_layout_transform": {
+      "method_id": "memory.aligned_layout_transform",
+      "description": "Layout / stride transform for locality",
+      "axis": "memory",
+      "priority": 3,
+      "isa_patterns": [],
+      "require_any": true,
+      "not_applicable": [
+        {
+          "id": "no_static_isa_signature",
+          "reason": "isa_patterns 为空：该方法没有可静态匹配的指令签名，ISA 反汇编无法判定（需 PMC/资源用量/时序/采集产物）。空 pattern 不等于通过。"
+        }
+      ],
+      "required_features": [],
+      "trigger_metric": "TCC_EA_RDREQ_sum",
+      "trigger_direction": "high_is_bad",
+      "requires_target_probe": false,
+      "reference_impl": "hot-dimension-contiguous layout, aligned strides, direct target-layout writes",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "Layout transforms are verified by address/stride logic, coalescing metrics, and end-to-end timing."
+    },
+    "memory.lds_tiling": {
+      "method_id": "memory.lds_tiling",
+      "description": "LDS tiling and data reuse",
+      "axis": "memory",
+      "priority": 4,
+      "isa_patterns": [
+        "\\bds_read",
+        "\\bds_write",
+        "\\bds_read2",
+        "\\bds_write2",
+        "\\blds\\b"
+      ],
+      "require_any": true,
+      "not_applicable": [],
+      "required_features": [
+        "lds"
+      ],
+      "trigger_metric": "TCC_EA_RDREQ_sum",
+      "trigger_direction": "high_is_bad",
+      "requires_target_probe": true,
+      "reference_impl": "global -> LDS -> register tiling",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "LDS traffic indicates shared-memory tiling."
+    },
+    "memory.global_to_lds_async": {
+      "method_id": "memory.global_to_lds_async",
+      "description": "Direct global-to-LDS / async buffer load",
+      "axis": "memory",
+      "priority": 5,
+      "isa_patterns": [
+        "\\b(?:buffer|global)_load_[a-z0-9x_]+\\b.*\\blds\\b"
+      ],
+      "require_any": true,
+      "not_applicable": [],
+      "required_features": [
+        "lds",
+        "global_to_lds"
+      ],
+      "trigger_metric": "VGPR|TCC_EA_RDREQ|dccobjdump",
+      "trigger_direction": "manual",
+      "requires_target_probe": true,
+      "reference_impl": "CK Tile loader, buffer_load_* lds, or source-backed __builtin_amdgcn_raw_buffer_load_lds wrapper with address_space(3) LDS destination",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "Builtin/IR names are source clues, not machine mnemonics. Confirm exact target lowering, wait domain and LDS visibility.",
+      "source_patterns": [
+        "\\b__builtin_amdgcn_raw_buffer_load_lds\\b"
+      ]
+    },
+    "memory.matrix_load_mls": {
+      "method_id": "memory.matrix_load_mls",
+      "description": "CK Tile MLS / tile staging",
+      "axis": "memory",
+      "priority": 6,
+      "isa_patterns": [
+        "\\bmatrix_load(?:_[a-z0-9]+)+\\b"
+      ],
+      "require_any": true,
+      "not_applicable": [],
+      "required_features": [
+        "mls",
+        "matrix_load"
+      ],
+      "trigger_metric": "TCP_TCC_READ_REQ_LATENCY_sum",
+      "trigger_direction": "high_is_bad",
+      "requires_target_probe": true,
+      "reference_impl": "Use the exact-target matrix-load/MLS implementation and descriptor contract. gfx936/gfx938 sources have MLS forms; Shaobo gfx946 extensions are a separate feature scope.",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "Exact MLS forms differ across gfx936/938/946; see hcu-isa-guide.md. Names do not prove compatible descriptors/layouts."
+    },
+    "memory.ds_read_matrix_layout": {
+      "method_id": "memory.ds_read_matrix_layout",
+      "description": "DS matrix-read layout contract",
+      "axis": "memory",
+      "priority": 7,
+      "isa_patterns": [
+        "\\bds_read_m32x16_b16(?:_alt)?\\b",
+        "\\bds_read_m32x32_b8\\b",
+        "\\bds_read_m32x64_b4\\b",
+        "\\bds_read_m32x8_b32\\b",
+        "\\bds_read_matrix(?:_trans)?_format_[a-z0-9_]+\\b"
+      ],
+      "require_any": true,
+      "not_applicable": [],
+      "required_features": [
+        "ds_matrix_read",
+        "lds"
+      ],
+      "trigger_metric": "dccobjdump",
+      "trigger_direction": "manual",
+      "requires_target_probe": true,
+      "reference_impl": "compiled inline asm ds_read_m32x16_b16, ds_read_m32x16_b16_alt, or ds_read_m32x32_b8; source-probe ds_read_m32x64_b4 / ds_read_m32x8_b32 before use",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "Hygon matrix-read layout contract from LDS. The m32x16/m32x32 forms are source-backed by microbenchmarks; m32x64_b4 and m32x8_b32 are manual-backed and should be source-probed before use."
+    },
+    "memory.lds_bank_conflict": {
+      "method_id": "memory.lds_bank_conflict",
+      "description": "LDS bank-conflict reduction / swizzle",
+      "axis": "memory",
+      "priority": 8,
+      "isa_patterns": [
+        "\\bds_read",
+        "\\bds_write",
+        "\\bxor\\b",
+        "\\bv_xor",
+        "\\bs_lshr",
+        "\\bv_lshr"
+      ],
+      "require_any": true,
+      "not_applicable": [],
+      "required_features": [
+        "lds"
+      ],
+      "trigger_metric": "SQ_LDS_BANK_CONFLICT",
+      "trigger_direction": "high_is_bad",
+      "requires_target_probe": true,
+      "reference_impl": "padding, XOR/Morton swizzle, matrix-read-aware LDS layout",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "Layout change is primarily verified by PMC bank-conflict counters; swizzle may appear as xor/shift address math."
+    },
+    "memory.cache_policy_glc_slc": {
+      "method_id": "memory.cache_policy_glc_slc",
+      "description": "Cache policy / coherency modifiers",
+      "axis": "memory",
+      "priority": 9,
+      "isa_patterns": [
+        "\\bglc\\b",
+        "\\bslc\\b"
+      ],
+      "require_any": true,
+      "not_applicable": [],
+      "required_features": [
+        "cache_modifiers"
+      ],
+      "trigger_metric": "CACHE|TCC|SYNC",
+      "trigger_direction": "manual",
+      "requires_target_probe": true,
+      "reference_impl": "glc/slc flags in Hygon/AMD buffer/global memory operations when justified",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "Cache/coherency modifiers must appear on the intended memory ops."
+    },
+    "memory.ck_tile_named_pipeline": {
+      "method_id": "memory.ck_tile_named_pipeline",
+      "description": "CK Tile named pipeline selection",
+      "axis": "memory",
+      "priority": 10,
+      "isa_patterns": [
+        "\\bv_mmac",
+        "\\bds_read",
+        "\\bmatrix_load",
+        "\\bbuffer_load_.*\\blds\\b"
+      ],
+      "require_any": true,
+      "not_applicable": [],
+      "required_features": [
+        "ck_tile"
+      ],
+      "trigger_metric": "pipeline",
+      "trigger_direction": "manual",
+      "requires_target_probe": true,
+      "reference_impl": "Choose only pipelines present and guarded for this exact HCU target; names alone do not prove feature availability",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "CK Tile HCU fast paths normally lower to MMAC/LDS/MLS or direct LDS loader instructions."
+    },
+    "memory.epilogue_fusion": {
+      "method_id": "memory.epilogue_fusion",
+      "description": "Epilogue / post-op fusion",
+      "axis": "memory",
+      "priority": 11,
+      "isa_patterns": [],
+      "require_any": true,
+      "not_applicable": [
+        {
+          "id": "no_static_isa_signature",
+          "reason": "isa_patterns 为空：该方法没有可静态匹配的指令签名，ISA 反汇编无法判定（需 PMC/资源用量/时序/采集产物）。空 pattern 不等于通过。"
+        }
+      ],
+      "required_features": [],
+      "trigger_metric": "KERNEL_LAUNCH|TCC_EA_WRREQ",
+      "trigger_direction": "high_is_bad",
+      "requires_target_probe": false,
+      "reference_impl": "fuse bias/add/activation/quant/store transform into epilogue",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "Verified by source structure, fewer launches/global passes, and timing."
+    },
+    "latency.waitcnt_pipeline": {
+      "method_id": "latency.waitcnt_pipeline",
+      "description": "Waitcnt-aware software pipeline",
+      "axis": "latency",
+      "priority": 1,
+      "isa_patterns": [
+        "\\bs_waitcnt\\b.*\\b(?:vmcnt|lgkmcnt|expcnt)\\(",
+        "\\bs_waitcnt_vbcnt\\b"
+      ],
+      "require_any": true,
+      "not_applicable": [],
+      "required_features": [],
+      "trigger_metric": "STALL|WAIT|LATENCY",
+      "trigger_direction": "high_is_bad",
+      "requires_target_probe": false,
+      "reference_impl": "overlap global/LDS loads with compute; s_waitcnt vmcnt/lgkmcnt near consumers",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "Wait domain follows the exact operation and target, including documented bypass paths; static wait sites do not measure stalls."
+    },
+    "latency.reduce_barrier": {
+      "method_id": "latency.reduce_barrier",
+      "description": "Reduce barriers and sync scope",
+      "axis": "latency",
+      "priority": 2,
+      "isa_patterns": [
+        "\\bs_barrier\\b"
+      ],
+      "require_any": true,
+      "not_applicable": [],
+      "required_features": [],
+      "trigger_metric": "BARRIER|S_BARRIER",
+      "trigger_direction": "high_is_bad",
+      "requires_target_probe": false,
+      "reference_impl": "remove unnecessary __syncthreads; use wave-level patterns when legal",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "Absence/reduction must be checked against the previous dump."
+    },
+    "latency.wavefront_shuffle_ds_bpermute": {
+      "method_id": "latency.wavefront_shuffle_ds_bpermute",
+      "description": "Wavefront exchange/reduction via shuffle or DS permute",
+      "axis": "latency",
+      "priority": 3,
+      "isa_patterns": [
+        "\\bds_bpermute",
+        "\\bds_permute",
+        "\\bshfl",
+        "\\bpermute"
+      ],
+      "require_any": true,
+      "not_applicable": [],
+      "required_features": [
+        "ds_permute",
+        "wave64"
+      ],
+      "trigger_metric": "LDS|BARRIER|REDUCE",
+      "trigger_direction": "high_is_bad",
+      "requires_target_probe": true,
+      "reference_impl": "ds_permute_b32 / ds_bpermute_b32 or HIP shuffle/cooperative groups",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "Wavefront exchange through DS routing or HIP shuffle lowering."
+    },
+    "latency.ilp_unroll": {
+      "method_id": "latency.ilp_unroll",
+      "description": "ILP, loop unrolling, and schedule fill",
+      "axis": "latency",
+      "priority": 4,
+      "isa_patterns": [],
+      "require_any": true,
+      "not_applicable": [
+        {
+          "id": "no_static_isa_signature",
+          "reason": "isa_patterns 为空：该方法没有可静态匹配的指令签名，ISA 反汇编无法判定（需 PMC/资源用量/时序/采集产物）。空 pattern 不等于通过。"
+        }
+      ],
+      "required_features": [],
+      "trigger_metric": "STALL|ISSUE|LOOP",
+      "trigger_direction": "high_is_bad",
+      "requires_target_probe": false,
+      "reference_impl": "pragma/manual unroll, interleave independent arithmetic and address work",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "Verified by schedule shape, lower loop overhead, and timing; no universal single mnemonic."
+    },
+    "latency.persistent_scheduler": {
+      "method_id": "latency.persistent_scheduler",
+      "description": "Persistent or work-queue scheduler",
+      "axis": "latency",
+      "priority": 5,
+      "isa_patterns": [],
+      "require_any": true,
+      "not_applicable": [
+        {
+          "id": "no_static_isa_signature",
+          "reason": "isa_patterns 为空：该方法没有可静态匹配的指令签名，ISA 反汇编无法判定（需 PMC/资源用量/时序/采集产物）。空 pattern 不等于通过。"
+        }
+      ],
+      "required_features": [],
+      "trigger_metric": "SQ_WAVES",
+      "trigger_direction": "low_is_bad",
+      "requires_target_probe": true,
+      "reference_impl": "CK Tile persistent/grouped GEMM or custom work queue",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "Persistent scheduling is verified by grid/work-loop structure and timing."
+    },
+    "latency.split_k_streamk": {
+      "method_id": "latency.split_k_streamk",
+      "description": "Split-K / Stream-K parallelism",
+      "axis": "latency",
+      "priority": 6,
+      "isa_patterns": [
+        "\\bglobal_atomic",
+        "\\bflat_atomic",
+        "\\bbuffer_atomic",
+        "\\bs_waitcnt",
+        "\\bs_barrier"
+      ],
+      "require_any": true,
+      "not_applicable": [],
+      "required_features": [],
+      "trigger_metric": "SQ_WAVES|CU_ACTIVITY",
+      "trigger_direction": "low_is_bad",
+      "requires_target_probe": false,
+      "reference_impl": "split K into partial sums, tune combine/reduction, stream-K for skinny/irregular shapes",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "Split-K/Stream-K may use atomics, partial stores, barriers, or a combine kernel; source and timing evidence are required."
+    },
+    "latency.salu_valu_phase_balance": {
+      "method_id": "latency.salu_valu_phase_balance",
+      "description": "SALU/VALU phase balance",
+      "axis": "latency",
+      "priority": 7,
+      "isa_patterns": [
+        "\\bs_add",
+        "\\bs_mul",
+        "\\bs_lshr",
+        "\\bs_and",
+        "\\bv_add",
+        "\\bv_mul"
+      ],
+      "require_any": true,
+      "not_applicable": [],
+      "required_features": [],
+      "trigger_metric": "SALU|VALU|STALL",
+      "trigger_direction": "manual",
+      "requires_target_probe": false,
+      "reference_impl": "hoist scalar address math, precompute invariants, fill empty scheduling phases",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "Balance is verified by schedule/metric movement, not one mnemonic."
+    },
+    "latency.sqtt_stall_triage": {
+      "method_id": "latency.sqtt_stall_triage",
+      "description": "SQTT stall triage",
+      "axis": "latency",
+      "priority": 8,
+      "isa_patterns": [],
+      "require_any": true,
+      "not_applicable": [
+        {
+          "id": "no_static_isa_signature",
+          "reason": "isa_patterns 为空：该方法没有可静态匹配的指令签名，ISA 反汇编无法判定（需 PMC/资源用量/时序/采集产物）。空 pattern 不等于通过。"
+        },
+        {
+          "id": "profiler_artifact_required",
+          "reason": "只能由 SQTT/XProf 采集产物判定；静态 ISA 反汇编不适用。"
+        }
+      ],
+      "required_features": [
+        "sqtt"
+      ],
+      "trigger_metric": "hipprof --sqtt",
+      "trigger_direction": "manual",
+      "requires_target_probe": true,
+      "reference_impl": "Select the supported XProf/XCompute or hipprof SQTT workflow; keep each tool command, artifact and metric definition distinct.",
+      "evidence_scope": "candidate strategy; verify exact target/toolchain and workload; not a compatibility or speedup promise",
+      "note": "Diagnostic only; use supported XProf/XCompute or hipprof SQTT artifacts with actual tool and kernel identity.",
+      "kind": "diagnostic"
+    },
+    "compute.shaobo_mx_low_precision": {
+      "method_id": "compute.shaobo_mx_low_precision",
+      "description": "少伯 MX 低精度路径",
+      "axis": "compute",
+      "priority": 8,
+      "isa_patterns": [
+        "\\bv_mmac_scale_[a-z0-9_]+\\b",
+        "\\bv_cvt_scale_[a-z0-9_]+\\b",
+        "\\bds_scale_copy_(?:buf2ds|ds2buf)\\b"
+      ],
+      "require_any": true,
+      "not_applicable": [
+        {
+          "id": "target_arch_out_of_scope",
+          "reason": "该方法条目只覆盖 gfx946 文档范围；目标不是 gfx946 时该条目不适用（须在精确目标上重新编译探针后再判）。"
+        }
+      ],
+      "required_features": [],
+      "trigger_metric": "source/ISA/resource/timeline review",
+      "trigger_direction": "manual",
+      "requires_target_probe": true,
+      "reference_impl": "gfx946 instructions describe FP4/FP6 and scale-aware conversion/matrix paths; verify exact format, scale packing, accumulation and compiler support; never infer this for gfx936/gfx938.",
+      "evidence_scope": "source-reported gfx946 feature, not hardware tested by this skill; exact target/toolchain probe required",
+      "note": "Documented gfx946 discovery patterns, not a compiler or hardware support verdict. Check hcu-isa-guide.md and probe exact target."
+    },
+    "compute.shaobo_wdra": {
+      "method_id": "compute.shaobo_wdra",
+      "description": "HCU producer/consumer VGPR allocation (legacy ID)",
+      "axis": "compute",
+      "priority": 9,
+      "isa_patterns": [
+        "\\bs_set_vgpr_size(?:_prsv)?\\b"
+      ],
+      "require_any": true,
+      "not_applicable": [],
+      "required_features": [],
+      "trigger_metric": "source/ISA/resource/timeline review",
+      "trigger_direction": "manual",
+      "requires_target_probe": true,
+      "reference_impl": "Legacy shaobo ID retained. The reviewed DCC s_set_vgpr_size declaration gates gfx92a/gfx946; check actual initialization/attribute and backend version. Triton automatic WASP has a separate gfx946 gate. Redistribution does not imply higher initial occupancy.",
+      "evidence_scope": "Compiler-source candidate scope, not hardware validation; exact target/toolchain probe and synchronization evidence required",
+      "note": "Static s_set_vgpr_size discovery; legacy method ID. Declaration, actual initialization protocol, target and measured resources must be verified separately."
+    },
+    "memory.shaobo_tls": {
+      "method_id": "memory.shaobo_tls",
+      "description": "少伯 Tensor Load/Store 描述符路径",
+      "axis": "memory",
+      "priority": 12,
+      "isa_patterns": [
+        "\\btensor_load\\b"
+      ],
+      "require_any": true,
+      "not_applicable": [
+        {
+          "id": "target_arch_out_of_scope",
+          "reason": "该方法条目只覆盖 gfx946 文档范围；目标不是 gfx946 时该条目不适用（须在精确目标上重新编译探针后再判）。"
+        }
+      ],
+      "required_features": [],
+      "trigger_metric": "source/ISA/resource/timeline review",
+      "trigger_direction": "manual",
+      "requires_target_probe": true,
+      "reference_impl": "Read gfx946 tensor descriptor, im2col/layout and synchronization contracts; compare a correct ordinary loader and preserve exact descriptor/shape bounds.",
+      "evidence_scope": "source-reported gfx946 feature, not hardware tested by this skill; exact target/toolchain probe required",
+      "note": "Documented gfx946 discovery patterns, not a compiler or hardware support verdict. Check hcu-isa-guide.md and probe exact target."
+    },
+    "latency.shaobo_abarrier_ebarrier": {
+      "method_id": "latency.shaobo_abarrier_ebarrier",
+      "description": "少伯异步/扩展 barrier",
+      "axis": "latency",
+      "priority": 9,
+      "isa_patterns": [
+        "\\bs_(?:abarrier|ebarrier)_[a-z0-9_]+\\b"
+      ],
+      "require_any": true,
+      "not_applicable": [
+        {
+          "id": "target_arch_out_of_scope",
+          "reason": "该方法条目只覆盖 gfx946 文档范围；目标不是 gfx946 时该条目不适用（须在精确目标上重新编译探针后再判）。"
+        }
+      ],
+      "required_features": [],
+      "trigger_metric": "source/ISA/resource/timeline review",
+      "trigger_direction": "manual",
+      "requires_target_probe": true,
+      "reference_impl": "Check arrive/wait, phase/transaction count, barrier identity and participant lifetime against exact gfx946 compiler/runtime implementation; add race and progress tests.",
+      "evidence_scope": "source-reported gfx946 feature, not hardware tested by this skill; exact target/toolchain probe required",
+      "note": "Documented gfx946 discovery patterns, not a compiler or hardware support verdict. Check hcu-isa-guide.md and probe exact target."
+    },
+    "latency.hcu_ebarrier": {
+      "method_id": "latency.hcu_ebarrier",
+      "description": "HCU Ebarrier wave-group synchronization",
+      "axis": "latency",
+      "priority": 9,
+      "isa_patterns": [
+        "\\bs_ebarrier_[a-z0-9_]+\\b"
+      ],
+      "require_any": true,
+      "not_applicable": [],
+      "required_features": [],
+      "trigger_metric": "source/ISA/timeline review",
+      "trigger_direction": "manual",
+      "requires_target_probe": true,
+      "reference_impl": "Basic arrive/sync/count/slot declarations; gfx946 reduction variants and Abarrier are separate. Validate participants, count=0 default semantics, slot reuse and loop progress on the exact target.",
+      "evidence_scope": "Declaration and test-source scope only, not a cross-generation hardware promise",
+      "note": "Presence does not validate count/participants/slot reuse or prove progress."
+    }
+  }
+}
