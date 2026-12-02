@@ -324,3 +324,114 @@ T-B（registry-b）┘
 
 **整条线成功的唯一标志**：T-E 里 agent 从零写出 < 0.943 ms 的 MoE，
 且账本里有 ≥3 条不同 direction 的记录，全部可追溯。
+
+
+---
+
+## 10. 修正记录（2026-12-02，据 `REVIEW-PLAN-GAPS`）
+
+> 这份追加**优先级高于前九节**。前文与之冲突时，以本节为准。
+
+### 10.1 🔴 修正：tile「全平」不是硬结论
+
+**原文（§1 已知硬结论表）写错了**：
+
+> ~~| tile/stage/权重转置 | 6 组全更慢 | opt 实测 |~~
+
+**改为**：
+
+| 方向 | 结论 | 边界条件（必须一起写） |
+|---|---|---|
+| tile/stage/权重转置 | 6 组全更慢 | **仅在 grid=40（<1 CTA/CU）前提下**。grid<64 时机器钉死在 62.5%，换 tile 不改变驻留 CTA 数 → 全平是结构决定的。**先修 grid 再重扫** |
+
+**新增硬规则（T-D 实现）**：
+
+> **禁止用「扫参饱和」宣布方向证伪或硬件极限。**
+> 宣布前必须同时满足：① grid 已 ≥2 CTA/CU；② 有独立结构探针（如 grid 重排）；
+> ③ 有 PMC/分段证据说明限制项。缺任一 → 只能记 `unconfirmed`，不许记 `direction-refuted`。
+
+来源：hygon `SKILL.md` §4.1「**不能把扫参饱和直接当作硬件极限**」。
+
+### 10.2 🔴 `explore` 拆两个模式
+
+| 模式 | K 分支含义 | 归因 |
+|---|---|---|
+| `--mode tune` | 同方法、超参不同 | 冠军即结论，ablate 拆单项 |
+| `--mode structure` | **不同结构路线**（如 grid-1d / grid-2d-expert / grid-mn）| **每条路线单独归因**，不许混算 |
+
+`structure` 模式必须能表达「只改 grid 不改 tile」。
+依据：gemmstudy 的第一号可试招就是 grid 重排（预期 96→≤60 µs），属结构改动不是超参扫描。
+
+### 10.3 🔴 加 `diagnose` 决策门（explore 之前必须过）
+
+```
+binding = derive.py 输出
+layer   = 分析层的分层成本模型（T-A 已追加）
+
+layer == "implementation"    → explore --mode tune       （实现多做工作，删掉即可）
+layer == "interface_split"   → explore --mode structure  （拆分/接口造成，改结构）
+layer == "necessary_work"    → 换算法，explore 不适用
+layer == "measured"|unknown  → 先补分析，禁止 explore
+```
+
+**这条把分析层和自研层真正接上**——否则 `layer` 字段算了没人用。
+
+### 10.4 🔴 四种起点角色必须区分（hygon §3，我们完全缺失）
+
+| 角色 | 是什么 | 可变吗 |
+|---|---|---|
+| **数学 oracle** | `_common.reference()`（fp32 逐专家）| **永不变化**，正确性唯一锚 |
+| **冻结测速基线** | `baselines/impl.py`（impl-a）| 冻结；**改 benchmark 也要重测** |
+| **当前已确认 best** | 账本里 ACCEPTED 且 claim PASS 的最好实现 | 可成为**下一轮起点** |
+| **探索中实现** | 未验证的候选 | 不进交付、不进 best |
+
+**hygon 原话**：「best 可以成为下一轮实现起点，**不能替换 oracle 或重设容差**。」
+
+**违规示例（必须防）**：把当前 best 当 oracle 去比正确性；用候选替换 baseline 后拿新 baseline 算 Δ。
+
+### 10.5 🟡 `candidates.yaml` 补四个字段
+
+```yaml
+expected_evidence: "..."        # 预期看到什么证据（不是预期多快）
+precise_target_evidence: "..."  # 精确到哪个指标/哪一行
+skipped_reason: enum            # 为什么跳过更高优先级项（already_selected|arch_incompatible|no_trigger|insufficient_evidence）
+retry_reason: "..."             # 重试之前失败的方法必须说清这次为什么不一样
+```
+
+### 10.6 🟡 五元组补三项环境身份
+
+`env` 现有 `host/device/sclk/torch/hip`，补：
+- `compiler`：编译器版本（AICC 与 DTK DCC/hipcc **分别记录**）
+- `lib_commit`：库提交（lightop/aiter/triton 各自）
+- `wave_width`：wave 宽度
+
+依据 hygon §2「确认完整 gfx 拼写、编译器、库提交、wave 宽度」。
+
+### 10.7 🟡 三个正式状态（不只 INCONCLUSIVE）
+
+| 状态 | 含义 |
+|---|---|
+| `unconfirmed` | 没有新鲜对照（用了历史数）|
+| `not_improved` | 重复结果落入噪声 |
+| `unverified_methods` | 缺少消融/机制证据 |
+
+### 10.8 🟡 另外三条纪律
+
+1. **证否需两条独立证据**（opt 示范：gather 用「单 kernel −0.84%」+「端到端 +3.2%」双证）
+2. **数据缺陷必须披露**（opt round4 指纹脚本有 bug，它主动说明不进 headline）
+3. **单写入者**：同一张卡同一时刻只允许一个进程写账本
+
+### 10.9 🟡 两处补充
+
+- **registry 必须含「我们自己」作对照**（opt §7 第一条就是"本卡 impl（对照）"）
+- **模型层加 `ceiling` 推导**（opt 自己推的"128×128 tile 在 1 CTA/CU 下算力上限 ~90 TF，与实测 89.7 对得上"）
+
+### 10.10 修正后的完备度
+
+| 层 | 修正前 | 修正后 |
+|---|---|---|
+| 工具 | 5/5 | 5/5 |
+| opt 方法论 | 7/10 | **10/10** |
+| hygon 策略 | 9/21 | **19/21** |
+
+明确不做 2 条：`hcu-knowledge-search`（需外部知识库）、`assembly 直接改写对象`（超范围）。
