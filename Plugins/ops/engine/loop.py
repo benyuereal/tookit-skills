@@ -2303,6 +2303,17 @@ def write_bench_std(out_path, card, ab, variants, denominator=None, stamp=None,
                               % r["uuid"]}, ensure_ascii=False), file=sys.stderr)
             return None
         seen[r["uuid"]] = True
+    # ---- 迭代数下限：算力数字按「量准了没有」分档，不按「好看不好看」----
+    # 2026-12-02 实测：C 臂交过一份 iters=21 的 bench_std（0.5298 ms），同口径
+    # 50 iters 的 impl-a 是 0.1878 ms。少迭代不是"更快"，是**没量准**。
+    # 交付物只有一份，让它带着一个没量准的数出去，等于给下游一个假靶子。
+    _min_iters = int(os.environ.get("OPS_MIN_ITERS") or 50)
+    if rows and iters < _min_iters:
+        print(json.dumps({"error": "bench_std: iters=%d < 下限 %d —— 迭代不足的"
+                                  "数不可比，拒绝写成交付物（用 --iters %d 重跑）"
+                          % (iters, _min_iters, _min_iters)}, ensure_ascii=False),
+              file=sys.stderr)
+        return None
     doc = {
         "task": card.name,
         "shapes": rows,
@@ -2390,6 +2401,13 @@ def _keep_better(path, doc):
             o_ms = float(o.get("median_ms"))
             n_ms = float(r.get("median_ms"))
         except (TypeError, ValueError):
+            continue
+        # 磁盘上那条若迭代不足，是没量准的数：**不许它压住新的有效测量**
+        try:
+            _o_it = int(o.get("iters") or 0)
+        except (TypeError, ValueError):
+            _o_it = 0
+        if _o_it < int(os.environ.get("OPS_MIN_ITERS") or 50):
             continue
         if o_ms < n_ms:                # 磁盘上的更快 -> 留它
             kept.append({"uuid": r.get("uuid"), "kept_ms": o_ms,
