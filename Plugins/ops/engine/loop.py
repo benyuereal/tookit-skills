@@ -1981,6 +1981,10 @@ def cmd_next(a):
         if _b:
             print(_b)
         print(ns.render(plan))
+        # 单步命令之外，明确告诉 agent 还有多轮编排入口（REVIEW-3-ADVANCE）：
+        # 少了这一行，next 的语义就是「跑一条 / 停」，它会以为引擎只有单轮。
+        print("\n多轮编排  想一次跑完整多轮（含队列空时自动 forge）→ "
+              "python3 -I scripts/advance.py --card %s --max-rounds 3" % a.card)
     # 退出码：能推进=0，已收敛/需收尾=1。脚本化调用靠它判断是否继续。
     return 0 if plan.get("action") in ("run", "baseline", "implement", "explore") else 1
 
@@ -2057,6 +2061,13 @@ def cmd_status(a):
         print("命令      %s" % _plan.get("cmd", ""))
     except Exception as _e:                      # noqa: BLE001
         print(_c("下一步    算不出来（%s: %s）" % (type(_e).__name__, _e), WARN))
+    # **单轮视图之外还有「多轮编排」**：scripts/advance.py 是唯一入口
+    # （plan → 前提门 → 批量 run top-K → replan → 停，队列空还能 --forge 自动造候选）。
+    # 必须放第一屏：2026-12-02 实测 C 臂只读到「待做 7 / 共记录 0」就走了 ——
+    # 因为从没人告诉它「还能一条命令跑完整多轮」（REVIEW-3-ADVANCE-2026-12-02.md）。
+    print("多轮编排（推荐）")
+    print("  单轮实验之外，还有多轮自动编排：计划 → 前提门 → 批量跑 top-K → 复规划 → 停")
+    print("  命令  python3 -I scripts/advance.py --card %s --max-rounds 3" % card)
     # 知识层：卡作者维护的已知最好成绩。**不是本轮证据** —— 只显示，
     # 不进 read_records/calib/轮次统计/claim 门（那些只认 runs/loop 账本）。
     _know = {}
@@ -2113,6 +2124,21 @@ def cmd_status(a):
         hint, _needs_forge = next_step_hint(cands, runnable, card.name)
         if hint:
             print(hint)
+    # 工具清单：引擎里已有的检查器（check_means / design_space / ablate …）。
+    # **能力不可见 = 没有**（REVIEW-2-WIRING-2026-12-02.md）：status 是 agent
+    # 的唯一入口，这里不提它就等于不存在 —— C 臂读完「共记录 0 条」就走、
+    # opt 手写 7 个脚本，根因都是这个。按当前状态只露 3–5 条（多了不看）。
+    _toolbox = _engine("toolbox")
+    if _toolbox is not None:
+        _stage = ("has_champion" if best
+                  else "has_candidate" if pend else "no_candidate")
+        try:
+            _tools_txt = _toolbox.render(card, _stage)
+        except Exception as _e:                  # noqa: BLE001
+            _tools_txt = ""
+            print(_c("工具清单  渲染失败（%s: %s）" % (type(_e).__name__, _e), WARN))
+        if _tools_txt:
+            print("\n" + _tools_txt)
     if _want_json(a):
         # 机器读的摘要：调 status 的人（driver/CI）不用解析上面那些中文行。
         _json_line(json.dumps({
@@ -2626,7 +2652,11 @@ def write_report(out_path, card, rec, plan=None, floor=None, cmdline=""):
         base_mad="%.4f" % (d.get("base_mad") or 0),
         cand_ms="%.4f" % (d.get("cand_ms") or 0),
         mad="%.4f" % (d.get("mad") or 0),
-        delta="%+.2f%%" % (d.get("delta_pct") or 0),
+        # 纪律 3：base_source=ledger 表示用了账本旧分母 —— Δ 只作参考，
+        # **不许写进报告结论**（报告是交付物，跨窗口的 Δ 会被读成收益）。
+        delta=("%+.2f%%" % (d.get("delta_pct") or 0)
+               if str(d.get("base_source") or "retested") == "retested"
+               else "不写（base_source=ledger：账本旧分母，Δ 不进报告结论）"),
         sig_note=sig_note,
         floor_section=floor_section,
         acc_block=acc_block,
@@ -2891,6 +2921,50 @@ def cmd_promote(a):
     return 0
 
 
+def _selfdev_precheck(card, cands, tags, forced=()):
+    """自研层纪律前置校验（吸收纪律 1/2/4 + §10.5 四字段 + 已知硬结论）。
+
+    判据全在 engine/selfdev.py（单一实现）。这里只做两件 **loop.py 才能做**的事：
+      1. cost_account 判 neutral/net_negative 的候选 → **直接写进 refuted 段**，
+         依据（basis）一起落账，然后拒绝跑 —— **不消耗实验轮次**
+         （opt 否掉「combine 融 gemm2」用的就是这条：一次实验都没浪费）。
+      2. 把 forge 生成变体派生出的纪律字段打进日志（_auto=true，事后可审计）。
+
+    返回 (problems, derived, refuted_any)。
+    """
+    sd = _engine("selfdev")
+    if sd is None:
+        return [], {}, False
+    pre = sd.precheck_run(card, cands, list(tags), forced=forced)
+    refuted_any = False
+    if pre.get("refutations"):
+        p = card / "candidates.yaml"
+        if p.is_file():
+            text = p.read_text()
+            for r in pre["refutations"]:
+                text = _to_refuted(
+                    text, r["tag"],
+                    "cost_account 判 %s，不消耗实验轮次：%s"
+                    % (r["verdict"], r["why"]),
+                    "cost_account", r.get("direction"))
+            _write_candidates(p, text)
+            for r in pre["refutations"]:
+                append_record(card, {
+                    "ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "card": card.name,
+                    "tag": r["tag"], "direction": r.get("direction"),
+                    "decision": "REFUTED_COST_ACCOUNT",
+                    "cost_account": r.get("cost_account"), "why": r["why"],
+                })
+                print(_c("已判 refuted（未跑实验）：%s —— cost_account=%s；依据：%s"
+                         % (r["tag"], r["verdict"], r["why"]), WARN))
+            refuted_any = True
+    for tag, ks in (pre.get("derived") or {}).items():
+        print("note：%s 是 forge 生成的同方法超参变体，派生纪律字段 %s"
+              "（_auto=true / verdict=unknown / 不进 knowledge）"
+              % (tag, ", ".join(ks)), flush=True)
+    return pre.get("problems") or [], pre.get("derived") or {}, refuted_any
+
+
 def cmd_run(a):
     card = a.card
     # `_doc`（bench_std 内容）只在「写了交付物」那条分支里赋值；记录里回填五元组
@@ -2898,6 +2972,15 @@ def cmd_run(a):
     # UnboundLocalError 崩掉 —— 数测出来了、账本没有，等于白跑（2026-12-02 实测）。
     # 退化成空 dict = 五元组全 None，和「缺失就写 None，不假装完整」一致。
     _doc = {}
+    # 纪律 5（软校验）：--analysis 走五段式模板；缺段 → WARN 并写进记录，不拦跑。
+    _analysis_probs = []
+    if getattr(a, "analysis", None):
+        _sd_mod0 = _engine("selfdev")
+        if _sd_mod0 is not None:
+            _analysis_probs = _sd_mod0.template_problems(a.analysis, "analysis")
+        if _analysis_probs:
+            print(_c("analysis 模板缺段（软校验，已写进记录）："
+                     + "；".join(_analysis_probs), WARN))
     _okb, _whyb = check_baseline_integrity(card)
     if not _okb:
         print(_c(_whyb, WARN))
@@ -2921,6 +3004,17 @@ def cmd_run(a):
             print(_c("拒绝跑 %s：不在 candidates.yaml 的队列里。先把它写进队列"
                      "（带 direction + expect），再跑 —— 没登记的实验记账无从谈起。" % tag, WARN))
             return 2
+    # ---- 自研层纪律前置校验（吸收纪律 1/2/4 + §10.5 四字段）
+    # cost_account 判负的候选在这里就被判 refuted，**不消耗实验轮次**。
+    _sd_problems, _sd_derived, _sd_refuted = _selfdev_precheck(
+        card, cands, list(a.tags), forced)
+    if _sd_problems:
+        for _p in _sd_problems:
+            print(_c("拒绝跑：" + _p, WARN))
+        return 2
+    if _sd_refuted:
+        print(_c("本批含 cost_account 判负项：已判 refuted，未跑实验。", WARN))
+        return 2
     # 第 3 步（定位瓶颈）没做 ⇒ 拒跑。这是 6 步循环里唯一原本零机检的一步，
     # 不拦的话 agent 可以直接列候选改代码，跳过「卡在算力还是内存」的判断。
     for prob in bottleneck_problems(cands, tags=set(a.tags), card=card):
@@ -3285,6 +3379,9 @@ def cmd_run(a):
                 "direction": (declared.get(_cid_of(v["tag"])) or {}).get("direction"),
                 "shape": ab.get("shape", {}),
                 "base_ms": run["base_ms"], "base_mad": run.get("base_mad", 0.0),
+                # 纪律 3：基线必须**同窗口重测**。ab.py 每轮重测 base（retested）；
+                # ledger 表示用了账本旧分母（此时 Δ 不许写进报告结论）。
+                "base_source": "retested",
                 "fm_ms": run.get("fm_ms"), "fm_ratio": run.get("fm_ratio"),
                 "cand_ms": v.get("ms"), "mad": v.get("mad"),
                 "delta_pct": v.get("delta_pct"), "ratio_vs_base": v.get("ratio_vs_base"),
@@ -3359,6 +3456,13 @@ def cmd_run(a):
                 # 从这里回落取 gfx/device，避免位置不同就误判口径不全。
                 "env": {**(ab.get("env") or {}), **_env_fingerprint()},
             }
+            _rec["base_measured_at"] = _rec["ts"]
+            # §10.7 三状态（unconfirmed / not_improved / unverified_methods）
+            _sd_mod = _engine("selfdev")
+            _rec["candidate_state"] = (_sd_mod.candidate_state(_rec)
+                                       if _sd_mod is not None else None)
+            if _analysis_probs:
+                _rec["analysis_problems"] = _analysis_probs
             append_record(card, _rec)
             _recs_by_tag[v["tag"]] = _rec
     print("\n合计判定：%s" % (worst or "CALIBRATION_ONLY（只有校准记录，没有可声称的收益）"))
@@ -3780,6 +3884,9 @@ def cmd_record(a):
         "direction": a.direction,
         "shape": {"shape": a.shape} if a.shape else {},
         "base_ms": a.base_ms, "base_mad": 0.0,
+        # 纪律 3：record 的 base_ms 来自账本（没有同窗口重测）⇒ ledger，
+        # 此时 Δ 只作参考、不许写进报告结论。
+        "base_source": ("ledger" if a.base_ms else None),
         "cand_ms": a.ms, "mad": a.mad or 0.0,
         "delta_pct": delta,
         "decision": "RECORDED_EXTERNAL",
@@ -4173,8 +4280,21 @@ def cmd_impl_broken(a):
 
 
 def cmd_direction_refuted(a):
-    """方向级失败：回 op-constrain 重定约束；证伪 N 次封方向，拒绝再受理同类候选。"""
+    """方向级失败：回 op-constrain 重定约束；证伪 N 次封方向，拒绝再受理同类候选。
+
+    **证否需要两条独立证据**（§10.8.1，opt 的实际做法）：
+      · A gather：「单 kernel −0.84%」+「端到端 +3.2%」= 两条独立口径
+      · combine 融 gemm2：流量账（cost_account，0 次实验）= 结构性证据
+    单一口径的「更慢」不足以否掉一个方向 —— 今天三条无效负结论就是这么来的。
+    """
     card = a.card
+    _sd = _engine("selfdev")
+    if _sd is not None:
+        _evp = _sd.refutation_evidence_problems(getattr(a, "evidence", None))
+        if _evp:
+            for _p in _evp:
+                print(_c(_p, WARN))
+            return 2
     p = card / "candidates.yaml"
     cands = load_candidates(card)
     cand = None
@@ -4211,6 +4331,8 @@ def cmd_direction_refuted(a):
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "card": card.name, "tag": a.tag,
         "direction": str(dir_id), "decision": "DIRECTION_REFUTED",
         "refutes": refutes, "exhausted": refutes >= MAX_DIRECTION_REFUTES, "why": a.why,
+        # 两证据门的原始证据随记录落账（事后能查「凭什么否的」）
+        "evidence": [str(x) for x in (getattr(a, "evidence", None) or [])],
     })
     print("方向 %s 已证伪 %d/%d —— %s" % (dir_id, refutes, MAX_DIRECTION_REFUTES, a.why))
     if refutes >= MAX_DIRECTION_REFUTES:
@@ -4497,6 +4619,9 @@ def main():
     r.add_argument("--json", action="store_true", dest="json_out",
                    help="末行输出本次记录的结构化 JSON（驱动方只读它，"
                         "不再 glob runs/loop/*.jsonl —— AUDIT-STRUCTURE S2）")
+    r.add_argument("--analysis", default=None, metavar="PATH",
+                   help="analysis.md（五段式模板，见 engine/templates/analysis.md）；"
+                        "缺段 → WARN 并写进记录（软校验，不拦跑）")
 
     pb = sub.add_parser(
         "probe",
@@ -4520,6 +4645,9 @@ def main():
     d.add_argument("tag", nargs="?")
     d.add_argument("--direction", help="直接点名方向（候选已不在队列里时用）")
     d.add_argument("--why", required=True)
+    d.add_argument("--evidence", action="append", default=[], metavar="TYPE:TEXT",
+                   help="证否证据，可重复；至少两条**不同口径**（kernel:/e2e:/pmc:/isa:）"
+                        "或一条 cost_account: 流量账。单一口径「更慢」不足以否方向")
     d.add_argument("--json", action="store_true", dest="json_out",
                    help="末行输出 {ok,action,tag,why}")
 
@@ -4552,6 +4680,45 @@ def main():
     a2.add_argument("--json", action="store_true", dest="json_out",
                     help="末行输出 {ok,action,tag,why}")
 
+    dg = sub.add_parser(
+        "diagnose",
+        help="explore/advance 之前的决策门：roofline.json 的 layer → tune/structure/补分析")
+    dg.add_argument("--json", action="store_true", dest="json_out",
+                    help="机器可读输出（{ok,action,diagnose}）")
+
+    pd = sub.add_parser(
+        "paired",
+        help="4 轮 AB/BA 配对测量：四轮全过噪声门才算 improved（单次 3×MAD 之外的复测门）")
+    pd.add_argument("--control", required=True, help="对照组 tag（候选 id 或已实现变体名）")
+    pd.add_argument("--candidate", required=True, help="候选组 tag")
+    pd.add_argument("--rounds", type=int, default=4,
+                    help="轮数（默认 4 = hygon 配对门；少于 4 拒绝）")
+    pd.add_argument("--max-regression-pct", type=float, default=5.0,
+                    dest="max_regression_pct",
+                    help="每 case 允许的最大退化百分比（默认 5%%）")
+    pd.add_argument("--noise-pct", type=float, default=2.0, dest="noise_pct",
+                    help="噪声门百分比（默认 2%%：四轮比值都要 > 1/(1-noise)）")
+    pd.add_argument("--shape", default=None, help="adapter 的形状名（默认用卡的 bench_args）")
+    pd.add_argument("--measure-mode", default=None, dest="measure_mode")
+    pd.add_argument("--allow-busy", action="store_true", dest="allow_busy",
+                    help="窗口 HCU≥20%% 时仍要跑（默认拒跑；脏窗口的数不能进结论）")
+    pd.add_argument("--timeout", type=int, default=600)
+    pd.add_argument("--json", action="store_true", dest="json_out",
+                    help="机器可读输出（{ok,action,control,candidate,status,...}）")
+
+    ab = sub.add_parser(
+        "ablate",
+        help="冠军 top-2 归因：attribution=ms_ablated−ms_champion；缺消融件=None（unknown）")
+    ab.add_argument("--champion", required=True, help="冠军 tag（要有 run 记录）")
+    ab.add_argument("--changes", default=None,
+                    help="逗号分隔的改动名（candidates.yaml 的 methods.id）")
+    ab.add_argument("--baseline", default=None,
+                    help="归因基准 tag（默认从冠军记录/方法推断）")
+    ab.add_argument("--limit", type=int, default=2,
+                    help="只做 top-2 改动（硬上限 2，控制成本）")
+    ab.add_argument("--json", action="store_true", dest="json_out",
+                    help="机器可读输出（{ok,action,champion,status,changes,...}）")
+
     a = ap.parse_args()
     a.card = Path(a.card).resolve()
     # claim 的 --tag 在 --json 下可以缺省（输出 NO_RECORD 契约行）；人读路径
@@ -4567,7 +4734,12 @@ def main():
                "direction-refuted": cmd_direction_refuted,
                "stalled": cmd_stalled,
                "refute": cmd_refute, "verify": cmd_verify,
-               "adopt": cmd_adopt}[a.cmd]
+               "adopt": cmd_adopt,
+               # 自研层（判据/实现分别在 engine/selfdev.py / engine/paired.py /
+               # engine/ablate.py；这里只做注册，不写第二份判据）
+               "diagnose": lambda x: _engine("selfdev").cmd_diagnose(x),
+               "paired": lambda x: _engine("paired").cmd_paired(x),
+               "ablate": lambda x: _engine("ablate").cmd_ablate(x)}[a.cmd]
     if not _want_json(a):
         return handler(a) or 0
     # --json 契约：日志走 stderr，stdout 只留契约行。命令自己没给契约行时，
