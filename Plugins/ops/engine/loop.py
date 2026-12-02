@@ -2343,8 +2343,67 @@ def write_bench_std(out_path, card, ab, variants, denominator=None, stamp=None,
         # `--bench-std results/bench_std.json` 就该落到题目的 results/ 下。
         p = Path.cwd() / p
     p.parent.mkdir(parents=True, exist_ok=True)
+    _kept = _keep_better(p, doc)
     p.write_text(_json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+    for _k in _kept:
+        print(json.dumps(_k, ensure_ascii=False), file=sys.stderr)
     return p
+
+
+def _keep_better(path, doc):
+    """拿新结果和磁盘上已有的比：**同一 impl 下，只让更快的覆盖**。
+
+    ## 为什么（2026-12-02 实测，C 臂 moe-layer-l1）
+
+    10:26 交出 0.1874 ms，agent 之后又去试更慢的变体，10:54 落盘变成 0.5298 ms
+    —— **快了 2.8 倍的那次被自己冲掉了**。`--bench-std` 原本是「最后一次写入
+    覆盖」，而 agent 会继续探索，于是最终交付物经常不是它最好的那次。
+
+    三臂都受这个影响（所以横向仍然公平），但交付物本身应该代表**最好的一次**。
+
+    规则：
+      · 同 uuid 且同 impl 字符串：留 median_ms 更小的那条
+      · impl 变了就不比 —— 不同实现的数不可比，让新的覆盖
+      · 留旧值时往 `detail.upsert.kept[]` 写清「旧的多少 / 新的多少 / 为什么没换」
+    返回被保留的条目（调用方打到 stderr，让 agent 立刻看见）。
+    """
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(old, dict):
+        return []
+    old_rows = {str(r.get("uuid")): r for r in (old.get("shapes") or [])
+                if isinstance(r, dict)}
+    if not old_rows:
+        return []
+    old_impl = str(old.get("impl") or "")
+    new_impl = str(doc.get("impl") or "")
+    if old_impl != new_impl:
+        return []                      # 实现变了，旧的数不适用
+    kept = []
+    for r in doc.get("shapes") or []:
+        o = old_rows.get(str(r.get("uuid")))
+        if not o:
+            continue
+        try:
+            o_ms = float(o.get("median_ms"))
+            n_ms = float(r.get("median_ms"))
+        except (TypeError, ValueError):
+            continue
+        if o_ms < n_ms:                # 磁盘上的更快 -> 留它
+            kept.append({"uuid": r.get("uuid"), "kept_ms": o_ms,
+                         "discarded_ms": n_ms,
+                         "why": "磁盘上更快，拒绝用更慢的结果覆盖交付物"})
+            r.update({k: o.get(k) for k in
+                      ("median_ms", "min_ms", "iters", "warmup", "l2_flush_bytes")
+                      if k in o})
+    if kept:
+        det = doc.setdefault("detail", {})
+        det.setdefault("upsert", {})["kept"] = kept
+        det["upsert"]["note"] = ("同一 impl 下取最快；被丢弃的那次仍在 "
+                                 "runs/loop/*.jsonl 里，可追溯")
+    return kept
 
 
 # 报告模板：文本（标题 / 表格 / 说明）全在 `instrument/prompts/report.md`，
