@@ -19,7 +19,8 @@ loop.py，会让「所有候选的必经之路」长在一个没法单测的文�
 | `cost_account_problems` | V4.1 §3.1 | neutral/net_negative → 直接 refuted，**不跑实验** |
 | `fusion_check_problems` | V4.1 §3.2 | fusion 五问缺一 → 拒绝跑 |
 | `change_scope_problems` | V4.1 §3.4 | 候选声明单个改动名（每次一个变化）|
-| `candidate_state` | §10.7 | unconfirmed / not_improved / unverified_methods |
+| `candidate_state` | §10.7 | unconfirmed / not_improved / unverified_methods（+ effective / ineffective）|
+| `derive_ablation_evidence` / `derive_paired_verified` | BORROW-R2 §B1 | 断链1 的生产者：从 runs/ablate、runs/paired 派生证据并回填记录 |
 | `refutation_evidence_problems` | §10.8.1 | 证否需两条独立证据，或一条 cost_account 流量账 |
 | `batch_standings` | REVIEW-3 §3 | 冠军/frontier **从账本派生**，不建第二份真相 |
 
@@ -520,6 +521,11 @@ STATES = {
     "unconfirmed": "没有新鲜对照（用了历史/账本数）",
     "not_improved": "重复结果落入噪声",
     "unverified_methods": "缺少消融/机制证据",
+    # 断链1 接通后新增：ACCEPTED + 可解读的消融/配对证据 ⇒ 方法级结论。
+    # 证据不具决定性（缺件 / INCONCLUSIVE）时**仍**回 unverified_methods，
+    # 绝不把「没测」升级成「有效」或「无效」。
+    "effective": "消融/配对证据判该方法有正贡献",
+    "ineffective": "消融/配对证据判该方法无正贡献",
 }
 _CHANGE_SPLIT = re.compile(r"[,;，；]|\s+\+\s+|\s+和\s+")
 
@@ -732,7 +738,17 @@ def precheck_run(card, cands, tags, forced=()) -> dict:
 
     两个 problems/refutations 都空才允许进 bench；refutations 非空时**不跑实验**、
     直接判 refuted（依据写进 refuted 段）。
+
+    副作用（刻意）：记下本进程正在判定的卡目录。`candidate_state` 要在记账那一刻
+    生产消融/配对证据（断链1），而它的签名里只有 record 没有 card；loop.py 的
+    cmd_run 在进 bench 前**一定**先调本函数（loop.py:3235），所以这里是同一条
+    判定链上唯一能拿到 card 的入口。见 `_card_of_record` 的防串卡校验。
     """
+    global _EVIDENCE_CARD
+    try:
+        _EVIDENCE_CARD = Path(card)
+    except (TypeError, ValueError):
+        _EVIDENCE_CARD = None
     tags = [t for t in tags if t not in set(forced or ())]
     problems, refutations, derived = [], [], {}
     p, r = cost_account_problems(cands, tags)
@@ -751,26 +767,244 @@ def precheck_run(card, cands, tags, forced=()) -> dict:
     return {"problems": problems, "refutations": refutations, "derived": derived}
 
 
+# ---------------------------------------------------------------- 证据生产（断链1）
+
+# 背景（2026-12-02 盘点的断链）：`candidate_state` 读 `ablation_evidence` /
+# `paired_verified`，但全仓没有生产者 —— 三状态永远停在 `unverified_methods`。
+#
+# 为什么生产者放在本模块、且由 `candidate_state` 就地调用：
+#   · 账本是 loop.py 一次 `append_record(card, _rec)` 落盘的，证据必须**在判定
+#     发生的那一点**生产并回填到同一个 dict 里，否则「生产者」又会是另一个
+#     没人调的函数（修断链的最容易踩的坑）。
+#   · 卡目录只有两个来源：调用方显式传（测试 / advance / CLI 重判），或同一条
+#     判定链上 `precheck_run(card, ...)` 记下的上下文（loop.py cmd_run 进 bench
+#     前必调）。两者都用 `rec["card"]` 校验同一张卡，防止跨卡串证据。
+#   · 判据不在本模块复制：ablate 的 delta/significant/claimable 来自
+#     `engine/ablate.py`（其判据又是 `scripts/ablate.py` 的 3×MAD 唯一实现）；
+#     paired 的四轮 AB/BA 判定来自 `engine/paired.py::assess`。本模块只做
+#     「读产物 → 归纳成 effective/ineffective → 回填字段」，不重算显著性。
+_EVIDENCE_CARD = None
+
+
+def _jsonl_evidence(card, sub):
+    """读 `<卡>/runs/<sub>/` 下的 append-only 证据流，返回 [(path, rec), ...]。
+
+    支持 `.jsonl`（ablate/paired 的真实落盘格式）与 `.json`（单条/列表），
+    坏行跳过 —— 证据流被人工改坏不该让判定崩掉。
+    """
+    d = Path(card) / "runs" / sub
+    if not d.is_dir():
+        return []
+    out = []
+    for f in sorted(d.glob("*.jsonl")) + sorted(d.glob("*.json")):
+        try:
+            text = f.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        rows = []
+        if f.suffix == ".json":
+            try:
+                doc = json.loads(text)
+            except ValueError:
+                continue
+            rows = doc if isinstance(doc, list) else [doc]
+        else:
+            for line in text.splitlines():
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rows.append(json.loads(line))
+                except ValueError:
+                    continue
+        for r in rows:
+            if isinstance(r, dict):
+                out.append((f, r))
+    return out
+
+
+def _rel_to_card(path, card) -> str:
+    try:
+        return str(Path(path).relative_to(Path(card)))
+    except ValueError:
+        return str(path)
+
+
+def derive_ablation_evidence(card, tag) -> dict | None:
+    """生产者①：从 `<卡>/runs/ablate/*.jsonl` 派生 `ablation_evidence`。
+
+    取**该 tag（冠军）最新一条**消融记录，归纳成方法级证据：
+      · `contributed is True` 的可测项 ⇒ `verdict: effective`（去掉它变慢 = 有正贡献）
+      · 只有 `contributed is False` 的可测项 ⇒ `verdict: ineffective`
+      · 全部缺件（`attribution_ms: None`）⇒ 返回 None：**「没测」不许当「无效」**，
+        调用方保持 `unverified_methods`。
+    字段形状（对齐 hygon state.py 的 method 证据，见 BORROW-R2 §B1）：
+      {method_id, attribution_ms, noise_floor_ms, verdict, source, ts, changes...}
+    `noise_floor_ms` 恒为 None：3×MAD 阈值在 scripts/ablate.py 里用完就丢了，
+    记录里没有回存 —— 不编造；显著性以记录的 `significant`/`claimable` 为准。
+    """
+    tag = str(tag or "")
+    if not tag:
+        return None
+    hits = [(p, r) for p, r in _jsonl_evidence(card, "ablate")
+            if str(r.get("champion") or r.get("tag") or "") == tag]
+    if not hits:
+        return None
+    path, rec = hits[-1]                     # 文件序 = append-only，后者更新
+    changes = [c for c in (rec.get("changes") or []) if isinstance(c, dict)]
+    measured = [c for c in changes
+                if c.get("attribution_ms") is not None
+                and c.get("claimable") is True and c.get("significant") is True]
+    contributed = [c for c in measured if c.get("contributed") is True]
+    not_contributed = [c for c in measured if c.get("contributed") is False]
+    if contributed:
+        best = max(contributed, key=lambda c: float(c.get("attribution_ms") or 0.0))
+        verdict = "effective"
+    elif not_contributed:
+        best = not_contributed[0]
+        verdict = "ineffective"
+    else:
+        return None
+    return {
+        "method_id": str(best.get("id") or best.get("tag") or ""),
+        "attribution_ms": float(best.get("attribution_ms") or 0.0),
+        "noise_floor_ms": None,
+        "verdict": verdict,
+        "significant": bool(best.get("significant")),
+        "claimable": bool(best.get("claimable")),
+        "champion_tag": tag,
+        "champion_ms": rec.get("champion_ms"),
+        "script_status": rec.get("status"),
+        "measured_n": len(measured),
+        "missing_n": rec.get("missing_n"),
+        "changes": [{"id": c.get("id"), "attribution_ms": c.get("attribution_ms"),
+                     "contributed": c.get("contributed")} for c in changes],
+        "source": _rel_to_card(path, card),
+        "ts": rec.get("ts"),
+        "note": "" if verdict == "effective"
+                else "消融可测但无正贡献（contributed=False）",
+    }
+
+
+def derive_paired_verified(card, tag) -> dict | None:
+    """生产者②：从 `<卡>/runs/paired/*.jsonl` 派生 `paired_verified`。
+
+    四轮 AB/BA 配对门（`engine/paired.py`）的下游：只有 `assessment.status`
+    是 `improved`/`harmful`、且跑满 ≥4 轮才算证据；`inconclusive`/轮次不足
+    ⇒ 返回 None（仍 `unverified_methods`）。
+    字段形状：{variants, rounds, all_passed, status, verdict, source, ts}。
+    """
+    tag = str(tag or "")
+    if not tag:
+        return None
+    hits = [(p, r) for p, r in _jsonl_evidence(card, "paired")
+            if tag in (str(r.get("candidate") or ""),
+                       str(r.get("candidate_variant") or ""))]
+    if not hits:
+        return None
+    path, rec = hits[-1]
+    ass = rec.get("assessment") if isinstance(rec.get("assessment"), dict) else {}
+    rounds = int(ass.get("rounds_run") or len(rec.get("rounds") or []) or 0)
+    status = str(ass.get("status") or "")
+    if rounds < 4:
+        return None                          # paired.py 自己也拒绝 <4 轮
+    if status not in ("improved", "harmful"):
+        return None                          # 未过配对门 ≠ 验证过
+    all_passed = bool(ass.get("improved"))
+    return {
+        "variants": [rec.get("control_variant"), rec.get("candidate_variant")],
+        "rounds": rounds,
+        "all_passed": all_passed,
+        "status": status,
+        "verdict": "effective" if all_passed else "ineffective",
+        "round_speedups": ass.get("round_speedups"),
+        "noise_gate_speedup": ass.get("noise_gate_speedup"),
+        "control": rec.get("control"),
+        "candidate": rec.get("candidate"),
+        "source": _rel_to_card(path, card),
+        "ts": rec.get("ts"),
+    }
+
+
+def collect_evidence(card, rec) -> dict:
+    """把两个证据生产者合起来：返回要回填的字段（没证据就不出现，不写空值）。"""
+    if card is None or not isinstance(rec, dict):
+        return {}
+    tag = str(rec.get("tag") or "")
+    out = {}
+    if not rec.get("ablation_evidence"):
+        ev = derive_ablation_evidence(card, tag)
+        if ev:
+            out["ablation_evidence"] = ev
+    if not rec.get("paired_verified"):
+        pv = derive_paired_verified(card, tag)
+        if pv:
+            out["paired_verified"] = pv
+    return out
+
+
+def evidence_state(rec) -> str | None:
+    """消费端：把回填的证据映射成方法级状态（effective / ineffective）。
+
+    优先级：四轮配对（更强的 A/B 口径）> 消融归因。两者矛盾时配对赢。
+    证据不 decisive ⇒ None（调用方回 `unverified_methods`）。
+    """
+    pv = rec.get("paired_verified")
+    if isinstance(pv, dict) and pv.get("verdict") in ("effective", "ineffective"):
+        return str(pv["verdict"])
+    av = rec.get("ablation_evidence")
+    if isinstance(av, dict) and av.get("verdict") in ("effective", "ineffective"):
+        return str(av["verdict"])
+    return None
+
+
+def _card_of_record(rec, card=None) -> Path | None:
+    """为一条记录定位卡目录；定位不到返回 None（不猜、不扫全盘）。
+
+    `rec["card"]` 只有卡名（loop.py 记录就是这么写的），所以只接受两种来源：
+    显式入参，或 `precheck_run` 在同一条判定链上记下的上下文 —— 且卡名必须
+    与记录一致，否则宁可不生产证据，也不把别的卡的消融记录贴上来。
+    """
+    if card is not None:
+        return Path(card)
+    ctx = _EVIDENCE_CARD
+    if ctx is None:
+        return None
+    want = str((rec or {}).get("card") or "")
+    if want and Path(ctx).name != want:
+        return None
+    return Path(ctx)
+
+
 # ---------------------------------------------------------------- 三状态
 
-def candidate_state(rec) -> str | None:
-    """§10.7 三个正式状态（不只 INCONCLUSIVE）。
+def candidate_state(rec, card=None) -> str | None:
+    """§10.7 三个正式状态（不只 INCONCLUSIVE）+ 断链1接通后的方法级两态。
 
     · unconfirmed        没有新鲜对照（base_source=ledger，用了历史/账本数）
     · not_improved       重复结果落入噪声（INCONCLUSIVE / NO_GAIN）
     · unverified_methods 有 ACCEPTED 但缺消融/机制证据
+    · effective          ACCEPTED 且消融/四轮配对证据判方法有正贡献
+    · ineffective        ACCEPTED 但证据判方法无正贡献
     返回 None = 不落在三状态里（ERROR / 不可测）。
+
+    **副作用（刻意的，断链1）**：能定位到卡目录时，把 `collect_evidence` 派生的
+    `ablation_evidence` / `paired_verified` **就地回填进 rec**。loop.py 在
+    `run` 的记录路径上调用本函数，回填的字段随同一条 `_rec` 落进账本 —— 这就是
+    「生产者接进判定链」而不是「又一个没人调的函数」。没证据时不写任何字段。
     """
     if not isinstance(rec, dict):
         return None
+    _card = _card_of_record(rec, card)
+    if _card is not None:
+        rec.update(collect_evidence(_card, rec))
     if str(rec.get("base_source") or "") == "ledger":
         return "unconfirmed"
     dec = str(rec.get("decision") or "")
     if dec in ("INCONCLUSIVE", "REJECTED_NO_GAIN"):
         return "not_improved"
-    if dec.startswith("ACCEPTED") and not (rec.get("ablation_evidence")
-                                           or rec.get("paired_verified")):
-        return "unverified_methods"
+    if dec.startswith("ACCEPTED"):
+        return evidence_state(rec) or "unverified_methods"
     return None
 
 
@@ -831,12 +1065,22 @@ def refutation_evidence_problems(evidence) -> list:
 # ---------------------------------------------------------------- 冠军 / frontier 派生
 
 def _sig(base, cand) -> tuple:
-    """(significant, why)。复用 loop._significant（3×max(MAD) 的唯一实现）。"""
+    """(significant, why)。复用 loop._significant（3×max(MAD) 的唯一实现）。
+
+    ⚠️ `loop._significant` 返回 **(significant, ratio, why) 三元组**（它是对
+    `loop.judge` 的旧签名适配，见 loop.py:1480）。这里只取第 1/3 项：
+    原先直接 return 三元组、调用方按二元组解包 —— `batch_standings` 一旦遇到
+    「有冠军 + 有第二名」就 ValueError（2026-12-02 接通 frontier 时实测）。
+    之前没暴露是因为 `batch_standings` 全仓 0 调用方。
+    """
     fn = _significant_fn()
     if fn is None:
         return False, "加载不到 loop._significant —— 判据缺失时不出结论"
-    return fn({"median_ms": base.get("cand_ms"), "mad_ms": base.get("mad") or 0.0},
-              {"median_ms": cand.get("cand_ms"), "mad_ms": cand.get("mad") or 0.0})
+    res = fn({"median_ms": base.get("cand_ms"), "mad_ms": base.get("mad") or 0.0},
+             {"median_ms": cand.get("cand_ms"), "mad_ms": cand.get("mad") or 0.0})
+    if isinstance(res, tuple) and len(res) >= 2:
+        return bool(res[0]), (res[2] if len(res) > 2 else "")
+    return bool(res), ""
 
 
 def _significant_fn():
@@ -857,7 +1101,10 @@ def _significant_fn():
 
 
 def batch_standings(records, tags) -> dict:
-    """从账本派生「本批冠军 + frontier」（REVIEW-3 §3 / lead 批准：不建 frontier.json）。
+    """从账本派生「本批冠军 + frontier」（REVIEW-3 §3）。
+
+    本函数**只派生不落盘**：`scripts/advance.py::write_frontier` 把「非冠军但
+    ACCEPTED」的条目追加进 `<卡>/runs/frontier.jsonl`（索引；账本仍是唯一权威）。
 
     入参：`records`（runs/loop 的全部记录）、`tags`（本批候选 id / 变体名）。
 
@@ -1058,6 +1305,8 @@ __all__ = [
     "cost_account_problems", "fusion_check_problems", "change_scope_problems",
     "field_problems", "derive_forge_disciplines", "precheck_run",
     "candidate_state", "state_note", "parse_evidence",
+    "derive_ablation_evidence", "derive_paired_verified", "collect_evidence",
+    "evidence_state",
     "refutation_evidence_problems", "batch_standings", "discover_records",
     "template_problems", "ANALYSIS_SECTIONS", "REPORT_ITEMS", "cmd_diagnose",
 ]

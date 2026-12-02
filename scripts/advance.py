@@ -343,6 +343,100 @@ judge = _ledger.judge
 confirm_record = _ledger.confirm_record
 
 
+# ---------------------------------------------------------------- frontier（断链2）
+
+# 背景（2026-12-02 盘点的断链）：forge / 队列一次枚举 K 组变体、一次批跑，但
+# **非冠军不留痕迹** —— 账本里只有「本轮最后一条的 decision」，谁被淘汰、为什么，
+# 下一轮看不到。cuda-opt-skill 的做法是写 frontier（非冠军但有保留价值）。
+#
+# 三条纪律：
+#   ① 冠军判据**不在这里重写**：直接用 `engine/selfdev.py::batch_standings`
+#      （ACCEPTED 里 cand_ms 最小、差异过 3×MAD 才叫冠军）。frontier 就是它
+#      返回的 frontier 列表里 decision 以 ACCEPTED 开头的那部分 —— 与 status/
+#      report 的冠军口径天然一致，不存在第二套 min(ms)。
+#   ② 只留「非冠军但 ACCEPTED」：被 REJECTED/INCONCLUSIVE 的变体已在账本里，
+#      不为它们再建一份真相（账本 append-only，frontier 是索引不是权威）。
+#   ③ append-only：重跑只追加不覆盖；`--dry-run` 不写。
+FRONTIER_REL = ("runs", "frontier.jsonl")
+
+
+def frontier_path(card) -> Path:
+    """`<卡>/runs/frontier.jsonl` —— 非冠军 ACCEPTED 变体的 append-only 索引。"""
+    return Path(card) / str(FRONTIER_REL[0]) / str(FRONTIER_REL[1])
+
+
+def write_frontier(card, records, tags, *, round_no=None, tag_to_candidate=None) -> dict:
+    """把本批「非冠军但 ACCEPTED」的变体追加进 `<卡>/runs/frontier.jsonl`。
+
+    入参：`records` = 本批新增的 `runs/loop` 记录；`tags` = 本批的**记录 tag**
+    （变体名 —— loop.py 记录里的 tag 是变体名，不是候选 id）；
+    `tag_to_candidate` = 变体名 → 候选 id（给读的人对回队列）。
+
+    返回 `{written, path, entries, champion, status}`；无条目时不建文件。
+    """
+    sd = _engine("selfdev")
+    st = sd.batch_standings(records, tags)
+    champ = st.get("champion") or {}
+    champ_tag = str(champ.get("tag") or "")
+    champ_ms = champ.get("ms")
+    tied = {str(x.get("tag")) for x in (st.get("tied") or []) if isinstance(x, dict)}
+    t2c = {str(k): str(v) for k, v in (tag_to_candidate or {}).items()}
+    entries = []
+    for f in st.get("frontier") or []:
+        if not isinstance(f, dict):
+            continue
+        tag = str(f.get("tag") or "")
+        dec = str(f.get("decision") or "")
+        if not tag or tag == champ_tag:
+            continue                 # 冠军不进 frontier（口径来自 batch_standings）
+        if not dec.startswith("ACCEPTED"):
+            continue                 # 任务口径：只留非冠军但 ACCEPTED 的
+        ms = f.get("ms")
+        ratio = None
+        speedup = None
+        if isinstance(ms, (int, float)) and not isinstance(ms, bool) \
+                and isinstance(champ_ms, (int, float)) and not isinstance(champ_ms, bool) \
+                and ms > 0:
+            ratio = float(ms) / float(champ_ms)          # >1 = 比冠军慢
+            speedup = (float(champ_ms) / float(ms)) if ms else None
+        if tag in tied:
+            why = ("与冠军 %s(%.5f ms) 的差异在 3×MAD 噪声内 ⇒ 冠军未定，"
+                   "留作 paired 四轮复测" % (champ_tag or "?", float(champ_ms or 0.0)))
+        elif ratio is not None:
+            why = ("非冠军：%.5f ms 比冠军 %s(%.5f ms) 慢 %+.2f%%"
+                   % (float(ms), champ_tag or "?", float(champ_ms), (ratio - 1.0) * 100.0))
+        else:
+            why = "非冠军（本批判定 %s）" % dec
+        entries.append({
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "round": round_no,
+            "tag": tag,
+            "candidate": t2c.get(tag),
+            "ms": ms,
+            "ratio": ratio,
+            "speedup_vs_champion": speedup,
+            "decision": dec,
+            "state": f.get("state"),
+            "why": why,
+            "champion_tag": champ_tag or None,
+            "champion_ms": champ_ms,
+            "delta_vs_champion_ms": f.get("delta_vs_champion_ms"),
+            "standings": st.get("status"),
+            "batch": sorted(str(t) for t in (tags or [])),
+        })
+    out = {"written": 0, "path": str(frontier_path(card)), "entries": [],
+           "champion": st.get("champion"), "status": st.get("status")}
+    if not entries:
+        return out
+    p = frontier_path(card)
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with p.open("a", encoding="utf-8") as fh:
+        for e in entries:
+            fh.write(json.dumps(e, ensure_ascii=False) + "\n")
+    out.update(written=len(entries), entries=entries)
+    return out
+
+
 # ---------------------------------------------------------------- forge（写新实现）
 
 # 「诊断 → 造变体 → 编译 → 测量」里的第二环。第一环是诊断（roofline / PMC / ISA，
@@ -577,7 +671,7 @@ def run_advance(card, max_rounds, runner=None, dry_run=False, emit=print,
     report = {"card": card_id(card), "dry_run": bool(dry_run), "rounds": 0,
               "status": "done", "reason": "", "gate": [], "decisions": [],
               "replan": None, "forge": None, "route": None, "progress_stage": "idle",
-              "commands": runner.commands}
+              "frontier": None, "commands": runner.commands}
 
     if max_rounds <= 0:
         emit("max-rounds=0：立即退出，不跑任何东西。")
@@ -676,6 +770,12 @@ def run_advance(card, max_rounds, runner=None, dry_run=False, emit=print,
                           progress_stage=state["stage"])
             return report
 
+        # 记录里的 tag 是**变体名**（loop.py 用 ab.py 的变体名落账），候选 id 是
+        # 另一回事。frontier 按记录 tag 统计，所以先建「变体名 → 候选 id」映射；
+        # 未声明 variant 的候选（loop.py 的登记门本来会拒）退回用 id 当 tag。
+        record_tags = [str(getattr(c, "variant", None) or c.id) for c in passed]
+        tag_to_candidate = {t: str(c.id) for t, c in zip(record_tags, passed)}
+
         # ---- run（只调 loop.py；被它自己的门拒了就顺延下一个）
         before = len(read_records(card))
         chosen = None
@@ -736,6 +836,7 @@ def run_advance(card, max_rounds, runner=None, dry_run=False, emit=print,
         _advance_stage(state, "judged")
 
         # ---- record（确认，不代写）
+        new = []                                   # dry-run 时没有新记录
         if dry_run:
             emit("round %d record：[dry-run] 不写记录" % report["rounds"])
         else:
@@ -744,6 +845,17 @@ def run_advance(card, max_rounds, runner=None, dry_run=False, emit=print,
                  % (report["rounds"], "已落盘" if ok else "未落盘", len(new)))
             _advance_stage(state, "recorded")
         report["decisions"].append(decision)
+
+        # ---- frontier（断链2）：本批「非冠军但 ACCEPTED」→ append-only 留证据
+        # 冠军口径不在这里重算：交给 selfdev.batch_standings（账本派生的唯一实现）。
+        if not dry_run:
+            _fr = write_frontier(card, new, record_tags,
+                                 round_no=report["rounds"],
+                                 tag_to_candidate=tag_to_candidate)
+            report["frontier"] = _fr
+            if _fr.get("written"):
+                emit("round %d frontier：%d 条非冠军 ACCEPTED → %s"
+                     % (report["rounds"], _fr["written"], _fr.get("path")))
 
         # ---- 连续 refuted 计数
         if decision in ("REJECTED_NO_GAIN", "REJECTED_ACCURACY"):
@@ -872,6 +984,13 @@ def main(argv=None):
         if fg:
             print("forge    %s（%s）" % ("是" if fg.get("forged") else "否",
                                         fg.get("reason") or "-"))
+        # 断链2 的可见性：一行报出 frontier 条数（status 侧读的是同一份文件）。
+        # dry-run 的 report["frontier"] 是 None（不写盘），这里也不打印。
+        _fr = report.get("frontier")
+        if _fr:
+            print("frontier %d 条（%s）%s"
+                  % (_fr.get("written", 0), _fr.get("path") or "-",
+                     "" if _fr.get("written") else " —— 本批没有非冠军 ACCEPTED"))
     return 0 if report["status"] in ("done", "noop", "stopped") else 2
 
 
