@@ -48,6 +48,7 @@ import json
 import os
 import re
 import sys
+import time
 from pathlib import Path
 
 # 退出码常量（Claude Code 协议）
@@ -192,8 +193,27 @@ def check(ev: dict, cwd: str = None) -> tuple:
     return ALLOW, ""
 
 
+def _log_invocation(ev: dict) -> None:
+    """把每次被调用记到 $OPB_HOOK_LOG（用于验证「Claude Code 真的调了 hook」）。
+
+    只在 env 显式开启时写，平时零开销、不污染。
+    """
+    p = os.environ.get("OPB_HOOK_LOG")
+    if not p:
+        return
+    try:
+        with open(p, "a", encoding="utf-8") as f:
+            f.write("%s\t%s\t%s\n" % (
+                time.strftime("%H:%M:%S"),
+                str(ev.get("hook_event_name") or ""),
+                _cmd_of(ev)[:120]))
+    except OSError:
+        pass
+
+
 def main() -> int:
     ev = _load_event()
+    _log_invocation(ev)
     # 只处理 PreToolUse
     name = str(ev.get("hook_event_name") or "PreToolUse")
     if name != "PreToolUse":
