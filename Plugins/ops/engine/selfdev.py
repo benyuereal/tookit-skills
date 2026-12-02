@@ -531,7 +531,11 @@ STATES = {
     "effective": "消融/配对证据判该方法有正贡献",
     "ineffective": "消融/配对证据判该方法无正贡献",
 }
-_CHANGE_SPLIT = re.compile(r"[,;，；]|\s+\+\s+|\s+和\s+")
+# 改动个数的判定：**只认显式列表或分号**（业主 2026-12-02 规格）。
+# 句内逗号不拆；`+`/`和` 这类自然语言连接词也不拆 ——
+# 实测 `impl-a（Triton 4-kernel + CUDA graph，相对 base 是整条替换）`
+# 描述的是**一处**改动，按逗号/加号拆只会把一句正确描述误判成多改动。
+_CHANGE_SPLIT = re.compile(r"[;；]")
 
 
 def _declared(cands) -> dict:
@@ -539,8 +543,42 @@ def _declared(cands) -> dict:
             if isinstance(c, dict) and c.get("id")}
 
 
+def _is_baseline(cand) -> bool:
+    """基线候选（参照物，不是"改动"）。
+
+    **纪律 1/4/§10.5 对基线不适用**：基线没有"省了什么/改了哪一处"，它就是分母。
+    不豁免的话，每张新卡的第一次 `run` 必被拒（实测 2026-12-02 23:00）。
+    """
+    c = cand or {}
+    return (str(c.get("direction") or "") == "baseline"
+            or str(c.get("action_class") or "") == "baseline")
+
+
 def _is_calibration(cand) -> bool:
     return str((cand or {}).get("purpose") or "") == "calibration"
+
+
+def _change_scope_parts(raw_scope) -> list:
+    """按业主规格数 `change_scope` 声明的改动个数（唯一实现处）。
+
+    规格（2026-12-02，业主原话）：**只认显式列表（`[a, b]`）或分号；句内逗号不拆。**
+
+    | 形态 | 改动数 |
+    |---|---|
+    | `change_scope: [a, b]`（YAML list）| 2 |
+    | `change_scope: "a; b"` / `"a；b"`（含分号）| 2 |
+    | `change_scope: "改 epilogue store，顺手把 tile 提到 128"`（只有逗号）| 1 |
+    | `change_scope: "tile BM=128"`（无分隔符）| 1 |
+
+    列表优先：是 list 就直接按元素数算，**不再对元素做字符串拆分**
+    （`["a; b"]` 是 1 个改动，不是 2 个 —— 元素里写的是这一处改动自己的描述）。
+    """
+    if isinstance(raw_scope, (list, tuple)):
+        return [str(p).strip() for p in raw_scope if str(p).strip()]
+    text = str(raw_scope or "").strip()
+    if not text:
+        return []
+    return [p.strip() for p in _CHANGE_SPLIT.split(text) if p.strip()]
 
 
 def _is_forge(cand) -> bool:
@@ -624,8 +662,9 @@ def cost_account_problems(cands, tags) -> tuple:
         if drv.get("error"):
             problems.append(drv["error"])
             continue
-        if _is_calibration(cand):
-            continue                          # 校准不声称收益，不需要成本账
+        if _is_calibration(cand) or _is_baseline(cand):
+            # 校准不声称收益；基线是参照物（不是改动）—— 都不需要成本账
+            continue
         ca = cand.get("cost_account")
         if not isinstance(ca, dict):
             problems.append("候选 %s 缺 `cost_account`（纪律 1：先算成本账再试；"
@@ -682,7 +721,11 @@ def fusion_check_problems(cands, tags) -> list:
 
 
 def change_scope_problems(cands, tags) -> list:
-    """纪律 4：候选必须声明**单个**改动名（「每次一个变化」）。"""
+    """纪律 4：候选必须声明**单个**改动名（「每次一个变化」）。
+
+    改动个数由 `_change_scope_parts` 按业主规格判：**只认显式列表或分号**，
+    句内逗号不拆（自然语言描述不会被拆分符误伤）。
+    """
     declared = _declared(cands)
     problems = []
     for tag in tags:
@@ -690,14 +733,15 @@ def change_scope_problems(cands, tags) -> list:
         if drv.get("error"):
             problems.append(drv["error"])
             continue
-        if _is_calibration(cand):
-            continue
-        scope = str(cand.get("change_scope") or "").strip()
+        if _is_calibration(cand) or _is_baseline(cand):
+            continue                          # 基线/校准没有"改了哪一处"
+        raw_scope = cand.get("change_scope")
+        parts = _change_scope_parts(raw_scope)
+        scope = " / ".join(parts)
         if not scope:
             problems.append("候选 %s 缺 `change_scope`（纪律 4：一次只改一个；多改动合并后"
                             "必须用 ablate 逐个拆开算 attribution）" % tag)
             continue
-        parts = [p for p in _CHANGE_SPLIT.split(scope) if p.strip()]
         if len(parts) > 1:
             problems.append("候选 %s 的 change_scope=%r 声明了 %d 个改动 —— 一次只许"
                             "一个变化；多改动请拆成多个候选再用 ablate 归因"
@@ -715,7 +759,8 @@ def field_problems(cands, tags) -> list:
         if drv.get("error"):
             problems.append(drv["error"])
             continue
-        if _is_calibration(cand):
+        if _is_calibration(cand) or _is_baseline(cand):
+            # 基线不声称收益，也就没有"预期看到什么证据"
             continue
         for key in ("expected_evidence", "precise_target_evidence"):
             if not str(cand.get(key) or "").strip():
