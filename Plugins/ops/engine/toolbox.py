@@ -74,13 +74,14 @@ STAGE_ORDER = {
         "card_doctor",         # 先确认这张卡的数字可复核
         "explore",             # 队列空 → 出题
         "design_space",        # 有方向 → 先给 tile/配置先验
-        "check_means",         # 写候选前把算理算清
+        "check_means",         # 写候选前把算理算清,
     ],
     "has_candidate": [
         "check_means",         # 这条候选要跑，先把成本账写清
         "check_expect",        # expect 必须是数值，否则无法校准/证伪
         "isa_probe",           # 实现前先看它会编成什么
         "measure_mode",        # 跑之前确认测量口径可 claim
+        "method_options",      # 有候选但不确定方向 → 按瓶颈轴复核该试哪些方法
     ],
     "has_champion": [
         "ablate",              # 收益来自哪一步（消融归因）
@@ -126,6 +127,16 @@ TOOLS = [
         "when": "我想改 tile/配置，但还没先验知道哪个可能更好",
         "cmd": "python3 -I scripts/design_space.py --m 8192 --n 8192 --k 8192 --top 5",
         "stages": ("no_candidate",),
+    },
+    {
+        "id": "method_options",
+        "path": "scripts/method_options.py",
+        "what": "按瓶颈轴从 31 个方法里挑候选（带触发指标 + 耦合约束 + 已知死路过滤）",
+        "when": "我知道卡在 compute/memory/latency 哪一轴，但不知道该试什么方法",
+        "cmd": "python3 -I scripts/method_options.py --roofline {card}/roofline.json",
+        # 有候选但不确定方向 → 按瓶颈轴复核该试哪些方法
+        # （不放进 no_candidate：那个阶段已有 5 条，且此刻还没瓶颈分析可用）
+        "stages": ("has_candidate",),
     },
     {
         "id": "check_means",

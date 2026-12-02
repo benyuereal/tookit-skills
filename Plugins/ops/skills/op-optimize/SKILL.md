@@ -77,6 +77,26 @@ kind: tool
 
 **为什么 2 排在 Triton 前面、`candidates.yaml` 机器判据样例** → [`references/loop.md`](references/loop.md) §五。
 
+### 5.0 从「知道瓶颈在哪」到「知道该试什么」：方法目录
+
+`roofline.json` 只告诉你卡在 compute / memory / latency 哪一轴。
+**下一步要选方法**——去 [`../../references/method_catalog.md`](../../references/method_catalog.md)：
+
+- 31 个方法，按轴组织（compute 9 / memory 12 / latency 10）
+- 每个方法带 **`trigger_metric` + `trigger_direction`**（什么指标高/低才用这个方法）
+- **8 组耦合方法**（必须一起用，且 `ablate` 只能计一次——防归因重复计数）
+- **5 个跳过原因枚举**（`candidates.yaml` 的 `skipped_reason` 直接用这个，别写自由文本）
+- **4 条反作弊假设**（"看起来对但实际错"的陷阱）
+
+**四条硬纪律**（照抄）：
+1. 每轮 **1..3 项、每轴最多 2 项**，不为预算凑数
+2. 目录优先级**不要求**按顺序尝试
+3. 新结构无法用既有 ID 表达时**保留独立实验，不伪造方法 ID**
+4. 缺少证据记**未验证**
+
+**先看方法目录 §八 的「已知死路」**——本卡已实测否掉的 4 条写在那里
+（persistent +18.6% / split-K 三票否决 / tile 全平 / BK32 更慢）。
+
 ### 5.2 没有现成库可用时：去读**别人的实现结构**
 
 5.1 的第 1 步（"现成库已达 90%"）不成立时，**不要从零想** —— 先查
