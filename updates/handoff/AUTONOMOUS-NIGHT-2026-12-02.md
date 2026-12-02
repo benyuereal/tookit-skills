@@ -272,3 +272,65 @@ return lambda *a, **kw: impl(*a)
 
 → **T2（前 10 次调用内碰引擎）仍是主要失败点**，且出现新的 `slow_loop_call`
 （首次 loop.py 354s，远超 T1 的 120s 阈值）。这两条都要靠 T2 门 + 加速摸底解。
+
+
+---
+
+## 14. 第一轮 10 次基线结果（冻结 `0437e67`，机制等价 `438fe0b`）
+
+**稳定 = FAIL。有状态 = 否。** 10/10 有效、无 mock。
+
+| 层 | 指标 | 结果 | 门槛 |
+|---|---|---|---|
+| 服从层 | T0–T5 全过 | **1/10** | ≥9/10 ❌ |
+| 交付层 | `status==ok` | **7/10** | ≥9/10 ❌ |
+| 分散性 | 同 fail_stage | `slow_loop_call`=**4** | ≤3 ❌ |
+
+逐项：T0 **10/10** · T1 **6/10** · T2 **4/10** · T3 7/10 · T4 7/10 · **T5 10/10**
+中位首次 loop **101.4s** / 首次 run **244.0s**
+fail_stage: `slow_loop_call`=4 · `late_loop_call`=2 · `run_rejected`=2 · `diag_missing`=1
+
+**证据**：`/workspace/toolkit-opbench/runs/behavioral/20261203_003820.{json,jsonl,md}`、
+`_enriched.json`、`_twolyer.md`、`_evidence/20261203_003820/`
+
+### 三个独立失败源（不合并）
+
+| 源 | 次数 | 性质 | 修法 |
+|---|---|---|---|
+| 摸底太慢 | 4+2 | 首次 loop 101–193s、落在第 11–16 次调用 | **T2 摸底门** |
+| agent 自造候选缺纪律字段 | 2 | `run_rejected` → 5 次 run 全被拒 → 烧光预算 | 错误信息太晚（已知未修）|
+| 自建脚本没标 `[diag]` | 1 | T4 失败 | 文案 |
+
+### 交付层 7/10 的两个漏洞（已修，`78d44f4`）
+
+1. **rep3** `impl 文件不存在：baselines/impl.py` —— agent `cd` 进卡目录后，
+   `impl` 相对化基座用了 cwd（= 卡目录）→ 相对 attempt 根错。
+   **修法**：臂内优先 `REPO_ROOT.parent`（= attempt 根）。
+2. **rep7** `TypeError: get_runner() takes 1 positional argument but 5 were given`
+   —— agent 自造变体 `impl-b` 不在卡的 `VARIANTS` 里 → 反解失败 → 掉回工厂。
+   **修法**：变体反解失败时扫 agent 自写实现（`impl*.py`/`kernels*.py`，
+   AST 顶层参数 ≥4 的函数）。**只在臂内扫**（仓库 cwd 会误扫到无关文件）。
+
+### 有状态（10 次实测）
+
+10/10 次 attempt 的 `carryover=0`：overlay/frontier/base.json 每轮从 0 起，
+memory/ledger 只在轮内写、每轮重拷。**有状态 = 否**（与 `state-3run` 三次连跑一致）。
+
+## 15. 第二轮（对照）：冻结 `78d44f4`
+
+本轮被测三个改动：
+1. **T2 摸底门**（`ops_gate.py`）：1–9 次放行+`additionalContext`；第 10 次起硬 deny
+2. **交付层路径基座**（`loop.py`）：`impl` 优先相对 attempt 根
+3. **agent 自写实现扫描**（`loop.py`）：变体反解失败时扫臂内 `impl*.py`/`kernels*.py`
+
+外加：`onFailure:"block"`（fail-closed）、persist 接线（harness 侧写回）
+
+**判据同基线，直接可比。** 起跑 01:40，预计 02:15 出数。
+
+## 16. 等你拍板（累计，未变）
+
+1. **`_impl_file_for` 语义变化**：`impl` 从"变体工厂"变成"具体实现文件"——要不要你确认
+2. **写回边界**：只回收 `knowledge/`？还是也回收 `runs/`（会让 `loop-evidence` 门失效）
+3. **任务文本是否改**（失效 B 的根因在题面「交一个和 impl-a 一样快 = 没有进展」）
+4. **`event_batched` 是否长期口径**（历史 knowledge/atlas 全是 `event_isolated`）
+5. **`--dangerously-skip-permissions` 下 hook 是否保证执行**（官方无明确表述）
