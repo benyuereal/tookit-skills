@@ -136,6 +136,116 @@ def emit_json(a, r, model, clock, probed, clock_note, bw):
     return out
 
 
+def _read_card_inputs(card_dir, shape):
+    """读 <卡>/roofline_inputs.json，返回 (kwargs, model_name)。
+
+    格式：
+      {"model": "grouped-gemm",
+       "kwargs": {...公共参数...},
+       "shapes": {"pub-2048": {...覆盖 kwargs / measured_us...}}}
+    shape 对应项浅合并进 kwargs。文件不存在则返回 (None, None)。
+    """
+    import json
+    path = os.path.join(card_dir, "roofline_inputs.json")
+    if not os.path.isfile(path):
+        return None, None
+    with open(path, encoding="utf-8") as f:
+        cfg = json.load(f)
+    kwargs = dict(cfg.get("kwargs") or {})
+    for k in ("measured_source", "achievable_source"):
+        if cfg.get(k) is not None:
+            kwargs.setdefault(k, cfg[k])
+    shapes = cfg.get("shapes") or {}
+    if shape and shape in shapes:
+        for k, v in shapes[shape].items():
+            kwargs[k] = v
+    return kwargs, cfg.get("model")
+
+
+def _roofline_dispatch(a, model, spec_):
+    """按 MODEL_SPEC['fn'] 调模型并把结果写成 <卡>/roofline.json（跨任务契约）。
+
+    两种取参方式（二选一）：
+      ① --model-args JSON          —— 显式给全部 kwargs
+      ② -C <卡> [--shape ...]      —— 读 <卡>/roofline_inputs.json
+    输出：stdout 打 roofline.json 同款 JSON；--out / -C 时同时落盘。
+    """
+    import json
+    kwargs = None
+    if a.model_args is not None:
+        try:
+            kwargs = json.loads(a.model_args)
+        except ValueError as exc:
+            raise SystemExit("--model-args 不是合法 JSON：%s" % exc)
+        if not isinstance(kwargs, dict):
+            raise SystemExit("--model-args 必须是 JSON object（kwargs）")
+    elif a.card:
+        kwargs, _ = _read_card_inputs(a.card, a.shape)
+        if kwargs is None:
+            raise SystemExit(
+                "卡 %s 里没有 roofline_inputs.json —— 这个 op 的参数必须显式给："
+                "用 --model-args '{...}'，或在卡里加 roofline_inputs.json" % a.card)
+    else:
+        raise SystemExit(
+            "op=%s 的模型 fn=%r 需要具名参数：给 --model-args JSON，或 -C <卡> --shape <shape> "
+            "读 <卡>/roofline_inputs.json" % (a.op, spec_.get("fn")))
+
+    # 来源标注：命令行优先，其次 inputs 文件里自带的（kwargs 里）
+    if a.measured_source is not None:
+        kwargs.setdefault("measured_source", a.measured_source)
+    if a.achievable_source is not None:
+        kwargs.setdefault("achievable_source", a.achievable_source)
+    fn_name = spec_.get("fn") or "analyze"
+    fn = getattr(model, fn_name, None)
+    if not callable(fn):
+        raise SystemExit("模型 %s 缺可调用的 MODEL_SPEC['fn']=%r" % (a.op, fn_name))
+    # inputs 文件里可以带 *_source 之类的**元数据**键；模型签名不吃的键不进模型，
+    # 但要保留进 roofline.json 的 input_provenance（来源不许丢）。
+    import inspect
+    sig = inspect.signature(fn)
+    accepts_kwargs = any(p.kind == p.VAR_KEYWORD for p in sig.parameters.values())
+    dropped = {}
+    if not accepts_kwargs:
+        dropped = {k: v for k, v in kwargs.items() if k not in sig.parameters}
+        if dropped:
+            kwargs = {k: v for k, v in kwargs.items() if k in sig.parameters}
+    try:
+        r = fn(**kwargs)
+    except TypeError as exc:
+        raise SystemExit("模型 %s.%s 参数不匹配：%s（kwargs=%s）"
+                         % (a.op, fn_name, exc, sorted(kwargs)))
+
+    card_name = os.path.basename(os.path.abspath(a.card)) if a.card else None
+    if hasattr(model, "to_roofline_json"):
+        obj = model.to_roofline_json(
+            r, card_name, a.shape,
+            generated_by="op-roofline/derive.py + models/%s.py" % a.op.replace("-", "_"))
+    else:
+        import datetime
+        obj = {"schema": 1, "card": card_name, "shape": a.shape,
+               "generated_at": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+               "generated_by": "op-roofline/derive.py + models/%s.py" % a.op.replace("-", "_"),
+               "result": r}
+
+    if dropped:
+        obj.setdefault("input_provenance", {}).update(dropped)
+    out_path = a.out
+    if out_path is None and a.card:
+        out_path = os.path.join(a.card, "roofline.json")
+    text = json.dumps(obj, ensure_ascii=False, indent=2)
+    if out_path:
+        d = os.path.dirname(os.path.abspath(out_path))
+        if d:
+            os.makedirs(d, exist_ok=True)
+        with open(out_path, "w", encoding="utf-8") as f:
+            f.write(text + "\n")
+        print(text)
+        print("\nroofline.json 已写出: %s" % os.path.abspath(out_path))
+    else:
+        print(text)
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("op", nargs="?", help="稀疏 MLA 传 sparse-mla")
@@ -170,6 +280,20 @@ def main():
     ap.add_argument("--no-probe-clock", action="store_true", help="跳过当场 sclk 探测")
     ap.add_argument("--json", action="store_true",
                     help="输出机器可读 JSON（roofline 节点的 result.json 必须由此生成，不得手写）")
+    ap.add_argument("-C", "--card", default=None,
+                    help="卡目录。给了它：默认把结果写 <卡>/roofline.json（跨任务契约，diagnose 读它）；"
+                         "没有 --model-args 时会读 <卡>/roofline_inputs.json 取模型参数")
+    ap.add_argument("--shape", default=None,
+                    help="形状标签，写进 roofline.json（如 pub-2048）")
+    ap.add_argument("--out", default=None,
+                    help="roofline.json 输出路径；缺省 = <卡>/roofline.json（需 --card）")
+    ap.add_argument("--model-args", default=None,
+                    help="JSON dict：按 MODEL_SPEC['fn'] 调模型函数的具名参数。"
+                         "给非通用 CLI 形状的算子（如 grouped-gemm）用")
+    ap.add_argument("--measured-source", default=None,
+                    help="measured_us 的来源标注（实测/报告名），写进 roofline.json")
+    ap.add_argument("--achievable-source", default=None,
+                    help="achievable_tf 的来源标注（同形状实测/报告名），写进 roofline.json")
     a = ap.parse_args()
 
     if a.list:
@@ -252,6 +376,10 @@ def main():
         print()
         print(model.verdict(r, a.measured_ms * 1000 if a.measured_ms else None))
         return
+
+    # --- 非通用 CLI 形状的算子（MODEL_SPEC['fn'] != analyze）：走 roofline.json 契约路径
+    if (a.model_args is not None) or (a.card and spec_.get("fn") not in (None, "analyze")):
+        return _roofline_dispatch(a, model, spec_)
 
     r = model.analyze(a.s, a.h, a.topk, a.d, a.bm, a.thr, a.bi, a.split,
                       replicate_h=a.replicate_h, nvalid=a.nvalid, lds_bytes=a.lds_bytes,

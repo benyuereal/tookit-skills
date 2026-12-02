@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "model": "grouped-gemm",
+  "card": "op-moe-layer-l1",
+  "note": "derive.py -C <卡> --shape <shape> 的模型输入。measured_us / achievable_tf 必须带来源；null = 未知，不是 0。构造数不许写成实测。",
+  "kwargs": {
+    "E": 8,
+    "H": 1024,
+    "I": 512,
+    "TOPK": 2,
+    "route_counts": [488, 522, 524, 537, 515, 504, 483, 523],
+    "route_counts_source": "measured 2026-12-02 node3/GPU0: 卡内 _common.build_inputs(seed=0) + _gate_route 跑一遍后读 counts（和=4096，无空专家）",
+    "tile": {"BM": 128, "BN": 128, "BK": 64, "warps": 8, "stages": 2},
+    "cu_count": 64,
+    "cu_count_source": "torch.cuda.get_device_properties(0).multi_processor_count = 64（与 constants.yaml:compute.cu_count 一致）",
+    "achievable_tf": 213.9,
+    "achievable_basis": "same_shape_measured",
+    "achievable_source": "opt-report-2026-12-02: 同形状 dense bf16 GEMM (4096x1024x1024) graph replay 实测可达；不是大形状峰值 279 TF",
+    "tile_sweep": [
+      {"cfg": "BM128_BN128_BK64_w8_s2(当前)", "measured_us": 95.65},
+      {"cfg": "BM128_BN128_BK32_w8_s2", "measured_us": 97.77},
+      {"cfg": "BM64_BN128_BK64_w4_s2", "measured_us": 133.61},
+      {"cfg": "BM256_BN128_BK32_w8_s2", "measured_us": 108.54}
+    ],
+    "tile_sweep_source": "model-a 2026-12-02 fresh-process CUDA graph batch 均值（60 iters，含 ~3.8 us graph replay 固定开销；结论在相对比较上）。所有配置都在 grid=40 前提下测，故只能证明『grid<CU 时 tile 不是杠杆』，不能当硬件极限",
+    "a_layout_probe": {"contiguous_us": 94.9955, "indirect_us": 95.8},
+    "a_layout_probe_source": "opt-report-2026-12-02: 连续 A vs 间接 A 对照实测，连续 A 只快 0.84% => 反证 gather 不是绑定约束",
+    "measured_source": "opt-report-2026-12-02: gemm1 单 kernel graph replay 实测（同形状 dense 与 gemm1 同窗口）"
+  },
+  "shapes": {
+    "pub-2048": {
+      "M": 2048,
+      "measured_us": 95.8
+    }
+  },
+  "notes": [
+    "只登记 pub-2048（本轮校准形状）。pub-4096 的 gemm1 已顺手测到 graph batch 均值 160.04 us、路由直方图 [1043,1012,1046,1053,1066,967,1031,974]，但未做同口径空图扣除与 tile 扫描，先不写进 measured_us（null = 未知，不是 0）。",
+    "roofline.json 由 `python3 derive.py grouped-gemm -C <卡> --shape pub-2048` 生成，不许手写。"
+  ]
+}

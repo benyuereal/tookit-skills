@@ -1,4 +1,4 @@
-# op-roofline 知识卡（3 张）
+# op-roofline 知识卡（4 张）
 
 预测类知识卡：算地板/建模型时，先看这里有没有踩过的坑。每张卡六段固定：知识点 / 错误写法 / 正确写法 / 识别方法 / 证据要求 / 参考；**只有「参考」段允许出现绝对耗时/带宽**，绝对数字归 `~/.config/dcu-toolkit/kb/op-opt/`。卡 `id` 与 `op-roofline/SKILL.md` 的「## 知识卡索引」一一对应，由 `Plugins/ops/tests/test_card_index.py` 校验。`applies_to: gfx938` = 本机实测，换 gfx/设备要重测。
 
@@ -88,3 +88,39 @@ status: verified
 ### 参考
 - Plugins/ops/skills/op-roofline/SKILL.md（硬规则 2：一个数只能有一个分母；§八 红线）；Plugins/ops/skills/op-roofline/constants.yaml（peak-bw 条目与 conflicts 记录）
 - Plugins/ops/skills/op-contract/SKILL.md（§五 地板怎么写才算数）；Plugins/ops/skills/op-profiling/SKILL.md（§七 峰值带宽必须按 SoC 显式传）；Plugins/ops/skills/op-bench/SKILL.md（铁律 5：地板按带宽/算力模型算）
+
+## OP-ROOFLINE-004 · grouped GEMM 必须同时给出 binding 与 layer，grid 受限不得判成实现问题
+
+```yaml
+id: OP-ROOFLINE-004
+name: grouped GEMM 必须同时给出 binding 与 layer，grid 受限不得判成实现问题
+category: caliber
+applies_to: gfx938
+status: verified
+```
+### 知识点
+`models/grouped_gemm.py` 的输入：E/H/I/M/TOPK、**每专家路由直方图（bincount 实测）**、tile（BM/BN/BK/warps/stages）、cu_count、**同形状实测** achievable_tf、实测 measured_us。输出：必要行/执行行/padding_waste、ctas（block 维）与真实 launch_ctas、achieved_tf/achievable_tf/gap、**binding**、**layer**、**ceiling**、binding_evidence、not_accounted、withheld_bound。
+binding 判据：`compute` = measured ≤ compute_floor×1.3；`grid_quantization` = cta_per_cu<2 或 ctas<CU；`padding` = padding_waste>10%；`gather` **只能**由「连续 A vs 间接 A」同内核同形状对照实测成立；`unknown` = 分母缺失。
+layer 判据：`necessary_work` = 贴算力地板；`interface_split` = cta_per_cu<1 且换 tile 不改变驻留 CTA 数（grid<CU，机器被钉死）；`implementation` = cta_per_cu≥2 却仍到不了 compute_floor；`measured` = 分母缺失/未归类。**binding 与 layer 必须一致**：grid_quantization ⇒ interface_split，模型有硬闸门，矛盾时强制改写并告警。
+ceiling = `min(achievable_tf × min(cta_per_cu,1), 占空上限)`：把「为什么只能跑到某个 TF」量化成可复算的一句话，下游据此才知道该改 grid/驻留而不是继续扫 tile。
+已知失效条件：① ctas 是 block 维口径，一个 blk 还会按 N 展开成多个 launch CTA，真实几何见 launch 段；② padding_waste 的 64 行登记口径与 tile.BM 块级口径不相等（同一组直方图下差约 2 倍），两个都输出；③「tile 扫参全平/全更慢」**只在 grid<CU 前提下成立**，不能把扫参饱和当硬件极限，要判 tile 是不是杠杆必须先把 grid 抬到 ≥CU 再重扫；④ 换形状/精度/卡/时钟必须重标 achievable_tf 与占空锚点；⑤ 1 CTA/CU 与 2 CTA/CU 的占空锚点是本卡两点的经验式，不是物理定律。
+### 错误写法
+反例：把「tile/stage 扫了几组全更慢」当硬结论（那是在 grid<CU、机器被钉死的条件下测的）；把 grid 受限判成 `implementation`，让 agent 去删多余拷贝而不是改 grid；用标称峰值或大形状峰值当同形状分母算达成率；把构造数写进 roofline.json 的 measured_us（来源不明必须写 null）；not_accounted 非空却把 withbound 当 false 继续 explore。
+### 正确写法
+先由 `derive.py` + `models/grouped_gemm.py` 出 binding + layer + ceiling，再决定动作：`interface_split` → 融合 / 重排 grid（先把 grid 抬到 ≥CU 再重扫 tile）；`implementation` → 改实现；`necessary_work` → 只能换算法。gate 判三件事：binding 与 layer 是否矛盾、achievable_tf 是否有同形状实测来源、not_accounted 非空时是否 `withheld_bound: true`。`<卡>/roofline.json` 由 `derive.py -C <卡> --shape <shape>` 生成，**不许手写**。
+### 识别方法
+1. binding 与 layer 矛盾（grid_quantization 却 implementation）⇒ 命中。
+2. 达成率分母是大形状峰值/标称值，不是同形状实测 ⇒ 命中。
+3. not_accounted 非空却没有 withheld_bound=true ⇒ 命中。
+4. 把「扫参全平/全更慢」当硬件极限、直接下「tile 不是杠杆」结论 ⇒ 命中（必须先把 grid 抬到 ≥ CU 再判）。
+5. padding_waste 只有单一数字、没标口径 ⇒ 命中（64 行登记口径与 BM 块级口径必须分开）。
+### 证据要求
+- 路由直方图（bincount）与和；tile 配置；cu_count 来源；achievable_tf 的同形状测量方法（graph replay / iters / median）与 measured_us 来源。
+- cta_per_cu、launch_ctas、resident CTA/CU 的推导；tile 扫描表（最好成绩 vs 当前）以及该扫描发生时的 grid 值。
+- binding / layer 判定链与一致性检查输出；roofline.json 路径与内容。
+### 参考
+- Plugins/ops/skills/op-roofline/models/grouped_gemm.py（模型 + roofline.json 落盘）
+- Plugins/ops/skills/op-roofline/models/_calibrate_grouped_gemm.py（校准脚本，8 项验收）
+- Plugins/ops/skills/op-roofline/derive.py（-C / --shape / --out 契约）
+- Plugins/ops/skills/op-roofline/SKILL.md（知识卡索引）
+- Plugins/ops/skills/op-roofline/references/pipeline.md（Q1-Q4 流水线判据）

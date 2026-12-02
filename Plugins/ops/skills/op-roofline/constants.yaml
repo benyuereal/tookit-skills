@@ -1,4 +1,4 @@
-# 机器常数（gfx938 / Hygon DCU BW1100 / 69 CU）
+# 机器常数（gfx938 / Hygon DCU BW1100 / 64 CU）
 #
 # 纪律：
 #   - 每个常数带 source + verified_on + status。status ∈ measured / derived / unverified。

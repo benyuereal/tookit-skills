@@ -1,0 +1,92 @@
+{
+  "schema": 1,
+  "card": "op-moe-layer-l1",
+  "shape": "pub-2048",
+  "generated_at": "2026-12-02T15:50:11+08:00",
+  "generated_by": "op-roofline/derive.py + models/grouped_gemm.py",
+  "binding": "grid_quantization",
+  "bound": "mixed",
+  "layer": "interface_split",
+  "layer_why": "cta_per_cu=0.625 < 1：block 维 grid 只有 40 个 CTA 槽而 CU 有 64，机器先被钉在 62.5%；tile_sweep：最好 95.65 µs vs 当前 95.80 µs = -0.2%（4 组，极差 39.7%）⇒ tile 全平 ⇒ 多出来的时间是**当前拆分/接口**的交接，不是 implementation —— implementation 的判据是 cta_per_cu ≥ 2 却仍到不了 compute_floor，本形状 cta_per_cu=0.625 根本不满足；且「换 tile 有 >10% 收益」也不成立。动作：融合 / 重排 grid，不是继续调 tile。",
+  "nslot": 4096,
+  "flops": 8589934592,
+  "padding_waste": 0.078125,
+  "ctas": 40,
+  "cu_count": 64,
+  "cta_per_cu": 0.625,
+  "achieved_tf": 89.67,
+  "achievable_tf": 213.9,
+  "gap": 2.39,
+  "ceiling": {
+    "kind": "cta_per_cu_bound",
+    "max_tf_at_current_grid": 90.0,
+    "formula": "min(achievable_tf × min(cta_per_cu, 1.0), occupancy_ceiling_tf(resident_cta_per_cu))",
+    "grid_bound_formula": "achievable_tf × min(cta_per_cu, 1.0)",
+    "grid_bound_tf": 133.7,
+    "occupancy_bound_tf": 90.0,
+    "measured_tf": 89.67,
+    "residual_pct": -0.4,
+    "upgrade_path": "grid 40 → 128 CTA（cta_per_cu 0.625→2）**且** LDS 压到 ≤32KB 让驻留到 2 CTA/CU，两个上限同时抬到 achievable_tf ≈ 213.9 TF；只加 grid 不改驻留，仍被 1 CTA/CU 的 90.0 TF 占空上限钉住",
+    "note": "occupancy 上限是**本卡两点经验锚**（1 CTA/CU ≈90 TF、2 CTA/CU ≈213.9 TF），不是物理定律；换 tile/换卡必须重测锚点"
+  },
+  "binding_evidence": {
+    "compute_floor_us": 40.16,
+    "padding_floor_us": 43.3,
+    "grid_floor_us": 69.27,
+    "measured_us": 95.8,
+    "residual": 26.53,
+    "residual_ratio": 0.277,
+    "note": "grid_floor 按 block 维口径：只驻 min(ctas,cu_count) 个 CTA 的代价；真实 launch 是 ctas×n_n_tiles 个 CTA（见 launch 段），不要把 grid_floor 当真实 launch 的上界"
+  },
+  "not_accounted": [
+    "lds_conflict",
+    "issue_stall"
+  ],
+  "withheld_bound": true,
+  "measured_source": "opt-report-2026-12-02: gemm1 单 kernel graph replay 实测（同形状 dense 与 gemm1 同窗口）",
+  "achievable_source": "opt-report-2026-12-02: 同形状 dense bf16 GEMM (4096x1024x1024) graph replay 实测可达；不是大形状峰值 279 TF",
+  "context": {
+    "tile": {
+      "BM": 128,
+      "BN": 128,
+      "BK": 64,
+      "warps": 8,
+      "stages": 2
+    },
+    "launch": {
+      "n_n_tiles": 8,
+      "launch_ctas": 320,
+      "launch_cta_per_cu": 5.0,
+      "lds_per_cta_kb": 64.0,
+      "resident_cta_per_cu": 1,
+      "waves": 5,
+      "note": "真实 launch 几何（blk 维 × N-tile）；binding 判据用 block 维的 ctas"
+    },
+    "padding_waste_block": 0.15625,
+    "tile_flat": true,
+    "tile_flat_basis": "tile_sweep：最好 95.65 µs vs 当前 95.80 µs = -0.2%（4 组，极差 39.7%）⇒ tile 全平",
+    "binding_reason": "cta_per_cu=0.625 < 2（ctas=40，cu=64）⇒ 网格不够 CU 填，多出来的时间先归 grid 量化；gather 对照实测已被否（间接 A 只慢 0.84%）",
+    "layer_actions": [
+      "fuse_kernels",
+      "regrid"
+    ],
+    "consumer_actions": [
+      "gather_evidence"
+    ],
+    "gather": {
+      "attributable": false,
+      "verdict": "refuted_by_paired_measurement",
+      "penalty": 0.0084,
+      "requires": "连续A vs 间接A 同内核同形状对照实测（≥50 iters，median）",
+      "model_must_not_infer": true
+    },
+    "warnings": [],
+    "model_limit": "只建模 行 padding + grid 量化 + 同形状可达算力地板；LDS bank conflict、非 MMA 指令发射/等待、DRAM 延迟与流水线填充、epilogue、sclk 档位、L2 复用均未建模（not_accounted，非 0）。ctas 是 block 维口径，真实 launch CTA 更多；padding_waste 的 64 行口径与 BM 块级口径不相等。layer 的「tile 全平」若无 tile_sweep 实测则是结构性推断。不做绝对耗时预测；换形状/精度/卡/时钟必须重标 achievable_tf。"
+  },
+  "input_provenance": {
+    "route_counts_source": "measured 2026-12-02 node3/GPU0: 卡内 _common.build_inputs(seed=0) + _gate_route 跑一遍后读 counts（和=4096，无空专家）",
+    "cu_count_source": "torch.cuda.get_device_properties(0).multi_processor_count = 64（与 constants.yaml:compute.cu_count 一致）",
+    "tile_sweep_source": "model-a 2026-12-02 fresh-process CUDA graph batch 均值（60 iters，含 ~3.8 us graph replay 固定开销；结论在相对比较上）。所有配置都在 grid=40 前提下测，故只能证明『grid<CU 时 tile 不是杠杆』，不能当硬件极限",
+    "a_layout_probe_source": "opt-report-2026-12-02: 连续 A vs 间接 A 对照实测，连续 A 只快 0.84% => 反证 gather 不是绑定约束"
+  }
+}

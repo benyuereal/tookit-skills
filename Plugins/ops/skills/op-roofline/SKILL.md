@@ -73,6 +73,7 @@ python3 scripts/probe_pattern.py --runs 128 256 512 linear                      
 |---|---|---|
 | `models/sparse_mla.py` | 稀疏 MLA 前向：内存/算力地板、每块分解、LDS 预算（R6） | 4 个历史点对账，其中 1 次错误预测已由 R6 修正 |
 | `models/mqa_logits.py` | DSA indexer 打分：算术强度、logits 物化代价 | **仅预测，未实测打分**（见 kb/op-opt/mqa-logits-model-20261027.md） |
+| `models/grouped_gemm.py` | MoE grouped GEMM（gate/up）：路由直方图 + tile → padding / grid / 算力地板、binding + layer + ceiling；可写 `<卡>/roofline.json` | **已校准**：2026-12-02 真机实测 8 项验收（binding/layer/ceiling 与实测一致），见 `models/_calibrate_grouped_gemm.py` |
 
 ## 六、模型健康度
 
@@ -102,3 +103,4 @@ python3 scripts/probe_pattern.py --runs 128 256 512 linear                      
 | `OP-ROOFLINE-001` | VGPR 预算必须按作用域取 max，不能平铺求和 | [OP-ROOFLINE-001](references/cards.md#OP-ROOFLINE-001) |
 | `OP-ROOFLINE-002` | packed 布局逼出窄向量化：访存效率掉到峰值零头 | [OP-ROOFLINE-002](references/cards.md#OP-ROOFLINE-002) |
 | `OP-ROOFLINE-003` | 带宽利用率按实测可达峰值算，且区分读/写/混合口径 | [OP-ROOFLINE-003](references/cards.md#OP-ROOFLINE-003) |
+| `OP-ROOFLINE-004` | grouped GEMM 必须同时给 binding 与 layer；grid 受限不得判成实现问题 | [OP-ROOFLINE-004](references/cards.md#OP-ROOFLINE-004) |
