@@ -45,3 +45,125 @@
 ## 判死的写法
 
 只写「试过，慢」的条目等于没写——下一个模型还会再试一遍。写**机制**（为什么慢、被什么挡住、在什么条件下会反转），机制能迁移到别的算子，结论不能。
+
+---
+
+# 候选 schema（2026-12-02 吸收 V4.1 + EXECUTION-PLAN §10）
+
+> 这一段是**机器会校验的字段**。校验实现在 `engine/selfdev.py`（判据唯一一份），
+> 入口是 `loop.py run` 的前置校验；缺字段会被拒跑并说明缺哪个。
+
+## 必填（性能候选）
+
+| 字段 | 含义 | 引擎怎么用 |
+|---|---|---|
+| `id` | 候选 id（≠ 变体名）| 账本 tag 的登记名 |
+| `direction` | 攻击面 id（要出现在 `surfaces.yaml`，或在卡里声明 `parent_surface`/`class`）| 方向预算、binding 匹配 |
+| `variant` | 已实现的变体名 | `run` 只测已实现变体 |
+| `action_class` | 动作类（见 `bound-to-class.yaml` 的 `bound_to_class`）| 天花板约束 |
+| `class` | 攻击面类（residency/pipeline/layout/…）| binding 匹配 |
+| `purpose` | `performance` / `calibration` | calibration 豁免成本账与收益声称 |
+| `expect` / `expect_basis` | 可机检的预期 | `check_expect` 拦散文 |
+| **`change_scope`** | **单个改动名**（如 `g1.BK`、`fuse-gate`）| 纪律 4：一次只改一个；逗号/加号多改动直接拒跑 |
+| **`expected_evidence`** | 预期看到**什么证据**（不是预期多快）| §10.5 |
+| **`precise_target_evidence`** | 精确到哪个指标/哪一行 | §10.5 |
+| **`cost_account`** | 成本账（见下）| 纪律 1：**先算再试** |
+
+### `cost_account`（纪律 1，最高价值）
+
+```yaml
+cost_account:
+  saves: {bytes_saved: null, kernels_removed: 1, traffic_pct: 0.0}
+  adds:  {bytes_added: 4194304, kernels_added: 1, notes: "atomic RMW + zeros"}
+  fits:  {lds_kb: 32, vgpr_est: 120, cta_per_cu: 2}
+  verdict: net_negative        # net_positive | neutral | net_negative | unknown
+  basis: "combine 现状 20.97MB；bf16 atomic = 清零4.19 + RMW16.78 = 20.97MB 持平，
+          且 RMW 每字节代价 > 纯 store → 持平也输"
+```
+
+**`verdict: neutral | net_negative` 的候选 → 引擎直接判 refuted（依据写进 `refuted:`
+段），不消耗实验轮次。** 这正是 opt 否掉「combine 融 gemm2」的方式 —— 一次实验都没跑。
+
+### `fusion_check`（纪律 2，`class: fusion` 必填五问）
+
+```yaml
+fusion_check:
+  saves: "..."              # 实际能省什么（多个消费者的数据不能全算已消除）
+  adds: "..."               # 消费者重算/布局交换/同步/地址计算
+  fits: "..."               # 寄存器/LDS/workspace/grid/occupancy 放得下吗
+  recompute_vs_store: "..." # 保存还是重算
+  concurrency_real: "..."   # 并发是否真实（双 stream 只测竞争倾向，不算证据）
+```
+缺任一问 → 拒绝跑。**`fusion_check` 不允许机器派生**（超参扫描不可能产生融合类）。
+
+### 条件必填
+
+| 字段 | 何时必填 | 枚举/写法 |
+|---|---|---|
+| `skipped_reason` | 跳过了更高优先项（`skipped:` / `skipped_priority:` 非空）| `already_selected` / `arch_incompatible` / `no_trigger` / `insufficient_evidence` |
+| `retry_reason` | 重试之前失败过的方法（`retry:` / `retry_of:` 非空）| 一句话：**这次为什么不一样** |
+
+## `forge: manual`（结构路线）
+
+- `advance.py` 的 `forge_next()` 只会自动生成**同方法超参变体**（Triton 模板 + patch）。
+- **结构改动**（如 grid 形状重排、换实现形态）必须由 agent 手写：候选里标
+  `forge: manual`，实现完再登记 `variant`，`advance.py` 会照常批跑它（不经过 forge）。
+- 结构路线**每条单独归因，不许混算**：不同结构路线各自跑 `record`，
+  不要用一个合并 tag 报平均收益。
+
+## 机器生成的 forge 变体（`_auto`）
+
+`forge_next` 生成的同方法超参变体没有人工核算的成本账。引擎会派生纪律字段：
+
+- `cost_account._auto: true`，且 `verdict` **只能是 `unknown`**（派生判断不许有判
+  refuted 的权力）；依据写明「仅改超参 X，不改字节量/kernel 数」。
+- `change_scope: forge:<patch keys>`、`expected_evidence: "K 组并排、expect=0%（未实测）"`。
+- `_auto` 条目**不许进 `knowledge/`**，也不许在 report 里当「已验算过成本账」引用。
+- 若 forge 出了 `class: fusion` → **直接拒绝并报错**（forge 有问题，不自动补）。
+
+## 结果状态（§10.7 三状态，不止 INCONCLUSIVE）
+
+记录里 `candidate_state` 字段：
+
+| 状态 | 含义 |
+|---|---|
+| `unconfirmed` | 没有新鲜对照（`base_source: ledger`，用了历史/账本数）|
+| `not_improved` | 重复结果落入噪声（INCONCLUSIVE / NO_GAIN）|
+| `unverified_methods` | 有 ACCEPTED 但缺消融/机制证据（ablate 未做或 `attribution: None`）|
+
+## 四种起点角色（hygon §3；引擎常量在 `engine/selfdev.py` 的 `ROLES`）
+
+| 角色 | 是什么 | 可变吗 |
+|---|---|---|
+| 数学 oracle | `_common.reference()`（fp32 逐专家）| **永不变化**，正确性唯一锚 |
+| 冻结测速基线 | `baselines/impl.py`（impl-a）| 冻结；**改 benchmark 也要重测** |
+| 当前已确认 best | 账本 ACCEPTED + claim PASS 的最好实现 | 可作下一轮起点 |
+| 探索中实现 | 未验证候选（explore/forge 产物）| 不进交付、不进 best |
+
+**违规示例（引擎硬门拦）**：把当前 best 当 oracle 比正确性；用候选替换 baseline
+后拿新 baseline 算 Δ。`selfdev.guard_role_write()` 对写 oracle/基线文件的动作直接拒绝。
+
+## 冠军 / frontier 从账本派生（不建第二份真相）
+
+- 批跑（`advance.py` 一次把 top-K 交给 `loop.py run`）后，**所有变体都已进账本**。
+- 冠军 = 本批 records 里 ACCEPTED 且 `cand_ms` 最小的；frontier = 同批其余记录。
+- 派生函数：`engine/selfdev.py::batch_standings(records, tags)`。状态是明确的：
+  `champion` / `noise_tie`（前两名差异在噪声内 → 用 `loop.py paired` 复测）/
+  `no_accepted` / `no_records`。**不写 `frontier.json`** —— 账本是 append-only 的
+  单一真相，再建一个文件会漂移。
+
+## 负结论（`direction-refuted`）要两条独立证据（§10.8.1）
+
+单一口径的「更慢」不足以否掉一个方向。合法组合：
+
+```bash
+# 两条不同口径
+loop.py -C <卡> direction-refuted <tag> --why "机制：..." \
+  --evidence "kernel:gemm1 单 kernel 只快 0.84%" \
+  --evidence "e2e:端到端反而慢 3.2%"
+# 或一条结构性流量账（0 次实验）
+loop.py -C <卡> direction-refuted <tag> --why "机制：..." \
+  --evidence "cost_account:bf16 atomic 20.97MB = 现状 20.97MB，RMW 更贵"
+```
+
+`validity`（口径/入口/无 JIT 重编译）由 T-D 的口径门负责，与本条配合使用。

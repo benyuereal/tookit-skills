@@ -19,6 +19,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 _ENGINE_DIR = Path(__file__).resolve().parent
@@ -330,8 +331,334 @@ def run_ablation(backend, card, champion_tag: str, methods) -> dict:
     }
 
 
+# ============================================================ 自研层：top-2 归因
+#
+# 上面是「编排」（给 agent 出消融 prompt / 逐 tag 跑 backend）。下面补的是
+# A 路吸收清单 §3.5 里**真正缺的那一条**：
+#
+#     attribution(m) = ms_ablated(m) - ms_champion
+#     **没有 ablated kernel 时 = None（unknown，不记 0）**
+#
+# 现状（2026-12-02 盘点）：`scripts/ablate.py::load_spec` 遇到 spec 里有、账本里
+# 没有的 tag 会**直接 SpecError**（"先用 loop.py run 测出来，不许在这里补测"）。
+# 这个门本身是对的（不许在这里补测），但它把「消融件没提供」和「spec 写错」
+# 混成了同一种错误。hygon 的 ablate.py:79-109 是前者记 None、后者才报错。
+#
+# 正确解法（lead 2026-12-02 定）：**判据只有一份** —— 能测的 top-2 交给
+# `scripts/ablate.py`；缺记录的项由本模块输出 `attribution: None`，
+# **不动 scripts/ablate.py 的判据**。
+TOP_N = 2          # 只做冠军 top-2 改动（控制成本，hygon 同款）
+
+
+def _change_name(m) -> str:
+    return _method_id(m)
+
+
+def pick_changes(methods, changes=None, limit: int = TOP_N) -> tuple:
+    """选出要归因的改动（≤2 个）。返回 (selected, dropped, bad)。
+
+    `changes`（`--changes`，逗号分隔的改动名）给了就按它选，**顺序即优先级**；
+    没给就按 `methods:` 段的自然顺序取前 N 个。要求：只能选 methods 里声明过的
+    改动 —— 声明与执行对不上会让「怎么算出来的」无法回答。
+    """
+    ms = normalize_methods(methods)
+    by_id = {m["id"]: m for m in ms}
+    if limit is None or int(limit) <= 0:
+        limit = TOP_N
+    limit = min(int(limit), TOP_N)          # **硬上限 2**：控制成本，不是可调预算
+    wanted = [str(x).strip() for x in (changes or []) if str(x).strip()]
+    bad = [w for w in wanted if w not in by_id]
+    if wanted:
+        selected = [by_id[w] for w in wanted if w in by_id][:limit]
+        dropped = [by_id[w]["id"] for w in wanted if w in by_id][limit:]
+    else:
+        selected = ms[:limit]
+        dropped = [m["id"] for m in ms[limit:]]
+    return selected, dropped, bad
+
+
+def classify_ablations(champion_tag: str, selected, records) -> tuple:
+    """把选中的改动分成 (可测, 缺件)。
+
+    可测：账本里存在 `<champion>-no-<method>` 且有 cand_ms/mad（数值齐全）。
+    缺件：记录不存在 / 数值不全。缺件 = **unknown，不是 0**，也**不是 spec 写错**。
+    """
+    recs = _records_map(records)
+    champ = recs.get(str(champion_tag)) or {}
+    c_ms, c_mad = _num(champ, "cand_ms"), _num(champ, "mad")
+    measurable, missing = [], []
+    for m in selected:
+        mid = _method_id(m)
+        tag = "%s-no-%s" % (champion_tag, mid)
+        rec = recs.get(tag)
+        why = ""
+        if rec is None:
+            why = "no_ablated_kernel_provided（账本里没有 %r 的记录）" % tag
+        elif _num(rec, "cand_ms") is None:
+            why = "消融记录缺 cand_ms，不能当 0"
+        elif _num(rec, "mad") is None:
+            why = "消融记录缺 mad —— 3×MAX(MAD) 无从计算，不许当 0"
+        elif _num(champ, "cand_ms") is None:
+            why = "冠军记录缺 cand_ms"
+        if why:
+            missing.append({"id": mid, "tag": tag, "change": mid, "why": why,
+                            "ablated_ms": _num(rec, "cand_ms") if rec else None,
+                            "champion_ms": c_ms,
+                            "attribution_ms": None, "attribution_pct": None,
+                            "contributed": None, "state": "unverified_methods",
+                            "note": "unknown（不记 0）：没有可用的消融件/数值"})
+            continue
+        measurable.append({"id": mid, "tag": tag, "record": rec})
+    return measurable, missing
+
+
+def build_spec_available(champion_tag: str, measurable, records,
+                         baseline: str | None = None) -> dict:
+    """只为**可测的**改动生成 spec（缺件不写进 spec —— 那是 SpecError 的来源）。
+
+    `numerically_valid` 与 spec 其它字段的语义完全沿用 `build_spec`；
+    这里只是先过滤掉缺件项，判据没有第二份。
+    """
+    recs = _records_map(records)
+    tags = {m["tag"] for m in measurable}
+    spec = build_spec(champion_tag, [{"id": m["id"]} for m in measurable],
+                      {k: v for k, v in recs.items()},
+                      baseline_tag=baseline)
+    spec["ablations"] = [a for a in spec["ablations"] if a["tag"] in tags]
+    return spec
+
+
+def retry_reason_problems(cands, tags) -> list:
+    """重试之前失败的方法必须写清「这次为什么不一样」（§10.5 retry_reason 的消融侧）。
+
+    判据：消融 tag 若在 refuted/stalled 里出现过，对应候选必须带 retry_reason。
+    """
+    retried = {}
+    for section in ("refuted", "stalled"):
+        for r in (cands or {}).get(section) or []:
+            if isinstance(r, dict) and r.get("id"):
+                retried[str(r["id"])] = section
+    probs = []
+    for c in (cands or {}).get("candidates") or []:
+        if not isinstance(c, dict):
+            continue
+        cid = str(c.get("id") or "")
+        if cid not in tags:
+            continue
+        if cid in retried and not str(c.get("retry_reason") or "").strip():
+            probs.append("消融项 %s 之前失败过（在 %s 里），重试必须写 `retry_reason`："
+                         "这次为什么不一样" % (cid, retried[cid]))
+    return probs
+
+
+def attribute_with_none(card, champion_tag: str, changes=None, limit: int = TOP_N,
+                        baseline: str | None = None) -> dict:
+    """冠军 top-2 归因：能测的交给 scripts/ablate.py，缺件 → attribution=None。
+
+    返回 report dict：
+      {ok, champion, champion_ms, baseline, changes:[...], measurable_n,
+       missing_n, sum_share, attribution_evidence, status, why}
+    每个 change 条目都带 `attribution_ms` / `attribution_pct` / `contributed` /
+    `state`；缺件条目这些值**全是 None**（unknown），并带 `note` 说明。
+    """
+    card = Path(card)
+    recs = read_records(card)
+    champ = recs.get(str(champion_tag))
+    if champ is None:
+        return {"ok": False, "status": "no_champion",
+                "why": "冠军 tag %r 没有 run 记录 —— 先 loop.py run 再消融" % champion_tag,
+                "champion": champion_tag, "changes": []}
+    methods = load_methods(card)
+    if not methods:
+        return {"ok": False, "status": "no_methods",
+                "why": "candidates.yaml 没有 `methods:` 段 —— 没有可归因的改动清单",
+                "champion": champion_tag, "changes": []}
+    selected, dropped, bad = pick_changes(methods, changes, limit=limit)
+    if bad:
+        return {"ok": False, "status": "unknown_change",
+                "why": "改动名 %s 不在 methods 里（可选：%s）"
+                       % (", ".join(bad), ", ".join(m["id"] for m in methods)),
+                "champion": champion_tag, "changes": []}
+    measurable, missing = classify_ablations(champion_tag, selected, recs)
+    c_ms = _num(champ, "cand_ms")
+    changes_out = []
+    script_rep = None
+    if measurable:
+        spec = build_spec_available(champion_tag, measurable, recs, baseline=baseline)
+        import subprocess
+        import sys
+        import tempfile
+        import yaml
+        with tempfile.NamedTemporaryFile("w", suffix=".yaml", delete=False,
+                                         encoding="utf-8") as f:
+            yaml.safe_dump(spec, f, allow_unicode=True, sort_keys=False)
+            spec_path = f.name
+        try:
+            cp = subprocess.run(
+                [sys.executable, "-I", str(_repo_root(card) / "scripts" / "ablate.py"),
+                 "--card", str(card), "--spec", spec_path, "--json"],
+                capture_output=True, text=True, timeout=180)
+            if cp.returncode not in (0, 1):
+                err = ((cp.stdout or "") + (cp.stderr or "")).strip().splitlines()[-3:]
+                return {"ok": False, "status": "ablate_error",
+                        "why": "scripts/ablate.py rc=%d：%s" % (cp.returncode, " / ".join(err)),
+                        "champion": champion_tag, "changes": []}
+            try:
+                script_rep = json.loads((cp.stdout or "").strip())
+            except json.JSONDecodeError:
+                script_rep = None
+        finally:
+            try:
+                import os
+                os.unlink(spec_path)
+            except OSError:
+                pass
+    # 合并：可测项取 scripts/ablate.py 的 delta_ms（attribution = ablated - champion），
+    # 缺件项 attribution=None。**不复制判据**：delta/significant 都来自脚本。
+    items = {}
+    if script_rep:
+        for it in script_rep.get("items") or []:
+            items[str(it.get("tag"))] = it
+        for it in script_rep.get("side_lines") or []:
+            items.setdefault(str(it.get("tag")), it)
+    for m in measurable:
+        it = items.get(m["tag"])
+        ab_ms = _num(m["record"], "cand_ms")
+        if it is None:
+            changes_out.append({
+                "id": m["id"], "tag": m["tag"], "champion_ms": c_ms,
+                "ablated_ms": ab_ms,
+                "attribution_ms": (ab_ms - c_ms) if (ab_ms is not None and c_ms is not None)
+                                  else None,
+                "attribution_pct": None, "contributed": None,
+                "state": "unverified_methods",
+                "note": "可测但 scripts/ablate.py 没有给出归因（见 status）"})
+            continue
+        delta = it.get("delta_ms")
+        changes_out.append({
+            "id": m["id"], "tag": m["tag"],
+            "champion_ms": c_ms, "ablated_ms": it.get("ms"),
+            "attribution_ms": delta,
+            "attribution_pct": (delta / c_ms * 100.0) if (delta is not None and c_ms) else None,
+            "contributed": (True if (it.get("significant") and it.get("claimable")
+                                     and delta is not None and delta > 0)
+                            else False if (it.get("significant") and it.get("claimable")
+                                           and delta is not None and delta <= 0)
+                            else None),
+            "significant": bool(it.get("significant")),
+            "claimable": bool(it.get("claimable")),
+            "share": it.get("attribution_share"),
+            "state": ("ok" if it.get("claimable") else "unverified_methods"),
+            "note": it.get("not_claimable_reason") or
+                    ("去掉后变慢 ⇒ 这项有正贡献" if (delta or 0) > 0 else ""),
+        })
+    for m in missing:
+        m["champion_ms"] = c_ms
+        changes_out.append(m)
+    status = ("ok" if (measurable and not missing and script_rep
+                       and script_rep.get("status") == "ok")
+              else "partial" if measurable else "all_missing")
+    why = ""
+    if status == "all_missing":
+        why = ("%d 个改动全部没有消融件 ⇒ attribution 全为 None（unknown），"
+               "不记 0、不算失败；要归因就先跑 `loop.py run <champion>-no-<method>`"
+               % len(missing))
+    elif status == "partial":
+        why = ("%d 个改动有归因、%d 个缺消融件（记 None）；"
+               "脚本 status=%s" % (len(measurable), len(missing),
+                                  (script_rep or {}).get("status")))
+    return {
+        "ok": True, "status": status, "why": why,
+        "champion": champion_tag, "champion_ms": c_ms,
+        "baseline": (script_rep or {}).get("baseline") or baseline,
+        "gain_ms": (script_rep or {}).get("gain_ms"),
+        "changes": changes_out, "dropped": dropped,
+        "measurable_n": len(measurable), "missing_n": len(missing),
+        "sum_share": (script_rep or {}).get("sum_share"),
+        "script_status": (script_rep or {}).get("status"),
+        "attribution_evidence": ("scripts/ablate.py（3×MAD，单一判据实现）"
+                                 if script_rep else "无（缺件项 attribution=None）"),
+    }
+
+
+def append_ablate(card, rec) -> Path:
+    d = Path(card) / "runs" / "ablate"
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / (time.strftime("%Y%m%d") + ".jsonl")
+    with p.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    return p
+
+
+def cmd_ablate(a) -> int:
+    """`loop.py -C <卡> ablate --champion <tag> [--changes a,b] [--baseline tag]`。"""
+    card = Path(a.card)
+    champion = str(getattr(a, "champion", "") or "")
+    if not champion:
+        print("拒绝：--champion 必填（消融的对象是冠军）")
+        return 2
+    changes = getattr(a, "changes", None)
+    if isinstance(changes, str):
+        changes = [x.strip() for x in changes.split(",") if x.strip()]
+    limit = int(getattr(a, "limit", TOP_N) or TOP_N)
+    if limit > TOP_N:
+        print("note：--limit %d 被压到 %d —— 只做冠军 top-%d 改动（控制成本）"
+              % (limit, TOP_N, TOP_N))
+    rep = attribute_with_none(card, champion, changes=changes, limit=limit,
+                              baseline=getattr(a, "baseline", None))
+    # retry_reason 门：重试失败过的消融项必须说清为什么不一样
+    from _loader import sibling
+    try:
+        cands = sibling("card").load_candidates(card)
+        probs = retry_reason_problems(cands, [c["tag"] for c in rep.get("changes") or []])
+    except Exception:                              # noqa: BLE001
+        probs = []
+    if probs:
+        print("⚠ " + "；".join(probs))
+    from _loader import sibling as _sib
+    _sd = _sib("selfdev")
+    json_out = _sd.json_flag(a)
+    if rep.get("ok"):
+        rec = dict(rep, ts=time.strftime("%Y-%m-%dT%H:%M:%S"), card=card.name)
+        path = append_ablate(card, rec)
+        rep["path"] = str(path)
+    if json_out:
+        _sd.emit_contract({"ok": bool(rep.get("ok")), "action": "ablate",
+                           "champion": rep.get("champion"),
+                           "status": rep.get("status"),
+                           "changes": rep.get("changes"),
+                           "measurable_n": rep.get("measurable_n"),
+                           "missing_n": rep.get("missing_n"),
+                           "why": rep.get("why")})
+        return 0 if rep.get("ok") else 2
+    if not rep.get("ok"):
+        print("拒绝消融：%s" % rep.get("why"))
+        return 2
+    print("冠军 %s  %.5f ms（基线 %s）" % (rep["champion"], rep["champion_ms"] or 0,
+                                          rep.get("baseline") or "?"))
+    print("%-16s %-26s %10s %10s %8s  %s"
+          % ("改动", "消融 tag", "ablated", "attribution", "share", "判定"))
+    for c in rep["changes"]:
+        attr = c.get("attribution_ms")
+        print("%-16s %-26s %10s %10s %8s  %s"
+              % (c["id"], c["tag"],
+                 ("%.5f" % c["ablated_ms"]) if c.get("ablated_ms") is not None else "None",
+                 ("%+.5f" % attr) if attr is not None else "None",
+                 ("%.3f" % c["share"]) if c.get("share") is not None else "-",
+                 ("contributed=" + str(c.get("contributed"))
+                  + "（" + str(c.get("state")) + "）")))
+        if c.get("attribution_ms") is None:
+            print("  └ attribution=None：%s" % (c.get("note") or c.get("why")))
+    print("\nstatus %s —— %s" % (rep["status"], rep.get("why") or ""))
+    print("证据：%s" % rep.get("attribution_evidence"))
+    print("记录：%s" % rep.get("path"))
+    return 0
+
+
 __all__ = [
     "read_records", "latest_record", "load_methods", "normalize_methods",
     "preflight_ablate", "ablate_prompt", "ablation_tags", "build_spec",
-    "run_ablation",
+    "run_ablation", "pick_changes", "classify_ablations",
+    "build_spec_available", "attribute_with_none", "retry_reason_problems",
+    "append_ablate", "cmd_ablate", "TOP_N",
 ]

@@ -62,6 +62,29 @@ def _load(name):
     return _load_module("_ns_" + name, Path(__file__).resolve().parent / (name + ".py"))
 
 
+def premise_hard_problems(card: Path, cand: dict) -> list:
+    """候选的**硬前提**不成立的机器判据（第二个合法 stop 理由的唯一依据）。
+
+    与 selfdev 共用同一份判据（单一实现），只看「已经能机器断定前提不成立」的两类：
+      · cost_account 判 neutral / net_negative  —— 契约 §3.1：不消耗实验轮次
+      · 撞已知硬结论（split-K / persistent / combine 融合 …），带边界条件的按
+        roofline.json 的 cta_per_cu 判 guard
+    **缺字段不算硬前提失败**：那是「还没填」，下一轮补上即可，不该判 stop。
+    """
+    sd = _load("selfdev")
+    if sd is None or not isinstance(cand, dict):
+        return []
+    cid = cand.get("id")
+    if not cid:
+        return []
+    pre = sd.precheck_run(card, {"candidates": [cand], "refuted": [],
+                                 "directions": []}, [cid])
+    out = list(sd.known_refuted_problems(cand, card))
+    for r in pre.get("refutations") or []:
+        out.append("cost_account 判 %s：%s" % (r.get("verdict"), r.get("why")))
+    return out
+
+
 def implementable_variants(card: Path) -> set:
     """这张卡现在**能跑**的变体名。
 
@@ -465,9 +488,15 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
     # 已经跑过（账本里有同一 variant 的记录）的候选不再重复跑 ——
     # 否则校准候选永远 pending，`next` 会无限次让你 run 同一条（实测 2026-11-28）。
     done_variants = {str(r.get("tag")) for r in recs if r.get("tag")}
-    runnable = [c for c in pending
-                if c.get("variant") in variants
-                and str(c.get("variant")) not in done_variants]
+    premise_rejected = []                  # (cand, [硬前提问题])，第二个 stop 用
+    runnable = []
+    for c in pending:
+        probs = premise_hard_problems(card, c)
+        if probs:
+            premise_rejected.append((c, probs))
+            continue
+        if c.get("variant") in variants and str(c.get("variant")) not in done_variants:
+            runnable.append(c)
     if runnable:
         # 已知最好的变体优先：卡里有历史成绩时，先复现历史最好，再谈新候选。
         # 排序键第一项表达「这个变体在不在卡内已知最好里」，第二项仍是 priority。
@@ -529,7 +558,12 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
                               "它会给出新的下一步"])
 
     # ③ 候选在、变体没实现 → 实现它（唯一必须模型做的步骤）
-    todo = [c for c in pending if c.get("variant") not in variants]
+    todo = [c for c in pending if c.get("variant") not in variants
+            and not premise_hard_problems(card, c)]
+    for c in pending:
+        if c.get("variant") not in variants and premise_hard_problems(card, c) \
+                and all(x[0].get("id") != c.get("id") for x in premise_rejected):
+            premise_rejected.append((c, premise_hard_problems(card, c)))
     if todo:
         todo.sort(key=lambda c: c.get("priority", 99))
         c = todo[0]
@@ -553,6 +587,25 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
                   "编辑 %s/_common.py：实现 %s 并把 status 改成 pending + 补 variant"
                   % (card, ", ".join(str(x) for x in ids)),
                   candidates=ids)
+
+    # ④.5 **第二个合法 stop 理由**（V4.1 §3.12 / EXECUTION-PLAN §10）：
+    # 「没有前提成立的候选，不为填满预算制造改动」。
+    # 判据不是「队列空了」（那给出题），而是「还有待做/拟做，但它们的前提
+    # 机器判定不成立」—— 这时硬凑方向只是把预算花在已知会输的地方。
+    if premise_rejected and not runnable and not todo and not proposed:
+        _lines = []
+        for c, probs in premise_rejected[:MAX_LISTED]:
+            _lines.append("%s：%s" % (c.get("id"), probs[0]))
+        base["n_premise_rejected"] = len(premise_rejected)
+        return mk("stop",
+                  "没有前提成立的候选（%d 条全部硬前提不成立）—— "
+                  "不为填满预算制造改动：%s"
+                  % (len(premise_rejected), "；".join(_lines)),
+                  _command("status", loop=_LOOP_PY, card=card),
+                  premise_rejected=[{"id": c.get("id"), "problems": p}
+                                    for c, p in premise_rejected[:MAX_LISTED]],
+                  self_checks=["修完前提（cost_account / 换掉撞硬结论的改法）后再 next；"
+                               "引擎不会为了跑满预算替你生成低价值方向"])
 
     # ⑤ 全空 → 出题
     return mk("explore",

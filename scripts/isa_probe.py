@@ -25,6 +25,10 @@ v5.1 §四发现：ISA 层不是「没有」，是**被文档写死了**——
     # 分析我们自己的 .so（自动抽内嵌 ELF）
     python3 -I scripts/isa_probe.py build/ship.so --kernel gemm_kernel
 
+    # 只统计某个符号块，并检查声称的指令真的出现在里面（匹配不到 → exit 2，不扫整文件）
+    python3 -I scripts/isa_probe.py x.co --kernel my_kernel --expect ds_read,v_mmac
+    python3 -I scripts/isa_probe.py x.co --list-symbols
+
     # 从源码编出来再分析
     python3 -I scripts/isa_probe.py k.hip --build --arch gfx938
 
@@ -252,6 +256,138 @@ def screen(res):
     return hits, ok
 
 
+# ---------------------------------------------------------------- 符号作用域
+#
+# **为什么必须有这一层**（hygon `scan_amdgcn.py` 的纪律，2026-12-02 吸收）：
+# dccobjdump 的 .ISA 是**整份目标文件**（多个 kernel 的内联汇编 + 元数据）拼成的。
+# 不按符号切开就整文件计数，等于把「别的 kernel 的 ds_read」算到你说的这个 kernel
+# 头上 —— 声称的优化「在 ISA 里出现了」可以靠另一个 kernel 蒙混过去。
+# 所以：`--kernel <sym>` 匹配不到唯一真实符号时 **exit 2，拒绝扫整文件**，
+# 不允许回退成 `analyze(全部文本)`。
+
+#: 汇编源风格（dccobjdump --recompile 的 .ISA）：函数声明 / 标签
+_FUNC_TYPE_RE = re.compile(r"(?m)^\.type\s+([^\s,]+),\s*@function\s*$")
+_LABEL_RE = re.compile(r"(?m)^([A-Za-z_.$][^\s:]*):\s*$")
+#: objdump 风格（`0000000000000000 <symbol>:`）也认，便于跨版本
+_OBJDUMP_LABEL_RE = re.compile(r"(?m)^\s*[0-9a-f]{4,16}\s+<([^>]+)>:\s*$")
+#: 指令行：制表符/空格缩进的助记符（不含汇编伪指令——它们以 `.` 开头）
+_INSTR_RE = re.compile(r"(?m)^\s+([a-z][a-z0-9_]*(?:\.[a-z0-9_]+)*)\b")
+
+
+def list_symbols(isa_text):
+    """列出 .ISA 里的函数符号（来自 `.type ...,@function` 或 objdump 标签）。"""
+    names = []
+    for m in _FUNC_TYPE_RE.finditer(isa_text):
+        if m.group(1) not in names:
+            names.append(m.group(1))
+    return names
+
+
+def _label_spans(isa_text):
+    """所有标签的 (name, start_offset, line_no)。用于切块与匹配。"""
+    spans = []
+    for m in _OBJDUMP_LABEL_RE.finditer(isa_text):
+        spans.append((m.group(1), m.start(), isa_text.count("\n", 0, m.start()) + 1))
+    for m in _LABEL_RE.finditer(isa_text):          # 汇编风格标签（含本地 label_*）
+        spans.append((m.group(1), m.start(), isa_text.count("\n", 0, m.start()) + 1))
+    spans.sort(key=lambda x: x[1])
+    return spans
+
+
+def symbol_block(isa_text, kernel):
+    """按符号名切出它自己的汇编块。**匹配不到/不唯一 → found=False，调用方必须拒绝**。
+
+    返回 {found, why/ambiguous, block, start_line, end_line, symbols, instruction_count}
+    """
+    funcs = list_symbols(isa_text)
+    exact = [s for s in funcs if s == kernel]
+    if not exact:
+        # 允许退而求其次：标签名精确相等（有些 .ISA 没有 .type 段）
+        labels = [name for name, _, _ in _label_spans(isa_text) if name == kernel]
+        if not labels:
+            return {"found": False, "why": "符号 %r 不在这份 .ISA 里" % kernel,
+                    "symbols": funcs[:20],
+                    "hint": "用 --list-symbols 看真实符号名；**不许回退成整文件扫描**"}
+        exact = [kernel]
+    # 同一符号出现多次（同名不同 section）→ 不唯一，拒绝猜
+    span = [s for s in _label_spans(isa_text) if s[0] == kernel]
+    if len(span) > 1:
+        return {"found": False, "ambiguous": len(span),
+                "why": "符号 %r 在 .ISA 里出现 %d 次（多 section?）—— 不唯一，拒绝猜"
+                       % (kernel, len(span)),
+                "symbols": funcs[:20]}
+    if not span:
+        return {"found": False,
+                "why": "找到了 .type 声明但找不到 %r: 标签行 —— .ISA 结构异常，拒绝扫整文件"
+                       % kernel, "symbols": funcs[:20]}
+    _, start, start_line = span[0]
+    labels = _label_spans(isa_text)
+    # 块的结束：下一个**函数级**标签，或下一处 `.type ...@function` / 段切换
+    end = len(isa_text)
+    nxt = [s for s in labels if s[1] > start]
+    if nxt:
+        end = min(end, nxt[0][1])
+    for pat in (r"(?m)^\.type\s+[^\s,]+,\s*@function\s*$", r"(?m)^\.section\b"):
+        for m in re.finditer(pat, isa_text):
+            if m.start() > start:
+                end = min(end, m.start())
+                break
+    block = isa_text[start:end]
+    end_line = isa_text.count("\n", 0, end) + 1
+    inst = len(_INSTR_RE.findall(block))
+    return {"found": True, "block": block, "start_line": start_line,
+            "end_line": end_line, "instruction_count": inst,
+            "symbol": kernel,
+            "note": "只统计 [%s:%s] 这个符号块（共 %d 条指令）；不是整文件"
+                    % (start_line, end_line, inst)}
+
+
+def check_claims(block, expects):
+    """在**符号块内**检查声称出现的指令/形态。返回 {claim: count}。"""
+    out = {}
+    for e in expects or []:
+        e = str(e).strip()
+        if not e:
+            continue
+        try:
+            out[e] = len(re.findall(e, block, re.I))
+        except re.error as exc:
+            out[e] = {"error": "正则不合法：%s" % exc}
+    return out
+
+
+def show_symbol_check(kernel, res, claims, notes, as_json=False):
+    missing = [k for k, v in (claims or {}).items() if v == 0]
+    payload = {
+        "kernel": kernel, "symbol_found": True,
+        "isa_path": notes.get("isa_path"), "note": notes.get("note"),
+        "scope": res.get("note"),
+        "instruction_count": res.get("instruction_count"),
+        "start_line": res.get("start_line"), "end_line": res.get("end_line"),
+        "claims": claims, "all_present": not missing, "missing": missing,
+        "discipline": ("只统计该符号块；符号匹配不到时本工具 exit 2，"
+                       "**不允许回退成整文件扫描**"),
+    }
+    if as_json:
+        print(json.dumps(payload, ensure_ascii=False, indent=1))
+        return 0 if not missing else 1
+    print("ISA 符号作用域检查")
+    print("=" * 72)
+    print("符号    %s" % kernel)
+    print("来源    %s（%s）" % (payload["isa_path"], payload["note"]))
+    print("范围    %s" % payload["scope"])
+    print("规模    %d 条指令" % payload["instruction_count"])
+    if claims:
+        print("\n声称的指令（只在本符号块内计数）")
+        for k, v in claims.items():
+            print("  %-44s %s" % (k, ("×%d  ✓" % v) if v else "×0  ✗ 未出现"))
+    print("\n结论    %s" % ("声称的优化在 ISA 里真实出现（本符号内）"
+                            if not missing else "有 %d 项声称未在本符号内出现：%s"
+                            % (len(missing), ", ".join(missing))))
+    print("\n纪律：符号匹配不到 → exit 2，不扫整文件；静态出现 ≠ 动态收益（定级靠 PMC + A/B）。")
+    return 0 if not missing else 1
+
+
 def show(res, hits, notes, as_json=False):
     if as_json:
         print(json.dumps({"analysis": res, "attack_points": hits,
@@ -346,17 +482,63 @@ def selftest():
     assert any("128-bit" in x for x in ok2), ok2
     print("[ok] 反例：读写用满 + 走 MLS 时不误报")
 
-    print("\nselftest PASS（5 项）")
+    # ---- 符号作用域（hygon scan_amdgcn 纪律）
+    fake_isa = """
+.text
+.protected  kernel_a
+.globl  kernel_a
+.type kernel_a,@function
+kernel_a:
+\ts_load_dword s0, s[0:1], 0x0
+\tbuffer_load_dwordx4 v[0:3], v[4:7], s[8:11], 0
+\tv_mmac_f32_16x16x16_bf16 v[0:3], v[4:7], v[8:11], v[12:15]
+\ts_branch label_local
+label_local:
+\ts_endpgm
+.protected  kernel_b
+.globl  kernel_b
+.type kernel_b,@function
+kernel_b:
+\tds_read_b32 v0, v1
+\tds_read_b128 v[8:11], s[12:15]
+\ts_endpgm
+.section .rodata,#alloc
+"""
+    assert list_symbols(fake_isa) == ["kernel_a", "kernel_b"], list_symbols(fake_isa)
+    ra = symbol_block(fake_isa, "kernel_a")
+    rb = symbol_block(fake_isa, "kernel_b")
+    assert ra["found"] and rb["found"], (ra.get("why"), rb.get("why"))
+    ca = check_claims(ra["block"], ["ds_read", "v_mmac", "buffer_load"])
+    cb = check_claims(rb["block"], ["ds_read", "v_mmac"])
+    assert ca["v_mmac"] > 0 and ca["ds_read"] == 0, ca
+    assert cb["ds_read"] > 0 and cb["v_mmac"] == 0, cb
+    assert "kernel_b" not in ra["block"], "符号块切分越界"
+    print("[ok] 符号作用域：kernel_a 的 ds_read=0 / kernel_b 的 v_mmac=0"
+          "（跨符号的指令不会被算进来）")
+
+    missing = symbol_block(fake_isa, "kernel_not_exist")
+    assert missing["found"] is False and missing.get("why"), missing
+    print("[ok] 符号匹配不到 → found=False（调用方 exit 2，拒绝扫整文件）")
+
+    print("\nselftest PASS（7 项）")
     return 0
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="ISA 诊断：反汇编 + 结构化筛查")
+    ap = argparse.ArgumentParser(description="ISA 诊断：反汇编 + 结构化筛查 + 符号作用域")
     ap.add_argument("target", nargs="?", help=".co / .so / .hip")
     ap.add_argument("--arch", default="gfx938")
     ap.add_argument("--build", action="store_true", help="从源码编出来再分析")
     ap.add_argument("--json", action="store_true")
     ap.add_argument("--selftest", action="store_true")
+    # 符号作用域（hygon scan_amdgcn 纪律）：只统计你声称的那个 kernel，
+    # 匹配不到就 exit 2 —— **不扫整文件**（否则别人的 ds_read 会算到你头上）。
+    ap.add_argument("--kernel", default=None,
+                    help="只看这个函数符号的汇编块；匹配不到唯一符号 → exit 2")
+    ap.add_argument("--expect", default="",
+                    help="逗号分隔的指令/形态正则，在 --kernel 块内计数（如 ds_read,v_mmac）")
+    ap.add_argument("--list-symbols", action="store_true",
+                    help="列出 .ISA 里的函数符号后退出")
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest()
@@ -378,6 +560,31 @@ def main(argv=None):
     except OSError as e:
         print("ERROR: 读不到 %s: %s" % (path, e), file=sys.stderr)
         return 2
+    if a.list_symbols:
+        syms = list_symbols(text)
+        if a.json:
+            print(json.dumps({"isa_path": str(path), "symbols": syms,
+                              "count": len(syms)}, ensure_ascii=False, indent=1))
+        else:
+            print("符号 %d 个（%s）" % (len(syms), path))
+            for s in syms:
+                print("  %s" % s)
+        return 0
+    if a.kernel:
+        res = symbol_block(text, a.kernel)
+        if not res.get("found"):
+            # **纪律**：符号匹配不到 → 拒绝扫整文件。exit 2，并给出真实符号名。
+            print("ERROR: %s" % res.get("why"), file=sys.stderr)
+            if res.get("symbols"):
+                print("可用符号（前 20 个）：", file=sys.stderr)
+                for s in res["symbols"][:20]:
+                    print("  %s" % s, file=sys.stderr)
+            print("**不扫整文件**：整文件计数会把别的 kernel 的指令算到 %r 头上。"
+                  % a.kernel, file=sys.stderr)
+            return 2
+        expects = [x.strip() for x in a.expect.split(",") if x.strip()]
+        claims = check_claims(res["block"], expects)
+        return show_symbol_check(a.kernel, res, claims, notes, a.json)
     res = analyze(text)
     hits, ok = screen(res)
     notes["positives"] = ok

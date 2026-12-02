@@ -37,9 +37,8 @@ agent 缺的不是「这个工具存在」，而是「**什么时候该用它**�
 ----
     python3 -I Plugins/ops/engine/toolbox.py --check
     python3 -I Plugins/ops/engine/toolbox.py --card <卡> --stage has_candidate
-    python3 -I Plugins/ops/engine/toolbox.py --all
+    python3 -I Plugins/ops/engine/loop.py -C <卡> toolbox --all
 """
-import argparse
 import sys
 import unicodedata
 from pathlib import Path
@@ -328,7 +327,7 @@ def render(card, stage=None):
     hidden = len(TOOLS) - shown
     if hidden > 0:
         lines.append("  另有 %d 个工具按状态另显（全部清单 + 何时用："
-                     "python3 -I Plugins/ops/engine/toolbox.py --all）" % hidden)
+                     "python3 -I Plugins/ops/engine/loop.py -C <卡> toolbox --all）" % hidden)
     return "\n".join(lines)
 
 
@@ -345,32 +344,6 @@ def detail():
     return "\n".join(lines)
 
 
-def main(argv=None):
-    ap = argparse.ArgumentParser(
-        description="引擎工具清单：按状态给出可复制的检查器命令（单一真源）")
-    ap.add_argument("--card", help="算子卡目录（把 cmd 里的 {card} 换成它的绝对路径）")
-    ap.add_argument("--stage", choices=STAGES, help="按状态渲染（缺省 %s）" % DEFAULT_STAGE)
-    ap.add_argument("--all", action="store_true", help="列出全部工具明细（含 when）")
-    ap.add_argument("--check", action="store_true",
-                    help="自检：TOOLS 的 path 全存在 + STAGE_ORDER 与 TOOLS 一致")
-    a = ap.parse_args(argv)
-    if a.check:
-        try:
-            check()
-        except AssertionError as e:
-            print("toolbox: %s" % e, file=sys.stderr)
-            return 1
-        print("[ok] TOOLS %d 条，path 全部存在，STAGE_ORDER 与 TOOLS 一致" % len(TOOLS))
-        return 0
-    if a.all:
-        print(detail())
-        return 0
-    if not a.card:
-        ap.error("--card 必填（或用 --check / --all）")
-    txt = render(a.card, a.stage)
-    print(txt if txt else "（没有可渲染的工具）")
-    return 0
-
-
-if __name__ == "__main__":
-    sys.exit(main())
+# 本模块是库，**不自带 CLI**（分层约定：engine/ 里唯一允许自带 CLI 的是 loop.py）。
+# 人读入口是 `loop.py -C <卡> toolbox [--all] [--check]`，
+# 见 loop.py 的 handler 表。

@@ -90,7 +90,10 @@ class TestStalledVsRefuted(unittest.TestCase):
     def test_refuted_still_consumes_budget_and_can_exhaust(self):
         card = self._card()
         a = type("A", (), {"card": card, "tag": "cand-b", "direction": None,
-                           "why": "同引擎双流叠两 GEMM，物理上不可能"})()
+                           "why": "同引擎双流叠两 GEMM，物理上不可能",
+                           # 证否两证据门（§10.8.1）：两条独立口径
+                           "evidence": ["kernel:单 kernel −0.84%",
+                                        "e2e:端到端 +3.2%"]})()
         with redirect_stdout(io.StringIO()):
             self.loop.cmd_direction_refuted(a)
         import yaml

@@ -3004,17 +3004,6 @@ def cmd_run(a):
             print(_c("拒绝跑 %s：不在 candidates.yaml 的队列里。先把它写进队列"
                      "（带 direction + expect），再跑 —— 没登记的实验记账无从谈起。" % tag, WARN))
             return 2
-    # ---- 自研层纪律前置校验（吸收纪律 1/2/4 + §10.5 四字段）
-    # cost_account 判负的候选在这里就被判 refuted，**不消耗实验轮次**。
-    _sd_problems, _sd_derived, _sd_refuted = _selfdev_precheck(
-        card, cands, list(a.tags), forced)
-    if _sd_problems:
-        for _p in _sd_problems:
-            print(_c("拒绝跑：" + _p, WARN))
-        return 2
-    if _sd_refuted:
-        print(_c("本批含 cost_account 判负项：已判 refuted，未跑实验。", WARN))
-        return 2
     # 第 3 步（定位瓶颈）没做 ⇒ 拒跑。这是 6 步循环里唯一原本零机检的一步，
     # 不拦的话 agent 可以直接列候选改代码，跳过「卡在算力还是内存」的判断。
     for prob in bottleneck_problems(cands, tags=set(a.tags), card=card):
@@ -3101,6 +3090,17 @@ def cmd_run(a):
         print(_c("拒绝跑：本卡没有 A/B 适配器 %s（卡片需自带 `bench/ab.py`，契约见本文件 ADAPTER_AB）。"
                  "改用卡片自己的 bench/opcheck 命令跑，再用 `impl-broken` / `direction-refuted` 记账。"
                  % bench, WARN))
+        return 2
+    # ---- 自研层纪律前置校验（吸收纪律 1/2/4 + §10.5 四字段）
+    # cost_account 判负的候选在这里就被判 refuted，**不消耗实验轮次**。
+    _sd_problems, _sd_derived, _sd_refuted = _selfdev_precheck(
+        card, cands, list(a.tags), forced)
+    if _sd_problems:
+        for _p in _sd_problems:
+            print(_c("拒绝跑：" + _p, WARN))
+        return 2
+    if _sd_refuted:
+        print(_c("本批含 cost_account 判负项：已判 refuted，未跑实验。", WARN))
         return 2
     # skv 是 sparse-mla 的扫描维度，不是所有卡的必需项。
     # 没声明 sweep 的卡（rmsnorm 等）用 [None]，适配器自己输出 skv: 0 占位。
@@ -4288,13 +4288,6 @@ def cmd_direction_refuted(a):
     单一口径的「更慢」不足以否掉一个方向 —— 今天三条无效负结论就是这么来的。
     """
     card = a.card
-    _sd = _engine("selfdev")
-    if _sd is not None:
-        _evp = _sd.refutation_evidence_problems(getattr(a, "evidence", None))
-        if _evp:
-            for _p in _evp:
-                print(_c(_p, WARN))
-            return 2
     p = card / "candidates.yaml"
     cands = load_candidates(card)
     cand = None
@@ -4310,6 +4303,15 @@ def cmd_direction_refuted(a):
                      "补 direction: 或直接给 --direction <id>", WARN))
         return 2
 
+    # 证否要两条独立证据（§10.8.1）。放在方向解析之后：先把「方向都没声明」这类
+    # 用法错误报出来，再谈证据 —— 否则错误提示会指向错的地方。
+    _sd = _engine("selfdev")
+    if _sd is not None:
+        _evp = _sd.refutation_evidence_problems(getattr(a, "evidence", None))
+        if _evp:
+            for _p in _evp:
+                print(_c(_p, WARN))
+            return 2
     table = direction_table(cands)
     text = p.read_text()
     info = table.get(str(dir_id))
@@ -4510,6 +4512,28 @@ def cmd_adopt(a):
     return cmd_verify(a)
 
 
+def _cmd_toolbox(a):
+    """`loop.py toolbox` —— 工具清单的唯一入口（实现在 engine/toolbox.py）。"""
+    tb = _engine("toolbox")
+    if tb is None:
+        print(_c("toolbox 模块加载失败", WARN))
+        return 2
+    if getattr(a, "check", False):
+        try:
+            tb.check()
+        except AssertionError as e:
+            print("toolbox: %s" % e, file=sys.stderr)
+            return 1
+        print("[ok] TOOLS %d 条，path 全部存在" % len(tb.TOOLS))
+        return 0
+    if getattr(a, "all", False):
+        print(tb.detail())
+        return 0
+    txt = tb.render(a.card, getattr(a, "stage", None))
+    print(txt if txt else "（没有可渲染的工具）")
+    return 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -4706,6 +4730,15 @@ def main():
     pd.add_argument("--json", action="store_true", dest="json_out",
                     help="机器可读输出（{ok,action,control,candidate,status,...}）")
 
+    tb = sub.add_parser(
+        "toolbox",
+        help="引擎工具清单：按状态给出可复制的检查器命令（真源 engine/toolbox.py）")
+    tb.add_argument("--stage", default=None,
+                    help="按状态渲染（no_candidate / has_candidate / has_champion）")
+    tb.add_argument("--all", action="store_true", help="全部工具明细（含 when）")
+    tb.add_argument("--check", action="store_true",
+                    help="自检：TOOLS 的 path 全存在 + STAGE_ORDER 与 TOOLS 一致")
+
     ab = sub.add_parser(
         "ablate",
         help="冠军 top-2 归因：attribution=ms_ablated−ms_champion；缺消融件=None（unknown）")
@@ -4738,6 +4771,7 @@ def main():
                # 自研层（判据/实现分别在 engine/selfdev.py / engine/paired.py /
                # engine/ablate.py；这里只做注册，不写第二份判据）
                "diagnose": lambda x: _engine("selfdev").cmd_diagnose(x),
+               "toolbox": lambda x: _cmd_toolbox(x),
                "paired": lambda x: _engine("paired").cmd_paired(x),
                "ablate": lambda x: _engine("ablate").cmd_ablate(x)}[a.cmd]
     if not _want_json(a):

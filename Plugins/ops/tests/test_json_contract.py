@@ -240,7 +240,9 @@ class TestJsonContract(unittest.TestCase):
     def test_direction_refuted_emits_structured_last_line(self):
         card = self._fresh_card()
         rc, out, _err = self._main(
-            "direction-refuted", "c1", "--why", "不行", "--json", card=card)
+            "direction-refuted", "c1", "--why", "不行", "--json",
+            "--evidence", "kernel:单 kernel −0.84%",
+            "--evidence", "e2e:端到端 +3.2%", card=card)
         self.assertEqual(rc, 0)
         doc = self._last(out)
         self.assertEqual(doc["action"], "direction-refuted")
