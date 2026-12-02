@@ -50,6 +50,7 @@ GROUPS = [
         ("Plugins/ops/engine/nextstep.py", "唯一的策略实现：算出「下一步做什么」（run/implement/explore/fix/stop）"),
         ("Plugins/ops/engine/selfdev.py", "自研层纪律：diagnose（layer→next_move）/ 四角色守卫 / cost_account / fusion_check / 三状态 / 两证据门 / batch_standings"),
         ("Plugins/ops/engine/toolbox.py", "引擎工具清单的唯一真源：TOOLS 表（id/what/when/cmd）+ 按 stage 渲染（status 用它把已有工具暴露给 agent）"),
+        ("Plugins/ops/engine/persist.py", "写回通道（P0 有状态）：attempt 收尾把账本/receipts/knowledge/base/overlay 幂等回写仓库卡 + 读回验证；失败显式、防泄漏"),
         ("Plugins/ops/engine/paired.py", "四轮 AB/BA 配对测量：奇数轮控→候选、偶数轮候选→控；四轮全过才 improved；每 case 独立 max_regression_pct"),
         ("Plugins/ops/engine/orchestrator.py", "**循环拥有者**：iterate 控制流 + CLI（可 fake 单测）"),
         ("Plugins/ops/engine/driver.py", "兼容 shim：转发到 orchestrator（旧命令/测试仍可用）"),

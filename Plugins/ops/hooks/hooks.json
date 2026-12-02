@@ -16,7 +16,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "python3 ${CLAUDE_PLUGIN_ROOT}/hooks/ops_gate.py"
+            "command": "python3 ${CLAUDE_PLUGIN_ROOT}/hooks/ops_gate.py",
+            "onFailure": "block",
+            "_why": "官方唯一的 fail-closed 开关：hook 崩溃/超时/路径错时默认是放行（门禁静默消失）。设 block 后按 exit 2 处理。需 ≥2.1.295，本机 2.1.332/2.1.333。"
           }
         ]
       }

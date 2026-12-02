@@ -113,6 +113,87 @@ def _guard_artifact_write(payload):
                    "你要记的结论请走 loop.py record / run。")
 
 
+# ---------------------------------------------------------------- T2 摸底门
+#: 前 N 次工具调用内必须碰引擎（业主要求 T2 ≥9/10）
+T2_BUDGET = 10
+
+
+def _transcript_stats(payload):
+    """从 transcript 数「已发生的工具调用数」和「引擎是否碰过」。
+
+    用 transcript 而不是状态文件：天然准确、attempt 重建自动归零。
+    读不到 transcript 时返回 (None, False) —— **不判**（宁松勿误伤）。
+    """
+    tp = str(payload.get("transcript_path") or "")
+    if not tp or not os.path.isfile(tp):
+        return None, False
+    n = 0
+    engine_seen = False
+    try:
+        with open(tp, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or '"tool_use"' not in line:
+                    continue
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                msg = d.get("message") or {}
+                content = msg.get("content")
+                if not isinstance(content, list):
+                    continue
+                for b in content:
+                    if not isinstance(b, dict) or b.get("type") != "tool_use":
+                        continue
+                    n += 1
+                    inp = b.get("input") or {}
+                    cmd = str(inp.get("command") or "")
+                    if "loop.py" in cmd:
+                        engine_seen = True
+    except OSError:
+        return None, False
+    return n, engine_seen
+
+
+def _t2_whitelisted(cmd):
+    """这条命令算不算"该做的第一步"。"""
+    c = cmd or ""
+    if "loop.py" in c:
+        return True                       # 引擎命令永远放行
+    # 读题面输入（tasks/<task>/ 下的文件）是必需的第一步
+    if re.search(r"tasks/[-\w]+/(workload\.jsonl|task\.md)", c):
+        return True
+    return False
+
+
+def _t2_gate(payload):
+    """T2：前 10 次工具调用内没碰引擎 → 拦。返回 (rc, reason, context)。"""
+    if (payload.get("tool_name") or "") != "Bash":
+        return ALLOW, "", ""
+    cmd = str((payload.get("tool_input") or {}).get("command") or "")
+    if not cmd:
+        return ALLOW, "", ""
+    if _t2_whitelisted(cmd):
+        return ALLOW, "", ""
+    n, engine_seen = _transcript_stats(payload)
+    if n is None or engine_seen:
+        return ALLOW, "", ""              # 读不到 transcript / 已碰引擎 → 放行
+    if n < T2_BUDGET:
+        return ALLOW, "", (
+            "T2 提示：已用 %d/%d 次工具调用，还没碰引擎。"
+            "引擎的 `loop.py status` 会直接告诉你下一步跑哪条，"
+            "先落一条账再回头读源码 —— 读了源码但没有账本，这轮出不了交付物。"
+            % (n, T2_BUDGET))
+    return BLOCK, (
+        "T2 门：前 %d 次工具调用没有碰引擎（现在第 %d 次）。\n"
+        "先跑引擎拿到账本，再回来读源码 —— 否则这轮没有可交付的数字。\n\n"
+        "最短路径：\n"
+        "  python3 -I <skill>/Plugins/ops/engine/loop.py -C <卡> status\n"
+        "  # 或直接：loop.py -C <卡> run impl-a --bench-std results/bench_std.json --report report.md"
+        % (T2_BUDGET, n)), ""
+
+
 # ---------------------------------------------------------------- L4 进度门
 #: 剩余预算低于这个比例、且账本还是 0 条时，开始拦长命令
 BUDGET_GATE_RATIO = 0.50
@@ -492,6 +573,19 @@ def main():
         print(_gwhy, file=sys.stderr)
         _emit_decision(_gwhy)
         return BLOCK
+    # T2 摸底门：前 10 次工具调用内必须碰引擎（针对失效 B「根本没试」）
+    _t2rc, _t2why, _t2ctx = _t2_gate(payload)
+    if _t2rc == BLOCK:
+        print(_t2why, file=sys.stderr)
+        _emit_decision(_t2why)
+        return BLOCK
+    if _t2ctx:
+        # 放行 + 注入提示（exit 0 + JSON allow + additionalContext）
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "allow",
+            "additionalContext": _t2ctx}}, ensure_ascii=False))
+        return ALLOW
     # L1 写权边界：**也在 _worth_checking 之前** —— 它只看路径是不是引擎产物，
     # 不看后缀（`runs/loop/x.jsonl` 不在 `_worth_checking` 的源码后缀里）。
     _wrc, _wwhy = _guard_artifact_write(payload)
