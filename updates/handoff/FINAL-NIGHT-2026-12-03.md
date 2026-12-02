@@ -263,3 +263,69 @@ T1 10/10  T2 10/10  T3 10/10  T4 9/10  T5 10/10
 | 7 | **T4 写时报告门** | **9/10 ✅** | **9/10 ✅** |
 
 **结论：T4 是唯一硬约束；把它从 Stop 前移到 Write 时刻，才从 8/10 推到 9/10。**
+
+
+---
+
+## 13. ⚠️ 归因纠正（probe-r7 的独立复核推翻了 §11 的因果声明）
+
+我在 §11 写「T4 写时门把 T4 从 8/10 推到 9/10」。**这条归因是错的**，采纳 probe-r7 的复核：
+
+### 纠正依据
+
+1. **T4 门唯一 fire 的是 r6，但 r6 在 probe 口径下本来就 T4 绿**
+   —— r6 的 `scripts/impl.py`、`kernels.py` 是 **Bash `cp`** 出来的，
+   而 probe 的 T4 只认 **Write 工具**创建的 `.py` → 门拦了一个"本来就不红"的 rep。
+2. **唯一 T4 红的是 r10，而 r10 全程 0 次 `Write/Edit report.md`**
+   —— 报告由引擎 `--report` 生成、`[diag]` 补丁走 `Bash cat >>` → 门结构上零机会。
+3. **`fire 集合 ∩ T4 红集合 = ∅`** → 门的 fire 与 T4 的失败**没有交集**。
+4. `diag_missing` 历史序列 `1, 2, 3, 2, 1` → **9/10 是轮间样本波动**，不是门的功劳。
+
+### 结论修正
+
+| 原结论 | 修正后 |
+|---|---|
+| 「T4 门把 T4 从 8/10 推到 9/10」 | **不成立**。门本身可用（隔离测试 + 真 fire + 拦后 100% 修复），但**覆盖/口径错位**，本轮改善与它无关 |
+| 「轮 7 稳定 PASS」 | **仍成立**（三层判据 9/10 / 9/10 / 1 次都达线），但**不是 T4 门带来的**，是样本波动 + 前几轮修复的累积 |
+| — | **门要真正治 T4，必须扩到「Bash 写 report.md」**，并且 probe 的 T4 口径要改成**文件口径**（不只看 Write 工具）|
+
+## 14. 轮 7 剩余两个失败的真实性质（probe-r7 复核）
+
+### r10 `diag_missing` —— 是**预算闸与交付闸的冲突**，不是违纪
+
+```
+Stop 闸 05:38:20 拦下 → agent 确认「hook 是对的」
+→ agent 用 `cat >> report.md` 追加 `- [diag] scripts/impl_v2.py`
+→ **该 Bash 被 L4 预算闸以「已用 100% 预算（剩 1s）、账本 0 条」拒绝**
+→ 23s 后 SIGKILL → 报告没补上
+```
+
+**两个 L4 bug**（已在 `f76690d` 修）：
+1. **账本判据读错位置**：读 `<卡>/runs/loop/`，主账本在 `.artifacts/` → 跑完也判 0 条
+2. **heredoc 正文被当命令**：写脚本正文里的 `timeout 300` 被误判成长任务
+
+→ 修完后，agent 的修复动作不会再被自己的门拦掉。
+
+### r7 `invalid:accuracy` —— lightop 系变体没有卡内实现文件
+
+```
+bench_std.impl = _common.py:get_runner（变体 fused-gate）
+harness 精度门按 fn(*5 tensors) 调 → TypeError
+```
+
+`get_runner("fused-gate")` 返回 `lambda *a: impl(*a)`，closure 里是 **`LightopMoE` 实例**，
+不是模块 → 我的「closure + co_names」反解找不到卡内 `.py`（因为实现真的在 `lightop` 库里）。
+**这是已知限制**：lightop 系变体（`lightop-*` / `fused-gate`）没有卡内实现文件，
+交付物的 `impl` 无法指向一个 harness 可调用的路径。
+
+**可能解法**（未做，留给下一轮）：
+- 引擎为这类变体生成一个**薄 shim 文件**（如 `<card>/_shim_fused_gate.py`，导出 `moe_layer(x,gw,w1,w3,w2)`），
+  `impl` 指向它
+- 或 harness 精度门识别 `get_runner` 并先调它取 callable
+
+## 15. 如果继续做（第 8 轮的三个前置）
+
+probe-r7 给的三条，按优先级：
+1. **对齐 T4 口径**：probe 改成**文件口径**（含 Bash/cp/python 创建）；门扩到「Bash 写 report.md」也拦
+2. **修预算闸与收工修复的冲突**（已做 `f76690d`，需实测验证）
+3. **MultiEdit 的 `edits[]` 不读 `new_string`**（低风险，本轮 0 使用）
