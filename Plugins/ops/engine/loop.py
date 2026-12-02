@@ -2769,6 +2769,32 @@ def _shape_name_of(card, params):
 
 
 
+def _impl_rel_ok(cand, card):
+    """这个相对路径能不能被 **harness** 解析？
+
+    ## 为什么单独一个函数（2026-12-03 轮3 实测 r2）
+
+    harness 的 `enforce_accuracy` 按 **cwd（= attempt 根）** 解析 `impl` 路径：
+        p = Path(cwd) / impl_path
+    而引擎自己的 `_resolve_impl_file` 按 卡根 / cwd / 仓库根 找。
+
+    臂内两者**不一致**：`baselines/impl.py` 在卡根能找到（校验通过），
+    但从 attempt 根解析不到（harness 判「impl 文件不存在」）。
+
+    所以臂内必须按 attempt 根的语义校验。
+    """
+    try:
+        in_arm = not (Path(REPO_ROOT) / ".git").exists()
+    except OSError:
+        in_arm = False
+    if in_arm:
+        try:
+            return (Path(REPO_ROOT).parent / str(cand)).is_file()
+        except (OSError, ValueError):
+            return False
+    return _resolve_impl_file(card, cand) is not None
+
+
 def _same_file_sha_in_card(path, card):
     """卡内有没有和 `path` **内容完全相同**的 .py？有就返回那份（可导入）。
 
@@ -3189,7 +3215,7 @@ def _verify_impl_contract(card, impl_str, variants):
                         continue
                     if _cand.startswith(".."):
                         continue
-                    if _resolve_impl_file(card, _cand) is not None:
+                    if _impl_rel_ok(_cand, card):
                         _vrel = _cand
                         break
                 if _vrel is None:
@@ -3218,7 +3244,7 @@ def _verify_impl_contract(card, impl_str, variants):
                             continue
                         if _c2.startswith(".."):
                             continue
-                        if _resolve_impl_file(card, _c2) is not None:
+                        if _impl_rel_ok(_c2, card):
                             _arel = _c2
                             break
                     if _arel is None:
