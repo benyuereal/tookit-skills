@@ -15,6 +15,29 @@
      正确答案是「出题」（explore）。
 
 两个错的共同点：**在"没有账本"这一层设了一个兜底分支，挡住了后面更具体的路径。**
+
+## 2026-12-02 扩 12 类 task_type 后：本文件的 8 个失败与断言变化
+
+修之前 `pytest test_nextstep.py` 是 **8 failed / 1 passed**，根因不是策略判错，
+是**环境耦合**：旧 `plan_next()` 的「硬交付物」检查读的是
+`Path.cwd()/results/bench_std.json`（`_bs = Path.cwd() / "results" / ...`），
+而 pytest 在仓库根跑，仓库根的 `results/` 里恰好有**别的卡**
+（op-moe-gating-curated）的交付物 → 所有临时卡都被判成 `action=report`，
+后面的 run/implement/explore 分支全部走不到。
+
+修法（`nextstep.py`）：交付物按**卡归属**校验（读 `bench_std.json` 的
+`detail.card`/`task` 字段），且 cwd 是仓库根时不参与交付物查找。
+
+**断言同步变化**（旧断言为什么过期）：
+  · `action` **保持老名字**（`ab_test→run`、`direction→explore`、
+    `deliver→report`），所以 `action == "run"/"explore"` 这些老断言仍然成立；
+  · 新增 `task_type` 断言：它是 12 类的规范名（本文件在 run/implement/explore
+    三处补了 `task_type`，防止"action 别名还在、但判定器悄悄退回 7 类"）；
+  · 「队列空 → 出题」的语义从 `action=explore` 变成
+    `task_type=direction`（`action` 仍映射为 explore），因为 12 类表里
+    出题/定方向就是 `direction`；
+  · 旧的 `report`（有 bench_std 缺 report.md）不再单独占一个前置分支，
+    并入 12 类里的 `deliver`（有冠军缺交付物），见 test_nextstep_12.py。
 """
 import importlib.util
 import sys
@@ -105,7 +128,8 @@ def test_runnable_candidate_wins_even_without_records(tmp_path):
     """**回归**：有可跑变体时直接跑，不许先劝它去补 baseline。"""
     card = make_card(tmp_path, candidates=[cand("c1", "ref-heavy")])
     plan = ns.plan_next(card)
-    assert plan["action"] == "run", plan
+    assert plan["action"] == "run", plan          # 老字段向后兼容
+    assert plan["task_type"] == "ab_test", plan   # 12 类规范名
     assert plan["detail"]["tag"] == "c1"
     assert "run c1" in plan["cmd"]
 
@@ -117,6 +141,7 @@ def test_hip_variant_counts_as_runnable(tmp_path):
                      candidates=[cand("c1", "fa-rms-mr2")])
     plan = ns.plan_next(card)
     assert plan["action"] == "run", plan
+    assert plan["task_type"] == "ab_test", plan
     assert plan["detail"]["variant"] == "fa-rms-mr2"
 
 
@@ -124,6 +149,7 @@ def test_pending_without_variant_becomes_implement(tmp_path):
     card = make_card(tmp_path, candidates=[cand("c1", None)])
     plan = ns.plan_next(card)
     assert plan["action"] == "implement", plan
+    assert plan["task_type"] == "implement", plan
     assert plan["detail"]["tag"] == "c1"
     assert "VARIANTS" in plan["cmd"]
 
@@ -132,7 +158,8 @@ def test_empty_queue_becomes_explore(tmp_path):
     """**回归**：队列空要说"出题"，不是"看 queue"。"""
     card = make_card(tmp_path)
     plan = ns.plan_next(card)
-    assert plan["action"] == "explore", plan
+    assert plan["action"] == "explore", plan      # 老名字
+    assert plan["task_type"] == "direction", plan # 12 类规范名
     assert "explore.py" in plan["cmd"]
 
 
@@ -140,6 +167,7 @@ def test_proposed_only_becomes_implement(tmp_path):
     card = make_card(tmp_path, candidates=[cand("p1", None, status="proposed")])
     plan = ns.plan_next(card)
     assert plan["action"] == "implement", plan
+    assert plan["task_type"] == "implement", plan
 
 
 def test_priority_decides_which_to_run(tmp_path):
@@ -166,6 +194,9 @@ def test_claimable_record_is_counted(tmp_path):
                      records=[rec("event_isolated", "ACCEPTED_BITEXACT")])
     plan = ns.plan_next(card)
     assert plan["n_claimable"] == 1
+    # 只有 ACCEPTED 记录、没有候选：12 类判定会继续往下走（ablate/claim），
+    # 不再是旧的 explore；这里只锁「知识/证据计数」这一层。
+    assert plan["task_type"] in ("ablate", "claim"), plan
 
 
 def test_render_puts_action_on_first_line(tmp_path):

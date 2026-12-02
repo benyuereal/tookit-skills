@@ -1989,6 +1989,145 @@ def cmd_next(a):
     return 0 if plan.get("action") in ("run", "baseline", "implement", "explore") else 1
 
 
+#: `do --exec` 允许执行的 loop.py 子命令（都是一次性动作）。
+#: `next` / `do` 会再次进入协调器 → 成环，明确拒绝（见 _cmd_do 的 docstring）。
+_ONE_SHOT_SUBCMDS = ("status", "queue", "report", "enumerate", "resume", "record",
+                     "promote", "claim", "run", "probe", "impl-broken",
+                     "direction-refuted", "stalled", "verify", "adopt",
+                     "diagnose", "toolbox", "paired", "ablate")
+
+
+def _chain_cmd_safety(cmd):
+    """`do --exec` 执行前检查 → (ok, why)：防递归、防「不是命令的命令」。
+
+    规则（与 _cmd_do 的 docstring 同源）：
+      ① 不是 shell 命令（例如 implement 的「编辑 <卡>/_common.py」）→ 不执行，
+         只打印。那种步骤必须模型动手，subprocess 代跑没有意义；
+      ② 命令里调 `loop.py` 且子命令是 `next` / `do` → 拒绝。**这两个会再次
+         进入协调器**，do→next→do 就是环；其它 loop.py 子命令（run/claim/
+         promote/... 一次跑完就退出）放行。
+    """
+    import shlex as _shlx
+    text = str(cmd or "").strip()
+    if not text:
+        return False, "没有可执行的命令（cmd 为空）"
+    try:
+        toks = _shlx.split(text)
+    except ValueError as e:
+        return False, "命令解析失败：%s" % e
+    if not toks:
+        return False, "没有可执行的命令（cmd 为空）"
+    if Path(toks[0]).name not in ("python3", "python", "sh", "bash", "env"):
+        return False, ("这一步不是一条 shell 命令（%r）—— 需要模型/人动手，"
+                       "do --exec 不代跑；命令已打印在上面，照做后重新 do"
+                       % text.splitlines()[0][:120])
+    for i, tok in enumerate(toks):
+        if Path(tok).name != "loop.py":
+            continue
+        # loop.py 自己的选项（-C/--card/--json/...）不是子命令：跳过它们再找
+        # 第一个裸 token。否则 `loop.py -C <卡> next` 会被误读成子命令 "-C"。
+        j = i + 1
+        while j < len(toks):
+            if toks[j] in ("-C", "--card"):
+                j += 2                      # 选项 + 它的值
+                continue
+            if toks[j].startswith("-"):
+                j += 1
+                continue
+            break
+        sub = toks[j] if j < len(toks) else ""
+        if sub in ("next", "do"):
+            return False, ("命令会再次进入协调器（loop.py %s）—— do --exec 拒绝执行，"
+                           "防止 next→do 成环；判定已打印，照 cmd 手动跑一次即可"
+                           % (sub or "?"))
+        if sub and sub not in _ONE_SHOT_SUBCMDS:
+            return False, "loop.py 子命令 %r 不在 do 的一次性白名单里，拒绝执行" % sub
+    return True, ""
+
+
+def _cmd_do(a):
+    """`loop.py -C <卡> do [--exec] [--json]` —— 把协调器收口成一条命令。
+
+    调 `nextstep.plan_next()` 拿 `{task_type, why, cmd}`：
+      · 默认只打印判定（任务类型 / 为什么 / 消费与产出 / 命令），**不执行**；
+      · `--exec` 用 subprocess 执行那条命令（引擎自己生成的命令，不是用户输入），
+        退出码原样返回；`--json` 输出 `{ok,task_type,why,cmd,blocked_by,executed,rc}`。
+
+    ## 防递归：选择「明确拒绝执行（只打印）」，不静默跳过
+
+    `loop.py` 自己的**一次性**子命令是允许执行的（do --exec → run/claim/promote/
+    ablate/paired/...，每个跑完就退出，不会再回来问"下一步"）。会成环的只有两类，
+    两条都堵死：
+      ① 命令里又调 `loop.py next` / `loop.py do` —— 协调器调协调器。识别方式：
+         cmd 里的 loop.py 后面跟的子命令 ∈ {next, do} → 拒绝，rc=2；
+      ② `do --exec` 的子进程里再跑 `do --exec`（例如 cmd 是个包装脚本）。识别方式：
+         执行时给子进程注入 `TOOKIT_LOOP_DO_DEPTH=<n+1>`；`_cmd_do` 一旦看到该
+         环境变量（>0）就拒绝 `--exec`，只打印判定。任何层级的重入都不会真执行。
+    拒绝时 plan 仍然完整打印（--json 下仍给契约行），agent 可以决定自己照 cmd 跑。
+    """
+    ns = _nextstep()
+    plan = ns.plan_next(a.card)
+    cmd = str(plan.get("cmd") or "")
+    want_exec = bool(getattr(a, "do_exec", False))
+    try:
+        depth = int(os.environ.get("TOOKIT_LOOP_DO_DEPTH") or 0)
+    except (TypeError, ValueError):
+        depth = 0
+
+    out = {"ok": True, "action": "do",
+           "task_type": plan.get("task_type"),
+           "next_action": plan.get("action"),
+           "why": plan.get("why"), "cmd": cmd,
+           "upstream": plan.get("upstream") or [],
+           "downstream": plan.get("downstream") or [],
+           "blocked_by": plan.get("blocked_by") or [],
+           "executed": False, "rc": None, "refused": None}
+
+    refuse = None
+    if want_exec:
+        if depth > 0:
+            refuse = ("检测到 TOOKIT_LOOP_DO_DEPTH=%d：do --exec 的递归重入被拒绝，"
+                      "只打印判定（防环）" % depth)
+        else:
+            _ok, _why = _chain_cmd_safety(cmd)
+            if not _ok:
+                refuse = _why
+
+    if want_exec and not refuse:
+        out["executed"] = True
+        env = dict(os.environ)
+        env["TOOKIT_LOOP_DO_DEPTH"] = str(depth + 1)
+        sys.stdout.flush()
+        sys.stderr.flush()
+        proc = subprocess.run(cmd, shell=True, env=env,
+                              **_json_child_stdio())     # --json 时子进程日志走 stderr
+        out["rc"] = int(proc.returncode)
+        out["ok"] = proc.returncode == 0
+        rc = int(proc.returncode)
+    else:
+        out["refused"] = refuse
+        rc = 2 if refuse else 0
+        if not _want_json(a):
+            print(ns.render(plan))
+            print("\n任务类型  %s（action=%s）"
+                  % (plan.get("task_type"), plan.get("action")))
+            if plan.get("upstream"):
+                print("消费      %s" % ", ".join(plan["upstream"]))
+            if plan.get("downstream"):
+                print("产出      %s" % ", ".join(plan["downstream"]))
+            if plan.get("blocked_by"):
+                print(_c("不可达    %s；%s" % ("；".join(plan["blocked_by"]),
+                                              "先补上游再 next"), WARN))
+            if refuse:
+                print(_c("不执行    %s" % refuse, WARN))
+            else:
+                print("\n执行      %s" % ("已执行（--exec）" if want_exec
+                                          else "未执行（加 --exec 才跑）"))
+    if _want_json(a):
+        _json_line(json.dumps(out, ensure_ascii=False))
+    return rc
+
+
 def _knowledge_lines(know):
     """`status` 的知识层行：每形状一行，形如
 
@@ -4596,6 +4735,16 @@ def main():
     nx = sub.add_parser("next", help="下一步做什么（给 agent 的决策参考，不是命令）")
     nx.add_argument("--json", action="store_true", dest="json_out", help="机器可读输出")
 
+    dop = sub.add_parser(
+        "do",
+        help="判定 + 执行一步（12 类 task_type 收口；默认只打印，--exec 才执行）")
+    dop.add_argument("--exec", action="store_true", dest="do_exec",
+                     help="真的执行判定出来的命令（默认只打印；会让 loop.py "
+                          "next/do 重入的命令一律拒绝，防递归）")
+    dop.add_argument("--json", action="store_true", dest="json_out",
+                     help="机器可读输出（{ok,task_type,why,cmd,blocked_by,"
+                          "executed,rc}）")
+
     r = sub.add_parser("run", help="跑一个实验并判定")
     r.add_argument("tags", nargs="+")
     r.add_argument("--skv", type=int, nargs="+")
@@ -4758,7 +4907,8 @@ def main():
     # 仍按原来的必填处理（argparse 式报错、rc=2），默认行为不变。
     if a.cmd == "claim" and a.tag is None and not _want_json(a):
         ap.error("the following arguments are required: --tag")
-    handler = {"status": cmd_status, "next": cmd_next, "record": cmd_record,
+    handler = {"status": cmd_status, "next": cmd_next, "do": _cmd_do,
+               "record": cmd_record,
                "claim": cmd_claim, "promote": cmd_promote, "queue": cmd_queue, "run": cmd_run,
                "probe": cmd_probe,
                "report": cmd_report, "enumerate": cmd_enumerate,
