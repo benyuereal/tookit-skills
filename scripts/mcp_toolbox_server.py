@@ -182,11 +182,17 @@ def kernel_trace(card: str, kernel_filter: str = "", iters: int = 1) -> str:
     """
     c = _resolve_card(card)
     outdir = c / "runs" / "kernel-trace"
-    args = ["--mode", "kernel-trace", "--out", str(outdir),
-            "--card", str(c), "--iters", str(max(1, int(iters)))]
+    # 2026-12-03 修：`rocprof_trace.py` **没有 `--card` 参数**（实测 rc=2
+    # "unrecognized arguments: --card"）。它设计成包装一个外部命令：
+    #   rocprof_trace.py --mode kernel-trace --out <dir> -- <目标命令>
+    # 卡目录只用来决定 --out；真正跑 kernel 的是 pmc_kernel_driver.py。
+    drv = [sys.executable, "-I", str(SCRIPTS / "pmc_kernel_driver.py"),
+           "--card", str(c), "--iters", str(max(1, int(iters))),
+           "--warmup", "1"]
     if kernel_filter:
-        args += ["--filter", kernel_filter]
-    return _scripts("rocprof_trace.py", *args, timeout=300)
+        drv += ["--filter", kernel_filter]
+    return _scripts("rocprof_trace.py", "--mode", "kernel-trace",
+                    "--out", str(outdir), "--", *drv, timeout=400)
 
 
 @mcp.tool()
@@ -202,8 +208,10 @@ def att_trace(card: str, timeout_s: int = 240) -> str:
     """
     c = _resolve_card(card)
     outdir = c / "runs" / "att"
+    drv = [sys.executable, "-I", str(SCRIPTS / "pmc_kernel_driver.py"),
+           "--card", str(c), "--iters", "1", "--warmup", "1"]
     return _scripts("rocprof_trace.py", "--mode", "att", "--out", str(outdir),
-                    "--card", str(c), timeout=timeout_s)
+                    "--", *drv, timeout=timeout_s)
 
 
 @mcp.tool()
@@ -214,8 +222,10 @@ def kernel_stack(card: str) -> str:
     """
     c = _resolve_card(card)
     outdir = c / "runs" / "kernel-stack"
+    drv = [sys.executable, "-I", str(SCRIPTS / "pmc_kernel_driver.py"),
+           "--card", str(c), "--iters", "1", "--warmup", "1"]
     return _scripts("rocprof_trace.py", "--mode", "kernel-stack",
-                    "--out", str(outdir), "--card", str(c), timeout=300)
+                    "--out", str(outdir), "--", *drv, timeout=400)
 
 
 @mcp.tool()
