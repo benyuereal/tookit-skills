@@ -101,8 +101,24 @@ def emit_contract(payload) -> None:
 
 
 #: diagnose 给出的 advance.py 参数翻译（不自己实现分支调度 —— REVIEW-3 §3）。
-ADVANCE_CMD = ("python3 -I scripts/advance.py --card <卡> --max-rounds 3")
-_DERIVE_CMD = ("python3 -I Plugins/ops/skills/op-roofline/derive.py -C <卡> "
+def _agent_cmd(rel_script, args=""):
+    """给 agent 的命令：脚本路径绝对化（与 loop.py::_agent_cmd 同规则）。
+
+    2026-12-03 真臂实测：裸相对路径在臂里（cwd=attempt-1/）必失败。
+    """
+    from pathlib import Path as _P
+    try:
+        root = next((p for p in _P(__file__).resolve().parents if (p / ".git").exists()),
+                    _P(__file__).resolve().parents[3])
+    except OSError:
+        root = _P(".")
+    p = root / str(rel_script)
+    a = str(args or "").strip()
+    return ("python3 -I %s %s" % (p, a)).strip()
+
+
+ADVANCE_CMD = "python3 -I <skill>/scripts/advance.py --card <卡> --max-rounds 3"  # 模板；真命令用 _agent_cmd()
+_DERIVE_CMD = ("python3 -I <skill>/Plugins/ops/skills/op-roofline/derive.py -C <卡> "
                "→ 产出 <卡>/roofline.json（含 binding/layer）")
 
 

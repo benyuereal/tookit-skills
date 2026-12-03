@@ -92,6 +92,28 @@ MEMORY_WRITE = True
 REPO_ROOT = next((p for p in Path(__file__).resolve().parents if (p / ".git").exists()),
                  Path(__file__).resolve().parents[3])
 
+
+def _agent_cmd(rel_script, args=""):
+    """**给 agent 的命令**：脚本路径绝对化。这是唯一入口。
+
+    ## 为什么必须唯一（2026-12-03 真臂实测）
+
+    臂里 cwd = `attempt-1/`，它的 `scripts/` 是 **agent 自己的**（impl_b.py / kernels.py），
+    仓库脚本在 `attempt-1/skill/scripts/`。裸相对路径 `scripts/x.py` 必失败。
+
+    实测：`toolbox.render` 修好后，agent 仍试了 `python3 -I scripts/advance.py`
+    → 失败 → 放弃 → 注册表工具使用数仍为 0。
+    原因是 status 里还有别处打印裸相对路径（「多轮编排」那段）。
+
+    **规则：凡打印给 agent 的命令都必须走这里。**
+    """
+    try:
+        p = (REPO_ROOT / str(rel_script)).resolve()
+    except (OSError, ValueError):
+        p = REPO_ROOT / str(rel_script)
+    a = str(args or "").strip()
+    return ("python3 -I %s %s" % (p, a)).strip()
+
 # engine/ 下的兄弟模块（card / floor / probe / propose / ledger）。
 _ENGINE_DIR = Path(__file__).resolve().parent
 
@@ -1438,6 +1460,43 @@ def _target_shapes(defaults):
     return shapes or ([single] if single else [])
 
 
+def _card_variant_names(card):
+    """卡的已知变体名集合（candidates.yaml 的 `variant` + `defaults.base` +
+    `_common.py::VARIANTS`）。拿不到就返回空集（调用方据此不校验）。
+
+    ## 为什么需要（2026-12-03 回归实测）
+
+    `_read_promoted_base` 回落到 `<卡>/baselines/base.json` 后，
+    卡改了变体表（删/改名）残留的 base.json 会让后续 run 用**不存在的变体**
+    → `run` 阶段失败，报错离根因很远（"未知变体"而不是"base.json 脏了"）。
+
+    所以在回落时校验：base 不在变体表里 → 当作脏状态忽略。
+    """
+    names = set()
+    try:
+        d = load_candidates(card)
+        for c in (d.get("candidates") or []):
+            v = c.get("variant") if isinstance(c, dict) else None
+            if v:
+                names.add(str(v))
+        bs = (d.get("defaults") or {}).get("base")
+        if bs:
+            names.add(str(bs))
+    except Exception:                                   # noqa: BLE001
+        pass
+    p = Path(str(card)) / "_common.py"
+    try:
+        if p.is_file():
+            txt = p.read_text(encoding="utf-8", errors="replace")
+            m = re.search(r"(?m)^VARIANTS\s*=\s*\{([^}]*)\}", txt)
+            if m:
+                for q in re.findall(r"[\"']([A-Za-z0-9_.\-]+)[\"']\s*:", m.group(1)):
+                    names.add(q)
+    except (OSError, ValueError):
+        pass
+    return names
+
+
 def _read_promoted_base(card):
     """上一轮的晋升基线。两个位置：
 
@@ -1454,6 +1513,7 @@ def _read_promoted_base(card):
 
     顺序：先 1（同 attempt 更新鲜），再回落 2（跨 attempt）。
     """
+    known_names = _card_variant_names(card)
     for p in (artifact_dir(card) / "runs" / "loop" / "base.json",
               card / "baselines" / "base.json"):
         try:
@@ -1462,8 +1522,13 @@ def _read_promoted_base(card):
             d = json.loads(p.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if isinstance(d, dict) and d.get("base"):
-            return d
+        if not (isinstance(d, dict) and d.get("base")):
+            continue
+        # **校验 base 是已知变体**：卡改了变体表后残留的 base.json 会让后续 run
+        # 用不存在的变体（回归实测：impl-b 已删除但 base.json 还写着它）。
+        if known_names and str(d.get("base")) not in known_names:
+            continue
+        return d
     return None
 
 def _base_source_identity(card, known):
@@ -2213,7 +2278,8 @@ def next_step_hint(cands, runnable, card_name=""):
             if isinstance(c, dict) and c.get("status", "pending") == "pending"]
     prop = [c for c in cands.get("candidates") or []
             if isinstance(c, dict) and c.get("status") == "proposed"]
-    cmd = "python3 -I scripts/explore.py --card %s --apply" % (card_name or "<卡>")
+    cmd = _agent_cmd("scripts/explore.py",
+                     "--card %s --apply" % (card_name or "<卡>"))
     if runnable:
         return "", False
     if pend:
@@ -2298,7 +2364,8 @@ def cmd_next(a):
         # 单步命令之外，明确告诉 agent 还有多轮编排入口（REVIEW-3-ADVANCE）：
         # 少了这一行，next 的语义就是「跑一条 / 停」，它会以为引擎只有单轮。
         print("\n多轮编排  想一次跑完整多轮（含队列空时自动 forge）→ "
-              "python3 -I scripts/advance.py --card %s --max-rounds 3" % a.card)
+              + _agent_cmd("scripts/advance.py",
+                           "--card %s --max-rounds 3" % a.card))
     # 退出码：能推进=0，已收敛/需收尾=1。脚本化调用靠它判断是否继续。
     return 0 if plan.get("action") in ("run", "baseline", "implement", "explore") else 1
 
@@ -2520,7 +2587,8 @@ def cmd_status(a):
     # 因为从没人告诉它「还能一条命令跑完整多轮」（REVIEW-3-ADVANCE-2026-12-02.md）。
     print("多轮编排（推荐）")
     print("  单轮实验之外，还有多轮自动编排：计划 → 前提门 → 批量跑 top-K → 复规划 → 停")
-    print("  命令  python3 -I scripts/advance.py --card %s --max-rounds 3" % card)
+    print("  命令  " + _agent_cmd("scripts/advance.py",
+                                    "--card %s --max-rounds 3" % card))
     # 知识层：卡作者维护的已知最好成绩。**不是本轮证据** —— 只显示，
     # 不进 read_records/calib/轮次统计/claim 门（那些只认 runs/loop 账本）。
     _know = {}
@@ -2598,12 +2666,19 @@ def cmd_status(a):
         # 「下一步」由 plan_next 算（从 knowledge 看冠军）—— 两套冠军判定，
         # 实测出现 stage=has_candidate 却推 ablate（has_champion 的工具）。
         # 现在优先按「下一步的 action」反查注册表 → 两边必然一致。
+        # **以「实际显示出来的下一步」为准**（2026-12-03 真臂实测）：
+        # 上面 `if runnable: print 候选列表` 这个分支不走 `_plan`，
+        # 只对齐 `_plan` 仍会出现「下一步 run 候选 + 工具推 ablate」的矛盾。
         _act = (_plan or {}).get("action") if isinstance(_plan, dict) else None
         _stage_by_plan = (_toolbox.stage_for_tool(_act, None)
                           if (_act and hasattr(_toolbox, "stage_for_tool")) else None)
-        _stage = (_stage_by_plan
-                  or ("has_champion" if best
-                      else "has_candidate" if pend else "no_candidate"))
+        if runnable:
+            _stage = "has_candidate"          # 下一步就是"跑这些候选"
+        elif _stage_by_plan:
+            _stage = _stage_by_plan           # 下一步是 _plan 给的单个动作
+        else:
+            _stage = ("has_champion" if best
+                      else "has_candidate" if pend else "no_candidate")
         try:
             _tools_txt = _toolbox.render(card, _stage)
         except Exception as _e:                  # noqa: BLE001
@@ -3617,8 +3692,9 @@ def write_report(out_path, card, rec, plan=None, floor=None, cmdline=""):
         acc_block=acc_block,
         decision=d.get("decision"),
         why=d.get("why"),
-        cmdline=(cmdline or ("python3 -I Plugins/ops/engine/loop.py -C %s run %s"
-                             % (card, d.get("tag")))),
+        cmdline=(cmdline or _agent_cmd(
+            "Plugins/ops/engine/loop.py",
+            "-C %s run %s" % (card, d.get("tag")))),
         next_section=next_section)
     p = Path(out_path)
     if not p.is_absolute():
