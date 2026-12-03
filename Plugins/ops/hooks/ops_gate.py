@@ -754,6 +754,64 @@ def _emit_decision(reason):
         pass
 
 
+def _mcp_seen(payload):
+    """transcript 里有没有真正的 mcp__ 工具调用（不是文本提及）。"""
+    tp = payload.get("transcript_path") or ""
+    if not tp or not os.path.exists(tp):
+        return False
+    try:
+        with open(tp, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if '"tool_use"' not in line or "mcp__" not in line:
+                    continue
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                content = (d.get("message") or {}).get("content")
+                if not isinstance(content, list):
+                    continue
+                for b in content:
+                    if (isinstance(b, dict) and b.get("type") == "tool_use"
+                            and str(b.get("name") or "").startswith("mcp__")):
+                        return True
+    except OSError:
+        return False
+    return False
+
+
+def _tool_gate(payload):
+    """调用型门（2026-12-03 实测）：status 里写「先调工具」不够用。
+
+    attempt-13：status 输出的 `工具 mcp__ops-toolbox__kernel_trace` 被读到 5 次，
+    它仍然直接 run（14 次调用里 MCP 0 次）。而在受控实验里，明确命令它调用 →
+    立刻调用成功。结论：需要硬拦一次，让它必须先把工具调用落下来。
+
+    只拦**一次**（marker 文件）：万一 MCP 不可用，重试即可放行，不会死锁。
+    """
+    if (payload.get("tool_name") or "") != "Bash":
+        return ALLOW, ""
+    cmd = str((payload.get("tool_input") or {}).get("command") or "")
+    if not cmd or "--help" in cmd:
+        return ALLOW, ""
+    if not re.search(r"loop\.py\b[^\n]*\brun\b", cmd):
+        return ALLOW, ""
+    if _mcp_seen(payload):
+        return ALLOW, ""
+    marker = os.path.join(os.getcwd(), ".tool_gate_once")
+    try:
+        if os.path.exists(marker):
+            return ALLOW, ""
+        with open(marker, "w"):
+            pass
+    except OSError:
+        return ALLOW, ""
+    return BLOCK, (
+        "先别 run。这一轮你还没调用过任何引擎工具，时间分布与瓶颈归因是空的。\n"
+        "先调：mcp__ops-toolbox__kernel_trace（card 用当前卡），把各 kernel 耗时贴进报告 evidence，再 run。\n"
+        "（本门只拦一次；若工具不可用，直接重跑这条 run 即可放行。）")
+
+
 def main():
     try:
         raw = sys.stdin.read()
@@ -778,6 +836,12 @@ def main():
     if name and name != "PreToolUse":
         return ALLOW
     payload = _normalize_payload(payload)
+    # 调用型门：run 之前必须先落地一次 MCP 工具调用（只拦一次）
+    _tgrc, _tgwhy = _tool_gate(payload)
+    if _tgrc == BLOCK:
+        print(_tgwhy, file=sys.stderr)
+        _emit_decision(_tgwhy)
+        return BLOCK
     # L4 进度门：**在 _worth_checking 之前判**。它管的是"时间"，不是"动作类型"——
     # `timeout 900 hipprof ...` 这种命令不含 .py，_worth_checking 会直接放行。
     _grc, _gwhy = _budget_gate(payload)
