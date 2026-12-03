@@ -5,6 +5,11 @@
 > **依据**：外部方法论参考（GPU/Ascend 优化架构）+ 本项目 7 轮真 Claude 实测数据
 > **一句话**：**先定位、再换库、后改码；每一步都留证据，没证据的数不进结论。**
 
+![算子优化标准工作流 · 我们的实现版](assets/optimization-workflow.png)
+
+> 图例：**绿**=已有且真臂验证 ｜ **黄**=有机制但未接线／需手动 ｜ **红**=缺失。
+> 原图：`docs/assets/optimization-workflow.png`（渲染脚本逻辑见本节末）。
+
 ---
 
 ## 0. 三条铁律
@@ -187,27 +192,78 @@ status = ok           ⇒ 进 ⑦
 
 ## 4. 我们的实现状态（差距表）
 
-> 这张表是**自检用**：每一步"有没有、通不通、agent 用不用"。
+> 数据来源：2026-12-03 真臂（`moe-layer-l1-opt-nofeed`，budget=900s）+ 逐节点代码审计。
+> **核心结论：不缺节点，缺"接电"** —— 13 个注册工具 0 次调用、`loop.py next` 0 次。
 
-| 步 | 有机制 | 数据 | 接线 | agent 实测使用 | 结论 |
-|---|---|---|---|---|---|
-| ① 基线 | ✅ `loop.py run` | ✅ | ✅ | ✅ 都用 | **通** |
-| ② Profiling | ✅ `hipprof --pmc` | ✅ 卡里有 3 份 | ⚠️ 需手动跑 | ❌ 0/5 真臂 | **半通** |
-| ③ Roofline | ✅ `roofline.json` | ⚠️ 有 `binding`，**无 `ai`/`bytes`** | ✅ | ❌ | **缺 AI** |
-| ④ 生成候选 | ✅ `method_options` | ⚠️ 31 方法，**P0 换库缺失** | ❌ **PMC→`--metrics` 无映射** | ❌ | **断** |
-| ⑤ 实现 | ✅ | ✅ | ✅ | ✅ | **通** |
-| ⑥ 验证收益 | ✅ `run` + `must_beat` | ✅ | ✅ | ✅（加判据后开始真优化）| **通** |
-| ⑦ 归因 | ✅ `ablate`/`paired` | ✅ | ✅ | ❌ | **半通** |
-| ⑧ 回边 | ❌ 无 | — | — | — | **断** |
+| # | 步 | 机制 | 数据 | 接线 | 真臂实测 | 断点性质 |
+|---|---|---|---|---|---|---|
+| 01 | 环境体检 | `card_doctor`（14 项）| ✅ | ❌ 不在入口、不查 hipprof | 0 次 | 有工具无入口 |
+| 02 | 基线+正确性 | `loop.py run` | ✅ | ⚠️ **先计时后校验**（顺序反）| ✅ 4 次 | 顺序要倒过来 |
+| 03 | PMC Profiling | `hipprof --pmc` | ✅ 卡里有旧数据 | ❌ **不在 13 工具、不在 status 工具组** | **本轮 0 次采集** | 有工具无入口 |
+| 04 | 瓶颈归因 | `roofline.json`（`gaps` 三轴有！）| ⚠️ **叙述错**：写 LDS 64KB，同文件 PMC 说 VGPR | ⚠️ 不刷新、单 shape、无 AI | ✅ 读了但被误导 | **产物有、结论错** |
+| 05 | 方法选择 | `method_options`（31）| ⚠️ 无换库档；11/31 trigger 是 `A|B|C` 联合串**永不命中**；死路表读不存在的文件 | ❌ | 0 次 | 工具半坏 |
+| 06 | 分支生成 K | `forge_step`+`kernel_scaffold`+`inspect_so`（零件在）| ✅ | ❌ **无编排** | 0 次；agent 自写 `/tmp/sweep.py` | 缺编排 |
+| 07 | 分支选优 | ❌ | — | — | 自写 sweep **口径错**（event_isolated 式）→ "12 组全平"假象 | 缺机制+口径错 |
+| 08 | 实现+注册 | agent 写 impl | ✅ | ⚠️ 摩擦大（纪律字段/路径坑）| ✅ | 通但摩擦 |
+| 09 | 验证收益 | `must_beat` + acc + 3×MAD | ✅ | ✅ | ✅ 判定可信 | **通** |
+| 10 | 归因+SASS | `ablate`+`isa_probe`+`inspect_so` | ✅ | ❌ 未接闭环；`candidates.yaml methods=0` → ablate 不可执行 | 0 次 | 有工具没接 |
+| 11 | 策略记忆 | ❌ 完全没有（`refuted_methods.json` 不存在）| — | — | 0 次 | **完全空白** |
+| 12 | 迭代上限 | budget + `FLOOR_STOP` | ✅ | ⚠️ 无"轮数"概念 | 预算耗尽 | 弱 |
+| 13 | 选最优+state | `best_known` + `base.json` + `baseline_history` | ⚠️ **三源冲突** | ❌ 冠军变体不可执行 | 纠结 | 状态不可执行 |
+| 14 | 结构化输出 | `runs/` `receipts/` `bench_std` `report.md` | ✅ | ⚠️ **report.md 可 stale**（本轮 0.5687 vs bench_std 0.1779）| — | 交付不一致 |
 
-**四个断点的修法**：
+### 4.1 三个必须知道的"被误导"现场（本轮实测）
 
-| 断点 | 修法 | 工作量 |
-|---|---|---|
-| ②→④ 没接线 | 写 `pmc_metrics.py`：`runs/pmc/*.json` → `--metrics` JSON；`method_options` 自动读卡内 PMC | 1h |
-| ④ 缺 P0 换库 | registry 加 `vendor_library_switch` 方法（输出 lightop/aiter/hipBLASLt 候选）| 2h |
-| ③ 缺 AI | `roofline.json` 补 `bytes` + `ai` 字段 | 1h |
-| ⑧ 无回边 | `must_beat` 未过时 `nextstep` 推回 `method_options` | 1h |
+**① roofline 自相矛盾，agent 照错的叙述做，烧掉 1/4 预算**
+
+同一份 `roofline.json` 里：
+- 叙述（`layer_why`）：*"128×128×BK64×2stage 的 LDS 64KB 把驻留卡在 1"*
+- 同文件 PMC（`pmc_crosscheck`）：`lds_bytes_pmc=32768`、`residency_by_lds=2`、**`likely_limiter="vgpr"`**
+
+agent 照叙述压 tile → 实测 **慢 63.7% / 87.8%**（0.3004 / 0.5687 ms）。
+
+**真因**：VGPR `80 × 512 = 40960 > 32768`，必然只驻留 1 CTA。**LDS 是 32KB，本来够 2 个。**
+
+**② 冠军状态不可执行 → agent 重造轮子**
+
+| 源 | 值 |
+|---|---|
+| `baselines/base.json` | **impl-b 0.1755**（但 `impl-b` **不在 `_common.VARIANTS`**，源码未持久化）|
+| `knowledge/best_known.json` | impl-a 0.1824（**event_isolated 旧口径**）|
+| 任务 `must_beat` | 0.1824 / 0.2880 |
+
+引擎据此推 `ablate --champion impl-b` —— **一个跑不了的冠军**。agent 只能从 impl-a 重写。
+最终 pub-4096 = 0.2906（差 0.9%），而 **impl-b 的 0.28848 只差 0.17%**。
+
+**③ status 首屏两处"下一步"打架**
+
+同一屏同时出现：
+```
+下一步    ablate —— 冠军 'impl-b' 已定 …
+下一步：
+  [1] baseline-ref / [1] impl-a / [5] lightop-persist
+可用工具（当前状态：有候选待跑 …）
+```
+原因：`runnable` 没排除"已跑过的变体"，且 `_stage` 被 `if runnable` 覆盖。
+agent 读完这一屏就放弃引擎循环，自己手搓。
+
+### 4.2 四个断点的修法（按依赖排序）
+
+| 顺序 | 断点 | 修法 | 工作量 |
+|---|---|---|---|
+| **A** | status 自相矛盾 + roofline 不自洽 + 无路线分流门 | ①`runnable` 排除已跑变体、删重复的"下一步"、`_stage` 只由 `plan_next` 反查 ②`roofline_state` 加自洽门（`min(residency_by_lds, residency_by_vgpr)` 与叙述一致，否则 `blocked_by`）③`status` 显示 `binding=… limiter=… gaps=…` ④补路线分流门（achieved/achievable<0.90 且 gap>1.2 时必须有 `route-eval` 候选） | 1 天 |
+| **B** | Strategy Memory 空白 + 冠军不可执行 | ①建 `knowledge/strategy_memory.json` + `refuted_methods.json`（schema 见下）②`run`/`branch` 判定后自动 append ③`method_options` 读它 → `blocked_by` ④`persist` 把冠军源码复制进卡并注册变体 ⑤`nextstep` 在 ablate 前校验变体可运行 | 1–2 天 |
+| **C** | K-Branch 无编排 | 新增 `loop.py branch --space`：复用 `forge_step`（含 `inspect_so` 体检 private/VGPR/launch_bounds），**选优复用 `loop.py run` 同口径**（不另写计时器），输出 `runs/branch/` | 2–4 天（依赖 B）|
+
+**Strategy Memory 条目 schema**：
+```json
+{"scope": "card|global", "binding": "...", "backend": "triton|hip|...",
+ "method_id": "...", "params": {...},
+ "verdict": "effective|ineffective|failed",
+ "evidence": "runs/loop|runs/branch 记录路径", "ts": "..."}
+```
+
+**为什么 A 必须先做**：本轮 agent 读到的第一屏就是矛盾的，后面所有行为都是在这个矛盾上滚雪球。
 
 ---
 
@@ -241,5 +297,5 @@ status = ok           ⇒ 进 ⑦
 
 ---
 
-**版本**：v1 / 2026-12-03
+**版本**：v1.1 / 2026-12-03（补入真臂对照、三个被误导现场、A/B/C 修法）
 **下次更新**：补完四个断点后升 v2，并把「差距表」的第 3 列全部改成 ✅。
