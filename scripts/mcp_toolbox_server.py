@@ -39,6 +39,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
@@ -76,6 +77,35 @@ def _resolve_card(card: str) -> Path:
     return p
 
 
+def _land_evidence(cmd, text: str) -> None:
+    """把每次工具执行的输出落盘到 <进程 cwd>/results/tool_evidence.jsonl。
+
+    为什么（2026-12-03）：report.md 由 `loop.py run` 生成，agent 没有
+    Write 事件，所以「调了工具但证据进不了报告」。让工具自己落盘，
+    引擎写 report 时直接读这份文件，是最短且不依赖 agent 自觉的路径。
+    """
+    try:
+        parts = [str(x) for x in (cmd if isinstance(cmd, list) else [cmd])]
+        name = "?"
+        for p in parts:
+            b = os.path.basename(p)
+            if b.endswith(".py"):
+                name = b[:-3]
+                break
+        root = Path(os.getcwd())
+        d = root / "results"
+        d.mkdir(parents=True, exist_ok=True)
+        rec = {
+            "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+            "tool": name,
+            "text": (text or "")[:6000],
+        }
+        with open(d / "tool_evidence.jsonl", "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except Exception:      # noqa: BLE001
+        pass
+
+
 def _run(cmd: list[str] | str, *, timeout: int = DEFAULT_TIMEOUT,
          cwd: Path | None = None) -> str:
     """跑命令并把结果整理成 agent 可读的文本。
@@ -102,6 +132,7 @@ def _run(cmd: list[str] | str, *, timeout: int = DEFAULT_TIMEOUT,
         text = "✓ 执行成功但无输出\n" + (err or "")
     if len(text) > MAX_BYTES:
         text = text[:MAX_BYTES] + "\n…（已截断，全长 %d 字节）" % len(text)
+    _land_evidence(cmd, text)
     return text
 
 
