@@ -72,6 +72,23 @@ def build_cases(tmp: Path):
             p.unlink()
     cases.append(("card", d, "缺 shapes/contract/_common"))
 
+    # direction：全新卡（无候选/无记录/无知识/无交付）→ 该出题，不是收尾
+    d = _clone(tmp, "case_direction")
+    for sub in ("runs", "results", "knowledge"):
+        p = d / sub
+        if p.exists():
+            shutil.rmtree(p, ignore_errors=True)
+    try:
+        import yaml
+        data = yaml.safe_load((d / "candidates.yaml").read_text(encoding="utf-8")) or {}
+        data["candidates"] = []
+        data["methods"] = []
+        data["directions"] = []
+        _yaml_write(d / "candidates.yaml", data)
+    except Exception:  # noqa: BLE001
+        pass
+    cases.append(("direction", d, "空白卡：无候选/无记录/无知识"))
+
     # analyze：roofline 缺失但 shapes 在
     d = _clone(tmp, "case_analyze")
     for f in ("roofline.json", "runs/roofline.json"):
