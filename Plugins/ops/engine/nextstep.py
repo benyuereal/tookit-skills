@@ -1264,6 +1264,11 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
             _runnable_vs = implementable_variants(card)
             if _runnable_vs and tag not in _runnable_vs:
                 _kl = _known_best_variant(card) or ""
+                # **cmd 必须可执行**（2026-12-03 真臂实测：原来给 `loop.py status`
+                # 是循环建议，agent 拿到等于没拿到下一步）。
+                # 冠军不可运行时的正解：跑一个**能跑的**变体重建状态；
+                # B4（persist）会在下次晋升时把冠军源码写回并注册，之后 next 会转回 ablate。
+                _first = sorted(_runnable_vs)[0] if _runnable_vs else "<tag>"
                 return mk(
                     "implement",
                     _head + "，但这个冠军**当前不可运行**：%r 不在本卡能跑的变体里"
@@ -1273,10 +1278,11 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
                     "重跑一次 persist 会写回源码并注册；② 否则把实现写入 "
                     "`baselines/%s.py` 并在 `_common.py::VARIANTS` 注册后重跑 next。"
                     % (tag, ", ".join(sorted(_runnable_vs)[:6]), tag, tag),
-                    _loop_cmd(card, "status"),
+                    _loop_cmd(card, "run", _q(_first),
+                              "--bench-std", "results/bench_std.json"),
                     upstream=[_rel(cid, "_common.py")],
-                    downstream=[_rel(cid, "baselines/%s.py" % tag)],
-                    tag=tag, champion_ms=c_ms,
+                    downstream=[_rel(cid, "runs/loop/*.jsonl")],
+                    tag=tag, champion_ms=c_ms, run_as=_first,
                     runnable_variants=sorted(_runnable_vs)[:12],
                     known_best_variant=_kl or None)
 
