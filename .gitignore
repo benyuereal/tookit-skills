@@ -55,3 +55,6 @@ HANDOFF-TO-39.md
 # 2026-12-03：加了 must_beat 后真臂会真优化，每轮都写这两个文件 → 会脏工作区。
 Plugins/ops/skills/*/baselines/base.json
 Plugins/ops/skills/*/baselines/baseline_history.jsonl
+
+# persist 写 _common.py 前的备份（B4）
+_common.py.bak-persist-*

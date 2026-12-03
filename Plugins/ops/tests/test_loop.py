@@ -626,7 +626,9 @@ class TestCandidatesFile(unittest.TestCase):
             "    hypothesis: \"再试\"\n\nrefuted:\n"))
         rc, out = self._quiet(loop.cmd_status, SimpleNamespace(card=self.card))
         self.assertIn("caveat 候选 kv4_v2", out)          # 拦住的原因要说出来
-        nxt = out.split("下一步：", 1)[1]
+        # 2026-12-03 (A1)：候选列表从「下一步：」挪到独立的「可跑候选」标签下，
+        # 避免与第一行的 plan_next「下一步」打架。断言意图不变：可跑的要在、死路不许在。
+        nxt = out.split("可跑候选", 1)[1]
         self.assertIn("maxn32", nxt)
         self.assertNotIn("kv4_v2", nxt)              # 别把人指向死路
 

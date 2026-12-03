@@ -2647,18 +2647,47 @@ def cmd_status(a):
                  "不进「最强」列表、不可晋升；要声称打赢最强，请换当前最强作 base 重测"
                  % (len(_vs_task), DECISION_VS_TASK_BASELINE), WARN))
     runnable = [c for c in pend if not budget_problems(cands, tags={c.get("id")})]
+    # A1（2026-12-03）：**「下一步」只有一个** —— 以第一行的 plan_next 为准。
+    # 原来这里也打印 "下一步：" + 候选列表，与第一行的 "下一步 ablate" 打架。
+    # 真臂实测：agent 读完这一屏就放弃引擎循环（scripts/moe_impl.py + /tmp/sweep.py）。
+    # 但候选列表**本身是有用的信息**（哪些能跑、被预算/登记门拦住的是哪些），
+    # 所以不删，改成独立标签「可跑候选」——与「下一步」分开读，不再有两个下一步。
     if runnable:
-        print("\n下一步：")
+        print("\n可跑候选（%d 条，按优先级；被拦住的见上面 caveat）：" % len(runnable))
         for c in sorted(runnable, key=lambda x: x.get("priority", 99))[:3]:
-            print("  [%s] %s — %s" % (c.get("priority", "-"), c.get("id"), c.get("hypothesis", "")))
-    else:
-        hint, _needs_forge = next_step_hint(cands, runnable, card.name)
-        if hint:
-            print(hint)
+            print("  [%s] %s — %s" % (c.get("priority", "-"), c.get("id"),
+                                      str(c.get("hypothesis") or "")[:70]))
     # 工具清单：引擎里已有的检查器（check_means / design_space / ablate …）。
     # **能力不可见 = 没有**（REVIEW-2-WIRING-2026-12-02.md）：status 是 agent
     # 的唯一入口，这里不提它就等于不存在 —— C 臂读完「共记录 0 条」就走、
     # opt 手写 7 个脚本，根因都是这个。按当前状态只露 3–5 条（多了不看）。
+    # A3（2026-12-03）：**roofline 摘要进第一屏**。
+    # 真臂实测：agent 不会主动去 cat roofline.json（它决定"改什么"恰恰依赖这个），
+    # 而 `status` 里原来只在工具命令的参数里出现过一次路径。
+    # 若 A2 的自洽门判矛盾，把 blocked_by 也打出来 —— 别让 agent 照错的叙述动手。
+    try:
+        if _ns is not None:
+            _rs = _ns.roofline_state(card)
+            if isinstance(_rs, dict) and _rs.get("done"):
+                _d = _rs.get("diag") or {}
+                _ro = _d.get("roofline") if isinstance(_d.get("roofline"), dict) else {}
+                _gaps = _ro.get("gaps") if isinstance(_ro.get("gaps"), dict) else {}
+                _gs = " ".join("%s=%.2f" % (k, v) for k, v in _gaps.items()
+                               if isinstance(v, (int, float))) if _gaps else ""
+                print("口径      roofline: binding=%s limiter=%s%s%s"
+                      % (_d.get("binding") or "-",
+                         _rs.get("real_limiter") or "-",
+                         ("  " + _gs) if _gs else "",
+                         ("  confidence=" + str(_d.get("binding_confidence")))
+                         if _d.get("binding_confidence") else ""))
+                if _rs.get("blocked_by"):
+                    print(_c("          ⛔ %s" % _rs["blocked_by"], WARN))
+                if _rs.get("selfcheck") == "unknown":
+                    print(_c("          (roofline 无 pmc_crosscheck，无法自洽校验)",
+                             WARN))
+    except Exception:                                   # noqa: BLE001
+        pass
+
     _toolbox = _engine("toolbox")
     if _toolbox is not None:
         # **stage 与「下一步」同源**（2026-12-03 修）：
@@ -2672,10 +2701,13 @@ def cmd_status(a):
         _act = (_plan or {}).get("action") if isinstance(_plan, dict) else None
         _stage_by_plan = (_toolbox.stage_for_tool(_act, None)
                           if (_act and hasattr(_toolbox, "stage_for_tool")) else None)
-        if runnable:
-            _stage = "has_candidate"          # 下一步就是"跑这些候选"
-        elif _stage_by_plan:
-            _stage = _stage_by_plan           # 下一步是 _plan 给的单个动作
+        # A1（2026-12-03）：**`_stage` 只由 plan 反查**，不许被 runnable 覆盖。
+        # 原来 `if runnable: _stage="has_candidate"` 会盖掉 plan 给的 ablate
+        # （has_champion 工具），造成「下一步 ablate + 工具推 check_means」矛盾。
+        if _stage_by_plan:
+            _stage = _stage_by_plan
+        elif runnable:
+            _stage = "has_candidate"
         else:
             _stage = ("has_champion" if best
                       else "has_candidate" if pend else "no_candidate")

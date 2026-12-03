@@ -51,6 +51,7 @@ GROUPS = [
         ("Plugins/ops/engine/selfdev.py", "自研层纪律：diagnose（layer→next_move）/ 四角色守卫 / cost_account / fusion_check / 三状态 / 两证据门 / batch_standings"),
         ("Plugins/ops/engine/toolbox.py", "引擎工具清单的唯一真源：TOOLS 表（id/what/when/cmd）+ 按 stage 渲染（status 用它把已有工具暴露给 agent）"),
         ("Plugins/ops/engine/persist.py", "写回通道（P0 有状态）：attempt 收尾把账本/receipts/knowledge/base/overlay 幂等回写仓库卡 + 读回验证；失败显式、防泄漏"),
+        ("Plugins/ops/engine/strategy_memory.py", "策略记忆数据层：knowledge/strategy_memory.json 的唯一读写入口（load/append/query/as_refuted）；method_options 的死路过滤读它"),
         ("Plugins/ops/engine/paired.py", "四轮 AB/BA 配对测量：奇数轮控→候选、偶数轮候选→控；四轮全过才 improved；每 case 独立 max_regression_pct"),
         ("Plugins/ops/engine/orchestrator.py", "**循环拥有者**：iterate 控制流 + CLI（可 fake 单测）"),
         ("Plugins/ops/engine/driver.py", "兼容 shim：转发到 orchestrator（旧命令/测试仍可用）"),
@@ -102,6 +103,8 @@ GROUPS = [
         ("scripts/variant_forge.py", "从现有 Triton 模板生成**参数化变体**"),
         ("scripts/forge_step.py", "「诊断 → 造变体 → 编译 → 测量」里造+编译的那一环"),
         ("scripts/design_space.py", "枚举 tile 配置并预测哪个好"),
+        ("scripts/branch.py", "K-Branch 生成骨架：空间 → 生成变体 → 体检（**不实现计时**，"
+                              "选优复用 loop.py run 同口径）"),
         ("scripts/method_options.py", "从方法目录里挑「当前瓶颈轴该试哪些方法」：只排序、不判定"),
         ("scripts/fmla_patch.py", "给 FlashMLA-das 打 d=512 支持补丁"),
         ("scripts/minimal_repro.py", "kernel 崩了/算错了，用递减实验定位到根因"),

@@ -1,0 +1,102 @@
+{
+  "schema": 1,
+  "card": "op-moe-layer-l1",
+  "updated": "2026-12-03T12:10:00+08:00",
+  "note": "本卡策略记忆（B1 数据层）。完整 schema 见 docs/WORKFLOW-FIX-PLAN.md §2；写入走 engine/strategy_memory.append，读取走 method_options.py --card。",
+  "entries": [
+    {
+      "scope": "card",
+      "binding": "occupancy",
+      "backend": "triton",
+      "method_id": "compute.launch_config_wave64",
+      "params": {
+        "axes": [
+          "tile",
+          "stage",
+          "num_warps"
+        ],
+        "groups": 6
+      },
+      "verdict": "ineffective",
+      "evidence": "tile/stage/num_warps 6 组全负，极差 39.7%",
+      "ts": "2026-12-03T12:10:00+08:00"
+    },
+    {
+      "scope": "card",
+      "binding": "occupancy",
+      "backend": "triton",
+      "method_id": "compute.register_pressure_control",
+      "params": {
+        "BK": 32
+      },
+      "verdict": "ineffective",
+      "evidence": "BK=32 反而慢 2.2%",
+      "ts": "2026-12-03T12:10:00+08:00"
+    },
+    {
+      "scope": "card",
+      "binding": "latency",
+      "backend": "triton",
+      "method_id": "latency.persistent_scheduler",
+      "params": {},
+      "verdict": "ineffective",
+      "evidence": "慢 18.6%",
+      "ts": "2026-12-03T12:10:00+08:00"
+    },
+    {
+      "scope": "card",
+      "binding": "latency",
+      "backend": "triton",
+      "method_id": "latency.split_k_streamk",
+      "params": {
+        "K": 1024
+      },
+      "verdict": "failed",
+      "evidence": "K=1024 太短，三票否决",
+      "ts": "2026-12-03T12:10:00+08:00"
+    },
+    {
+      "scope": "card",
+      "binding": "memory",
+      "backend": "triton",
+      "method_id": "memory.fusion_combine",
+      "params": {},
+      "verdict": "ineffective",
+      "evidence": "bf16 atomic 流量相等，RMW 更贵 → 持平也输",
+      "ts": "2026-12-03T12:10:00+08:00"
+    },
+    {
+      "scope": "card",
+      "binding": "memory",
+      "backend": "triton",
+      "method_id": "memory.gather_compress",
+      "params": {},
+      "verdict": "ineffective",
+      "evidence": "单 kernel -0.84%，端到端 +3.2%",
+      "ts": "2026-12-03T12:10:00+08:00"
+    },
+    {
+      "scope": "card",
+      "binding": "occupancy",
+      "backend": "triton",
+      "method_id": "backend.triton_vgpr_limit",
+      "params": {
+        "waves_per_eu": "1-4",
+        "maxnreg": "unsupported"
+      },
+      "verdict": "failed",
+      "evidence": "Triton 无法压 VGPR<64（waves_per_eu 1-4 恒 79，maxnreg 不支持）",
+      "ts": "2026-12-03T12:10:00+08:00"
+    },
+    {
+      "scope": "card",
+      "binding": "mixed",
+      "backend": "triton",
+      "method_id": "measure.event_isolated_claim",
+      "params": {},
+      "verdict": "failed",
+      "evidence": "小算子上 38.6µs vs 9.3µs，不可混比",
+      "ts": "2026-12-03T12:10:00+08:00"
+    }
+  ]
+}

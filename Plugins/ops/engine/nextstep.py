@@ -514,6 +514,161 @@ def task_definition_dir(card):
     return None, []
 
 
+#: A2 自洽门识别的资源名（叙述口径）。PMC 侧的 `likely_limiter` / 驻留数也
+#: 归一到这几个短名，两边才能比。只认这 5 个：pmc_crosscheck 目前只对
+#: LDS/VGPR 给驻留数，HBM/L2/occupancy 是叙述里常见的「背锅候选」——
+#: agent 会照叙述走，所以它们也要能判矛盾。
+_ROOFLINE_RESOURCES = ("lds", "vgpr", "hbm", "l2", "occupancy")
+
+#: 资源名别名 → 短名（pmc_tools/derive/叙述各写各的：lds / lds_bytes / shared…）。
+_RESOURCE_ALIAS = {
+    "lds": "lds", "lds_bytes": "lds", "lds_bytes_pmc": "lds",
+    "lds_bytes_model": "lds", "shared": "lds", "shared_memory": "lds",
+    "smem": "lds", "vgpr": "vgpr", "vgprs": "vgpr", "arch_vgpr": "vgpr",
+    "arch_vgpr_pmc": "vgpr", "register": "vgpr", "registers": "vgpr",
+    "hbm": "hbm", "dram": "hbm", "l2": "l2", "l2_cache": "l2",
+    "occupancy": "occupancy", "occupancy_limit": "occupancy",
+}
+
+#: blocked_by / selfcheck_why 文案里的写法。
+_RESOURCE_LABEL = {"lds": "LDS", "vgpr": "VGPR", "hbm": "HBM",
+                   "l2": "L2", "occupancy": "occupancy"}
+
+#: 从叙述里抓资源名。**不要求尾边界**：真实文件里写的是 `LDS32KB`
+#: （S 后面直接跟数字，`\bLDS\b` 抓不到），漏抓等于自洽门失效。
+_RESOURCE_RE = re.compile(r"(?i)(?<![a-z0-9_])(lds|vgpr|hbm|l2|occupancy)")
+
+
+def _pmc_num(x):
+    """PMC 计数字段 → 数值；缺失/布尔/非数 → None（**不是 0**）。"""
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return None
+    return int(x) if float(x).is_integer() else x
+
+
+def _show_num(x) -> str:
+    """数值 → 文案写法；缺字段写 `?`（未知不是 0）。"""
+    return "?" if x is None else str(x)
+
+
+def _norm_resource(name) -> str:
+    """资源名归一：`LDS` / `lds_bytes_pmc` / `shared` → `lds`。
+
+    不认识的保留小写原文（调用方再判断认识不认识），空值 → ""。
+    """
+    s = str(name or "").strip().lower().replace("-", "_")
+    if not s:
+        return ""
+    s = _RESOURCE_ALIAS.get(s, s)
+    if s in _ROOFLINE_RESOURCES:
+        return s
+    for tok in _ROOFLINE_RESOURCES:               # 兜底：`vgpr_limit` 这类组合名
+        if tok in s:
+            return tok
+    return s
+
+
+def _narrated_resources(roof: dict) -> list:
+    """叙述句里说的 limiter 资源（按出现顺序去重）。
+
+    只扫 agent 真正会照做的那两句：`layer_why` 与 `ceiling.upgrade_path`。
+    `binding` 是分类字段、不是「谁把驻留卡住」的叙述，不参与。
+    一句资源名都没有 → []：老 roofline / 纯数值叙述都可能这样，**不能当矛盾**。
+    """
+    ceiling = roof.get("ceiling")
+    texts = [roof.get("layer_why"),
+             ceiling.get("upgrade_path") if isinstance(ceiling, dict) else None]
+    out = []
+    for t in texts:
+        if not isinstance(t, str):
+            continue
+        for m in _RESOURCE_RE.finditer(t):
+            r = _norm_resource(m.group(1))
+            if r and r not in out:
+                out.append(r)
+    return out
+
+
+def _pmc_real_limiter(pmc: dict, narrated: list) -> tuple:
+    """PMC 判的真实 limiter → (短名|None, 依据|"", 驻留数 dict, 备注)。
+
+    **`likely_limiter` 优先**：它是 pmc_tools 直出的判据；驻留数只是「按单个
+    资源算的上限」，真去推一遍容易和 PMC 打架。只有它缺了才用
+    `min(residency_by_lds, residency_by_vgpr)` 对应的资源；并列时取叙述里
+    点到的那个（否则 lds）——并列的两个资源都是 limiter，不能因为排序把
+    agent 的说法误判成矛盾。
+    """
+    resid = {"lds": _pmc_num(pmc.get("residency_by_lds")),
+             "vgpr": _pmc_num(pmc.get("residency_by_vgpr"))}
+    likely = _norm_resource(pmc.get("likely_limiter"))
+    if likely:
+        return likely, "likely_limiter", resid, ""
+    known = [(k, v) for k, v in resid.items() if v is not None]
+    if not known:
+        return (None, "", resid,
+                "pmc_crosscheck 既没 likely_limiter 也没 residency_by_lds/vgpr")
+    low = min(v for _, v in known)
+    tied = [k for k, v in known if v == low]
+    pick = next((k for k in tied if k in narrated), tied[0])
+    return pick, "residency_min", resid, ""
+
+
+def roofline_selfcheck(card) -> dict:
+    """A2 自洽门：同一份 roofline.json 里「叙述说的 limiter」vs「PMC 说的」。
+
+    真案例（op-moe-layer-l1，2026-12-02）：叙述写「LDS 64KB 把驻留卡在 1」，
+    同文件 `pmc_crosscheck` 却写 `lds_bytes_pmc=32768` / `residency_by_lds=2` /
+    `residency_by_vgpr=1` / `likely_limiter="vgpr"`。agent 照叙述压 tile（降
+    LDS）→ 实测慢 63.7% / 87.8%（0.3004 / 0.5687 ms）。所以这里做成**机器门**，
+    矛盾就 blocked_by，而不是再补一句「请以后注意」。
+
+    返回字段（**恒定存在**，供 status / plan_next 直接消费）：
+      · real_limiter:  PMC 判的真实 limiter（lds/vgpr/hbm/l2/occupancy）；
+                       pmc_crosscheck 缺失/没数 → None
+      · selfcheck:     "ok"（自洽）/ "mismatch"（矛盾）/ "unknown"（没数据可比）
+      · blocked_by:    矛盾时的中文阻断理由（str；自洽/未知 → ""）
+      · selfcheck_why: 判据说明（status 展示 / 排障用）
+
+    向后兼容：老 roofline 没有 pmc_crosscheck → 不阻塞、selfcheck="unknown"。
+    """
+    out = {"real_limiter": None, "selfcheck": "unknown", "blocked_by": "",
+           "selfcheck_why": ("roofline.json 没有 pmc_crosscheck（老文件/未做 PMC "
+                             "对账），无数据可比，不阻塞")}
+    roof = _read_json(Path(card) / "roofline.json")
+    pmc = roof.get("pmc_crosscheck")
+    if not isinstance(pmc, dict) or not pmc:
+        return out
+    narrated = _narrated_resources(roof)
+    limiter, basis, resid, note = _pmc_real_limiter(pmc, narrated)
+    out["real_limiter"] = limiter
+    if not limiter or limiter not in _ROOFLINE_RESOURCES:
+        # PMC 给了判据但认不出来（例如 none/balanced）：不猜、不阻塞
+        out["selfcheck_why"] = note or (
+            "pmc_crosscheck 的 limiter=%r 不在已知识别表里，跳过对账" % limiter)
+        return out
+    label = _RESOURCE_LABEL.get(limiter, limiter.upper())
+    if not narrated:
+        out["selfcheck_why"] = (
+            "叙述（layer_why/ceiling.upgrade_path）里没提到资源名，无法与 PMC "
+            "对账（PMC: %s，依据 %s）" % (label, basis))
+        return out
+    said = "/".join(_RESOURCE_LABEL.get(r, r.upper()) for r in narrated)
+    if limiter in narrated:
+        out.update(selfcheck="ok",
+                   selfcheck_why="叙述与 PMC 一致：limiter=%s（PMC 依据：%s）"
+                                 % (label, basis))
+        return out
+    out.update(
+        selfcheck="mismatch",
+        blocked_by=("roofline 自相矛盾（叙述说 %s，PMC 说 %s；residency_by_lds=%s "
+                    "residency_by_vgpr=%s），先修 derive/重跑分析"
+                    % (said, label, _show_num(resid["lds"]),
+                       _show_num(resid["vgpr"]))),
+        selfcheck_why=("layer_why/ceiling.upgrade_path 指向 %s，但 pmc_crosscheck "
+                       "的 likely_limiter/residency 判 %s" % (said, label)))
+    return out
+
+
 def roofline_state(card) -> dict:
     """analyze 的产物判据：roofline.json 存在 + layer 是**能往下走**的枚举。
 
@@ -521,27 +676,36 @@ def roofline_state(card) -> dict:
     这里只把它的返回值翻译成「分析做完没有」，不重写第二份判据。
     特别地：`layer=measured/unknown` 一律不许往下走（hygon：「null 是未知，
     不是 0」），返回 done=False + 补分析命令。
+
+    A2 自洽门（2026-12-03）：同一份文件里 layer_why/upgrade_path 的叙述与
+    pmc_crosscheck 的实测判据可能打架，agent 会照叙述走（实测慢 63.7%/87.8%）。
+    这里把 `roofline_selfcheck` 的 selfcheck/real_limiter/blocked_by **并进
+    所有返回路径**（done=False 也带，status 不用按分支拼字段），不改返回类型。
     """
     p = Path(card) / "roofline.json"
+    sc = roofline_selfcheck(card)
     if not p.is_file():
-        return {"done": False, "reason": "missing_file", "layer": None,
-                "why": "缺 %s（分析层没产出：binding/layer/天花板都没有）"
-                       % "roofline.json"}
+        return dict({"done": False, "reason": "missing_file", "layer": None,
+                     "why": "缺 %s（分析层没产出：binding/layer/天花板都没有）"
+                            % "roofline.json"}, **sc)
     sd = _load("selfdev")
     if sd is None:
-        return {"done": False, "reason": "selfdev_missing", "layer": None,
-                "why": "engine/selfdev.py 加载不了，无法判 layer"}
+        return dict({"done": False, "reason": "selfdev_missing", "layer": None,
+                     "why": "engine/selfdev.py 加载不了，无法判 layer"}, **sc)
     try:
         diag = sd.diagnose(card)
     except Exception as e:                                   # noqa: BLE001
-        return {"done": False, "reason": "diagnose_error", "layer": None,
-                "why": "读 roofline.json 失败：%s: %s" % (type(e).__name__, e)}
+        return dict({"done": False, "reason": "diagnose_error", "layer": None,
+                     "why": "读 roofline.json 失败：%s: %s"
+                            % (type(e).__name__, e)}, **sc)
     if not diag.get("ok"):
-        return {"done": False, "reason": diag.get("reason") or "layer_invalid",
-                "layer": diag.get("layer"), "diag": diag,
-                "why": diag.get("why") or "roofline.json 的 layer 不可用"}
-    return {"done": True, "reason": "ok", "layer": diag.get("layer"),
-            "diag": diag, "why": diag.get("why") or ""}
+        return dict({"done": False,
+                     "reason": diag.get("reason") or "layer_invalid",
+                     "layer": diag.get("layer"), "diag": diag,
+                     "why": diag.get("why") or "roofline.json 的 layer 不可用"},
+                    **sc)
+    return dict({"done": True, "reason": "ok", "layer": diag.get("layer"),
+                 "diag": diag, "why": diag.get("why") or ""}, **sc)
 
 
 def _first_shape(card) -> str:
@@ -763,6 +927,76 @@ def deliver_target(card) -> Path:
     except OSError:
         pass
     return card
+
+
+def _known_best_variant(card) -> str | None:
+    """`knowledge/best_known.json` 里记录的当前最强变体名（没有就 None）。"""
+    try:
+        d = json.loads((card / "knowledge" / "best_known.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    best = (d or {}).get("best") or {}
+    for v in best.values():
+        if isinstance(v, dict) and v.get("variant"):
+            return str(v["variant"])
+    return None
+
+
+def _route_eval_hint(card, champ=None, cand=None) -> dict:
+    """A4（2026-12-03）· **路线分流门** —— achieved/achievable 太低时必须先做路线评估。
+
+    ## 为什么（真臂实测）
+
+    `SKILL.md §5.1` 写着：「achieved/achievable < 0.90 且 gap > 1.2 → 先评估手写 HIP
+    再 Triton」。但这只是**散文**，没有任何机器 gate。本卡实测 achieved 42%、
+    gap 2.39（规则明确命中），agent 却全程在 Triton 里调 tile —— 而那正是
+    `method_catalog §八` 记录的已知死路。
+
+    ## 判据
+
+    读 `roofline.json` 的 `achieved_tf` / `achievable_tf` / `gap`：
+    `ratio = achieved/achievable`；`ratio < 0.90` 且 `gap > 1.2` → 需要路线评估。
+
+    ## 产出
+
+    `{"needed": bool, "ratio":..., "gap":..., "why":..., "cmd":...}`
+    **不依赖** `implementations/registry.yaml`（该文件当前不存在），
+    cmd 只给出「评估什么」的指引，结论由 agent 写进 candidates.yaml 的 `route_eval`。
+    """
+    try:
+        d = json.loads((card / "roofline.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"needed": False}
+    if not isinstance(d, dict):
+        return {"needed": False}
+    try:
+        able = float(d.get("achievable_tf"))
+        ach = float(d.get("achieved_tf"))
+        ratio = ach / able if able > 0 else None
+    except (TypeError, ValueError):
+        return {"needed": False}
+    try:
+        gapf = float(d.get("gap")) if d.get("gap") is not None else None
+    except (TypeError, ValueError):
+        gapf = None
+    if ratio is None or ratio >= 0.90 or gapf is None or gapf <= 1.2:
+        return {"needed": False, "ratio": ratio, "gap": gapf}
+    _lim = "-"
+    if isinstance(d.get("pmc_crosscheck"), dict):
+        _lim = str(d["pmc_crosscheck"].get("likely_limiter") or "-")
+    return {
+        "needed": True, "ratio": round(ratio, 4), "gap": gapf,
+        "binding": d.get("binding"), "limiter": _lim,
+        "why": ("achieved/achievable=%.2f（<0.90）且 gap=%.2f（>1.2）—— "
+                "按路线分流规则，**先评估换库/换后端/手写 HIP**，再考虑 Triton 内调参"
+                % (ratio, gapf)),
+        "cmd": ("# 路线评估（不是继续调 Triton 参数）：\n"
+                "# 1) roofline: binding=%s limiter=%s ratio=%.2f gap=%.2f\n"
+                "# 2) 候选后端：lightop / aiter / hipBLASLt / tilelang / HIP 手写\n"
+                "#    （本机可用性见 docs/OPTIMIZATION-SOP.md §2 第 ④ 步）\n"
+                "# 3) 把结论写进 %s/candidates.yaml 的 route_eval 后重跑 next"
+                % (d.get("binding"), _lim, ratio, gapf, card)),
+    }
 
 
 def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
@@ -1019,6 +1253,49 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
 
         # ⑥ ablate：有冠军但缺归因（runs/ablate 空/没有该冠军的记录）
         ab = ablate_state(card, tag)
+
+        # B5（2026-12-03）：**冠军必须可运行**，否则 ablate 一定失败、且 agent 会从零重写。
+        # 真臂实测：`base.json`/账本里冠军是 impl-b(0.1755)，但 impl-b 不在
+        # `_common.VARIANTS`、源码没持久化 → `ablate --champion impl-b` 跑不了
+        # → agent 只能从 impl-a 重写，pub-4096 差 0.9% 收场（impl-b 只差 0.17%）。
+        # 判据：冠军 tag 必须在 `implementable_variants(card)` 里。
+        # 处理：推 `implement`（先恢复冠军），并在 why 里写清两条恢复路径。
+        if not ab["done"] and tag:
+            _runnable_vs = implementable_variants(card)
+            if _runnable_vs and tag not in _runnable_vs:
+                _kl = _known_best_variant(card) or ""
+                return mk(
+                    "implement",
+                    _head + "，但这个冠军**当前不可运行**：%r 不在本卡能跑的变体里"
+                    "（现有：%s）。先恢复冠军源码再谈归因 —— 否则 ablate 必失败、"
+                    "你只能从零重写（上一轮就是这样丢了 0.9%% 的差距）。"
+                    "两条恢复路径：① 若 `.artifacts/` 或 `variants/%s.json` 还在，"
+                    "重跑一次 persist 会写回源码并注册；② 否则把实现写入 "
+                    "`baselines/%s.py` 并在 `_common.py::VARIANTS` 注册后重跑 next。"
+                    % (tag, ", ".join(sorted(_runnable_vs)[:6]), tag, tag),
+                    _loop_cmd(card, "status"),
+                    upstream=[_rel(cid, "_common.py")],
+                    downstream=[_rel(cid, "baselines/%s.py" % tag)],
+                    tag=tag, champion_ms=c_ms,
+                    runnable_variants=sorted(_runnable_vs)[:12],
+                    known_best_variant=_kl or None)
+
+            # A4（2026-12-03）：**路线分流门** —— 本卡 achieved/achievable 很低时，
+            # 必须先评估「换库/换后端/手写 HIP」，别直接进 ablate/tile 调参。
+            # 真臂实测：achieved 42%、gap 2.39，SKILL §5.1 规则本应命中
+            # 「先评估手写 HIP」，但没有任何机器 gate，agent 全程 Triton tile（P2 死路）。
+            _route = _route_eval_hint(card, champ, cand)
+            if _route.get("needed"):
+                return mk(
+                    "implement",
+                    _head + "，但**先做路线评估**（不是继续调 Triton 参数）："
+                    + _route["why"] + "。评估完把结论写进 candidates.yaml 的 "
+                    "`route_eval` 再 next。",
+                    _route["cmd"],
+                    upstream=[_rel(cid, "roofline.json")],
+                    downstream=[_rel(cid, "candidates.yaml")],
+                    tag=tag, champion_ms=c_ms, route_eval=_route)
+
         if not ab["done"]:
             methods = [m for m in (cands.get("methods") or []) if isinstance(m, dict)]
             _why = _head + "，但还没有归因（%s）—— 消融回答「哪个改动真有效」" % ab["why"]

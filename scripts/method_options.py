@@ -98,13 +98,16 @@ def options(axis=None, binding=None, metrics=None, features=None,
 
     metrics: {metric_name: normalized_value 0..1}，没有就传 None
     features: 本机可用特性集合（如 {"hcu_mmac"}），None = 不检查
-    known_refuted: 已实测否掉的方法 id 集合，会标 blocked_by
+    known_refuted: 已实测否掉的方法（id 集合，或 {method_id: 理由}），会标 blocked_by
     """
     reg = registry or load_registry()
     methods = reg["methods"]
     coupled = reg.get("coupled_methods") or []
     axes = resolve_axes(axis, binding)
     metrics = metrics or {}
+    # 兼容两种入参：老调用方给 set（只有 id）；strategy_memory.as_refuted 给 dict
+    # （method_id → 带 evidence 的理由）。成员资格都走下面的 set。
+    refuted_reasons = known_refuted if isinstance(known_refuted, dict) else {}
     known_refuted = set(known_refuted or ())
 
     # 方法 → 它参与的耦合组
@@ -134,9 +137,10 @@ def options(axis=None, binding=None, metrics=None, features=None,
             reasons.append("trigger %s(%s): %s" % (tm, direction, why))
         else:
             reasons.append("无触发指标（%s）" % direction)
-        # 3) 已知死路
+        # 3) 已知死路（新记忆带 evidence 理由；老格式只有 id → 用兜底文案）
         if mid in known_refuted:
-            blocked.append("本卡已实测否掉（见 method_catalog §八）")
+            blocked.append(refuted_reasons.get(mid)
+                           or "本卡已实测否掉（见 method_catalog §八）")
         # 4) 耦合
         cp = []
         for grp in by_id.get(mid, []):
@@ -161,17 +165,81 @@ def options(axis=None, binding=None, metrics=None, features=None,
     return out
 
 
-def known_refuted_from_card(card: Path) -> set:
-    """从卡的 knowledge / candidates.yaml 里读「已实测否掉」的方法 id。"""
-    got = set()
-    for f in (card / "knowledge" / "refuted_methods.json",
-              card / "refuted_methods.json"):
+#: 卡内「已实测否掉」的负知识文件（老路径在前；新数据层会覆盖它的理由）。
+REFUTED_FILES = ("knowledge/refuted_methods.json", "refuted_methods.json")
+
+
+def _refuted_reason(entry: dict) -> str:
+    """一条负知识记忆 → blocked_by 里的人话理由（带 verdict + evidence）。"""
+    verdict = entry.get("verdict") or "?"
+    ev = str(entry.get("evidence") or "").strip()
+    return "本卡已实测否掉（verdict=%s）%s" % (verdict, "：" + ev if ev else "")
+
+
+def _read_refuted_file(path: Path) -> dict:
+    """读一份负知识文件 → `{method_id: reason}`。
+
+    兼容两种格式（老格式只有 id 列表；本卡写的是带证据的新格式）：
+      · `{"methods": ["compute.x", ...]}`
+      · `{"entries": [{"method_id": ..., "verdict": ..., "evidence": ...}, ...]}`
+    """
+    try:
+        d = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(d, dict):
+        return {}
+    out = {}
+    for e in d.get("entries") or ():
+        if isinstance(e, dict) and e.get("method_id"):
+            out[str(e["method_id"])] = _refuted_reason(e)
+    for mid in d.get("methods") or ():
+        if isinstance(mid, str):
+            out.setdefault(mid, "本卡已实测否掉")
+    return out
+
+
+def _strategy_memory():
+    """按路径加载 `engine/strategy_memory.py`（`_loader` 是唯一实现）。
+
+    `python3 -I` 下 engine/ 不在 sys.path，测试也按路径加载本模块 ——
+    所以不能裸 `import engine.strategy_memory`（Plugins/ops 不是包）。
+    """
+    engine = ROOT / "Plugins" / "ops" / "engine"
+    if not (engine / "strategy_memory.py").is_file():
+        return None
+    if str(engine) not in sys.path:
+        sys.path.insert(0, str(engine))
+    try:
+        import _loader
+        return _loader.sibling("strategy_memory")
+    except Exception:                     # noqa: BLE001 — 记忆读挂了不该让选方法整个失败
+        return None
+
+
+def known_refuted_from_card(card: Path) -> dict:
+    """从卡的 knowledge 里读「已实测否掉」的方法 → `{method_id: reason}`。
+
+    数据源（后者覆盖前者，因为更新）：
+      ① 老路径：`knowledge/refuted_methods.json`（或卡根同名文件）；
+      ② 新数据层：`engine/strategy_memory.py::as_refuted(card)`
+         （读 `<卡>/knowledge/strategy_memory.json`）。
+
+    返回 dict 而不是 set：`options()` 只用成员资格（`set(dict)` 就是 id 集合），
+    但合并时新记忆（含 verdict/evidence 理由）要能覆盖老文件里的旧理由。
+    """
+    card = Path(card)
+    got = {}
+    for rel in REFUTED_FILES:
+        f = card / rel
         if f.is_file():
-            try:
-                d = json.loads(f.read_text(encoding="utf-8"))
-                got |= set(d.get("methods") or ())
-            except (OSError, ValueError):
-                pass
+            got.update(_read_refuted_file(f))
+    mem = _strategy_memory()
+    if mem is not None:
+        try:
+            got.update(mem.as_refuted(card))
+        except Exception:                 # noqa: BLE001 — 坏记忆不拖垮 CLI（load 会显式抛）
+            pass
     return got
 
 
@@ -188,7 +256,8 @@ def main(argv=None) -> int:
     ap.add_argument("--features", default=None,
                     help="逗号分隔的可用特性，如 hcu_mmac,fp8_bf8")
     ap.add_argument("--registry", default=None)
-    ap.add_argument("--limit", type=int, default=8)
+    ap.add_argument("--limit", type=int, default=8,
+                    help="最多显示几条候选（已知死路不占名额，总是附加在后面）")
     ap.add_argument("--json", action="store_true", dest="json_out")
     ap.add_argument("--list-all", action="store_true", dest="list_all")
     a = ap.parse_args(argv)
@@ -208,9 +277,14 @@ def main(argv=None) -> int:
                  "name": v.get("name")} for k, v in reg["methods"].items()]
         rows.sort(key=lambda x: (x["axis"], x["priority"] or 99, x["method_id"]))
     else:
-        rows = options(axis=a.axis, binding=binding, metrics=metrics,
+        cand = options(axis=a.axis, binding=binding, metrics=metrics,
                        features=features, registry=reg,
-                       known_refuted=refuted)[:a.limit]
+                       known_refuted=refuted)
+        # `--limit` 只截「候选」：已知死路不占候选名额，但必须让 agent 看见 ——
+        # 这是 B3 的读点本身；默认 limit=8 会把排在末尾的 ⛔ 条目全挤出窗口，
+        # 那样「读了 refuted_methods.json」等于没读。
+        rows = cand[:a.limit] + [r for r in cand[a.limit:]
+                                 if not r.get("applicable", True)]
 
     if a.json_out:
         print(json.dumps({"ok": bool(rows), "binding": binding,
