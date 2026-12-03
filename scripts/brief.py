@@ -169,6 +169,29 @@ def _load_json(path: Path):
         return None
 
 
+
+
+def _load_yaml(path):
+    """读 YAML（没有 PyYAML 时退回极简解析）。失败返回 None。"""
+    try:
+        import yaml
+        with open(path, encoding="utf-8") as f:
+            return yaml.safe_load(f)
+    except Exception:                                 # noqa: BLE001
+        pass
+    try:
+        # 极简：只处理 `candidates:` 下的 `- id: xxx`
+        out = {"candidates": []}
+        cur = None
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                st = line.strip()
+                if st.startswith("- id:"):
+                    cur = {"id": st.split(":", 1)[1].strip().strip(chr(34) + chr(39))}
+                    out["candidates"].append(cur)
+        return out
+    except OSError:
+        return None
 def _lines(path: Path):
     return _read_text(path).splitlines() if path.is_file() else []
 
@@ -327,6 +350,19 @@ def read_persisted_variants(card: Path) -> list:
     if not d.is_dir():
         return []
     registered = set(_variants(card))
+    # ★ 2026-12-03 A4：`registered` 光看 VARIANTS 不够 —— VARIANTS 里有，
+    # 但 candidates.yaml 队列里没有的 tag，跑了也会被 `loop.py run` 拒（rc=2
+    # 「不在队列里」）。真臂实测：impl-d 曾同时在 VARIANTS 与 variants/ 里，
+    # 但账本记录不可信（impl=bench/ab.py:_measure），brief 却把它写成「直接用」。
+    # 所以要求**双注册**：VARIANTS 有 + candidates 队列有。
+    _qids = set()
+    try:
+        _cd = _load_yaml(card / "candidates.yaml") or {}
+        for _c in (_cd.get("candidates") or []):
+            if isinstance(_c, dict) and _c.get("id"):
+                _qids.add(str(_c["id"]))
+    except Exception:                                 # noqa: BLE001
+        _qids = set()
     out = []
     for p in sorted(d.glob("*.json")):
         doc = _load_json(p)
@@ -340,7 +376,7 @@ def read_persisted_variants(card: Path) -> list:
             and not isinstance(ms, bool) else None,
             "impl_path": str(doc.get("impl_path") or ""),
             "entry": str(doc.get("entry") or ""),
-            "registered": tag in registered,
+            "registered": tag in registered and (not _qids or tag in _qids),
             "ts": str(doc.get("ts") or ""),
         })
     # 最快的排前面；ms 缺失的排最后（稳定排序，保证幂等）

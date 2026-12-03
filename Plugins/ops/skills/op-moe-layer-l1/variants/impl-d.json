@@ -1,9 +1,0 @@
-{
-  "tag": "impl-d",
-  "impl_path": "baselines/impl-d.py",
-  "entry": "evaluate",
-  "sha256": "0f13685533da2b62a3ea6ab52bc420450861551529e4c6feadf7b12a54330afb",
-  "ms": 0.17719949781894684,
-  "source": "persisted-by-persist",
-  "ts": "2026-12-03T05:12:16"
-}

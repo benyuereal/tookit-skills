@@ -4678,7 +4678,11 @@ def cmd_run(a):
                 "ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "card": card.name,
                 "tag": v["tag"], "skv": run.get("skv"),
                 "direction": (declared.get(_cid_of(v["tag"])) or {}).get("direction"),
-                "shape": ab.get("shape", {}),
+                # 2026-12-03 修：原来写 `ab.get("shape", {})` 是整个 dict，
+                # 但账本 schema 的 `shape` 是**字符串档位名**（见 4747 行的 shape_key）。
+                # 后果：`_best_ms` 按 shape 建索引时拿到 dict 的 repr，
+                # 与 knowledge/bench_std 的 "pub-2048" 永远对不上 → brief 按错档统计。
+                "shape": _run_shape,
                 "base_ms": run["base_ms"], "base_mad": run.get("base_mad", 0.0),
                 # 纪律 3：基线必须**同窗口重测**。ab.py 每轮重测 base（retested）；
                 # ledger 表示用了账本旧分母（此时 Δ 不许写进报告结论）。

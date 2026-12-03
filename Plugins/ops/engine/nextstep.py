@@ -162,13 +162,43 @@ def read_records(card: Path) -> list:
 def claimable(rec: dict) -> bool:
     """这条记录算不算"可 claim 的实测"。
 
-    只认 event_isolated 口径、且真的形成了决定。`back_to_back` 永远不可 claim
-    （见 loop.py 的口径说明）；`INCONCLUSIVE` 是噪声，不构成基线。
+    **判据是 `measure_mode.claimable`（唯一真源），不是硬编码的某个模式名。**
+
+    2026-12-03 修（A2）：原实现写死 `!= "event_isolated"` → `event_batched`
+    的记录被静默排除在 claimable 之外。但 `event_batched` 是**本卡
+    `defaults.bench_args` 实际在用的口径**（且 `measure_mode.py` 明确
+    claimable=True），后果是：
+      · `n_claimable` 恒为 0（真臂实测 status 显示「可 claim 0」）
+      · `candidates.yaml` 里 7 条真实测过的候选永远进不了 claim 流程
+    同一份代码里 `paired.py` / `card_doctor.py` 各有自己的一份 CLAIMABLE_MODES，
+    三处不一致（`end_to_end` 只在一处），所以这里统一调权威函数。
     """
-    if str(rec.get("measure_mode")) != "event_isolated":
+    if not _claimable_mode(str(rec.get("measure_mode"))):
         return False
     dec = str(rec.get("decision") or "")
     return _decisions().is_accepted_or_calibration(dec)
+
+
+def _claimable_mode(mode: str) -> bool:
+    """调 `scripts/measure_mode.py::claimable`（唯一真源）。
+
+    import 失败时**保守退化**为只认 event_isolated（而不是放行一切）——
+    fail-closed 优于 fail-open。
+    """
+    try:
+        import importlib.util as _ilu
+        p = _REPO / "scripts" / "measure_mode.py"
+        if not p.is_file():
+            raise FileNotFoundError(str(p))
+        if "_measure_mode_for_ns" in sys.modules:
+            return bool(sys.modules["_measure_mode_for_ns"].claimable(mode))
+        spec = _ilu.spec_from_file_location("_measure_mode_for_ns", str(p))
+        m = _ilu.module_from_spec(spec)
+        sys.modules["_measure_mode_for_ns"] = m
+        spec.loader.exec_module(m)
+        return bool(m.claimable(mode))
+    except Exception:                                 # noqa: BLE001
+        return mode == "event_isolated"
 
 
 def rec_shape_name(rec: dict) -> str:
@@ -1017,6 +1047,326 @@ def analyze_need(card, rs=None) -> list:
 
 
 
+# ---------------------------------------------------------------- 死锁 A/B 判据
+#
+# ★ 2026-12-03 死锁 A：「paired 把自己配给自己」。
+#   无冠军分支取「账本里最好的一条」当 candidate，又拿 `defaults.base` 当 control；
+#   两者同源时（calibration 轮的 baseline-ref 正是 defaults.base）→ 命令自比 →
+#   `paired.py` rc=2「--control 与 --candidate 是同一个 tag」→ 下一轮还是同一句。
+#
+#   修法选 **A2（cmd="" + need）**，不选 A1（改推 ab_test）：
+#     · A1 的 ab_test 命令在这里**必然也是坏命令**：`runnable` 只收「变体已实现
+#       且还没跑过」的 pending 候选，而自比场景的前提恰恰是**队列空/该变体已跑过**
+#       —— 推 run 只会得到一条重复记录（拿同一个实现跟自己比），既烧 GPU 又不产生
+#       新信息，等于把 fail-guaranteed 换个壳。
+#     · hengon 的纪律：配对要两个**不同**实现（control 与 candidate 解析到同一个
+#       变体时 paired.py 自己也会 rc=2）。第二个对照组只能由人从卡设计里指定
+#       （选错就是拿两个不同基线比，这正是既有注释要防的）。
+#     ⇒ 引擎不编第二个基线，如实说「缺对照组」。
+#
+# ★ 死锁 B：「explore --apply 无候选可写」。
+#   队列空 + 无冠军时无条件推 `explore --apply`，但 explore 自己也可能出不了题
+#   （最硬的一条：`explore_report()` 拿不到档位时**直接返回 0 条**）→ rc=1、
+#   不改任何产物 → 下一轮还是同一句。**引擎不许推荐保证失败的命令**
+#   （fail-closed 优于 fail-guaranteed）。
+
+#: atlas 卡目录（判断「有没有 floor 来源」的第二个位置，与 floor.py 同源）。
+_ATLAS_CARDS = _REPO / "Plugins" / "ops" / "op-atlas" / "cards"
+
+
+def _has_floor_source(card) -> bool:
+    """这张卡**有没有** explore 能用的地板来源（derive 模型 / atlas 卡）。
+
+    只看「文件/登记在不在」，**不跑 derive**（`plan_next` 每次 next 都会调，
+    起子进程不可接受）。判据与 `engine/floor.py::resolve(sources=("derive","atlas"))`
+    的两个来源一一对应：
+      · derive：`contract.yaml` 的 op 在 `floor.DERIVE_MODEL` 里登记过，且有档位；
+      · atlas ：`op-atlas/cards/<atlas_id>.yaml` 存在（floor.py 的 `atlas_spec` 第一步）。
+    """
+    try:
+        cardio = _load("card")
+        shapes = cardio.load_shapes(card) or {}
+        contract = cardio.load_contract(card) or {}
+        op = str(contract.get("op") or "")
+        model = (getattr(_load("floor"), "DERIVE_MODEL", {}) or {}).get(op)
+        if model and shapes:
+            return True
+    except Exception:                                        # noqa: BLE001
+        pass
+    try:
+        return (_ATLAS_CARDS / ("%s.yaml" % _load("card").atlas_id(card))).is_file()
+    except Exception:                                        # noqa: BLE001
+        return False
+
+
+def explore_cannot_propose(card, variants=None) -> tuple:
+    """explore **必然出不了题**吗？返回 (bool, 缺什么)。
+
+    **判据要窄**（失败关闭的边界：只覆盖确定失败），三条与
+    `engine/cli.py::explore_report()` / `engine/propose.py` 的早退条件对应：
+
+      ① 拿不到档位（shapes.yaml 为空）→ `explore_report` 直接返回 proposals=[]
+         （`pick_shape()` 返回 None 就 return）。
+      ② 攻击面白名单为空 → `propose.allow()` 会把每一条方向都拒掉。
+      ③ 没有已实现变体 **且** 没有地板来源 → 规则 0（校准候选）出不来，
+         而 `propose()` 在「既没有 derive 模型也没有 floor」时直接 return out。
+
+    取不到/判不出时一律返回 False（**按能出题处理**）—— 宁可保留原命令，
+    也不把一条可能能跑的路径挡死。只有三条里任一成立才判「必然失败」。
+    """
+    try:
+        shapes = _load("card").load_shapes(card) or {}
+    except Exception:                                        # noqa: BLE001
+        shapes = {}
+    if not shapes:
+        return True, "shapes.yaml 没有任何档位 —— explore 拿不到档位，"
+    try:
+        _sig_mod = _load("signals")
+        surfaces = _sig_mod.load_surfaces()
+    except Exception:                                        # noqa: BLE001
+        _sig_mod, surfaces = None, None
+    if surfaces is not None and not surfaces:
+        return True, "攻击面白名单（surfaces.yaml）为空 —— explore 出不了任何方向，"
+    if variants is None:
+        variants = implementable_variants(card)
+    # ③ 逐条对齐 `propose()` 的**两条产出口**（除此之外它产 0 条）：
+    #    · 规则 0：`achieved_us` 为空 **且** 有已实现变体 → 校准候选；
+    #    · 其余规则：需要 `roof`（derive）或 `floor_src`（atlas 地板）。
+    # 两者都不成立 ⇒ `propose()` 必在早退处返回 0 条。
+    # 注意 `achieved_us` 来自 runs/loop（纯文件读，不起子进程），可以放心算。
+    _achieved = None
+    if _sig_mod is not None:
+        try:
+            _achieved = _sig_mod.achieved_us(card)
+        except Exception:                                    # noqa: BLE001
+            _achieved = None          # 算不出 ⇒ 当「没有实测」处理（按能出题）
+    _rule0 = (_achieved is None) and bool(variants)
+    if _rule0 or _has_floor_source(card):
+        return False, ""
+    _why = ["既没有可用的地板来源（derive 模型 / atlas 卡）—— 除校准外的规则都缺输入"]
+    if _achieved is not None:
+        _why.append("而账本里已有实测，explore 的校准候选（规则 0）也不再出题")
+    if not variants:
+        _why.append("卡里也没有已实现的变体可作校准基线")
+    return True, "，".join(_why) + "，"
+
+
+def direction_plan(card, cid, variants=None) -> dict:
+    """direction 分支的 `cmd` / `need` / `blocked_by`（死锁 B 的 fail-closed 出口）。
+
+    · 能出题 → 原样给 `explore --apply`（**正常卡行为完全不变**）；
+    · 必然出不了题 → `cmd=""` + `need`（人给方向/补输入）+ `blocked_by`，
+      不再推一条 100% 失败的命令。
+
+    need 只写「缺什么、落到哪」，**不写瓶颈/该改哪里**（不泄题）。
+    """
+    cannot, why = explore_cannot_propose(card, variants)
+    if not cannot:
+        return {"cmd": _command("explore", repo=_REPO, card=card),
+                "need": [], "blocked_by": [], "why_suffix": ""}
+    name = Path(card).name
+    return {
+        "cmd": "",
+        "blocked_by": ["%s—— 引擎出不了题（不给保证失败的命令）" % why.rstrip("，")],
+        "need": _need(
+            "%s 的出题输入（下面缺哪样补哪样）" % name,
+            "① 形状档位：%s（explore 按档位采信号；没有档位什么都算不出）"
+            % _rel(name, "shapes.yaml"),
+            "② 至少一个已实现变体：写进 %s 的 VARIANTS，"
+            "或在 %s 里登记一条带 variant 的候选"
+            % (_rel(name, "_common.py"), _rel(name, "candidates.yaml")),
+            "③ 或者一个可用的地板来源：%s 里登记 derive 模型，"
+            "或补 %s 的 floor_inputs"
+            % (_rel(name, "contract.yaml"), "Plugins/ops/op-atlas/cards/<atlas-id>.yaml"),
+            "或者直接给方向：在 %s 的 directions: 段写一条方向 + 该改哪个变体"
+            % _rel(name, "candidates.yaml"),
+        ),
+        "why_suffix": " —— 但 **explore 现在必然出不了题**（%s），命令只会 rc=1 "
+                      "且不改任何产物；缺的输入见下" % why.rstrip("，"),
+    }
+
+
+def paired_control_problem(card, cands, tag, control) -> tuple:
+    """paired 的 control 能不能当**对照组**？返回 (problem, need)。
+
+    problem 为 "" 表示可以用。两类问题（都 fail-closed：不编命令）：
+      · 没有 `defaults.base` —— `--control` 的值补不出来（既有行为，保留）；
+      · control 与 candidate 解析到**同一个变体** —— 配对没有对象（死锁 A）。
+        注意 tag 可能是候选 id（`c1`）而 control 是变体名（`v1`），反过来也可能；
+        所以两边都先解析成**变体名**再比，不能只比字符串。
+    """
+    if not control:
+        return ("candidates.yaml 没有 defaults.base —— paired 的 --control "
+                "没法自己补出来",
+                _need("对照组变体名（这次要跟哪个基线比）",
+                      "写到：%s 的 defaults.base" % _rel(Path(card).name,
+                                                       "candidates.yaml")))
+    def _variant_of(x):
+        """候选 id → variant；已经是变体名就原样返回。"""
+        for c in ((cands or {}).get("candidates") or []):
+            if isinstance(c, dict) and str(c.get("id")) == str(x):
+                return str(c.get("variant") or "")
+        return str(x)
+
+    ctrl_v = _variant_of(control)
+    cand_v = _variant_of(tag)
+    if ctrl_v and cand_v and ctrl_v == cand_v:
+        return ("control %r 与 candidate %r 解析到同一个变体 %r —— 配对没有对象"
+                % (control, tag, ctrl_v),
+                _need(
+                    "**另一个**对照组变体（与候选 %r 不同的实现）" % cand_v,
+                    "写进：%s 的 defaults.base（当前值 %r 与候选同源，不能用）"
+                    % (_rel(Path(card).name, "candidates.yaml"), control),
+                    "或者：把另一个基线实现登记成一个变体"
+                    "（%s 的 VARIANTS）再把它写成 defaults.base" % "candidates.yaml",
+                ))
+    return "", []
+
+
+# ---------------------------------------------------------------- 死锁 C 判据
+#
+# ★ 2026-12-03 死锁 C：「全新卡永远拿不到第一个冠军」。
+#
+# 现象：新卡 knowledge 为空、只有题面基线；v1 快 40% 却被 `_downgrade_decision`
+# 降级成 `ACCEPTED_VS_TASK_BASELINE`（防假胜利，**设计正确**）→ `champion_of()`
+# 返回 None → ablate/isa/promote/deliver/sediment 全部不可达。
+#
+# 根因不是降级判据错，是**缺一个「首轮冠军」的合法口径**：全新卡根本不存在
+# 「当前最强」可比，要求它先赢一个不存在的东西 = 永远起不了步。
+#
+# 修法（C1 + C3 组合）：
+#   · C1  `has_current_best()` False 时（= 卡里没有可当参照的当前最强），
+#         `is_first_champion()` 通过**四道记录级判据**的记录可以当冠军；
+#   · C3  即使 C1 不通过，`plan_next` 也必须给出**明确的 blocked_by**
+#         说清「需要先确立当前最强」，而不是让后半段静默不可达。
+#
+# **语义边界（写死在这里，评审就盯这一段）**：
+#   首轮冠军**只用于让 nextstep 的冠军链起步**。它不改变：
+#     · `is_accepted()`            —— 弱基线判定仍然**不是**真接受；
+#     · promote                    —— `can_promote()` 的 ④' 仍然拒绝弱基线记录；
+#     · distill/knowledge          —— 采纳规则不经过这里；
+#     · atlas / 方法状态 / standings；
+#   而 `deliver`/`sediment` 的产物仍按原判据生成，只是**入口可达了**。
+
+#: 首轮冠军必须完整的五元组键（与 `scripts/distill_knowledge.py::FIVE_KEYS`
+#: 同一口径）。缺一格就不能当冠军 —— 与「口径不全的数不进知识/交付物」同原则。
+FIVE_KEYS = ("caliber_sha256", "impl_sha256", "sclk_mhz", "contention",
+             "denominator_variant")
+
+
+def _num(x) -> bool:
+    """真数字（排除 bool：`isinstance(True, int)` 是 True，会骗过数值判断）。"""
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
+def five_tuple_missing(rec: dict) -> list:
+    """记录的五元组缺哪些格。空 list = 完整。**不补不猜**。"""
+    five = (rec or {}).get("five_tuple")
+    if not isinstance(five, dict):
+        return list(FIVE_KEYS)
+    return [k for k in FIVE_KEYS if five.get(k) in (None, "")]
+
+
+def current_best_card(card, know=None) -> dict | None:
+    """knowledge 里的**当前最强**（跨档位取最小 ms）：`{variant, ms, shape}` 或 None。
+
+    `has_current_best()` 只回答「有没有」；这个函数回答「是谁、多少」——
+    因为 nextstep 的 why/blocked_by 要说清 agent 该跟谁比（不说具体值，
+    agent 只能回去读 knowledge，等于把判断又推回给它）。
+    """
+    if know is None:
+        know = read_knowledge(card)
+    best = None
+    for shape, e in knowledge_best(know).items():
+        ms = (e or {}).get("ms")
+        if not _num(ms):
+            continue
+        if best is None or float(ms) < best["ms"]:
+            best = {"variant": str((e or {}).get("variant") or "?"),
+                    "ms": float(ms), "shape": shape}
+    return best
+
+
+def has_current_best(card, know=None) -> bool:
+    """这张卡**有没有**可当「当前最强」的参照？
+
+    判据只有一条来源（宁缺毋滥）：`knowledge/best_known.json` 里有**带数值**的
+    最好成绩。理由：
+      · `defaults.base` 是题面基线，不是「当前最强」（它正是被降级的那个分母）；
+      · `runs/loop/base.json` 是引擎晋升的基线 —— 但晋升只发生在冠军链里，
+        全新卡不会有它；有它就说明曾经有过冠军，不由本函数负责；
+      · knowledge 的 `ms: null` 是「未测」，**不是** 0（本仓一贯口径）。
+
+    读不到/格式不认识 → False（fail-closed：不能当首轮冠军）。
+    """
+    return current_best_card(card, know) is not None
+
+
+def is_first_champion(rec: dict) -> bool:
+    """这条**弱基线**记录能否当「首轮冠军」（★ 死锁 C 的 C1）。
+
+    四道记录级判据，缺一不可 —— 任一条不过就 False（fail-closed）：
+
+      ① 判定名在白名单里（`decisions.is_first_champion_decision`）：
+         目前只有 `ACCEPTED_VS_TASK_BASELINE`；将来新加的 `ACCEPTED_VS_*`
+         默认不能（要显式加进 decisions 的白名单，一处评审）。
+      ② 五元组完整：口径不全的数不能当冠军，正如不能进知识/交付物。
+      ③ `significant is True`：噪声里的「快」不是冠军。
+      ④ `acc_ok is True`：没有精度证据不能当冠军（**这就是防假胜利的那一条**）。
+
+    `cand_ms < base_ms` 这一条**不在这里判**：降级判定 `ACCEPTED_VS_TASK_BASELINE`
+    本身已经蕴含「显著快于题面基线」（它是 `decide()` 判出 ACCEPTED 后降级的）。
+    在这里重算一遍 3×MAD 会变成第二份判据实现 —— 本仓已多次因两份判据漂移出事。
+    """
+    dec = _decisions()
+    d = str((rec or {}).get("decision") or "")
+    if d == "" or not dec.is_first_champion_decision(d):
+        return False
+    if five_tuple_missing(rec):
+        return False          # ②
+    if rec.get("significant") is not True:
+        return False          # ③
+    if rec.get("acc_ok") is not True:
+        return False          # ④
+    return True
+
+
+def first_champion_of(recs) -> dict | None:
+    """弱基线记录里能当**首轮冠军**的那一条（按 cand_ms 取最快）。
+
+    与 `champion_of()` 严格分开：它**不**放宽 `champion_of` 的判据，
+    只在「没有真正冠军」时给冠军链一个起步点（见模块级注释的语义边界）。
+    """
+    best = None
+    for r in recs or []:
+        if not isinstance(r, dict):
+            continue
+        if not is_first_champion(r):
+            continue
+        ms = r.get("cand_ms")
+        if not _num(ms):
+            continue
+        if best is None or float(ms) < float(best.get("cand_ms")):
+            best = r
+    return best
+
+
+def need_current_best(card) -> list:
+    """C3：冠军链被弱基线记录堵住时的**结构化需求**（写 `detail.need`）。
+
+    只写「缺什么 / 落到哪」，**不写瓶颈/该改哪里**（不泄题）。
+    """
+    name = Path(card).name
+    return _need(
+        "本卡「当前最强」的参照 —— 账本里只有 %s 记录（只赢题面基线，"
+        "不是当前最强），没有它冠军链不能起步"
+        % _decisions().WEAK_BASELINE_DECISION,
+        "补法：给 %s 写 %s 里某个档位的 ms + variant（卡作者核定的历史最好），"
+        "或在候选变体真的赢过 current best 后再跑一次"
+        % (name, _rel(name, "knowledge", "best_known.json")),
+        "判据：knowledge 里该档位的 ms 是数值（null = 未测，不算已知最强）")
+
+
 def champion_of(recs) -> dict | None:
     """冠军 = 账本里**最快的一条 ACCEPTED 记录**。
 
@@ -1336,6 +1686,54 @@ def _route_eval_hint(card, champ=None, cand=None) -> dict:
     }
 
 
+#: task_type → 该用哪些工具（**按真臂实测的必要性排**）。
+#: 设计依据（2026-12-03 真臂）：agent 36 次调用里 0 次用引擎工具，
+#: 它想「逐 kernel 分解」时自己写了 /tmp/probe.py —— 而我们有 kernel_trace。
+_TOOLS_OF_TASK = {
+    "analyze": [
+        ("pmc_counters", "先看本卡有哪些 PMC 可测（61 条，2 秒）"),
+        ("kernel_trace", "每次 launch 的 grid/耗时/占用 —— **比自己写 probe.py 准**"),
+    ],
+    "direction": [
+        ("explore", "11 条预枚举攻击面，标出已判死的方向"),
+        ("design_space", "设计空间枚举"),
+    ],
+    "implement": [
+        ("method_options", "候选方法清单（含已被否掉的及其原因）"),
+        ("isa_probe", "反汇编：确认你声称的指令真的出现了"),
+    ],
+    "ab_test": [
+        ("measure_mode", "口径核对：event_batched vs event_isolated 不可混比"),
+        ("compare_bench", "多变体对比"),
+    ],
+    "ablate": [
+        ("ablate", "消融：回答「哪个改动真有效」"),
+        ("att_trace", "指令级 trace（= SQTT 等价物）"),
+    ],
+    "isa": [
+        ("isa_probe", "反汇编验证"),
+    ],
+    "claim": [
+        ("check_closed_loop", "闭环检查：结论有没有证据链"),
+        ("check_diagnosis", "诊断完整性"),
+    ],
+}
+
+
+def _tools_hint(task_type: str) -> str:
+    """渲染「本步该用的工具」。空字符串 = 本步没有对应工具。"""
+    items = _TOOLS_OF_TASK.get(str(task_type or ""))
+    if not items:
+        return ""
+    lines = ["", "可用工具（**这一步该用，别自己写脚本**）："]
+    for tid, why in items:
+        lines.append("  · %-18s %s" % (tid, why))
+    lines.append("  （全部 17 个：`loop.py toolbox --all`；"
+                 "这个工具的用法：`loop.py toolbox --show %s`）"
+                 % items[0][0])
+    return "\n".join(lines)
+
+
 def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
     """算出下一步（12 类 task_type 判定器，ARCH-COORDINATOR §3）。
 
@@ -1375,14 +1773,69 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
     # 证据只认本轮账本。**knowledge 绝不能进 calib**（它一旦进来，claim/D4
     # 就会把「卡的历史」算成「本臂本轮的工作」）。
     calib = [r for r in recs if claimable(r)]
+    # 「拦住整条链」的理由容器（mk() 读它并并入 why/detail）。必须在冠军判定
+    # **之前**定义：C3 在下面就可能往里写 champ_blocked_by。
+    #   · ablate_blocked_by  —— fix-a-orphan：methods 不足的欠账；
+    #   · promote_blocked_by —— 死锁 C：首轮冠军跳过 promote 的理由；
+    #   · champ_blocked_by   —— 死锁 C3：冠军链被弱基线记录挡住的原因。
+    _doc = {"ablate_blocked_by": None, "promote_blocked_by": None,
+            "champ_blocked_by": None}
+
     champ = champion_of(recs)
+    # ★ 死锁 C（C1）：没有真正冠军时，给冠军链一个**合法起步点**。
+    # 只在「卡里根本没有当前最强可比」时启用；有当前最强却输了 ⇒ 不许当冠军
+    #（那正是 `_downgrade_decision` 要防的假胜利，不能从冠军层漏回来）。
+    first_champ = None
+    if champ is None and not has_current_best(card, know):
+        first_champ = first_champion_of(recs)
+        if first_champ is not None:
+            champ = first_champ
+    # C3：账本里有弱基线记录、但它**不满足**首轮冠军判据（缺五元组/不显著/无精度）
+    #     或卡里已有当前最强 ⇒ 冠军链不可达。给出**明确的 blocked_by**，
+    #     而不是让后半段静默不可达（agent 会以为「链走完了」）。
+    _champ_blocked = []
+    if champ is None:
+        _weak = [r for r in recs
+                 if _decisions().is_weak_baseline(r.get("decision"))]
+        if _weak:
+            _cur = current_best_card(card, know)
+            # 三项都按「必须**严格**为真」判（`is not True`）：
+            # 缺字段（None）与 False 一样不通过 —— 与 is_first_champion() 同口径。
+            _miss = []
+            for _k, _label in (("five_tuple", "五元组不完整"),
+                               ("significant", "差异不显著（significant!=true）"),
+                               ("acc_ok", "缺精度证据（acc_ok!=true）")):
+                if _k == "five_tuple":
+                    _hit = [_r for _r in _weak if five_tuple_missing(_r)]
+                else:
+                    _hit = [_r for _r in _weak if _r.get(_k) is not True]
+                if _hit:
+                    _miss.append("%d 条%s" % (len(_hit), _label))
+            # ★ 两态分开写：**「有没有当前最强」决定 agent 该做什么**。
+            #   混成一句「先确立当前最强」会在 knowledge 已有 best 时给出错误指导
+            #   （那时要做的是**跑出赢过它的记录**，不是去补 knowledge）。
+            if _cur:
+                _champ_blocked.append(
+                    "账本里只有 %s（只赢题面基线，不是当前最强）—— 冠军链不能从"
+                    "这里起步：knowledge 的当前最强是 %s（%.4f ms），账本里还没有"
+                    "**赢过它**的记录%s。先跑出这样一条记录，否则 ablate/isa/"
+                    "promote/deliver/sediment 全部不可达"
+                    % (_decisions().WEAK_BASELINE_DECISION, _cur["variant"],
+                       _cur["ms"],
+                       ("（另有 %s）" % "；".join(_miss)) if _miss else ""))
+            else:
+                _champ_blocked.append(
+                    "账本里只有 %s（只赢题面基线，不是当前最强）—— 冠军链不能从"
+                    "这里起步%s。这张卡还没有「当前最强」可比，先确立它，否则 "
+                    "ablate/isa/promote/deliver/sediment 全部不可达"
+                    % (_decisions().WEAK_BASELINE_DECISION,
+                       ("：%s" % "；".join(_miss)) if _miss else ""))
+            _doc["champ_blocked_by"] = _champ_blocked[-1]
 
     base = {"card": cid, "n_records": len(recs), "n_claimable": len(calib),
             "n_pending": len(pending), "n_proposed": len(proposed),
             "n_refuted": len(refuted)}
 
-    # fix-a-orphan: ablate 欠账容器（ablate 分支写，mk() 读并并入 detail）
-    _doc = {"ablate_blocked_by": None}
 
     def mk(task_type, why, cmd, upstream=None, downstream=None,
            blocked_by=None, **kw):
@@ -1406,6 +1859,20 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
             # 的文本输出里**看不到**这条 —— 等于没记。
             d["why"] = "%s （另外欠一笔归因：%s）" % (
                 why, _doc["ablate_blocked_by"])
+        # 死锁 C 连带：首轮冠军跳过 promote 的理由同样必须进 why（同一条理由）。
+        if _doc.get("promote_blocked_by") and task_type != "promote":
+            kw = dict(kw)
+            kw.setdefault("promote_blocked_by", _doc["promote_blocked_by"])
+            d["why"] = "%s （另外：%s）" % (d["why"], _doc["promote_blocked_by"])
+        # 死锁 C3：冠军链不可达的理由必须进 why。
+        # `render()` 只渲染 why；blocked_by 是**机器字段**（ctx/status 读它），
+        # agent 在 `loop.py next` 的文本里看不到 —— 只放 blocked_by 等于没记
+        #（fix-a-orphan 踩过同一条，这里照它的做法办）。
+        if _doc.get("champ_blocked_by") and task_type != "promote":
+            kw = dict(kw)
+            kw.setdefault("champ_blocked_by", _doc["champ_blocked_by"])
+            d["why"] = "%s （**冠军链被挡住**：%s）" % (d["why"],
+                                                      _doc["champ_blocked_by"])
         d["detail"] = kw
         return d
 
@@ -1530,12 +1997,15 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
     # ================================================================ ③ direction
     # 没有任何待做/拟做、也没有冠军 → 方向层缺：出题/定方向（旧 action=explore）。
     if not pending and not proposed and champ is None and not recs:
+        _dir = direction_plan(card, cid, variants)
         return mk("direction",
                   "队列里没有候选（待做 0 / 拟做 0）—— 先按 roofline 的 bound/layer "
-                  "定方向：explore 从通用信号出题，生成的是拟做，还要实现才能跑",
-                  _command("explore", repo=_REPO, card=card),
+                  "定方向：explore 从通用信号出题，生成的是拟做，还要实现才能跑"
+                  + _dir["why_suffix"],
+                  _dir["cmd"],
                   upstream=[_rel(cid, "roofline.json")],
-                  downstream=[_rel(cid, "candidates.yaml")])
+                  downstream=[_rel(cid, "candidates.yaml")],
+                  blocked_by=_dir["blocked_by"], need=_dir["need"])
 
     # ---- 候选的硬前提（第二个合法 stop 理由的唯一依据；与 selfdev 共用判据）
     premise_rejected = []                  # (cand, [硬前提问题])
@@ -1813,21 +2283,22 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
                 # 配对命令的 `--control` 必须是对照组变体名。没有 defaults.base
                 # 时只能留 `<基线>` 占位符 —— 不是可执行命令（2026-12-03 审计）。
                 # 对照组只能由人从卡的设计里指定（选错会拿两个不同基线比）。
-                if not control:
+                # ★ 死锁 A 修复：control 与 candidate 同源（自比）也是同一类
+                #   「命令必然失败」—— paired.py 会 rc=2。两者合并成一条出口。
+                _p_prob, _p_need = paired_control_problem(card, cands, tag, control)
+                if _p_prob:
                     return mk("paired",
                               _head + "，但这次差异在噪声内（significant=false）—— "
                               "单次测量不足以定冠军，先做 4 轮 AB/BA 配对确认；"
-                              "**缺对照组变体**，命令没法自己补出来",
+                              "**配对没有可用的对照组**（%s），命令没法自己补出来"
+                              % _p_prob,
                               "",
                               upstream=[_rel(cid, "runs/loop/*.jsonl")],
                               downstream=[_rel(cid, "runs/paired/*.jsonl")],
-                              blocked_by=["candidates.yaml 没有 defaults.base —— "
-                                          "paired 的 --control 没法自己补出来"],
+                              blocked_by=["%s —— paired 的命令必然失败，"
+                                          "不给保证失败的命令" % _p_prob],
                               tag=tag, control=None,
-                              need=_need(
-                                  "对照组变体名（这次要跟哪个基线比）",
-                                  "写到：%s 的 defaults.base"
-                                  % _rel(cid, "candidates.yaml")))
+                              need=_p_need)
                 return mk("paired",
                           _head + "，但这次差异在噪声内（significant=false）—— "
                           "单次测量不足以定冠军，先做 4 轮 AB/BA 配对确认，"
@@ -1850,8 +2321,28 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
                       tag=tag, reasons=reasons)
 
         # ⑨ promote：claim 过了但冠军还不是基线 → 晋升（base.json + history）
+        #
+        # ★ 死锁 C 的连带修复（2026-12-03）：**首轮冠军不许推 promote**。
+        # C1 让 `ACCEPTED_VS_TASK_BASELINE` 在「没有当前最强」时可以当冠军；
+        # 但 `loop.can_promote()` 的 ④' 按设计**拒绝**这类记录（base≠当前最强
+        # 的胜利不许写回基线，防假胜利）。于是这里若照旧推 promote，
+        # 命令必然 rc=1 —— 正是死锁 B 那条纪律要禁的 fail-guaranteed。
+        #
+        # 处理照 ablate 的既有做法（`ablate_blocked_by`）：**跳过 + 记账，不堵链**。
+        # 语义上也自洽：晋升 = 「成为新的当前最强」，而首轮冠军的定义就是
+        # 「还没有当前最强可比」—— 这类卡没有「晋升」这个动作，
+        # deliver/sediment 仍然可达（sediment 会把这次实测蒸馏成 knowledge，
+        # 下一轮才有真正的「当前最强」可比）。
         pr = promotion_state(card, tag)
-        if not pr["done"]:
+        _skip_promote = bool(first_champ is not None
+                             and champ is first_champ)
+        if _skip_promote and not pr["done"]:
+            _doc["promote_blocked_by"] = (
+                "首轮冠军（%s）不进入晋升：晋升要求「赢过当前最强」，"
+                "而这张卡还没有当前最强可比 —— `can_promote` 会拒绝，"
+                "所以不给这条命令；沉淀（sediment）后下一轮才有真参照"
+                % _decisions().WEAK_BASELINE_DECISION)
+        if not pr["done"] and not _skip_promote:
             base_ms = champ.get("base_ms")
             mad = float(champ.get("mad") or champ.get("base_mad") or 0.0)
             faster = (isinstance(base_ms, (int, float))
@@ -1973,23 +2464,23 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
                 ps = paired_state(card, tag)
                 if not ps["done"]:
                     control = str((cands.get("defaults") or {}).get("base") or "")
-                    if not control:
+                    # ★ 死锁 A：自比（control == candidate 解析到同一变体）与
+                    #   「没有 defaults.base」是同一类「命令必然失败」，合并判定。
+                    _p_prob, _p_need = paired_control_problem(card, cands, tag, control)
+                    if _p_prob:
                         return mk("paired",
                                   "记录里最好的一条 %r（%.4f ms，%s）差异在噪声内 —— "
-                                  "先做 4 轮 AB/BA 配对确认；**缺对照组变体**，"
-                                  "命令没法自己补出来"
+                                  "先做 4 轮 AB/BA 配对确认；**配对没有可用的对照组**"
+                                  "（%s），命令没法自己补出来"
                                   % (tag, float(best.get("cand_ms")),
-                                     best.get("decision")),
+                                     best.get("decision"), _p_prob),
                                   "",
                                   upstream=[_rel(cid, "runs/loop/*.jsonl")],
                                   downstream=[_rel(cid, "runs/paired/*.jsonl")],
-                                  blocked_by=["candidates.yaml 没有 defaults.base —— "
-                                              "paired 的 --control 没法自己补出来"],
+                                  blocked_by=["%s —— paired 的命令必然失败，"
+                                              "不给保证失败的命令" % _p_prob],
                                   tag=tag, control=None,
-                                  need=_need(
-                                      "对照组变体名（这次要跟哪个基线比）",
-                                      "写到：%s 的 defaults.base"
-                                      % _rel(cid, "candidates.yaml")))
+                                  need=_p_need)
                     return mk("paired",
                               "记录里最好的一条 %r（%.4f ms，%s）差异在噪声内 —— "
                               "先做 4 轮 AB/BA 配对确认（四轮全过噪声门才算 improved）"
@@ -2036,14 +2527,21 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
 
     # ================================================================ ⑫ 回到方向
     # 队列空、没有冠军、也没有可 claim 的记录 → 回方向层重新出题。
+    # ★ 死锁 B：explore 自己也可能出不了题（缺档位/缺变体/缺地板来源）——
+    #   那种情况不给命令，改由 need 说明缺什么（不给保证失败的命令）。
+    # ★ 死锁 C3：账本里有弱基线记录却当不了首轮冠军时，`_champ_blocked` 非空，
+    #   必须把它作为 blocked_by 显式说出来 —— 否则 agent 会以为「链走完了」。
     _kn = _knowledge_note(card, know, calib)
+    _dir = direction_plan(card, cid, variants)
     return mk("direction",
               "队列空（待做 0 / 拟做 0）且没有可 claim 的冠军 —— 回到方向层重新出题："
               "看 roofline 还有没有没打的方向（生成的是拟做，还要你实现）"
-              + ((" " + _kn) if _kn else ""),
-              _command("explore", repo=_REPO, card=card),
+              + ((" " + _kn) if _kn else "") + _dir["why_suffix"],
+              _dir["cmd"],
               upstream=[_rel(cid, "roofline.json")],
-              downstream=[_rel(cid, "candidates.yaml")])
+              downstream=[_rel(cid, "candidates.yaml")],
+              blocked_by=_dir["blocked_by"] + _champ_blocked,
+              need=_dir["need"] + (need_current_best(card) if _champ_blocked else []))
 
 
 def _knowledge_note(card, know, calib) -> str:
@@ -2165,6 +2663,10 @@ def render(plan: dict) -> str:
         cmd_block=("\n\n" + _fill(frags["cmd_block"], cmd=_cmd)) if _cmd else "",
         need=_block(frags, "need", "bullet_item", _need_items),
         manual_steps=_block(frags, "manual_steps", "bullet_item", _man_items),
+        # ★ 2026-12-03：本步该用的工具。真臂实测 agent 36 次工具调用里 0 次用引擎工具
+        #（它想逐 kernel 分解时自己写了 /tmp/probe.py），而我们有 kernel_trace。
+        # 根因：`next` 是主要决策入口，但那里完全不提 toolbox。
+        tools_hint=_tools_hint(plan.get("task_type")),
         self_checks=_block(frags, "self_checks", "check_item",
                            d.get("self_checks")),
         problems=_block(frags, "problems", "problem_item", d.get("problems")),
