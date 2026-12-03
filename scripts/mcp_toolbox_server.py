@@ -126,8 +126,14 @@ def _run(cmd: list[str] | str, *, timeout: int = DEFAULT_TIMEOUT,
     err = (p.stderr or "").strip()
     text = out
     if p.returncode != 0:
-        text = ("✗ rc=%d\n%s\n--- stderr ---\n%s"
-                % (p.returncode, out or "(无 stdout)", err or "(无 stderr)"))
+        # 2026-12-04：profile 类脚本的 rc≠0 常只是 profiler 的退出码，
+        # 数据本身已写出（脚本会打印 ok=True）。此时不要加 ✗ 前缀，
+        # 否则 report 的「依据」段会把成功证据标成「（失败）」。
+        if "ok=True" in out:
+            text = "%s\n（注：工具 rc=%d，但脚本自报 ok=True —— 以数据为准）" % (out, p.returncode)
+        else:
+            text = ("✗ rc=%d\n%s\n--- stderr ---\n%s"
+                    % (p.returncode, out or "(无 stdout)", err or "(无 stderr)"))
     elif not out:
         text = "✓ 执行成功但无输出\n" + (err or "")
     if len(text) > MAX_BYTES:

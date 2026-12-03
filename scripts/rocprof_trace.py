@@ -415,7 +415,10 @@ def collect(mode, out_dir, target, isa=None, att_cfg=None, timeout=1200, env=Non
         cmd = [exe, "--kernel-trace", "-d", out_dir] + list(target)
         rc, log = run(cmd, timeout=timeout, env=env)
         art = parse_kernel_trace(out_dir)
-        ok = rc == 0 and art["n_dispatches"] > 0
+        # 2026-12-04 修：rocprofv2 常以 rc=1/2 退出但**数据已写出**
+        # （实测 attempt-25：rc=2 但 dispatches=33、kernels=8、分布完整）。
+        # 以数据为准，rc 只记录不判死。
+        ok = art["n_dispatches"] > 0
         return {"ok": ok, "rc": rc, "cmd": cmd, "log_tail": _tail(log),
                 "artifacts": art, "why": None if ok else "没产出 dispatch 行（rc=%s）" % rc}
     if mode == "kernel-stack":
@@ -423,7 +426,7 @@ def collect(mode, out_dir, target, isa=None, att_cfg=None, timeout=1200, env=Non
                "--kernel-stack", "--hip-trace"] + list(target)
         rc, log = run(cmd, timeout=timeout, env=env)
         art = parse_kernel_stack(out_dir)
-        ok = rc == 0 and art["n_kernels"] > 0
+        ok = art["n_kernels"] > 0          # 同上：以数据为准
         return {"ok": ok, "rc": rc, "cmd": cmd, "log_tail": _tail(log),
                 "artifacts": art,
                 "why": None if ok else "没产出调用栈（rc=%s）" % rc}
