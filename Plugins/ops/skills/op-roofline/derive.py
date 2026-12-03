@@ -13,6 +13,7 @@
 """
 import argparse
 import importlib.util
+import json
 import os
 import sys
 
@@ -84,26 +85,93 @@ def _num(node, default):
         return float(default)
 
 
-def emit_json(a, r, model, clock, probed, clock_note, bw):
+#: 各模型「内存地板 / 算力地板 / 字节量」的字段名（逐模型不同！）。
+#: sparse-mla 用 mem_us/mma_us/kv_mb；matmul 用 t_memory_us/t_compute_us/bytes；
+#: reduce-lastdim 只有 t_memory_us/bytes（纯访存，无算力地板）。
+#: 2026-12-03（P0-B）：emit_json 原来**写死 sparse-mla 的键**，于是
+#: `derive.py matmul ... --json` 在 `r["mem_us"]` 上 KeyError（rc=1、无产物）。
+_FLOOR_KEYS = {
+    "mem": ("mem_us", "t_memory_us"),
+    "mma": ("mma_us", "t_compute_us"),
+    "mb": ("kv_mb",),
+}
+
+
+def _cu_count():
+    """CU 数：从 constants.yaml 读（本仓唯一来源），读不到返回 None。
+
+    **不写死、不猜**：`selfdev.derive_layer()` 里 `launch_ctas < cu_count`
+    是 interface_split 的判据，分母错了会把层判反（本仓已有 69→64 的前车之鉴）。
+    """
+    global _CU_CACHE
+    if _CU_CACHE is not None:
+        return _CU_CACHE
+    _CU_CACHE = None
+    try:
+        c = _load_constants()
+        node = (c.get("compute") or {}).get("cu_count")
+        v = node.get("value") if isinstance(node, dict) else node
+        if isinstance(v, (int, float)) and not isinstance(v, bool) and v > 0:
+            _CU_CACHE = int(v)
+    except Exception:                                       # noqa: BLE001
+        _CU_CACHE = None
+    return _CU_CACHE
+
+
+_CU_CACHE = None
+
+
+def _pick(d, names):
+    for n in names:
+        v = (d or {}).get(n)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            return float(v)
+    return None
+
+
+def emit_json(a, r, model, clock, probed, clock_note, bw, kwargs=None, quiet=False):
     """机器可读输出。roofline 节点的 result.json 必须由这里生成，
-    不得手写 —— 手写才出现过 pmc 算 38.9 / derive 算 77.9 并存的事（D1）。"""
+    不得手写 —— 手写才出现过 pmc 算 38.9 / derive 算 77.9 并存的事（D1）。
+
+    **逐模型键名适配**（2026-12-03 P0-B）：地板字段名各模型不同，原来写死
+    sparse-mla 的一套 → matmul/reduce-lastdim 一进这里就 KeyError。
+    现在按 `_FLOOR_KEYS` 逐个模型挑，挑不到就写 null（**null = 未知，不是 0**），
+    绝不用 0 或构造数冒充地板。
+    """
     import json
+    mem = _pick(r, _FLOOR_KEYS["mem"])
+    mma = _pick(r, _FLOOR_KEYS["mma"])
+    mb = _pick(r, _FLOOR_KEYS["mb"])
+    if mb is None:
+        b = _pick(r, ("bytes",))
+        mb = (b / 1e6) if b is not None else None
+    floors = [x for x in (mem, mma) if x is not None]
+    ceiling = max(floors) if floors else None
+    design = dict(kwargs or {})
+    for k, v in (("S", getattr(a, "s", None)), ("H", getattr(a, "h", None)),
+                 ("topk", getattr(a, "topk", None)), ("d", getattr(a, "d", None)),
+                 ("bm", getattr(a, "bm", None)), ("bi", getattr(a, "bi", None)),
+                 ("thr", getattr(a, "thr", None)), ("split", getattr(a, "split", None))):
+        design.setdefault(k, v)
+    geo = {k: r[k] for k in (
+        "blocks", "ctas", "grid", "mmas", "kv_mb", "cta_per_cu", "rounds",
+        "lds_kb", "lds_ratio", "lds_ok", "serial_chain", "h_per_block",
+        "split", "combine_us", "combine_mb") if k in (r or {})}
     out = {
         "tool": "op-roofline/derive.py",
         "model": "sparse-mla" if a.op == "sparse-mla" else a.op,
-        "design": {"S": a.s, "H": a.h, "topk": a.topk, "d": a.d,
-                   "bm": a.bm, "bi": a.bi, "thr": a.thr, "split": a.split},
+        "design": design,
         "floors_us": {
-            "memory": r["mem_us"],
-            "compute": r["mma_us"],
-            "overlap": max(r["mem_us"], r["mma_us"]),
-            "serial": r["mem_us"] + r["mma_us"],
+            "memory": mem,
+            "compute": mma,
+            "overlap": ceiling,
+            "serial": (mem + mma) if (mem is not None and mma is not None) else None,
         },
-        "cost_bound": "compute" if r["mma_us"] > r["mem_us"] else "memory",
+        "cost_bound": (r or {}).get("bound"),
         # 唯一可信的 ceiling：单来源（derive），带自己的字节分母
-        "ceiling_us": max(r["mem_us"], r["mma_us"]),
+        "ceiling_us": ceiling,
         "ceiling_basis": "derive 重叠地板 = max(内存地板, 算力地板)",
-        "bytes_denominator_mb": r["kv_mb"],
+        "bytes_denominator_mb": mb,
         "bytes_denominator_note": "derive 模型的块重读量；pooled touched 量是另一个分母，不可混用",
         "bandwidth_gbs": bw,
         "clock_ghz": clock,
@@ -111,28 +179,57 @@ def emit_json(a, r, model, clock, probed, clock_note, bw):
                          else "constants.yaml"),
         "probed_clock_ghz": probed,
         "clock_notes": clock_note,
-        "geometry": {k: r[k] for k in
-                     ("blocks", "ctas", "mmas", "kv_mb", "cta_per_cu", "rounds",
-                      "lds_kb", "lds_ratio", "lds_ok", "serial_chain", "h_per_block",
-                      "split", "combine_us", "combine_mb")},
+        "geometry": geo,
+        "result": r,
     }
-    if a.measured_ms:
+    # **统一几何口径**（2026-12-03 P0-B）：各模型对 launch 的叫法不同 ——
+    #   matmul / reduce : r["grid"] + r["resources"]["ctas_per_cu"/"waves_per_cta"]
+    #   sparse_mla      : r["ctas"] + r["cta_per_cu"] + r["waves_per_cu"]
+    # `selfdev.derive_layer()` 只认 `launch_ctas / resident_cta_per_cu /
+    # waves / cu_count`，喂不进去就判 layer=measured → analyze 永远"没做完"。
+    # 这里按模型口径归一到那四个键（**不发明数字**：缺就是 None）。
+    res = (r or {}).get("resources") or {}
+    launch_ctas = (r or {}).get("grid")
+    if launch_ctas is None:
+        launch_ctas = (r or {}).get("ctas")
+    resident = res.get("ctas_per_cu")
+    if resident is None:
+        resident = (r or {}).get("cta_per_cu")
+    waves = res.get("waves_per_cta")
+    if waves is None:
+        waves = (r or {}).get("waves_per_cu")
+    cu_count = _cu_count()
+    out["launch_ctas"] = launch_ctas
+    out["resident_ctas_per_cu"] = resident
+    out["waves"] = waves
+    out["cu_count"] = cu_count
+    out["cta_per_cu"] = (round(float(launch_ctas) / float(cu_count), 3)
+                         if (launch_ctas and cu_count) else None)
+    if (r or {}).get("bound") is not None:
+        out["binding"] = (r or {}).get("bound")
+    if (r or {}).get("t_floor_us") is not None:
+        out["t_floor_us"] = (r or {}).get("t_floor_us")
+    if ceiling is not None:
+        out["ceiling"] = {"kind": "floor_us", "us": ceiling,
+                          "basis": "derive 重叠地板 = max(内存地板, 算力地板)"}
+    if a.measured_ms and ceiling:
         m = a.measured_ms * 1000
         out["measured_us"] = m
         out["measured_source"] = "--measured-ms %.6g" % a.measured_ms
-        out["floor_attainment"] = out["ceiling_us"] / m
-        out["slowdown_vs_floor"] = m / out["ceiling_us"]
-        out["level2_limit_us"] = out["ceiling_us"] * 1.5
-        out["level2_within_1_5x_floor"] = m <= out["ceiling_us"] * 1.5
-        if probed and abs(probed - clock) / clock > 0.10:
+        out["floor_attainment"] = ceiling / m
+        out["slowdown_vs_floor"] = m / ceiling
+        out["level2_limit_us"] = ceiling * 1.5
+        out["level2_within_1_5x_floor"] = m <= ceiling * 1.5
+        if probed and clock and abs(probed - clock) / clock > 0.10:
             out["clock_caliber_gap"] = {
                 "model_clock_ghz": clock, "probed_clock_ghz": probed,
                 "floors_at_probed_us": {
-                    "memory": r["mem_us"],
-                    "compute": r["mma_us"] * clock / probed},
+                    "memory": mem,
+                    "compute": (mma * clock / probed) if mma is not None else None},
                 "binding_may_flip": True,
             }
-    print(json.dumps(out, ensure_ascii=False, indent=2))
+    if not quiet:
+        print(json.dumps(out, ensure_ascii=False, indent=2))
     return out
 
 
@@ -244,6 +341,255 @@ def _roofline_dispatch(a, model, spec_):
     else:
         print(text)
     return 0
+
+
+#: 通用 CLI 能填的「模型参数名 → argparse 属性名」。**逐模型不同**，
+#: 所以不按 op 硬编码调用，而是按 MODEL_SPEC['args'] 里的名字逐个查这张表。
+#: 表外的名字（`measured_us` / `route_counts` / `achievable_tf` / `tile` …）
+#: 通用 CLI 提供不了 —— 那些模型必须走 `-C <卡>`（读 roofline_inputs.json）
+#: 或 `--model-args`，这也是 derive.py 明写的两条取参方式。
+_CLI_ARGVALUE = {
+    "s": ("s",), "S": ("s",),
+    "h": ("h",), "H": ("h",),
+    "topk": ("topk",), "TOPK": ("topk",),
+    "d": ("d",), "D": ("d",),
+    "skv": ("skv",), "SKV": ("skv",),
+    "bm": ("bm",), "BM": ("bm",),
+    "bi": ("bi",), "BI": ("bi",),
+    "thr": ("thr",), "THR": ("thr",),
+    "split": ("split",),
+    "m": ("m",), "M": ("m",),
+    "n": ("n",), "N": ("n",),
+    "k": ("k",), "K": ("k",),
+}
+
+
+def _read_shape_params(card_dir, shape):
+    """读 `<卡>/shapes.yaml` 里某一档的 `params`（极简 YAML 子集，不引 pyyaml）。
+
+    2026-12-03（P0-B）：通用 CLI 路径**只拿 -C 和 --shape，从来没把形状参数
+    喂给模型**。于是 `derive.py matmul -C <卡> --shape decode-m1` 缺 m/n/k
+    （必填、无默认值）→ TypeError；`sparse_mla` 则退回 argparse 的 --s 128
+    等**与卡无关的默认形状**（分母算的是别的形状，比失败更坏）。
+
+    格式就是本仓 shapes.yaml 的写法：
+        <档位>:
+          params:
+            M: 1
+            K: 4096
+    读不到返回空 dict（调用方按"缺参数"走 fail-closed）。
+    """
+    path = os.path.join(card_dir, "shapes.yaml")
+    if not os.path.isfile(path):
+        return {}
+    out, cur, in_params = {}, None, False
+    try:
+        with open(path, encoding="utf-8") as f:
+            for raw in f:
+                line = raw.split("#", 1)[0].rstrip()
+                if not line.strip():
+                    continue
+                indent = len(line) - len(line.lstrip())
+                key, _, val = line.strip().partition(":")
+                val = val.strip()
+                if indent == 0:
+                    cur, in_params = key, False
+                    continue
+                if key == "params":
+                    in_params = (cur is not None)
+                    continue
+                if in_params and cur is not None and val:
+                    if shape and cur != shape:
+                        continue
+                    out[key] = _coerce_scalar(val)
+    except OSError:
+        return {}
+    return out
+
+
+def _coerce_scalar(v):
+    """YAML 标量 → int/float/str（模型参数都是数值，字符串原样返回）。"""
+    t = str(v).strip().strip('"').strip("'")
+    for cast in (int, float):
+        try:
+            return cast(t)
+        except (TypeError, ValueError):
+            continue
+    return t
+
+
+def _norm_param_name(n):
+    """参数名归一：小写、去掉尾部 `_`（`split_k` → `splitk`）。"""
+    return str(n).strip().lower().rstrip("_")
+
+
+#: 最近一次通用调用实际喂给模型的 kwargs（人读打印/JSON 的 design 段要用）。
+_CALL_KWARGS = {"last": {}}
+
+
+def _call_generic(a, model, spec_, *, clock=None, bw=None):
+    """通用 CLI 路径：只把**模型自己声明吃**的参数喂给 `analyze`。
+
+    ## 为什么必须筛（2026-12-03，P0-B）
+
+    原来是写死的 `model.analyze(a.s, a.h, a.topk, a.d, a.bm, a.thr, a.bi,
+    a.split, replicate_h=..., lds_bytes=...)` —— 那是 **sparse-mla 的签名**。
+    `matmul.analyze(m, n, k, ...)` 不接受 `replicate_h`，于是
+    `derive.py matmul -C <卡>` 必然 TypeError、rc=1、无产物
+    （实测 op-gemm-bf16 就是这样卡死的）。
+
+    现在按 `MODEL_SPEC['args']` 逐个取值，优先级：
+      ① CLI 显式开关（--s/--h/--m/...）
+      ② `<卡>/shapes.yaml` 里该档位的 params（`-C` + `--shape` 时）
+      ③ 模型签名里的默认值（有默认就**不传**，让它自己用）
+    三者都没有且签名要求必填 → **明确报缺哪些参数**，不静默填构造数
+    （derive.py 明写：卡里没有 roofline_inputs.json 就用 --model-args）。
+    """
+    import inspect
+    fn = getattr(model, "analyze", None)
+    if not callable(fn):
+        raise SystemExit("模型 %s 缺 analyze()，通用 CLI 路径走不了" % a.op)
+    sig = inspect.signature(fn)
+    # 签名参数名归一表（`S`/`s`、`TOPK`/`topk` 都认）
+    by_norm = {_norm_param_name(k): k for k in sig.parameters}
+    wanted = list(getattr(model, "MODEL_SPEC", {}).get("args") or [])
+    if not wanted:
+        raise SystemExit("模型 %s 的 MODEL_SPEC 没声明 args —— 不知道通用 CLI 能喂什么"
+                         % a.op)
+    shape_params = (_read_shape_params(a.card, a.shape) if a.card else {})
+    by_norm_shape = {_norm_param_name(k): v for k, v in shape_params.items()}
+    kwargs, missing = {}, []
+    for name in wanted:
+        sig_name = by_norm.get(_norm_param_name(name))
+        if sig_name is None:
+            continue                   # 模型声明了但签名不收（别名/元数据）
+        got = None
+        for attr in _CLI_ARGVALUE.get(name, _CLI_ARGVALUE.get(sig_name, ())):
+            if hasattr(a, attr):
+                got = getattr(a, attr)
+                break
+        if got is None:
+            got = by_norm_shape.get(_norm_param_name(name),
+                                    by_norm_shape.get(_norm_param_name(sig_name)))
+        if got is not None:
+            kwargs[sig_name] = got
+        elif sig.parameters[sig_name].default is inspect.Parameter.empty:
+            missing.append(name)
+    # 可选参数：签名里有默认值的，用 CLI 显式给了才覆盖
+    if "clock_ghz" in sig.parameters and clock is not None:
+        kwargs["clock_ghz"] = clock
+    if "bw_gbs" in sig.parameters and bw is not None:
+        kwargs["bw_gbs"] = bw
+    if missing:
+        raise SystemExit(
+            "模型 %s 需要参数 %s，但 CLI 与 %s/shapes.yaml 的档位 %r 都没有。"
+            "补法（二选一，都是 derive.py 明写的取参方式）：① shapes.yaml 该档位"
+            "的 params 里加这些轴；② 在卡里加 roofline_inputs.json / 用 "
+            "--model-args '<json>'。**不在这里静默填构造数**。"
+            % (a.op, missing, getattr(a, "card", "<卡>"), getattr(a, "shape", None)))
+    try:
+        _res = fn(**kwargs)
+    except TypeError as exc:
+        raise SystemExit("模型 %s.analyze 参数不匹配：%s（kwargs=%s）"
+                         % (a.op, exc, sorted(kwargs)))
+    _CALL_KWARGS["last"] = dict(kwargs)
+    return _res
+
+
+def _write_card_artifact(a, out, model=None):
+    """把 `--json` 的结果落成 `<卡>/roofline.json`（给了 -C/--out 时）。
+
+    ## 为什么（2026-12-03 P0-B）
+
+    `derive.py <model> -C <卡> --json` 原来**只 print 不写文件**：
+    rc=0、屏幕上有一整段地板数字，但 `<卡>/roofline.json` 不存在。
+    于是 `nextstep.roofline_state()` 永远判 `missing_file` →
+    analyze 永远不可达（实测 op-flash-mla：「只打地板不落盘」）。
+
+    产物格式沿用 `models/grouped_gemm.py::to_roofline_json` 的契约字段
+    （有该函数就用它，**不另起第二套格式**）；否则包一层 result
+    （与 `_roofline_dispatch` 的 fallback 同形），并把
+    `launch_ctas / resident_ctas_per_cu / waves / cu_count` 提到顶层 ——
+    `selfdev.launch_geometry()` 就是从这几个键推 layer 的，
+    埋在 result 里它读不到，会判 `layer=measured` 从而"分析没做完"。
+    """
+    import datetime
+    import json
+    card = getattr(a, "card", None)
+    out_path = getattr(a, "out", None)
+    if out_path is None and card:
+        out_path = os.path.join(card, "roofline.json")
+    if not out_path:
+        return None                        # 没给卡也没给 --out：只打 stdout
+    r = (out or {}).get("result")
+    obj = None
+    if isinstance(r, dict) and model is not None and hasattr(model, "to_roofline_json"):
+        try:
+            obj = model.to_roofline_json(
+                r, os.path.basename(os.path.abspath(card)) if card else None,
+                getattr(a, "shape", None),
+                generated_by="op-roofline/derive.py + %s" % getattr(
+                    model, "__name__", getattr(a, "op", "?")))
+        except Exception:                                  # noqa: BLE001
+            obj = None
+    if obj is None:
+        obj = {
+            "schema": 1,
+            "card": os.path.basename(os.path.abspath(card)) if card else None,
+            "shape": getattr(a, "shape", None),
+            "generated_at": datetime.datetime.now().astimezone().isoformat(
+                timespec="seconds"),
+            "generated_by": "op-roofline/derive.py + %s" % a.op,
+            "result": r if r is not None else out,
+        }
+    # 诊断要用的几何提到顶层（`selfdev.launch_geometry()` 读顶层或 context：
+    # 埋在 result 里它读不到 → 会判 layer=measured → "分析没做完" →
+    # analyze 永远 done=False。实测：只有 result 时 --json 虽 rc=0，
+    # 下游仍判 missing/layer 不可用）。
+    _rr = (out or {}).get("result") if isinstance(out, dict) else None
+    if isinstance(_rr, dict):
+        res = _rr.get("resources") or {}
+        lc = {
+            "launch_ctas": _rr.get("grid") if _rr.get("grid") is not None
+                           else _rr.get("launch_ctas"),
+            "resident_cta_per_cu": (res.get("ctas_per_cu")
+                                    if res.get("ctas_per_cu") is not None
+                                    else _rr.get("resident_ctas_per_cu")),
+            "waves": (res.get("waves_per_cta")
+                      if res.get("waves_per_cta") is not None
+                      else _rr.get("waves")),
+        }
+        ctx = obj.setdefault("context", {})
+        for k, v in lc.items():
+            ctx.setdefault(k, v)
+            if v is not None:
+                obj.setdefault(k, v)
+        # emit_json 已经把这些键**归一到统一口径**（launch_ctas /
+        # resident_ctas_per_cu / waves / cu_count / binding / ceiling）。
+        # 必须原样搬到顶层：少一个，`derive_layer()` 就退化成 layer=measured，
+        # analyze 永远 done=False（实测 sparse-mla 的 resident/waves 漏搬 →
+        # 产物 rc=0 但下游判"分析没做完"）。
+        for k in ("bound", "binding", "ceiling", "cu_count", "t_floor_us",
+                  "launch_ctas", "resident_ctas_per_cu", "waves",
+                  "cost_bound", "ceiling_basis"):
+            if (out or {}).get(k) is not None:
+                obj[k] = out.get(k)
+            elif _rr.get(k) is not None:
+                obj.setdefault(k, _rr.get(k))
+        # context 也补一份（launch_geometry 两个位置都读）
+        for k, ck in (("launch_ctas", "launch_ctas"),
+                      ("resident_ctas_per_cu", "resident_cta_per_cu"),
+                      ("waves", "waves")):
+            if (out or {}).get(k) is not None:
+                ctx[ck] = out.get(k)
+    d = os.path.dirname(os.path.abspath(out_path))
+    if d:
+        os.makedirs(d, exist_ok=True)
+    with open(out_path, "w", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    print("\nroofline.json 已写出: %s" % os.path.abspath(out_path))
+    return out_path
 
 
 def main():
@@ -381,56 +727,71 @@ def main():
     if (a.model_args is not None) or (a.card and spec_.get("fn") not in (None, "analyze")):
         return _roofline_dispatch(a, model, spec_)
 
-    r = model.analyze(a.s, a.h, a.topk, a.d, a.bm, a.thr, a.bi, a.split,
-                      replicate_h=a.replicate_h, nvalid=a.nvalid, lds_bytes=a.lds_bytes,
-                      clock_ghz=clock, bw_gbs=bw)
+    # --- 通用 CLI 路径：**按模型签名筛 kwargs**，不硬编码 sparse-mla 的参数名。
+    #
+    # 2026-12-03（fix-orphan, P0-B）：这里原来是
+    #   `model.analyze(a.s, a.h, a.topk, ..., replicate_h=..., lds_bytes=...)`
+    # —— 那是 sparse-mla 的形状。matmul 的签名是 (m, n, k, bm, bn, bk, ...)，
+    # 于是 `derive.py matmul -C <卡>` 必然
+    #   TypeError: analyze() got an unexpected keyword argument 'replicate_h'
+    # 实测：op-gemm-bf16 就是这样 rc=1、不产 roofline.json。**引擎推荐的命令
+    # 不许保证失败** —— 模型吃什么由 MODEL_SPEC['args'] 声明，这里照着喂。
+    r = _call_generic(a, model, spec_, clock=clock, bw=bw)
+    kwargs_all = dict(_CALL_KWARGS.get("last") or {})
 
     if a.json:
-        emit_json(a, r, model, clock, probed, clock_note, bw)
+        out = emit_json(a, r, model, clock, probed, clock_note, bw)
+        # **`-C` 必须落盘**（2026-12-03 P0-B）：原来 `--json` 只 print 不写文件，
+        # 于是 `derive.py ... -C <卡> --json` 的输出**看起来成功**（rc=0、有地板数字），
+        # 但 `<卡>/roofline.json` 根本不存在 → analyze 永远判 missing_file
+        # （实测 op-flash-mla 就是「只打地板不落盘」）。
+        _write_card_artifact(a, out, model=model)
         return 0
 
-    print("形状 S=%d H=%d topk=%d(有效 %d) d=%d | 设计 bm=%d bi=%d thr=%d REPLICATE_H=%s(每 CTA %d 头)"
-          % (a.s, a.h, a.topk, a.nvalid or a.topk, a.d, a.bm, a.bi, a.thr,
-             a.replicate_h if a.replicate_h else "auto", r["h_per_block"]))
-    print("  CTA=%d  每 CTA %d 块  MMA=%.2f M 条  读 KV=%.1f MB"
-          % (r["ctas"], r["blocks"], r["mmas"] / 1e6, r["kv_mb"]))
-    print("  每 CU 驻 %.1f 个 CTA ⇒ 跑 %d 轮；每 CTA 串行 %d 步"
-          % (r["cta_per_cu"], r["rounds"], r["serial_chain"]))
-    print("  LDS %.0f KB / 64 KB = %.0f%%  %s"
-          % (r["lds_kb"], r["lds_ratio"] * 100, "" if r["lds_ok"] else "blocked 超 85% 阈值（R6）"))
-    print()
-    print("  内存地板 %8.1f µs  ( %.1f MB / 峰值 %.0f GB/s )" % (r["mem_us"], r["kv_mb"], bw))
-    print("  算力地板 %8.1f µs  ( %.2f M 条 / %.1f MFMA/cyc @ %.2f GHz )"
-          % (r["mma_us"], r["mmas"] / 1e6, mma_peak, clock))
-    print()
-    # 时钟口径：写在结论前面，因为它能改变结论本身
-    if probed and abs(probed - clock) / clock > 0.10:
-        mma_at_probed = r["mma_us"] * clock / probed
-        flip = (r["mem_us"] < mma_at_probed) != (r["mem_us"] < r["mma_us"])
+    # 人读打印：**逐模型取键**，不写死 sparse-mla 的字段名。
+    # 2026-12-03（P0-B）：原来这段硬编码 `r["h_per_block"] / r["mem_us"] ...`，
+    # matmul/reduce 一跑到这里就 KeyError —— 而且 `-C <卡>` 不带 --json 时
+    # 走的正是这段，于是「补分析命令」在人类可读路径上也 100% 崩溃。
+    mem = _pick(r, _FLOOR_KEYS["mem"])
+    mma = _pick(r, _FLOOR_KEYS["mma"])
+    mb = _pick(r, _FLOOR_KEYS["mb"])
+    if mb is None:
+        _b = _pick(r, ("bytes",))
+        mb = (_b / 1e6) if _b is not None else None
+    print("模型 %s | design=%s" % (a.op, json.dumps(
+        {k: v for k, v in (kwargs_all or {}).items()}, ensure_ascii=False, default=str)))
+    if mem is not None:
+        print("  内存地板 %8.1f µs%s" % (mem, ("  ( %.1f MB / 峰值 %.0f GB/s )" % (mb, bw))
+                                        if mb is not None else ""))
+    if mma is not None:
+        print("  算力地板 %8.1f µs" % mma)
+    if mem is None and mma is None:
+        print("  地板：null（模型没给内存/算力地板 —— null = 未知，不是 0）")
+    if (r or {}).get("bound"):
+        print("  绑定约束：%s" % r.get("bound"))
+    if probed and clock and abs(probed - clock) / clock > 0.10:
         print("  caveat 时钟口径不一致：本表按 %.3f GHz 算，当场探测卡0 是 %.3f GHz。"
               % (clock, probed))
-        print("     若实测时也是 %.3f GHz，算力地板 = %.1f µs（本表 %.1f µs）。%s"
-              % (probed, mma_at_probed, r["mma_us"],
-                 "**绑定约束会翻转：%s → %s**" %
-                 ("memory" if flip else "compute", "compute" if flip else "memory")
-                 if flip else "绑定约束不变。"))
-        print("     用 --clock-ghz <实测时的档位> 重算。")
-        print()
-    for line in clock_note:
-        print("  时钟：%s" % line)
-    if clock_note:
-        print()
-    print(model.verdict(r, a.measured_ms * 1000 if a.measured_ms else None))
-
     if a.measured_ms:
-        pred = max(r["mem_us"], r["mma_us"])
-        res = (pred - a.measured_ms * 1000) / (a.measured_ms * 1000) * 100
-        print()
-        print("  ── 对账 ──")
-        print("  下界预测 %.1f µs vs 实测 %.1f µs ⇒ 残差 %+.0f%%（负 = 实测高于任何吞吐地板）"
-              % (pred, a.measured_ms * 1000, res))
-        if res < -30:
-            print("  结论：数据一致 —— 没有单元被打满，耗时由依赖链/并发决定。")
+        _fl = [x for x in (mem, mma) if x is not None]
+        pred = max(_fl) if _fl else None
+        if pred:
+            res = (pred - a.measured_ms * 1000) / (a.measured_ms * 1000) * 100
+            print()
+            print("  ── 对账 ──")
+            print("  下界预测 %.1f µs vs 实测 %.1f µs ⇒ 残差 %+.0f%%"
+                  "（负 = 实测高于任何吞吐地板）"
+                  % (pred, a.measured_ms * 1000, res))
+            if res < -30:
+                print("  结论：数据一致 —— 没有单元被打满，耗时由依赖链/并发决定。")
+    # **`-C` 一律落盘**（2026-12-03 P0-B）：不带 --json 时原来只 print，
+    # `<卡>/roofline.json` 永远不存在 → analyze 永远判 missing_file。
+    # 而 analyze_cmd 生成的就是不带 --json 的形式，所以这条必须是无条件的。
+    if a.card or a.out:
+        _write_card_artifact(a, emit_json(
+            a, r, model, clock, probed, clock_note, bw, kwargs=kwargs_all,
+            quiet=True), model=model)
+    return 0
 
 
 if __name__ == "__main__":

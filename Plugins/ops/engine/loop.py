@@ -2349,6 +2349,95 @@ def _budget_line():
     return "剩余预算  %d 分 %02d 秒%s" % (_m, _s, _warn)
 
 
+def cmd_state(a):
+    """轻量级状态机 —— 显式的「进度载体」（实现在 `engine/state_machine.py`）。
+
+    ## 为什么（2026-12-03 实测）
+
+    `plan_next` 是**无状态重算**：每次从文件重新推断下一步。后果：
+      · 同一卡连跑 4 轮 `task_type` 可能不变（它不知道「我试过了」）；
+      · 卡住时无处查「现在第几步」；
+      · 无法限制重试次数 → 无限循环。
+
+    状态机补「进度」这一层：step（第几步）+ history（怎么走到这）+ retry（失败
+    几次）+ reason（为什么停）+ skipped（哪条归因被判跳过）。
+
+    ## 用法
+
+        loop.py -C <卡> state                    # 打印当前状态
+        loop.py -C <卡> state --json             # 机器读（单行）
+        loop.py -C <卡> state --run 3            # 推进最多 3 步
+        loop.py -C <卡> state --run 3 --dry-run  # 只推进状态，不真跑命令
+        loop.py -C <卡> state --reset            # 重置到 INIT（先备份）
+
+    `--dry-run` 是 reviewer 的验证入口：**绝不执行任何命令**（唯一执行闸在
+    `state_machine._run_cmd`），每步只记「本会执行什么 cmd」。
+    """
+    print("ℹ️  state 是**调试/编排入口**；日常进度看 `status` 第一行（那里已自动显示阶段）。")
+    print("    分工：`status` 给「我在哪」；`state --run N` 给「自动推进 N 步」。")
+    print("    依据（跨 115 个真臂统计）：status 被看 216 次、next 仅 2 次 ——")
+    print("    agent 的自然循环是 run→status，所以「进度」必须嵌在 status 里才好用。")
+    print()
+    m = _engine("state_machine")
+    if m is None:
+        print(_c("state_machine.py 不存在（引擎未安装完整）", WARN))
+        return 2
+
+    if getattr(a, "reset", False):
+        _ctx, bak = m.reset_state(a.card)
+        print("[state] 已重置到 INIT（旧状态备份：%s）" % (bak or "（原本没有）"))
+        return 0
+
+    n = int(getattr(a, "steps", 0) or 0)
+    if n <= 0:
+        ctx = m.load_state(a.card)
+        if ctx is None:
+            if _want_json(a):
+                _json_line(json.dumps({"ok": False, "action": "state",
+                                       "why": "无 state.json（还没开始）。"
+                                              "跑 `state --run N` 启动。",
+                                       "card": Path(a.card).name},
+                                      ensure_ascii=False))
+            else:
+                print("无 state.json（还没开始）。跑 `state --run N` 启动。")
+            return 0
+        d = ctx.to_doc()
+        if _want_json(a):
+            _json_line(json.dumps(d, ensure_ascii=False))
+        else:
+            print(m.describe(ctx))
+        return 0
+
+    out = m.run(a.card,
+                max_iterations=int(getattr(a, "max_iter", 5) or 5),
+                dry_run=bool(getattr(a, "dry_run", False)),
+                max_steps=n,
+                budget_s=int(getattr(a, "budget", 900) or 900),
+                agent_cmd=getattr(a, "agent_cmd", None))
+    if _want_json(a):
+        # 契约：`history` 里有每步「做了什么 / 本会执行什么」，`reason` 是终止原因
+        _json_line(json.dumps({
+            "ok": out.get("ok"), "action": "state", "card": Path(a.card).name,
+            "step": out.get("step"), "steps": out.get("steps"),
+            "iteration": out.get("iteration"),
+            "max_iterations": out.get("max_iterations"),
+            "blocked": out.get("blocked"), "reason": out.get("reason"),
+            "target_met": out.get("target_met"),
+            "best_ms": out.get("best_ms"), "must_beat": out.get("must_beat"),
+            "retry": out.get("retry"), "skipped": out.get("skipped"),
+            "done_tasks": out.get("done_tasks"),
+            "terminated": out.get("terminated"),
+            "state_path": out.get("state_path"),
+            "history": out.get("history"),
+        }, ensure_ascii=False))
+    else:
+        print(m.describe(out.get("state") or {}))
+        print("\n本次推进 %d 步 → %s（%s）"
+              % (out.get("steps") or 0, out.get("step"),
+                 out.get("reason") or out.get("blocked") or "未终止"))
+    return 0 if str(out.get("step")) == "FINISHED" else 1
+
+
 def cmd_next(a):
     """打印「下一步做什么」—— 给 agent 和人都只用读这几行。"""
     ns = _nextstep()
@@ -2372,7 +2461,7 @@ def cmd_next(a):
 
 #: `do --exec` 允许执行的 loop.py 子命令（都是一次性动作）。
 #: `next` / `do` 会再次进入协调器 → 成环，明确拒绝（见 _cmd_do 的 docstring）。
-_ONE_SHOT_SUBCMDS = ("status", "queue", "report", "enumerate", "resume", "record",
+_ONE_SHOT_SUBCMDS = ("state", "status", "queue", "report", "enumerate", "resume", "record",
                      "promote", "claim", "run", "probe", "impl-broken",
                      "direction-refuted", "stalled", "verify", "adopt",
                      "diagnose", "toolbox", "paired", "ablate")
@@ -2562,10 +2651,87 @@ def _knowledge_json(know):
             for k, v in best.items() if isinstance(v, dict)}
 
 
+def _brief_line(card) -> str:
+    """status 第一屏的「简报」一行：**先读这个再动手**。
+
+    ## 为什么必须在第一屏（2026-12-03 真臂实测）
+
+    wave3（budget 900s）把 67% 的预算花在读文件（必读 1410 行），第一次 `run`
+    出现在起跑 10 分钟后。同一天 `status` 的教训是：**agent 只读第一屏**
+    （C 臂唯一一次执行 loop.py 就是 `status`，读到「待做 0」就走了）。
+
+    所以「有一份 60 行的简报，先读它」这件事必须出现在第一屏；写在第二屏
+    等于没说。简报路径优先看 attempt 根（harness 落位的 `BRIEF.md`），
+    其次卡内 `knowledge/brief.md`（直接对着仓库卡跑时）。
+    """
+    import os
+    cands = [os.path.join(os.getcwd(), "BRIEF.md"),
+             str(Path(card) / "knowledge" / "brief.md")]
+    for p in cands:
+        try:
+            if os.path.isfile(p):
+                with open(p, encoding="utf-8", errors="replace") as f:
+                    n = len(f.read().splitlines())
+                rel = os.path.relpath(p, os.getcwd())
+                return "简报      %s（约 %d 行，先读这个再动手）" % (rel, n)
+        except OSError:
+            continue
+    return "简报      无（卡里还没有 knowledge/brief.md；先按 SKILL.md 走）"
+
+
+def _ctxmod():
+    """惰性加载 `engine/ctx.py`。失败返回 None，**绝不抛**。"""
+    try:
+        import importlib.util as _ilu
+        import sys as _sys
+        p = Path(__file__).resolve().parent / "ctx.py"
+        if not p.is_file():
+            return None
+        if "_ctxmod" in _sys.modules:
+            return _sys.modules["_ctxmod"]
+        spec = _ilu.spec_from_file_location("_ctxmod", str(p))
+        m = _ilu.module_from_spec(spec)
+        _sys.modules["_ctxmod"] = m
+        spec.loader.exec_module(m)
+        return m
+    except Exception:
+        return None
+
+
+def _ctx_line(card):
+    """status 第一屏的进度行。失败返回空串（**绝不因为 ctx 崩 status**）。"""
+    m = _ctxmod()
+    if m is None:
+        return ""
+    try:
+        return m.summary_line(card) or ""
+    except Exception:
+        return ""
+
+
+def _ctx_failed_line(card):
+    m = _ctxmod()
+    if m is None:
+        return ""
+    try:
+        return m.failed_plans_text(card) or ""
+    except Exception:
+        return ""
+
+
 def cmd_status(a):
     card, cands, recs = a.card, load_candidates(a.card), read_records(a.card)
     pend = [c for c in cands["candidates"]
             if isinstance(c, dict) and c.get("status", "pending") == "pending"]
+    # ★ 状态注入（2026-12-03）：agent 每次看 status 都看到「我在第几步」
+    # 依据：115 个真臂统计 status 44% / next 0.4% → 状态必须嵌在 status
+    _sl = _ctx_line(a.card)
+    if _sl and not _want_json(a):
+        print(_sl)
+        _fl = _ctx_failed_line(a.card)
+        if _fl:
+            print(_fl)
+        print()
     print("卡片      %s" % card)
     # **第一行就说下一步**。实测（2026-11-28）：C 臂唯一一次执行 loop.py 就是
     # `status`，读到「待做 0」就走了。它不会再读第二屏 —— 所以下一步必须在这儿。
@@ -2601,6 +2767,9 @@ def cmd_status(a):
     _b = _budget_line()
     if _b:
         print(_b)
+    # 简报：**先读这个再动手**。放在「候选」之前 —— agent 读到「共记录 N 条」
+    # 之前就知道有一份 60 行的沉淀，不用通读 1400 行（wave3 实测 67% 预算在读）。
+    print(_brief_line(card))
     prop = [c for c in cands["candidates"]
             if isinstance(c, dict) and c.get("status") == "proposed"]
     print("候选      待做 %d / 拟做 %d / 已判死 %d / 停滞可作父代 %d / 共记录 %d 条"
@@ -2732,6 +2901,9 @@ def cmd_status(a):
             # 知识层（卡作者维护的已知最好）。**不是本轮证据**，不进上面
             # records/rounds/best 任何一项 —— 调用方要区分「本轮」与「历史」。
             "knowledge": _knowledge_json(_know),
+            # 简报是**辅助材料**，不是证据：这里的行数只是「有没有 / 多长」，
+            # 不进 records/rounds/best 任何一项。
+            "brief": _brief_line(card),
             "directions": {k: {"refutes": v["refutes"],
                                "exhausted": bool(v["exhausted"])}
                            for k, v in sorted(table.items())},
@@ -3801,15 +3973,53 @@ def _five_tuple_of(card, rec):
     for k in miss:
         have[k] = have.get(k) if isinstance(have.get(k), dict) else {}
     if miss:
-        try:
-            bs = json.loads((Path(card) / "results" / "bench_std.json").read_text(encoding="utf-8"))
+        # ★ 死锁3 修复（2026-12-03）：**多根查找**
+        # 原实现只读 `<卡>/results/bench_std.json`，但 `deliver`/`ab_test` 的 cmd
+        # 把交付物写到 **cwd**/results（真臂布局 = attempt 根）→ promote 恒 rc=1
+        # 「缺五元组」→ 死循环（实测连跑 4 轮 task_type 不变）。
+        for _p in _bench_std_roots(card):
+            try:
+                bs = json.loads(_p.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
             for k in list(miss):
                 if bs.get(k):
                     have[k] = bs[k]
                     miss.remove(k)
-        except Exception:                               # noqa: BLE001
-            pass
+            if not miss:
+                break
     return have, miss
+
+
+def _bench_std_roots(card):
+    """`bench_std.json` 的可能位置，**按真臂优先级**排。
+
+    ★ 2026-12-03 死锁3：真臂里交付物写在 **cwd**（attempt 根）/results，
+    不在卡内。原实现只找卡内 → promote 永远读不到五元组。
+
+    顺序（先命中先用）：
+      ① cwd/results           ← 真臂交付物实际位置（**优先**）
+      ② 卡内 results/
+      ③ 卡祖先（某些布局）
+    """
+    out = []
+    try:
+        cwd = Path.cwd().resolve()
+        card_p = Path(card).resolve()
+        repo = Path(__file__).resolve().parents[3]
+        # ① cwd：只要不是仓库根、也不是卡目录本身
+        if cwd not in (card_p, repo):
+            out.append(cwd / "results" / "bench_std.json")
+    except (OSError, ValueError):
+        pass
+    # ② 卡内
+    out.append(Path(card) / "results" / "bench_std.json")
+    # ③ 卡父目录（极少数布局）
+    try:
+        out.append(Path(card).parent / "results" / "bench_std.json")
+    except (OSError, ValueError):
+        pass
+    return out
 
 
 def can_promote(card, tag):
@@ -3841,7 +4051,7 @@ def can_promote(card, tag):
     if rec.get("base_is_best") is False:
         return False, ("记录判定 %s（base=%s 不是该 shape 的当前最强），不许晋升："
                        "先换当前最强作 base 重测"
-                       % (rec.get("decision"), rec.get("base_variant")), {})
+                       % (rec.get("decision"), rec.get("base_variant"))), {}
     # ④ 不能是同一份代码（防自己跟自己比）
     hist = _read_history(card)
     new_sha = (five.get("code") or {}).get("impl_sha256")
@@ -4035,6 +4245,14 @@ def _selfdev_precheck(card, cands, tags, forced=()):
 
 
 def cmd_run(a):
+    # ★ 状态累积（2026-12-03）：run 一进来就 bump 轮次，**agent 不需要知道**。
+    # 放在入口而不是末尾：cmd_run 有 20+ 个 early return，放末尾只覆盖成功路径。
+    try:
+        _cm0 = _ctxmod()
+        if _cm0 is not None:
+            _cm0.bump_iteration(a.card)
+    except Exception:
+        pass
     card = a.card
     # `_doc`（bench_std 内容）只在「写了交付物」那条分支里赋值；记录里回填五元组
     # 却是无条件的。不给默认值的话，`run` 不带 --bench-std 会在记账前
@@ -4701,7 +4919,25 @@ def cmd_run(a):
             "ledger_dir": str(db_dir(card)),
             "records": _recs_by_tag,
         }, ensure_ascii=False))
+    # ★ 状态累积（2026-12-03）：每次 run 自动产生状态，**agent 不需要知道**。
+    # 设计依据：跨 115 个真臂统计 run 45% / status 44% / state 0%，
+    # 所以状态必须挂在 run/status 上，不能是独立命令。
+    # 包在 try/except：状态记失败绝不能影响 run 的返回值/退出码。
+    try:
+        _cm = _ctxmod()
+        if _cm is not None:
+            _cm.bump_iteration(a.card)
+            _ph = _cm.derive_phase(a.card)
+            if _ph.get("phase") not in ("ABLATING", "DELIVER"):
+                _cm.record_failure(
+                    a.card, phase="EVALUATING",
+                    plan=str(getattr(a, "tags", None) and a.tags[0] or "run"),
+                    why="本轮未达标")
+    except Exception:
+        pass
+
     return 0
+
 
 
 def _env_fingerprint():
@@ -5154,6 +5390,41 @@ def cmd_claim(a):
         if not passed:
             reasons.append(key)
             ok = False
+    # ★ 死锁2 修复（2026-12-03）：**单一真源**。
+    # 原来 cmd 的 VERDICT 只由 CLAIM_CHECKS 决定，而 plan_next/claim_state/
+    # promote 用的是 claim_gate —— 两份判据不同源，于是「审计 PASS，但 next 仍
+    # 推 claim」（agent 重跑同一条命令永远 PASS，出不去，实测死循环）。
+    # 现在 VERDICT = CLAIM_CHECKS 全过 **且** claim_gate 过；
+    # gate 的 reason（caliber_incomplete / not_significant / accuracy_missing /
+    # evidence_unverified）并进 reasons，人读/机器读两份输出一致。
+    # CLAIM_CHECKS 保留：它给出五项**逐项可读**的细目（业主点名的五件事），
+    # 但它不再单独有否决/放行权。
+    try:
+        _gate_ok, _gate_why = claim_gate(rec)
+    except Exception as _e:                      # noqa: BLE001
+        _gate_ok, _gate_why = False, ["claim_gate 跑不起来: %s" % _e]
+    if not _gate_ok:
+        ok = False
+        for _r in _gate_why:
+            if _r not in reasons:
+                reasons.append(_r)
+        # 五项细目里哪一项被 gate 判负：把 gate 的 reason 打进对应行的 why。
+        # **不加新 check 行**：checks 的 key 集合是既有契约
+        # （test_claim_gate.py::test_json_shape 钉死「五项 + stamp」），
+        # 只在已有行上补说明，verdict 由 gate 决定。
+        _row_explain = {
+            "caliber_incomplete": ("caliber", "claim_gate：口径五问不全"),
+            "not_significant": ("evidence", "claim_gate：差异不显著（significant=false）"),
+            "accuracy_missing": ("evidence", "claim_gate：无精度证据（acc_ok=false）"),
+            "evidence_unverified": ("evidence", "claim_gate：证据不是独立核验"),
+        }
+        for _r in _gate_why:
+            _pair = _row_explain.get(str(_r))
+            if not _pair:
+                continue
+            for _row in checks:
+                if _row.get("key") == _pair[0]:
+                    _row["gate_reason"] = _pair[1]
     # 五元组（PLAN-CALIBER-STAMP §4.2）：**不阻断 claim，但必须可见** ——
     # claim 回答「这个数能不能用」，五元组回答「它能不能进比较表」，两件事。
     try:
@@ -5734,6 +6005,19 @@ def main():
     ap.add_argument("-C", "--card", required=True, help="算子卡目录（含 candidates.yaml）")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
+    stt = sub.add_parser("state",
+                         help="轻量级状态机：当前第几步 / 流转历史 / 重试 / 终止原因")
+    stt.add_argument("--run", dest="steps", type=int, default=0, metavar="N",
+                     help="推进最多 N 步（0=只打印当前状态）")
+    stt.add_argument("--budget", type=int, default=900, help="预算秒（85%% 时主动收尾）")
+    stt.add_argument("--max-iter", type=int, default=5, help="最大优化轮次")
+    stt.add_argument("--dry-run", action="store_true", help="只推进状态，不真跑命令")
+    stt.add_argument("--reset", action="store_true", help="重置到 INIT（谨慎）")
+    stt.add_argument("--agent-cmd", default=None, dest="agent_cmd", metavar="CMD",
+                     help="真 LLM 路径：起 agent 的命令（如 `claude -p`），"
+                          "prompt 从 stdin 喂进去；不给则 ANALYZING 诚实失败")
+    stt.add_argument("--json", action="store_true", help="机器可读（单行 JSON）")
+
     st = sub.add_parser("status", help="当前最强 + 待做 + 记录数")
     st.add_argument("--json", action="store_true", dest="json_out",
                     help="末行输出结构化摘要（AUDIT-STRUCTURE S3）")
@@ -5970,7 +6254,7 @@ def main():
     # 仍按原来的必填处理（argparse 式报错、rc=2），默认行为不变。
     if a.cmd == "claim" and a.tag is None and not _want_json(a):
         ap.error("the following arguments are required: --tag")
-    handler = {"status": cmd_status, "next": cmd_next, "do": _cmd_do,
+    handler = {"state": cmd_state, "status": cmd_status, "next": cmd_next, "do": _cmd_do,
                "record": cmd_record,
                "claim": cmd_claim, "promote": cmd_promote, "queue": cmd_queue, "run": cmd_run,
                "probe": cmd_probe,

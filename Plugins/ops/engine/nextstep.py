@@ -56,6 +56,7 @@ sediment，agent 自然不会做。
 from __future__ import annotations
 
 import json
+import time
 import re
 import shlex
 import sys
@@ -458,6 +459,65 @@ def _rel(cid, *parts) -> str:
     return "/".join((str(cid),) + tuple(str(p) for p in parts))
 
 
+def _need(*items) -> list:
+    """`detail.need` —— **我拿不到**的东西（题面/数据/字段），得由人/外部提供。
+
+    为什么必须是结构化 list 而不是往 `cmd` 里塞一句话：`cmd` 的契约是
+    「一条能直接粘进 shell 的命令」（`instrument/prompts/next_step.md`），
+    把「请提供 shapes.yaml」写进 cmd，agent 复制粘贴得到的是一条报错。
+    """
+    return [str(x) for x in items if str(x).strip()]
+
+
+def _manual(*steps) -> list:
+    """`detail.manual_steps` —— **要你动手**的事（写代码/填 YAML/改配置）。
+
+    与 `need` 的区别只有一个：**谁能补**。
+      · `need`          agent 自己也造不出来的外部输入（题面、实测数据）；
+      · `manual_steps`  agent 自己就能做，但**没有一条可复制粘贴的 shell
+                        命令能替代**（写 kernel 代码不是命令；改 YAML 也不是）。
+    混为一谈的后果：agent 以为这两类都能"跑条命令解决"，于是去找命令，
+    找不到就自己发明一个 —— 正是 `cmd` 契约被破坏的那条路径。
+    """
+    return [str(x) for x in steps if str(x).strip()]
+
+
+def _fix_steps(problems) -> list:
+    """预检问题 → 「要你动手」的具体步骤（只分类，不改问题本身）。
+
+    预检的问题绝大多数落在两类：代码（`_common.py` 的实现）与登记
+    （`candidates.yaml` 的字段）。这里按问题文本归类给出落点，
+    避免只丢一句「看下面的 problems 逐条修」——那句话是散文，不是命令，
+    也没有告诉 agent 该动哪个文件。
+    """
+    steps = []
+    for p in (problems or []):
+        t = str(p)
+        if "[占位符]" in t or "build_inputs" in t:
+            steps.append("在 `_common.py` 里实现 build_inputs()（按 shapes.yaml 造输入）")
+        elif "reference" in t:
+            steps.append("在 `_common.py` 里实现 reference()（真实数学，正确性的唯一锚）")
+        elif "不在可跑清单" in t:
+            steps.append("把该变体登记进 `_common.py` 的 VARIANTS（或 HIP_VARIANTS）")
+        elif "缺适配器" in t:
+            steps.append("补该卡的 `bench/ab.py` 适配器（缺它没有测量入口）")
+        elif "direction" in t or "方向" in t:
+            steps.append("修 `candidates.yaml`：候选的 direction 必须是 directions 段里的 id")
+        elif "done_when" in t:
+            steps.append("给已 adopted 的候选补 `done_when`（一条能裁决的命令）")
+        elif "bottleneck" in t or "瓶颈" in t:
+            steps.append("先补齐分析层的 bottleneck 记录（roofline.json 的 bound/evidence）")
+    # 去重保序：两条问题常常落在同一个落点上（例如 direction 拼错会同时
+    # 触发「不在 surfaces.yaml」和「不在 directions 段」），重复的行只会
+    # 让 agent 以为要改两处。
+    seen, uniq = set(), []
+    for s in steps:
+        if s not in seen:
+            seen.add(s)
+            uniq.append(s)
+    return uniq or ["按下面 problems 逐条修（改代码或改 candidates.yaml），修完重跑 next"]
+
+
 def _exists(p) -> bool:
     try:
         return Path(p).exists()
@@ -500,19 +560,131 @@ def card_problems(card) -> list:
     return [f for f in CARD_FILES if not _exists(Path(card) / f)]
 
 
+#: 题面文件名（`op_bootstrap --from-task` 只认这两个）。
+_TASK_DEF_FILES = ("definition.json", "workload.jsonl")
+
+#: 祖先扫描深度上限：`card.parents[: _TASKS_SCAN_MAX_UP + 1]`（5 个祖先）。
+#: **硬上限，不做无限向上遍历**。臂里卡在 `<attempt>/skill/Plugins/ops/skills/<卡>/`，
+#: 从 card.parent 数起 `skills(0)→ops(1)→Plugins(2)→skill(3)→<attempt>(4)`，
+#: 第 4 层正好是臂根 —— 那里才有 `tasks/`。
+_TASKS_SCAN_MAX_UP = 4
+
+#: `tasks/` 下不当题面的目录（产物/噪声）。`.` 开头的由 `startswith(".")` 挡。
+_TASKS_SKIP_DIRS = frozenset({"runs", "results", "scratch", "node_modules"})
+
+
+def _task_def_files(d) -> list:
+    """目录里有哪些题面文件（固定顺序 `definition.json`, `workload.jsonl`）。"""
+    return [f for f in _TASK_DEF_FILES if _exists(Path(d) / f)]
+
+
+def _norm_task_name(name) -> str:
+    """名字归一：小写、`_`→`-`、去掉 `op-` 前缀（卡名常带、题名不带）。"""
+    s = str(name or "").strip().lower().replace("_", "-")
+    return s[3:] if s.startswith("op-") else s
+
+
+def _name_hits_card(task_dir, card) -> bool:
+    """题名与卡名是否**互含**（容忍 `op-` 前缀 / 档位后缀差异）。"""
+    t, c = _norm_task_name(Path(task_dir).name), _norm_task_name(Path(card).name)
+    return bool(t and c and (t in c or c in t))
+
+
+def _task_dirs_under(root) -> list:
+    """`<root>/tasks/*/` 里**能当题面输入**的子目录（跳过噪声，**不递归**）。
+
+    ## 为什么门槛是 `definition.json` 而不是「两个文件有其一」
+
+    `op_bootstrap.read_task()` 无条件读 `definition.json`（`workload.jsonl`
+    里只有形状档位，算子定义/容差/family 全在 definition 里）。只认
+    `workload.jsonl` 的目录会让调用方给出一条**必然崩掉**的
+    `--from-task`（实测 `FileNotFoundError: definition.json`）——
+    比"没有题面"更糟：它会消耗预算去跑一条注定失败的命令。
+
+    真实 opbench 臂里 `tasks/<题名>/` 恰好**只有** `workload.jsonl` +
+    `task.md`（`harness/launch.py` 的 `TASK_INPUT_FILES` 白名单故意不放
+    definition.json，因为它算答案侧）。所以那种目录**不算**题面目录 ——
+    宁可返回 `(None, [])` 让调用方说"需要题面"，也不给假命令。
+
+    `workload.jsonl` 缺席**不**影响入选（题面可能只给了定义），此时返回
+    `(dir, ["definition.json"])`，与卡根分支的既有语义一致。
+    """
+    try:
+        subs = sorted((Path(root) / "tasks").iterdir())
+    except OSError:                       # 没有 tasks/ 或没权限
+        return []
+    out = []
+    for sub in subs:
+        try:
+            if not sub.is_dir():
+                continue
+        except OSError:                   # 坏链接
+            continue
+        if sub.name in _TASKS_SKIP_DIRS or sub.name.startswith("."):
+            continue
+        if _exists(sub / "definition.json"):
+            out.append(sub)
+    return out
+
+
+def _pick_task_dir(dirs, card):
+    """多个 `tasks/*/` 命中时的取舍（**先名字，后 mtime**）：
+
+    1. 名字对得上卡的优先 —— 臂根 `tasks/` 里可能躺着历史/调试留下的别的题，
+       mtime 谁新纯属运气，名字才是判据；
+    2. 否则取题面文件 **mtime 最新的**（目录 mtime 不可靠，看文件）。
+    """
+    if not dirs:
+        return None
+    named = [d for d in dirs if _name_hits_card(d, card)]
+
+    def _key(d):
+        ts = []
+        for f in _task_def_files(d):
+            try:
+                ts.append((Path(d) / f).stat().st_mtime)
+            except OSError:
+                pass
+        return max(ts) if ts else 0.0
+    return max(named or list(dirs), key=_key)
+
+
 def task_definition_dir(card):
     """建卡任务的题面目录 → (目录, 题面文件清单)。
 
-    先看卡目录（`op_bootstrap --from-task` 可以就地建卡），再看 cwd（opbench 的
-    题目工作目录）。都没有返回 (None, []) —— 这时 card 任务的上游缺失。
+    扫描顺序（**找到就返回**）：
+
+      1. 卡根        `<卡>/definition.json` —— `op_bootstrap --from-task` 就地建卡
+      2. cwd 根      `<cwd>/definition.json` —— opbench 的题目工作目录
+      3. `<cwd>/tasks/*/`                   —— **opbench 臂的布局**：题面在
+                     `tasks/<题名>/`，卡在 `skill/.../skills/<卡>/`，cwd 是臂根
+      4. `<卡祖先>/tasks/*/`                —— cwd 不是臂根时的兜底（深度见
+                     `_TASKS_SCAN_MAX_UP`）
+
+    多个 `tasks/*/` 命中：名字含任务 id 的优先，否则 mtime 最新（`_pick_task_dir`）。
+    扫到的子目录必须带 `definition.json`（理由见 `_task_dirs_under`）。
+
+    边界：**只找到一个文件也返回**（`definition.json` 有、`workload.jsonl` 缺 →
+    `(目录, ["definition.json"])`），缺哪个由调用方判。都没有 → `(None, [])`。
     """
-    defs = ("definition.json", "workload.jsonl")
-    for d in (Path(card), Path.cwd()):
-        got = [f for f in defs if _exists(d / f)]
+    card = Path(card)
+    for d in (card, Path.cwd()):                             # ①② 老行为
+        got = _task_def_files(d)
         if got:
             return d, got
-    return None, []
 
+    d = _pick_task_dir(_task_dirs_under(Path.cwd()), card)   # ③ 臂布局
+    if d is not None:
+        return d, _task_def_files(d)
+
+    # ④ 卡祖先兜底。用 resolve() 后的路径，避免相对卡路径的 parents 到 "." 就停。
+    for anc in card.resolve().parents[:_TASKS_SCAN_MAX_UP + 1]:
+        if anc == anc.parent:                                # 到根了
+            break
+        d = _pick_task_dir(_task_dirs_under(anc), card)
+        if d is not None:
+            return d, _task_def_files(d)
+    return None, []
 
 #: A2 自洽门识别的资源名（叙述口径）。PMC 侧的 `likely_limiter` / 驻留数也
 #: 归一到这几个短名，两边才能比。只认这 5 个：pmc_crosscheck 目前只对
@@ -741,12 +913,108 @@ def _derive_model(card) -> str:
     return "grouped-gemm"
 
 
+#: 需要**逐卡** `roofline_inputs.json` 的 derive 模型。
+#: 只登记确实必读该文件的：`grouped-gemm` 的 fn 是 `derive_grouped_gemm`
+#: （`models/grouped_gemm.py:726`），E/H/I/TOPK/route_counts/tile/achievable_tf/
+#: measured_us 全是必填位置参数 —— 缺一个 derive 直接 SystemExit/TypeError。
+#: matmul / reduce_lastdim / sparse_mla 能用通用 CLI + shapes.yaml 算，不需要它。
+_NEEDS_CARD_INPUTS = frozenset({"grouped-gemm"})
+
+
+def _card_roofline_inputs(card) -> dict:
+    """`<卡>/roofline_inputs.json` 读得出 dict 就返回；没有/读不出返回空 dict。"""
+    d = _read_json(Path(card) / "roofline_inputs.json")
+    return d if isinstance(d, dict) else {}
+
+
+def _needs_missing_card_inputs(card, model=None) -> bool:
+    """这张卡**确定**会用逐卡模型、但缺 `roofline_inputs.json` 吗？
+
+    判据要**窄**，否则会把「不知道模型」的旧卡/夹具也判成不可达：
+
+      · `contract.yaml` 存在且写了 `op:`（= 这张卡自己声明了算子）
+      · 该 op 推出的模型在 `_NEEDS_CARD_INPUTS` 里（要逐卡参数）
+      · 卡里没有可用的 `roofline_inputs.json`
+
+    三条同时成立，才认定「引擎给的 derive 命令**必然失败**」→ 空 cmd + need。
+
+    没有 `contract.yaml` / 没写 op 的卡（老卡、单测夹具）**不触发**：
+    那种情况下连模型都定不下来，多给一条通用 derive 命令仍可能有用
+    （反正是探索），直接判不可达反而会把可跑的路径挡死。
+    """
+    if model is None:
+        model = _derive_model(card)
+    if model not in _NEEDS_CARD_INPUTS:
+        return False
+    try:
+        contract = _load("card").load_contract(card) or {}
+    except Exception:                                        # noqa: BLE001
+        return False
+    if not str(contract.get("op") or "").strip():
+        return False
+    return not _card_roofline_inputs(card)
+
+
 def analyze_cmd(card) -> str:
-    """补分析命令：derive.py <模型> -C <卡> --shape <第一档形状>。"""
+    """补分析命令：derive.py <模型> -C <卡> --shape <第一档形状>。
+
+    **P0-B（fix-orphan, 2026-12-03）· 引擎推荐的下一步不许保证失败**
+
+    模型是 `grouped-gemm`（唯一要逐卡参数的）而卡里没有
+    `roofline_inputs.json` 时，原来照样吐 `derive.py grouped-gemm -C <卡>`。
+    而 derive.py 对这个模型**必读**该文件（`derive.py:184-187`），
+    读不到直接 SystemExit → 这条命令 100% 失败、且不产任何产物。
+
+    实测 6 张卡 analyze 自愈率 **1/6**，唯一成功的那张正好是全仓唯一带
+    `roofline_inputs.json` 的 op-moe-layer-l1；其余 5 张 rc=1/无产物。
+
+    ⇒ 这种情况返回**空串**，由 analyze 分支补 `blocked_by` + `need`
+    （`fail-closed` 优于 `fail-guaranteed`）。
+    """
     model = _derive_model(card)
+    if _needs_missing_card_inputs(card, model):
+        return ""
     shape = _first_shape(card)
     extra = " -C %s" % _q(card) + ((" --shape %s" % _q(shape)) if shape else "")
     return "python3 -I %s %s%s" % (_q(_DERIVE_PY), model, extra)
+
+
+def analyze_need(card, rs=None) -> list:
+    """analyze 的 `detail.need`：只写「缺什么、怎么补」。**不泄题**（不写瓶颈/该改哪）。
+
+    两类：
+      ① cmd 为空（逐卡模型缺 roofline_inputs.json）→ 缺哪个文件、字段从哪来。
+      ② roofline.json 有了但 `layer` 不可判定（`layer=measured`）→
+         判 layer 需要**同形状实测耗时**（`derive_layer` 的第一条判据就是
+         `measured <= compute_floor*1.3`），没有它永远判不出层。
+         这里只说要补什么，不暗示瓶颈在哪。
+    """
+    model = _derive_model(card)
+    if _needs_missing_card_inputs(card, model):
+        return [
+            "%s/roofline_inputs.json —— derive 模型 %r 的**逐卡参数**"
+            "（不是通用 CLI；这个模型没有它就跑不了）"
+            % (Path(card).name, model),
+            "必填字段清单：Plugins/ops/skills/op-roofline/models/%s.py 的 "
+            "MODEL_SPEC['args']" % model.replace("-", "_"),
+            "能从卡里抄的：shapes.yaml 的 params、definition.json 的 axes；"
+            "实测类（measured_us / achievable_tf / route_counts）**没测就写 null**"
+            "（null = 未知，不是 0）",
+            "写完再跑：python3 -I <repo>/Plugins/ops/skills/op-roofline/derive.py %s "
+            "-C %s --shape <shapes.yaml 的档位名>" % (model, Path(card)),
+        ]
+    if rs is not None and rs.get("reason") not in (None, "ok", "missing_file"):
+        # roofline.json 存在但层判不出来：缺的是**同形状实测**，不是算力模型。
+        return [
+            "%s 这个档位的同形状实测耗时（µs）—— 判 layer 要拿实测去比地板；"
+            "没有实测算不出「离地板多远」" % (_first_shape(card) or "<shapes.yaml 档位>"),
+            "补法：跑一次基线把这个数拿到，写进 %s 的 measured_us"
+            "（或 derive 的 --measured-ms）" % _rel(Path(card).name, "runs/loop/*.jsonl"),
+            "拿到后重跑 next —— analyze 会用新证据重判 layer",
+        ]
+    return []
+
+
 
 
 def champion_of(recs) -> dict | None:
@@ -782,18 +1050,41 @@ def ablate_state(card, tag) -> dict:
     recs = _jsonl_records(card, "ablate")
     hits = [r for r in recs
             if str(r.get("champion") or r.get("tag") or "") == str(tag)]
-    return {"done": bool(hits or (recs and not any(r.get("champion") for r in recs))),
-            "records": len(recs), "hits": len(hits),
-            "why": ("已有 %d 条消融记录" % len(hits)) if hits else
-                   ("runs/ablate 有 %d 条记录，但没有冠军 %r 的" % (len(recs), tag)
-                    if recs else "runs/ablate 为空")}
+    # ★ 死锁6 修复（2026-12-03）：**「没有归因」≠「归因完成」**。
+    # `loop.py ablate` 在 all_missing 时（attribution 全 None）照样写 champion 字段，
+    # 于是这里判 done=True → 直接跳 promote，把"没做归因"当成"做完了"。
+    # 现在要求：命中记录里必须有 measurable_n > 0（真的测到了至少一项消融）。
+    measurable = []
+    for r in hits:
+        n = r.get("measurable_n")
+        if n is None:
+            # 老记录没有这个字段：用 attribution 非空兜底
+            att = r.get("attribution") or {}
+            n = sum(1 for v in att.values() if isinstance(v, (int, float))) if isinstance(att, dict) else 0
+        try:
+            if int(n) > 0:
+                measurable.append(r)
+        except (TypeError, ValueError):
+            continue
+    done = bool(measurable) or bool(recs and not any(r.get("champion") for r in recs))
+    return {"done": done, "records": len(recs), "hits": len(hits),
+            "measurable_n": len(measurable),
+            "why": ("已有 %d 条可测消融记录" % len(measurable)) if measurable else
+                   ("runs/ablate 有 %d 条记录但**没有一项真正测到**（all_missing）"
+                    % len(hits) if hits else
+                    ("runs/ablate 有 %d 条记录，但没有冠军 %r 的" % (len(recs), tag)
+                     if recs else "runs/ablate 为空"))}
 
 
 def isa_state(card, cand, rec) -> dict:
     """isa 的判据：候选/记录**声明了** isa_expect 才要求 ISA 证据（不猜）。
 
     声明位置：run 记录的 `isa_expect` 字段 > candidates.yaml 候选的 `isa_expect`。
-    下游产物：`<卡>/runs/isa/` 目录存在（isa_probe --json 的落盘目录）。
+    下游产物：`<卡>/runs/isa/*.json`（isa_probe --json 的落盘产物）。
+
+    **判据是「目录里有 ≥1 个 .json」而不是「目录存在」**（2026-12-03 二修）：
+    目录存在可以被任何一方顺手 mkdir 出来（plan_next 自己就干过），一旦如此，
+    「问一次下一步」就等于「ISA 证据凭空出现」—— 伪完成比死锁更糟。
     没有声明 → 不适用（不把"没声称 ISA 优化"的候选硬拉去反汇编）。
     """
     declared = rec.get("isa_expect") if isinstance(rec, dict) else None
@@ -801,7 +1092,8 @@ def isa_state(card, cand, rec) -> dict:
         declared = cand.get("isa_expect")
     if not declared:
         return {"applicable": False, "done": True, "declared": None}
-    done = _exists(Path(card) / "runs" / "isa")
+    _isa_dir = Path(card) / "runs" / "isa"
+    done = _isa_dir.is_dir() and bool(list(_isa_dir.glob("*.json")))
     return {"applicable": True, "done": done, "declared": declared,
             "why": "" if done else
                    "候选声明了 isa_expect=%r，但 runs/isa/ 没有证据" % (declared,)}
@@ -929,6 +1221,34 @@ def deliver_target(card) -> Path:
     return card
 
 
+def _instrument_command(name, /, **ctx):
+    """走 `instrument/prompts/commands.yaml` playbook 渲染命令。
+
+    **为什么必须走 playbook**（2026-12-03 业主指出）：
+    `cmd` 是给 agent 复制粘贴的，模板集中 `commands.yaml` 改一处全对；
+    硬编码在 if/else 里既难读也会漂移（`judge.py:180` 已在用这套）。
+    """
+    import importlib.util as _ilu
+    p = Path(__file__).resolve().parents[1] / "instrument" / "__init__.py"
+    spec = _ilu.spec_from_file_location("_instrument_pb", str(p))
+    m = _ilu.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m.command(name, **ctx)
+
+
+def _has_instrument_command(name) -> bool:
+    """playbook 里有没有这条模板（没有就退回字面量，不抛异常）。"""
+    try:
+        import importlib.util as _ilu
+        p = Path(__file__).resolve().parents[1] / "instrument" / "__init__.py"
+        spec = _ilu.spec_from_file_location("_instrument_pb2", str(p))
+        m = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return name in (m._commands() or {})
+    except Exception:                              # noqa: BLE001
+        return False
+
+
 def _known_best_variant(card) -> str | None:
     """`knowledge/best_known.json` 里记录的当前最强变体名（没有就 None）。"""
     try:
@@ -963,6 +1283,19 @@ def _route_eval_hint(card, champ=None, cand=None) -> dict:
     **不依赖** `implementations/registry.yaml`（该文件当前不存在），
     cmd 只给出「评估什么」的指引，结论由 agent 写进 candidates.yaml 的 `route_eval`。
     """
+    # ★ 死锁2 修复（2026-12-03）：**已评估过就放行**。
+    # 原来 cmd 让 agent「评估完把结论写进 candidates.yaml 的 route_eval 再 next」，
+    # 但这个函数**从不读 route_eval** → agent 写了也没用 → 死循环。
+    try:
+        _c = (_load("card").load_candidates(Path(str(card)))
+              if _load("card") is not None else {})
+        _rev = (_c or {}).get("route_eval")
+        if _rev:                       # dict 或 str 都认（非空即视为"评估过"）
+            return {"needed": False, "route_eval": _rev,
+                    "why": "route_eval 已存在（已做过路线评估）"}
+    except (OSError, ValueError, AttributeError):
+        pass
+
     try:
         d = json.loads((card / "roofline.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -990,12 +1323,16 @@ def _route_eval_hint(card, champ=None, cand=None) -> dict:
         "why": ("achieved/achievable=%.2f（<0.90）且 gap=%.2f（>1.2）—— "
                 "按路线分流规则，**先评估换库/换后端/手写 HIP**，再考虑 Triton 内调参"
                 % (ratio, gapf)),
-        "cmd": ("# 路线评估（不是继续调 Triton 参数）：\n"
-                "# 1) roofline: binding=%s limiter=%s ratio=%.2f gap=%.2f\n"
-                "# 2) 候选后端：lightop / aiter / hipBLASLt / tilelang / HIP 手写\n"
-                "#    （本机可用性见 docs/OPTIMIZATION-SOP.md §2 第 ④ 步）\n"
-                "# 3) 把结论写进 %s/candidates.yaml 的 route_eval 后重跑 next"
-                % (d.get("binding"), _lim, ratio, gapf, card)),
+        # **cmd 必须可执行**（2026-12-03 状态扭转审计：原来这里是纯注释，
+        # 复制粘贴执行 = 什么都没干）。
+        # 正解：跑 innovate.py 列出「P0–P3 全失效后」的候选（含换库/换后端方向），
+        # 它自带 gate 且会读 roofline 的 binding/gaps。
+        "cmd": _instrument_command(
+            "innovate",
+            innovate=_REPO / "scripts" / "innovate.py",
+            card=card) if _has_instrument_command("innovate")
+        else ("python3 -I %s --card %s"
+              % (_q(_REPO / "scripts" / "innovate.py"), _q(card))),
     }
 
 
@@ -1044,6 +1381,9 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
             "n_pending": len(pending), "n_proposed": len(proposed),
             "n_refuted": len(refuted)}
 
+    # fix-a-orphan: ablate 欠账容器（ablate 分支写，mk() 读并并入 detail）
+    _doc = {"ablate_blocked_by": None}
+
     def mk(task_type, why, cmd, upstream=None, downstream=None,
            blocked_by=None, **kw):
         d = dict(base)
@@ -1054,6 +1394,18 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
         d["upstream"] = list(upstream or [])
         d["downstream"] = list(downstream or [])
         d["blocked_by"] = list(blocked_by or [])
+        # fix-a-orphan: ablate 欠账并入 detail
+        # （**不进 blocked_by**：blocked_by 的语义是「本任务不可达」，
+        #  而 ablate 欠账不影响 promote/deliver 等后续步骤的可达性；
+        #  且 12 类夹具对正常路径断言 blocked_by == []）。
+        if _doc.get("ablate_blocked_by") and task_type != "ablate":
+            kw = dict(kw)
+            kw.setdefault("ablate_blocked_by", _doc["ablate_blocked_by"])
+            # fix-a-orphan: 欠账并入 why
+            # `render()` 只渲染 `why`，只放 detail 的话 agent 在 `loop.py next`
+            # 的文本输出里**看不到**这条 —— 等于没记。
+            d["why"] = "%s （另外欠一笔归因：%s）" % (
+                why, _doc["ablate_blocked_by"])
         d["detail"] = kw
         return d
 
@@ -1083,18 +1435,36 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
         why = ("卡骨架还没建：缺 %s。先按题面 op_bootstrap 建卡（6 件套："
                "candidates / variants / shapes / contract / bench / _common）"
                % ", ".join(missing))
+        # **cmd 必须是可执行命令**，不能是散文（2026-12-03 审计 + 业主指出）。
+        # 项目本来就有 playbook：`instrument/prompts/commands.yaml`，
+        # 这里绕过了它硬编码 —— 现在改回走 playbook。
         if defs:
-            cmd = "python3 -I %s --from-task %s" % (
-                _q(_REPO / "scripts" / "op_bootstrap.py"),
-                _q(tdir or card))
+            # 题面在 → 给出真命令（走 commands.yaml，改一处全对）
+            try:
+                cmd = _instrument_command(
+                    "bootstrap_from_task",
+                    bootstrap=_REPO / "scripts" / "op_bootstrap.py",
+                    tdir=(tdir or card))
+            except Exception:                           # noqa: BLE001
+                # playbook 不可用时退回字面量（保证仍可执行）
+                cmd = "python3 -I %s --from-task %s" % (
+                    _q(_REPO / "scripts" / "op_bootstrap.py"),
+                    _q(tdir or card))
+            need = []
         else:
-            cmd = ("先放题面：%s 下补 definition.json + workload.jsonl，"
-                   "再跑 op_bootstrap --from-task" % (tdir or card))
+            # 题面不存在的 → **没有可执行命令**（题面只能由人/外部提供）。
+            # cmd 留空 + blocked_by 说明缺什么 + need 给出结构化需求，
+            # 由 next_step.md 的 `need` 片段渲染成「需要你提供」，
+            # 不再往 cmd 里塞散文冒充命令。
+            cmd = ""
+            need = ["definition.json（算子定义：axes / inputs / tolerance）",
+                    "workload.jsonl（形状档位：uuid + 各轴取值）",
+                    "放到：%s" % (tdir or card)]
         return mk("card", why, cmd,
                   upstream=[str((tdir or card) / f) for f in defs] or
                            [_rel(cid, "definition.json")],
                   downstream=[_rel(cid, f) for f in CARD_FILES],
-                  blocked_by=blocked, missing=missing)
+                  blocked_by=blocked, missing=missing, need=need)
 
     # ================================================================ ② analyze
     rs = roofline_state(card)
@@ -1123,14 +1493,39 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
             elif shapes_ok:
                 why = ("roofline.json 存在但不可用：%s —— 未知不许猜，"
                        "补完分析再往下走（禁止跳步）" % rs["why"])
-            return mk("analyze", why, 
-                      analyze_cmd(card) if shapes_ok else
-                      "给 %s 补形状档位（derive 的输入），再跑 derive"
-                      % _rel(cid, "shapes.yaml"),
+            # cmd 必须是可执行命令（2026-12-03 cmd 契约审计）。缺 shapes.yaml
+            # 时**没有**命令能补出来：档位来自题面（workload.jsonl）或人的判断，
+            # 引擎不能替人编形状 —— 编出来的形状会把 derive 的分母算错，
+            # 而分母错会让结论方向反（本仓已复现多次）。所以空 cmd + need。
+            # P0-B（fix-orphan）：`analyze_cmd` 在「逐卡模型 + 缺
+            # roofline_inputs.json」时**故意返回空串**（那种命令保证失败）。
+            # 空 cmd 就必须给出 blocked_by + need，否则 agent 拿到空下一步。
+            _acmd = analyze_cmd(card) if shapes_ok else ""
+            if shapes_ok and not _acmd:
+                _aneed = analyze_need(card, rs)
+                blocked = list(blocked) + [
+                    "缺 %s —— 这个卡用的 derive 模型要逐卡参数，没有它命令必然失败"
+                    % _rel(cid, "roofline_inputs.json")]
+                why = (why + "；并且缺 `roofline_inputs.json`（该 derive 模型"
+                              "必读的逐卡参数）—— **没有能直接跑通的 derive "
+                              "命令**，补齐这个文件再 next"
+                       if why else why)
+            elif shapes_ok:
+                # 产物有了但 layer 判不出（layer=measured）：命令能跑通，
+                # 但**跑完还是同一句** —— 把"缺哪些实测证据"讲清楚，
+                # 而不是让 agent 反复跑同一条 derive（那等于 fail-guaranteed）。
+                _aneed = analyze_need(card, rs)
+            else:
+                _aneed = _need(
+                    "shapes.yaml 的形状档位（derive 的唯一输入）",
+                    "放到：%s" % _rel(cid, "shapes.yaml"))
+            return mk("analyze", why,
+                      _acmd,
                       upstream=[_rel(cid, "shapes.yaml")],
                       downstream=[_rel(cid, "roofline.json")],
                       blocked_by=blocked, layer=rs.get("layer"),
-                      diagnose=rs.get("diag"))
+                      diagnose=rs.get("diag"),
+                      need=_aneed)
 
     # ================================================================ ③ direction
     # 没有任何待做/拟做、也没有冠军 → 方向层缺：出题/定方向（旧 action=explore）。
@@ -1160,15 +1555,23 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
         c = todo[0]
         want = c.get("variant") or ("auto-" + str(c.get("id")))
         _kn = _knowledge_note(card, know, calib)
+        # **cmd 空**（2026-12-03 cmd 契约审计）：实现一个变体 = 写代码，
+        # 不存在能复制粘贴执行、且真的把变体实现出来的 shell 命令。
+        # 硬塞一句「编辑 _common.py：把 X 加进 VARIANTS」进 cmd，它会被
+        # 模板渲染成「照做（复制粘贴即可）」，agent 粘进 shell 直接报错。
         return mk("implement",
                   "候选 %r 已登记但变体 %r 不可用 —— 这是唯一必须你来做的步骤："
                   "把它实现出来并登记进 _common.VARIANTS，之后 loop.py 接管度量与判定"
                   % (c.get("id"), want) + ((" " + _kn) if _kn else ""),
-                  "编辑 %s/_common.py：把 %r 加进 VARIANTS 并给 get_runner 加分支"
-                  % (card, want),
+                  "",
                   upstream=[_rel(cid, "candidates.yaml")],
                   downstream=[_rel(cid, "_common.py")],
                   tag=c.get("id"), variant=want,
+                  manual_steps=_manual(
+                      "在 %s 里实现变体 %r，并把它加进 VARIANTS"
+                      % (_rel(cid, "_common.py"), want),
+                      "在同一个 get_runner() 里给它加分支（返回该变体的 runner）",
+                      "改完重跑 next —— 变体进了 VARIANTS 才会被判成可跑"),
                   spec={"direction": c.get("direction"), "expect": c.get("expect"),
                         "hypothesis": c.get("hypothesis") or c.get("note")})
 
@@ -1204,24 +1607,38 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
         _pf = preflight(card, c)
         if not _pf["ok"]:
             if any("占位符" in p for p in _pf["problems"]):
+                # cmd 空：补 `build_inputs()` / `reference()` 是写代码，
+                # 不是命令（同上一条的理由）。
                 return mk("implement",
                           "这张卡还没完成 op-optimize 的**第 2 步**："
                           "`build_inputs()` / `reference()` 还是 bootstrap 的占位符。"
                           "把它们补成真实实现，引擎才有可信的测量与判据。",
-                          "编辑 %s/_common.py：实现 build_inputs() 与 reference()"
-                          % card,
+                          "",
                           upstream=[_rel(cid, "candidates.yaml")],
                           downstream=[_rel(cid, "_common.py")],
                           tag=c.get("id"), variant=c.get("variant"),
-                          problems=_pf["problems"])
+                          problems=_pf["problems"],
+                          manual_steps=_manual(
+                              "在 %s 里实现 build_inputs()：按 shapes.yaml 的档位造输入"
+                              % _rel(cid, "_common.py"),
+                              "实现 reference()：真实数学（正确性的唯一锚）",
+                              "两处都补完重跑 next —— 预检会再 smoke 一次"))
+            # 预检问题里**唯一**有确定修复命令的一类：分析层的 bottleneck
+            # 记录缺失/过期 —— 那正是 derive 的产出，重跑 derive 就是修复。
+            # 其余（代码实现 / candidates.yaml 字段）没有 shell 命令能代做，
+            # 所以 cmd 留空、改给 manual_steps（散文塞进 cmd 只会让 agent 粘报错）。
+            _only_analysis = bool(_pf["problems"]) and all(
+                ("bottleneck" in p or "瓶颈" in p) for p in _pf["problems"])
             return mk("fix",
                       "这条候选还不能跑，预检发现 %d 个问题（见下）。先照修，"
                       "修完再 next" % len(_pf["problems"]),
-                      "看下面的 problems 逐条修",
+                      analyze_cmd(card) if _only_analysis else "",
                       upstream=[_rel(cid, "candidates.yaml")],
                       downstream=[_rel(cid, "runs/loop/*.jsonl")],
                       tag=c.get("id"), variant=c.get("variant"),
-                      problems=_pf["problems"])
+                      problems=_pf["problems"],
+                      manual_steps=[] if _only_analysis
+                                    else _fix_steps(_pf["problems"]))
         return mk("ab_test", _why,
                   _command("run", loop=_LOOP_PY, card=card,
                            tag=c.get("id"), extra=deliverable_args()),
@@ -1250,41 +1667,51 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
         c_ms = float(champ.get("cand_ms"))
         _head = ("冠军 %r 已定（%.4f ms，%s）" % (tag, c_ms, champ.get("decision")))
         last_round = {"tag": tag, "cand_ms": c_ms}
+        _ablate_blocked = []          # ★ 死锁1：methods 不足时记这里，不堵链
 
         # ⑥ ablate：有冠军但缺归因（runs/ablate 空/没有该冠军的记录）
         ab = ablate_state(card, tag)
 
-        # B5（2026-12-03）：**冠军必须可运行**，否则 ablate 一定失败、且 agent 会从零重写。
-        # 真臂实测：`base.json`/账本里冠军是 impl-b(0.1755)，但 impl-b 不在
-        # `_common.VARIANTS`、源码没持久化 → `ablate --champion impl-b` 跑不了
-        # → agent 只能从 impl-a 重写，pub-4096 差 0.9% 收场（impl-b 只差 0.17%）。
-        # 判据：冠军 tag 必须在 `implementable_variants(card)` 里。
-        # 处理：推 `implement`（先恢复冠军），并在 why 里写清两条恢复路径。
+        # B5（2026-12-03）：**冠军必须可运行**，否则 ablate 一定失败。
+        # 真臂实测：冠军 impl-b(0.1755) 不在 `_common.VARIANTS`、源码没持久化
+        # → `ablate --champion impl-b` 跑不了 → agent 从零重写。
+        #
+        # ★ 2026-12-03 二修：**不能挡住整条链**。
+        # 原实现每次都推 implement，导致 isa/paired/claim/promote 永远不可达
+        # （真卡实测：连 plan_next 都只返回 implement）。现在：
+        #   · 冠军源码**存在但没注册** → 推 implement（一条命令就能修）
+        #   · 冠军源码**根本找不到** → 记 blocked 但**继续往下走**
+        #     （归因做不了，但交付/沉淀仍应能完成）
         if not ab["done"] and tag:
             _runnable_vs = implementable_variants(card)
+            _src_found = any((Path(card) / "baselines" / ("%s.py" % tag)).is_file()
+                             for _ in (0,))
             if _runnable_vs and tag not in _runnable_vs:
                 _kl = _known_best_variant(card) or ""
-                # **cmd 必须可执行**（2026-12-03 真臂实测：原来给 `loop.py status`
-                # 是循环建议，agent 拿到等于没拿到下一步）。
-                # 冠军不可运行时的正解：跑一个**能跑的**变体重建状态；
-                # B4（persist）会在下次晋升时把冠军源码写回并注册，之后 next 会转回 ablate。
-                _first = sorted(_runnable_vs)[0] if _runnable_vs else "<tag>"
-                return mk(
-                    "implement",
-                    _head + "，但这个冠军**当前不可运行**：%r 不在本卡能跑的变体里"
-                    "（现有：%s）。先恢复冠军源码再谈归因 —— 否则 ablate 必失败、"
-                    "你只能从零重写（上一轮就是这样丢了 0.9%% 的差距）。"
-                    "两条恢复路径：① 若 `.artifacts/` 或 `variants/%s.json` 还在，"
-                    "重跑一次 persist 会写回源码并注册；② 否则把实现写入 "
-                    "`baselines/%s.py` 并在 `_common.py::VARIANTS` 注册后重跑 next。"
-                    % (tag, ", ".join(sorted(_runnable_vs)[:6]), tag, tag),
-                    _loop_cmd(card, "run", _q(_first),
-                              "--bench-std", "results/bench_std.json"),
-                    upstream=[_rel(cid, "_common.py")],
-                    downstream=[_rel(cid, "runs/loop/*.jsonl")],
-                    tag=tag, champion_ms=c_ms, run_as=_first,
-                    runnable_variants=sorted(_runnable_vs)[:12],
-                    known_best_variant=_kl or None)
+                # ★ 源码不存在 → **不拦**，记 blocked 继续往下（否则整条链死）
+                if not _src_found:
+                    _ablate_blocked.append(
+                        "冠军 %r 不可运行且源码不在 baselines/ —— 归因做不了，"
+                        "但不阻断交付/沉淀" % tag)
+                    # 不 return，继续往下判 isa/paired/claim/promote
+                else:
+                    _first = sorted(_runnable_vs)[0] if _runnable_vs else "<tag>"
+                    return mk(
+                        "implement",
+                        _head + "，但这个冠军**当前不可运行**：%r 不在本卡能跑的变体里"
+                        "（现有：%s）。先恢复冠军源码再谈归因 —— 否则 ablate 必失败、"
+                        "你只能从零重写（上一轮就是这样丢了 0.9%% 的差距）。"
+                        "两条恢复路径：① 若 `.artifacts/` 或 `variants/%s.json` 还在，"
+                        "重跑一次 persist 会写回源码并注册；② 否则把实现写入 "
+                        "`baselines/%s.py` 并在 `_common.py::VARIANTS` 注册后重跑 next。"
+                        % (tag, ", ".join(sorted(_runnable_vs)[:6]), tag, tag),
+                        _loop_cmd(card, "run", _q(_first),
+                                  "--bench-std", "results/bench_std.json"),
+                        upstream=[_rel(cid, "_common.py")],
+                        downstream=[_rel(cid, "runs/loop/*.jsonl")],
+                        tag=tag, champion_ms=c_ms, run_as=_first,
+                        runnable_variants=sorted(_runnable_vs)[:12],
+                        known_best_variant=_kl or None)
 
             # A4（2026-12-03）：**路线分流门** —— 本卡 achieved/achievable 很低时，
             # 必须先评估「换库/换后端/手写 HIP」，别直接进 ablate/tile 调参。
@@ -1304,31 +1731,76 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
 
         if not ab["done"]:
             methods = [m for m in (cands.get("methods") or []) if isinstance(m, dict)]
-            _why = _head + "，但还没有归因（%s）—— 消融回答「哪个改动真有效」" % ab["why"]
-            if len(methods) < 2:
-                _why += ("；注意 candidates.yaml 的 `methods:` 段只有 %d 条，"
-                         "消融至少要能删两项，先补到 ≥2 条改动清单" % len(methods))
-            return mk("ablate", _why,
-                      _loop_cmd(card, "ablate", "--champion", _q(tag), "--json"),
-                      upstream=[_rel(cid, "runs/loop/*.jsonl")],
-                      downstream=[_rel(cid, "runs/ablate/*.jsonl")],
-                      tag=tag, champion_ms=c_ms, methods=len(methods))
+            # ★ 死锁1 修复（2026-12-03）：**methods 缺失不堵死整条链**。
+            # 原实现无条件 return ablate → 后面 isa/paired/promote/deliver/sediment
+            # 全部不可达（16 个 candidates.yaml 里 0 个有 methods:，
+            # op_bootstrap 也不生成 → 后半段永远走不到）。
+            # 现在：methods 够 → 推 ablate；不够 → **记 blocked 但继续往下判**。
+            if len(methods) >= 2:
+                return mk("ablate",
+                          _head + "，但还没有归因（%s）—— 消融回答「哪个改动真有效」"
+                          % ab["why"],
+                          _loop_cmd(card, "ablate", "--champion", _q(tag), "--json"),
+                          upstream=[_rel(cid, "runs/loop/*.jsonl")],
+                          downstream=[_rel(cid, "runs/ablate/*.jsonl")],
+                          tag=tag, champion_ms=c_ms, methods=len(methods))
+            # ↓ methods 不足：不 return，继续走 isa/paired/...
+            # fix-a-orphan: 这条**必须并入返回的 plan**（原来只赋值给局部变量、
+            # 从不进 detail → agent 永远看不到「补 methods 就能做消融」）。
+            _ablate_blocked.append(
+                "candidates.yaml 的 methods: 段只有 %d 条（消融要 ≥2 条改动清单）。"
+                "归因暂不可做，但**不阻断后续步骤**；补到 ≥2 条后 next 会回到 ablate"
+                % len(methods))
+            _doc["ablate_blocked_by"] = "；".join(_ablate_blocked)
 
         # ⑥ isa：声称了 low-level 优化（isa_expect）但 runs/isa/ 没有证据
         isa = isa_state(card, cand, champ)
         if isa["applicable"] and not isa["done"]:
-            return mk("isa", _head + "，" + isa["why"]
-                      + " —— 反汇编确认改动的指令真的出现了（静态计数≠动态权重，"
-                        "结论要贴 --kernel/--expect 的输出）",
-                      "python3 -I %s %s --kernel %s --expect %s --json" % (
-                          _q(_ISA_PROBE),
-                          _q((cand or {}).get("isa_target")
-                             or champ.get("isa_target") or "<kernel>.so"),
-                          _q((cand or {}).get("isa_kernel")
-                             or champ.get("isa_kernel") or "<symbol>"),
-                          ",".join(str(x) for x in
-                                   (isa["declared"] if isinstance(isa["declared"], (list, tuple))
-                                    else [isa["declared"]]))),
+            _isa_declared = ",".join(
+                str(x) for x in (isa["declared"]
+                                 if isinstance(isa["declared"], (list, tuple))
+                                 else [isa["declared"]]))
+            _isa_why = (_head + "，" + isa["why"]
+                        + " —— 反汇编确认改动的指令真的出现了（静态计数≠动态权重，"
+                          "结论要贴 --kernel/--expect 的输出）")
+            # 反汇编命令需要**两个外部输入**：产物路径与符号名。缺任何一个，
+            # 命令里就只能留 `<kernel>.so` / `<symbol>` 占位符 —— 那不是能
+            # 复制粘贴执行的命令（2026-12-03 cmd 契约审计）。改空 cmd + need：
+            # 产物路径要等实现真的编译出来，符号名要看产物，都不是引擎能猜的。
+            _isa_target = str((cand or {}).get("isa_target")
+                              or champ.get("isa_target") or "")
+            _isa_kernel = str((cand or {}).get("isa_kernel")
+                              or champ.get("isa_kernel") or "")
+            if not (_isa_target and _isa_kernel):
+                return mk("isa", _isa_why, "",
+                          upstream=[_rel(cid, "_common.py")],
+                          downstream=[_rel(cid, "runs/isa/")],
+                          blocked_by=["候选声明了 isa_expect，但没有 isa_target/"
+                                      "isa_kernel —— 反汇编对象与符号没法自己补出来"],
+                          tag=tag, declared=isa["declared"],
+                          need=_need(
+                              "反汇编对象路径（编译产物 .so / .co / .hip）",
+                              "kernel 符号名（产物里被改动的那个函数）",
+                              "写到：%s 里候选 %r 的 isa_target / isa_kernel 字段"
+                              % (_rel(cid, "candidates.yaml"), tag)))
+            # 死锁4 修复（2026-12-03）：cmd 必须落盘，否则 `isa_state` 永远
+            # done=False → isa 死循环。`--out` 用**固定**路径而不是时间戳：
+            #   · cmd 要「可复制粘贴执行」——同一状态每次必须给同一条命令
+            #     （时间戳会让 plan_next 每次输出不同，测试无法断言）；
+            #   · isa_probe.write_json 自己会 mkdir(parents=True)，这里**不要**
+            #     提前建目录：`isa_state` 的判据是「runs/isa/ 里有证据」，提前
+            #     建目录等于「问一次下一步」就把 isa 判成完成（伪完成）。
+            _isa_out = Path(card) / "runs" / "isa" / "isa_check.json"
+            return mk("isa", _isa_why,
+                      # 实参顺序**必须**与格式串一一对应：
+                      #   %s=isa_probe %s=target %s=kernel %s=declared %s=out
+                      # 2026-12-03 实测：这里曾把 _isa_out 填进 --expect 的位置，
+                      # ctor 出来是 `--expect <路径> --out v_mfma` —— 命令看似
+                      # 完整、L2 `--help` 也过（argparse 只看值，不看语义），
+                      # 但真跑会把输出路径当指令名、把指令名当输出文件。
+                      "python3 -I %s %s --kernel %s --expect %s --out %s --json" % (
+                          _q(_ISA_PROBE), _q(_isa_target), _q(_isa_kernel),
+                          _q(_isa_declared), _q(_isa_out)),
                       upstream=[_rel(cid, "_common.py")],
                       downstream=[_rel(cid, "runs/isa/")],
                       tag=tag, declared=isa["declared"])
@@ -1337,7 +1809,25 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
         if champ.get("significant") is False:
             ps = paired_state(card, tag)
             if not ps["done"]:
-                control = str((cands.get("defaults") or {}).get("base") or "<基线>")
+                control = str((cands.get("defaults") or {}).get("base") or "")
+                # 配对命令的 `--control` 必须是对照组变体名。没有 defaults.base
+                # 时只能留 `<基线>` 占位符 —— 不是可执行命令（2026-12-03 审计）。
+                # 对照组只能由人从卡的设计里指定（选错会拿两个不同基线比）。
+                if not control:
+                    return mk("paired",
+                              _head + "，但这次差异在噪声内（significant=false）—— "
+                              "单次测量不足以定冠军，先做 4 轮 AB/BA 配对确认；"
+                              "**缺对照组变体**，命令没法自己补出来",
+                              "",
+                              upstream=[_rel(cid, "runs/loop/*.jsonl")],
+                              downstream=[_rel(cid, "runs/paired/*.jsonl")],
+                              blocked_by=["candidates.yaml 没有 defaults.base —— "
+                                          "paired 的 --control 没法自己补出来"],
+                              tag=tag, control=None,
+                              need=_need(
+                                  "对照组变体名（这次要跟哪个基线比）",
+                                  "写到：%s 的 defaults.base"
+                                  % _rel(cid, "candidates.yaml")))
                 return mk("paired",
                           _head + "，但这次差异在噪声内（significant=false）—— "
                           "单次测量不足以定冠军，先做 4 轮 AB/BA 配对确认，"
@@ -1405,14 +1895,65 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
                       downstream=[_rel(cid, "knowledge/best_known.json")],
                       tag=tag)
 
-        # ⑫ 都齐了 → 回到 ①：重新分析看还有没有空间（不是"收工"）
-        return mk("analyze",
-                  _head + "，12 类产物链已齐 —— 回到 ① 重新分析（重算 roofline / "
-                  "换方向），看看还有没有没打的空间；有就继续，没有才 stop",
-                  analyze_cmd(card),
-                  upstream=[_rel(cid, "shapes.yaml")],
-                  downstream=[_rel(cid, "roofline.json")],
-                  tag=tag, all_done=True)
+        # ⑫ 都齐了
+        #
+        # ★ 死锁6 修复（2026-12-03）：**「再跑一遍 analyze」没有出口**。
+        # 原实现无条件 `return mk("analyze", analyze_cmd(card))`，但 analyze 的
+        # 判据是 roofline.json 的 layer 可用 —— derive 重跑后 layer 不变，
+        # 于是「同一条命令 → 同一个 task_type」永远循环，后半段走完也出不去
+        # （实测：链已齐 → analyze → 跑 derive rc=0 → 仍 analyze → 同一命令）。
+        #
+        # 判据改为**产物时间戳**（不新增状态文件，幂等）：
+        #   · roofline.json 的 generated_at **早于**冠军记录 ts
+        #       ⇒ 分析确实过期了，重新分析有意义 → 仍然推 analyze
+        #   · 否则（分析已经覆盖了这一轮的最好记录）
+        #       ⇒ 不再推 analyze；换方向（direction）才是真正的下一步
+        #         —— 队列里已有候选就直接跑那条，由前面的分支接管。
+        _need_reanalyze = True
+        try:
+            import datetime as _dt
+            _rfl = json.loads((card / "roofline.json").read_text(encoding="utf-8"))
+            _gen = _rfl.get("generated_at")
+            _rec_ts = str(champ.get("ts") or "")
+            if _gen and _rec_ts:
+                def _parse_ts(_s):
+                    _s = str(_s).strip().replace("Z", "+00:00")
+                    try:
+                        return _dt.datetime.fromisoformat(_s)
+                    except ValueError:
+                        return None
+                _a, _b = _parse_ts(_gen), _parse_ts(_rec_ts)
+                if _a is not None and _b is not None:
+                    if _a.tzinfo is None and _b.tzinfo is not None:
+                        _b = _b.replace(tzinfo=None)
+                    elif _b.tzinfo is None and _a.tzinfo is not None:
+                        _a = _a.replace(tzinfo=None)
+                    # 分析时间 >= 冠军记录时间 ⇒ 已分析过这一轮
+                    _need_reanalyze = _a < _b
+        except (OSError, ValueError, TypeError):
+            _need_reanalyze = True       # 时间戳读不出来：保守，按原行为推 analyze
+        if _need_reanalyze:
+            return mk("analyze",
+                      _head + "，12 类产物链已齐 —— 分析产物比这次的冠军记录更旧，"
+                      "重算 roofline 看还有没有没打的空间；有就继续，没有才 stop",
+                      analyze_cmd(card),
+                      upstream=[_rel(cid, "shapes.yaml")],
+                      downstream=[_rel(cid, "roofline.json")],
+                      tag=tag, all_done=True, reanalyze_reason="roofline 早于冠军记录")
+        # 分析已覆盖本轮结果：链已齐，且没有新东西可分析 → **收工**。
+        # 不再给同一条 derive 命令（那是死循环）。也**不给 direction**：
+        # 队列已空时 `explore --apply` 返回「没有候选可写」rc=1 且不改任何产物，
+        # 下一轮仍是 direction —— 那只是把环从 analyze 挪到 direction，没解决。
+        # `stop` 是契约里唯一允许给 `status` 的类，重复调用稳定（幂等）。
+        return mk("stop",
+                  _head + "，12 类产物链已齐，且 roofline 已覆盖这一轮的冠军记录"
+                  "（不重复跑 derive —— 同一命令跑完还是同一句；队列也空，"
+                  "explore 无候选可写）—— **这个臂能做的都做完了，收工**。"
+                  "要继续就换题/换方向（新卡），不是在这里再跑一遍分析的命令",
+                  _command("status", loop=_LOOP_PY, card=card),
+                  upstream=[_rel(cid, "roofline.json")],
+                  downstream=[],
+                  tag=tag, all_done=True, chain_complete=True)
 
     # ================================================================ 无冠军分支
     # 有记录但还没产生 ACCEPTED 冠军：先看噪声（⑧ 之前的 ⑦），再看 claim。
@@ -1431,7 +1972,24 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
             if noise:
                 ps = paired_state(card, tag)
                 if not ps["done"]:
-                    control = str((cands.get("defaults") or {}).get("base") or "<基线>")
+                    control = str((cands.get("defaults") or {}).get("base") or "")
+                    if not control:
+                        return mk("paired",
+                                  "记录里最好的一条 %r（%.4f ms，%s）差异在噪声内 —— "
+                                  "先做 4 轮 AB/BA 配对确认；**缺对照组变体**，"
+                                  "命令没法自己补出来"
+                                  % (tag, float(best.get("cand_ms")),
+                                     best.get("decision")),
+                                  "",
+                                  upstream=[_rel(cid, "runs/loop/*.jsonl")],
+                                  downstream=[_rel(cid, "runs/paired/*.jsonl")],
+                                  blocked_by=["candidates.yaml 没有 defaults.base —— "
+                                              "paired 的 --control 没法自己补出来"],
+                                  tag=tag, control=None,
+                                  need=_need(
+                                      "对照组变体名（这次要跟哪个基线比）",
+                                      "写到：%s 的 defaults.base"
+                                      % _rel(cid, "candidates.yaml")))
                     return mk("paired",
                               "记录里最好的一条 %r（%.4f ms，%s）差异在噪声内 —— "
                               "先做 4 轮 AB/BA 配对确认（四轮全过噪声门才算 improved）"
@@ -1588,11 +2146,25 @@ def render(plan: dict) -> str:
     spec_body = "\n".join(
         _fill(frags["spec_item"], key="%-12s" % (k,), value=str(v)[:160])
         for k, v in spec.items())
+    # `cmd` 为空 = 这一步没有可复制粘贴的命令（写代码/补题面/填 YAML）。
+    # 此时「照做（复制粘贴即可）：」这段**必须整段消失** —— 否则模板会把
+    # 「空命令 + 一段 nothing」渲染成"照做就行"，agent 会去执行空白。
+    # 缺的东西按「谁能补」分两段：need（我拿不到）/ manual_steps（要你动手）。
+    _cmd = str(plan.get("cmd") or "").strip()
+    _need_items = d.get("need")
+    _need_items = ([_need_items] if isinstance(_need_items, str)
+                   else list(_need_items or []))
+    _man_items = d.get("manual_steps")
+    _man_items = ([_man_items] if isinstance(_man_items, str)
+                  else list(_man_items or []))
     ctx = dict(
         label=label,
         action=act,
         why=plan.get("why", ""),
         cmd=plan.get("cmd", ""),
+        cmd_block=("\n\n" + _fill(frags["cmd_block"], cmd=_cmd)) if _cmd else "",
+        need=_block(frags, "need", "bullet_item", _need_items),
+        manual_steps=_block(frags, "manual_steps", "bullet_item", _man_items),
         self_checks=_block(frags, "self_checks", "check_item",
                            d.get("self_checks")),
         problems=_block(frags, "problems", "problem_item", d.get("problems")),
