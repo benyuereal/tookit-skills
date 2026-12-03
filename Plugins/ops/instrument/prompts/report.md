@@ -17,7 +17,7 @@ report.md — loop.py 报告渲染模板（`write_report` 落盘 / `cmd_report` 
 在噪声内，不建议据此下结论
 <!-- wr_floor -->
 
-## 3. 有效流量与达成率
+## 4. 有效流量与达成率
 
 | 项 | 值 |
 |---|---|
@@ -39,7 +39,7 @@ report.md — loop.py 报告渲染模板（`write_report` 落盘 / `cmd_report` 
 
 <!-- wr_next -->
 
-## 7. 下一步
+## 9. 下一步
 
 引擎建议：`{{next_action}}` —— {{next_why}}
 
@@ -87,22 +87,22 @@ report.md — loop.py 报告渲染模板（`write_report` 落盘 / `cmd_report` 
 | 本实现（cand） | {{cand_ms}} ms（MAD {{mad}}） |
 | Δ | {{delta}}（{{sig_note}}） |
 {{floor_section}}
-## 4. 正确性
+## 5. 正确性
 
 {{acc_block}}
-## 5. 引擎判定
+## 6. 引擎判定
 
 - `decision` = **{{decision}}**
 - 理由：{{why}}
 
 {{shape_section}}
-## 依据（工具输出）
+## 7. 依据（工具输出）
 
 <!-- 若本轮调过 kernel_trace / pmc_counters / isa_probe / att_trace，
      把原始关键数字贴在此处；未调则写「未调用工具」。 -->
 {{evidence}}
 
-## 6. 复跑
+## 8. 复跑
 
 ```bash
 {{cmdline}}

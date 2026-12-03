@@ -4023,7 +4023,7 @@ def _shape_section(rec, card):
     if not rows:
         rows.append((str((rec or {}).get("shape") or "?"),
                      (rec or {}).get("base_ms"), (rec or {}).get("cand_ms")))
-    out = ["## 2b. 逐档耗时（**每档独立，禁止跨档对比**）", "",
+    out = ["## 3. 逐档耗时（**每档独立，禁止跨档对比**）", "",
            "| 档位 | base (ms) | 本实现 (ms) | Δ |", "|---|---|---|---|"]
     for name, b, c in rows:
         try:
@@ -4048,7 +4048,7 @@ def _check_evidence_gate(report_path, mcp_names):
         txt = Path(str(report_path)).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return True, ""                    # 读不到就 fail-open，不误伤
-    # 抠出「## 依据（工具输出）」到下一个 ## 之间
+    # 抠出「## 7. 依据（工具输出）」到下一个 ## 之间
     m = re.search(r"##\s*依据（工具输出）\s*(.*?)(?=\n##\s|\Z)", txt, re.S)
     seg = m.group(1) if m else ""
     hits = [n for n in (mcp_names or ()) if n in _TOOL_EVIDENCE_NAMES]
@@ -4057,7 +4057,7 @@ def _check_evidence_gate(report_path, mcp_names):
     if _evidence_filled(seg):
         return True, ""
     return False, ("本轮调过 %s，但 report 的「依据」段没有数字。"
-                   "把工具返回的关键数字（kernel 名 + 耗时/占比）贴进 `## 依据（工具输出）` 段"
+                   "把工具返回的关键数字（kernel 名 + 耗时/占比）贴进 `## 7. 依据（工具输出）` 段"
                    % ", ".join(sorted(hits)))
 
 
@@ -4185,6 +4185,29 @@ def write_report(out_path, card, rec, plan=None, floor=None, cmdline=""):
     if not p.is_absolute():
         p = Path.cwd() / p
     p.parent.mkdir(parents=True, exist_ok=True)
+    # ★ 2026-12-04 attempt-22：**合并 agent 已有的依据段**，不许出现两段。
+    #
+    # 实测：agent 在 report 末尾自己写了一段「## 7. 依据（工具输出）」（内容更好：
+    # 带解读 + 改动说明），引擎又在 §5 后写了一段 → 报告里两个同名段。
+    # 这里读旧文件，把 agent 段里**引擎段没有的行**并进来，再覆盖写。
+    try:
+        if p.is_file():
+            _old = p.read_text(encoding="utf-8", errors="replace")
+            _m = re.search(r"##\s*依据（工具输出）\s*\n(.*?)(?=\n##\s|\Z)", _old, re.S)
+            if _m:
+                _agent_seg = _m.group(1).strip()
+                _eng_m = re.search(r"##\s*依据（工具输出）\s*\n(.*?)(?=\n##\s|\Z)", text, re.S)
+                _eng_seg = _eng_m.group(1).strip() if _eng_m else ""
+                # 只并入引擎段里没有的行（避免重复）
+                _novel = [ln for ln in _agent_seg.splitlines()
+                          if ln.strip() and ln.strip() not in _eng_seg]
+                if _novel:
+                    text = text.replace(
+                        _eng_seg,
+                        _eng_seg + "\n\n**agent 补充**：\n" + "\n".join(_novel), 1)
+                    print("[report] 已并入 agent 手写的依据段（%d 行）" % len(_novel))
+    except OSError:
+        pass
     p.write_text(text, encoding="utf-8")
     return p
 
@@ -5151,6 +5174,24 @@ def cmd_run(a):
                                        if _sd_mod is not None else None)
             if _analysis_probs:
                 _rec["analysis_problems"] = _analysis_probs
+            # ★ 2026-12-04 attempt-22：写入前把五元组从 bench_std.json 补进记录。
+            #
+            # 实测：bench_std.json 有 code={impl_sha256:"5276da17..."}，
+            # 但账本记录的 code/caliber/window/denominator 全是 None →
+            # 记录不可追溯，claim 永远 FAIL:evidence。
+            # _five_tuple_of 只在**读取时**补（promote 用），写入时没补。
+            # 这里写前补齐：缺哪项从 bench_std.json（多根）拿。
+            try:
+                _ft, _ft_miss = _five_tuple_of(card, _rec)
+                for _fk in ("caliber", "code", "env", "window", "denominator"):
+                    if (_fk not in _ft_miss) or _ft.get(_fk):
+                        if not isinstance(_rec.get(_fk), dict) or not _rec.get(_fk):
+                            if _ft.get(_fk):
+                                _rec[_fk] = _ft[_fk]
+                if _ft_miss:
+                    print("[record] 五元组仍缺：%s" % ", ".join(_ft_miss), file=sys.stderr)
+            except Exception as _fe:                  # noqa: BLE001
+                print("[record] 五元组合并失败：%s" % _fe, file=sys.stderr)
             append_record(card, _rec)
             _recs_by_tag[v["tag"]] = _rec
     print("\n合计判定：%s" % (worst or "CALIBRATION_ONLY（只有校准记录，没有可声称的收益）"))
