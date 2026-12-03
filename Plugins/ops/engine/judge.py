@@ -65,20 +65,33 @@ def _read_yaml(path: Path) -> dict:
             return {}
 
 
-def _evidence_kind(card: Path) -> str:
-    """按 variants 的角色判证据种类。
+def _evidence_kind_detail(card: Path) -> tuple[str, str]:
+    """按 variants 的角色判证据种类，**并返回判据**。
 
-    competitor/primary/fallback 可用作独立核验 → vendor_library；
-    只有 correctness_only 的参考 → self-consistent-only（claim 必须 FAIL）。
+    返回 (evidence_kind, source)：
+      · ("vendor_library", "vendor_role:<变体名>")  —— 有独立核验者
+      · ("self-consistent-only", "no_vendor_role")  —— 只有模型自写参考
+
+    ## 为什么返回判据（2026-12-03 impl-j 事故）
+    同一份 acc 数字（max_ulp 423 / cos 0.99999446）一字未变，evidence_kind
+    却在 16:25→16:28 之间从 self-consistent-only 翻成 vendor_library。
+    根因：本函数是**卡级**判定（读 variants.yaml 的 role），而 variants.yaml
+    在每次 attempt 的 staging 里可能不同 → 整张卡的历史记录语义会翻转，
+    等于「换口径过关」。所以必须把**判据本身**写进记录，让它可复查、不可重判。
     """
     p = card / "variants.yaml"
     if not p.is_file():
-        return "self-consistent-only"
+        return "self-consistent-only", "no_variants_yaml"
     d = _read_yaml(p)
     for v in d.get("variants") or []:
         if isinstance(v, dict) and str(v.get("role") or "") in VENDOR_ROLES:
-            return "vendor_library"
-    return "self-consistent-only"
+            return "vendor_library", "vendor_role:%s" % (v.get("name") or "?")
+    return "self-consistent-only", "no_vendor_role"
+
+
+def _evidence_kind(card: Path) -> str:
+    """按 variants 的角色判证据种类（向后兼容：只要 kind）。"""
+    return _evidence_kind_detail(card)[0]
 
 
 def _smallest_shape(card: Path) -> str:

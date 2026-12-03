@@ -629,7 +629,23 @@ def load_tolerance_json(card):
         if got != want:
             raise ValueError("tolerance.json 的 sha256 对不上（期望 %s，实际 %s）"
                              "—— 容差在 run 期间被改过" % (want[:16], got[:16]))
+    # ★ 补判据快照（2026-12-03）：把「why 判成这个 evidence_kind」带出来。
+    # 只读 variants.yaml 的 role，不改判据本身。
+    # 目的：记录里固化判据（evidence_kind_source），禁止历史重判。
+    try:
+        import importlib.util as _ilu
+        _j = _ilu.spec_from_file_location(
+            "_judge_for_ek", str(Path(__file__).resolve().parent / "judge.py"))
+        _jm = _ilu.module_from_spec(_j)
+        sys.modules["_judge_for_ek"] = _jm
+        _j.loader.exec_module(_jm)
+        _kind, _src = _jm._evidence_kind_detail(Path(str(card)))
+        d.setdefault("evidence_kind", _kind)
+        d["evidence_kind_source"] = _src
+    except Exception:                                 # noqa: BLE001
+        pass
     return d
+
 
 
 def load_contract_tol(card, default=2e-3):
@@ -5048,7 +5064,16 @@ def cmd_run(a):
                 "repeat_ms": v.get("repeat_ms"),
                 "repeat_spread": v.get("repeat_spread"),
                 "acc": acc.get(v["tag"], {}), "tolerance": tol,
+                # ★ 2026-12-03 impl-j 事故：evidence_kind 是**卡级**判定
+                # （judge._evidence_kind 读 variants.yaml 的 role），而 variants.yaml
+                # 每次 attempt staging 可能不同 → 历史记录语义会翻转（同一份 acc
+                # 数字 max_ulp 423/cos 0.99999446 一字未变，16:25 self →
+                # 16:28 vendor）。等于换口径过关。
+                # 这里把**判据本身**固化进记录，并打 frozen 标记：
+                # 以后任何重判都不许改它（`_frozen_evidence_kind` 只读不写）。
                 "evidence_kind": _tol_meta.get("evidence_kind"),
+                "evidence_kind_source": _tol_meta.get("evidence_kind_source"),
+                "evidence_kind_frozen": True,
                 "tolerance_sha256": _tol_meta.get("sha256"),
                 "decision": decision, "why": why,
                 # 降级前的原判定（有 ACCEPTED_* 被降级时留痕；没降级为 None）。
