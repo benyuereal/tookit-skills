@@ -2669,8 +2669,55 @@ def cmd_status(a):
                "has_candidate")
         if _st in _stage_tool:
             _tid, _twhy = _stage_tool[_st]
+            # 2026-12-03 attempt-15 实测：工具行生效（MCP 0→1），但**参数传错** ——
+            # card 传了 attempt 目录而不是卡目录，那次返回是错的，等于白调。
+            # 所以这里把「可直接粘贴的参数」写死，别让模型自己猜 card 是什么。
+            # 2026-12-03 attempt-16 实测：agent 会用 `loop.py -C . status`（把卡内容
+            # cp 到 attempt 根），此时 a.card 是 attempt 目录 → 工具参数给错位置，
+            # 那次调用返回的东西根本不对。所以这里要**找出真卡目录**。
+            def _real_card_dir(_c):
+                _c = Path(str(_c)).resolve()
+                # ① 自己就是卡
+                try:
+                    if (_c / "candidates.yaml").is_file() and (_c / "contract.yaml").is_file():
+                        return _c
+                except OSError:
+                    pass
+                # ② 下面的 skill/Plugins/ops/skills/<卡>
+                for _base in (_c / "skill" / "Plugins" / "ops" / "skills",
+                              _c / "Plugins" / "ops" / "skills"):
+                    try:
+                        if _base.is_dir():
+                            _cands = [d for d in sorted(_base.iterdir())
+                                      if (d / "candidates.yaml").is_file()]
+                            if _cands:
+                                return _cands[0]
+                    except OSError:
+                        pass
+                # ③ 向上找
+                for _p in [_c] + list(_c.parents):
+                    try:
+                        if ((_p / "candidates.yaml").is_file()
+                                and (_p / "contract.yaml").is_file()):
+                            return _p
+                    except OSError:
+                        continue
+                return _c
+            try:
+                _card_abs = str(_real_card_dir(card))
+            except OSError:
+                _card_abs = str(card)
+            _args = {"card": _card_abs}
+            if _tid == "pmc_counters":
+                _args["bottleneck_hint"] = ""
+            elif _tid == "kernel_trace":
+                _args["kernel_filter"] = ""
+                _args["iters"] = 1
+            import json as _json
             print("工具      mcp__ops-toolbox__%s —— %s" % (_tid, _twhy))
-            print("          ★ 跑上面的命令之前，先调用这个工具；把返回的关键数字贴进报告的 evidence")
+            print("参数      %s" % _json.dumps(_args, ensure_ascii=False))
+            print("          ★ 跑上面的命令之前，先调用这个工具（**照上面的参数原样传**）；")
+            print("            把返回的关键数字（如 kernel 名 + 耗时占比）贴进报告的 evidence")
 
     except Exception as _e:                      # noqa: BLE001
         print(_c("下一步    算不出来（%s: %s）" % (type(_e).__name__, _e), WARN))
