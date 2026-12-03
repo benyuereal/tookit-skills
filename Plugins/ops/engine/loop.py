@@ -2669,6 +2669,34 @@ def cmd_status(a):
                "has_candidate")
         if _st in _stage_tool:
             _tid, _twhy = _stage_tool[_st]
+            # 2026-12-03 attempt-17 实测：工具选对了，但**目标卡跑不了** ——
+            # `pmc_kernel_driver.py` 硬要求 `baselines/impl.py`（否则拒绝退回临时 matmul，
+            # 因为"采的是这个 kernel"会变成假话）。nofeed 卡没有它 → rc=1 白调。
+            # 所以这里做可行性判断：不满足就换成不需要 impl 的工具，并说明原因。
+            # 自己判（不复用下面的 _real_card_dir，它在此处还未定义）
+            _rc_tmp = Path(str(card))
+            try:
+                _rc_tmp = _rc_tmp.resolve()
+                if not ((_rc_tmp / "baselines" / "impl.py").is_file()):
+                    for _b in (_rc_tmp / "skill" / "Plugins" / "ops" / "skills",
+                               _rc_tmp / "Plugins" / "ops" / "skills"):
+                        try:
+                            if _b.is_dir():
+                                for _d in sorted(_b.iterdir()):
+                                    if (_d / "baselines" / "impl.py").is_file():
+                                        _rc_tmp = _d
+                                        break
+                        except OSError:
+                            pass
+            except OSError:
+                pass
+            _need_impl = _tid in ("kernel_trace", "pmc_counters", "att_trace", "kernel_stack")
+            _has_impl = (_rc_tmp / "baselines" / "impl.py").is_file()
+            if _need_impl and not _has_impl:
+                _tid, _twhy = ("toolbox_list",
+                               "本卡**没有 baselines/impl.py**，照不出真实 kernel —— "
+                               "先看工具清单/补实现，别调 kernel_trace（会 rc=1）")
+                _st = "no_impl"
             # 2026-12-03 attempt-15 实测：工具行生效（MCP 0→1），但**参数传错** ——
             # card 传了 attempt 目录而不是卡目录，那次返回是错的，等于白调。
             # 所以这里把「可直接粘贴的参数」写死，别让模型自己猜 card 是什么。
@@ -2708,7 +2736,9 @@ def cmd_status(a):
             except OSError:
                 _card_abs = str(card)
             _args = {"card": _card_abs}
-            if _tid == "pmc_counters":
+            if _tid == "toolbox_list":
+                _args = {}          # toolbox_list 不接 card
+            elif _tid == "pmc_counters":
                 _args["bottleneck_hint"] = ""
             elif _tid == "kernel_trace":
                 _args["kernel_filter"] = ""
