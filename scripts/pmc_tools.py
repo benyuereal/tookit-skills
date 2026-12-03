@@ -37,6 +37,39 @@
 4. `analysis_status: "not_reviewed"`：**采集完成 ≠ 分析完成**（沿用 profile_records.py
    的状态机语义，见 cuda-opt-skill 的 `experiment-artifacts.md`）。
 
+## 2026-12-03 补充：XProf/XCompute/SQTT 不存在，但有等价能力（**不改上面的历史结论**）
+
+上面的结论 2 仍然成立 —— `xprof` / `xcompute` / `xcu` 本机确实不存在，
+`collect_xcompute()` 仍应落 `explicit_unavailable`。**本轮新增的是「那拿什么替代」**：
+
+1. **`SQTT` 也不存在**（`find /opt /usr/local /workspace -name "*sqtt*"` 0 结果）。
+   但 **`rocprofv2 --plugin att`** 真存在、真能采：它产出 `.att` 原始指令级 trace
+   （本机实测：`vadd` kernel 在 2 个 shader engine 上各出 380+ KB）。
+   **AMD ATT = Advanced Thread Trace，就是 RDNA/CDNA 的 SQTT 同族能力** ——
+   所以「要看指令级执行流」这件事，本机是**能做到**的，别再答「没有」。
+   包装器：`scripts/rocprof_trace.py --mode att`（`--mode off` = 只采集不分析）。
+   *已知缺陷（**两个依赖，不是一个**）*：ATT 的 python 后处理 `att.py`
+     (a) 第 12 行 → `trace_view` → `drawing` → `import matplotlib.pyplot`，
+         本机 DTK 的 python3 没装 matplotlib；
+     (b) 第 58–63 行 `ROCPROFV2_ATT_LIB_PATH` 指向
+         `/opt/dtk/rocprofiler/lib/hsa-amd-aqlprofile/librocprofv2_att.so`，
+         **该文件本机不存在**（`find / -name "librocprofv2_att*"` 0 结果）。
+     ⇒ **逐指令 CSV 出不来**，但 `.att` 原件可核验。
+     注意：只说「装 matplotlib 就行」是**错的**，两个都补上才行。
+     这是「工具存在但后处理缺依赖」，不是「工具不存在」。
+2. **XCompute 的 section 视图（speed_of_light / memory_workload / occupancy）**
+   仍然没有等价物 —— 这层是分析侧 GUI，本机没有。**别拿 ATT 冒充它**：
+   ATT 回答「指令执行流」，XCompute 回答「哪个 section 是瓶颈」，两件事不同。
+   近似替代：`kernel_trace`（dispatch 级耗时占比）+ `pmc_counters` + `hipprof --pmc`
+   的 206 列计数器，「按 section 归类」这步仍缺。
+3. 新增两条真工具入口（都在 `engine/toolbox.py` 注册）：
+   * `kernel_trace`：`rocprofv2 --kernel-trace` —— 每次 launch 的 grid/耗时/占用；
+   * `pmc_counters`：`scripts/pmc_counters.py` —— 本卡可用 PMC 计数器清单
+     （从 `gfx_metrics.xml` / `metrics.xml` 解析；`--verify` 可与
+     `rocprof --list-basic` 的 1645 条真机枚举核对）。
+   **本机实测**：四个 XML 里都没有 `gfx938` 段（`grep -c gfx938` 全 0），
+   只能按家族回退到 `gfx9`；回退事实在输出里**逐条标记**，不冒充原生定义。
+
 ## 用法
 
     python3 -I scripts/pmc_tools.py probe                 # 探测 PMC + XCompute（不烧卡）
@@ -44,6 +77,11 @@
     python3 -I scripts/pmc_tools.py collect --card Plugins/ops/skills/op-moe-layer-l1 --device 7
     python3 -I scripts/pmc_tools.py xcompute --card <卡>    # 不可用 ⇒ explicit-unavailable 证据
     python3 -I scripts/pmc_tools.py selftest              # 无 GPU 自检
+
+    # 2026-12-03 新增（等价能力，不是 XCompute 的替代品）
+    python3 -I scripts/pmc_counters.py --list              # 本卡 PMC 计数器清单
+    python3 -I scripts/rocprof_trace.py --mode kernel-trace --out /tmp/kt -- <cmd>
+    python3 -I scripts/rocprof_trace.py --mode att --out /tmp/att -- <cmd>   # = SQTT 等价物
 
 退出码：0 成功；1 采集/解析失败；2 用法错误；3 工具不可用（explicit-unavailable）。
 """
@@ -251,7 +289,34 @@ def probe_xcompute_tools():
         "why_unavailable": (None if order else
                             "本机没有 xprof / xcompute / xcu 任一可执行文件（已查 PATH 与 "
                             "/opt/dtk/bin、/opt/hyhal/bin）—— XProf 采集与 XCompute 分析都不可用。"
-                            "XCompute 的 section 视图无法产出，PMC 证据链只能走 hipprof。"),
+                            "XCompute 的 section 视图无法产出，PMC 证据链只能走 hipprof。"
+                            "【2026-12-03 补充】**SQTT 也不存在**，但 `rocprofv2 --plugin att` "
+                            "提供等价的指令级 trace（AMD ATT）；XCompute 的 section 视图"
+                            "仍无等价物（别拿 ATT 冒充它，两者回答的问题不同）。"),
+        #: 2026-12-03：把「没有 XCompute 之后拿什么」写进探测结果，供调用方直接用。
+        #: **不改 `reference_commands`**（那是「装上 xprof 后要跑什么」的历史契约）。
+        "equivalents": {
+            "sqtt": {
+                "exists": False,
+                "why": "本机无 sqtt* 可执行文件/库（find /opt /usr/local /workspace = 0）",
+                "equivalent": "rocprofv2 --plugin att",
+                "equivalent_path": "/opt/dtk/rocprofiler/lib/rocprofiler/libatt_plugin.so",
+                "entry": "python3 -I scripts/rocprof_trace.py --mode att",
+                "what_you_get": "每个 shader engine 的原始 .att 指令级 trace（本机实测可采）",
+                "known_issue": "att.py 后处理缺两个依赖：python 的 matplotlib + "
+                               "librocprofv2_att.so（本机无此文件）⇒ 逐指令 CSV 出不来；"
+                               "采集原件可核验（工具存在、后处理缺依赖）",
+            },
+            "xcompute_sections": {
+                "exists": False,
+                "equivalent": None,
+                "why": "section 视图（speed_of_light/memory_workload/occupancy）是分析侧 GUI，"
+                       "本机没有；ATT 回答的是指令执行流，不是 section 归因",
+                "partial": ["python3 -I scripts/rocprof_trace.py --mode kernel-trace",
+                            "python3 -I scripts/pmc_counters.py --list",
+                            "python3 -I scripts/pmc_tools.py collect"],
+            },
+        },
         "reference_guide": ("/tmp/cuda-opt-skill/skills/hygon-hip-kernel-optimizer/"
                             "references/xprof-xcompute-guide.md"),
         "reference_commands": [

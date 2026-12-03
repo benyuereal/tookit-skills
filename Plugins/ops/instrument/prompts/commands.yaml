@@ -3,3 +3,32 @@ status: "python3 -I {{loop}} -C {{card}} status"
 run: "python3 -I {{loop}} -C {{card}} run {{tag}}{{extra:raw}}"
 explore: "python3 -I {{repo}}/scripts/explore.py --card {{card}} --apply"
 judge_generate: "python3 -I {{judge}} generate --card {{card}} --out {{out}}"
+# 建卡：题面已在 <tdir> 时，从题面 bootstrap 出 6 件套
+bootstrap_from_task: "python3 -I {{bootstrap}} --from-task {{tdir}}"
+innovate: "python3 -I {{innovate}} --card {{card}}"
+
+# --------------------------------------------------------------------------- #
+# profiler 深度能力（2026-12-03 接入）
+#
+# 为什么走 playbook：这几条命令要拼「工具 + 输出目录 + 被采集的 python 命令」，
+# 硬编码进 toolbox.TOOLS 既长又会漂。模板集中这里，toolbox.render_command 按
+# `template` 字段取用（playbook 不可用时才退回 TOOLS 里的字面量 cmd）。
+#
+# 被采集对象一律用 `scripts/pmc_kernel_driver.py --card <卡>`：它加载卡内真实
+# `baselines/impl.py` 并跑真 kernel（不是 mock），所以采到的就是这张卡的 kernel。
+#
+#   kernel_trace  -> rocprofv2 --kernel-trace   每次 launch 一行
+#   att_trace     -> rocprofv2 --plugin att     指令级 trace（= SQTT 等价物）
+#   kernel_stack  -> hipprof --kernel-stack     kernel 调用链
+#   pmc_counters  -> 解析 rocprofiler XML 列本卡计数器（不烧卡）
+# --------------------------------------------------------------------------- #
+kernel_trace: >-
+  python3 -I {{script}} --mode kernel-trace --out {{out}}
+  -- python3 -I {{repo}}/scripts/pmc_kernel_driver.py --card {{card}} --iters 1 --warmup 1
+att_trace: >-
+  python3 -I {{script}} --mode att --out {{out}}
+  -- python3 -I {{repo}}/scripts/pmc_kernel_driver.py --card {{card}} --iters 1 --warmup 1
+kernel_stack: >-
+  python3 -I {{script}} --mode kernel-stack --out {{out}}
+  -- python3 -I {{repo}}/scripts/pmc_kernel_driver.py --card {{card}} --iters 1 --warmup 1
+pmc_counters: "python3 -I {{script}} --list --filter SQ"

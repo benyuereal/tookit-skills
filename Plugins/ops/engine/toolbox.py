@@ -27,6 +27,27 @@ agent 缺的不是「这个工具存在」，而是「**什么时候该用它**�
   has_candidate 有候选待跑   → 跑之前先把校验过掉，别直接开跑
   has_champion  已有冠军     → 归因 / 闭环 / 可比性，别急着收尾
 
+profiler 深度能力（2026-12-03 接入）
+------------------------------------
+owner 提出的 **XProf / XCompute / SQTT** 三个名字在本机**不存在**（`find /opt
+/usr/local /workspace` 全为 0 结果）——所以本文件**不注册它们**。注册的是本机
+真实存在、且每条都真跑通过的等价能力（`cmd` 先跑通再注册，见 `selfcheck`）：
+
+  kernel_trace   rocprofv2 --kernel-trace   每次 launch 的 grid/耗时/占用
+  att_trace      rocprofv2 --plugin att     **SQTT 等价物**（AMD ATT 指令级 trace）
+  kernel_stack   hipprof --kernel-stack     kernel 调用链（谁调它）
+  pmc_counters   scripts/pmc_counters.py    本卡可用 PMC 计数器清单（XML 解析）
+
+**命令走 playbook**：这四条声明 `template`（`instrument/prompts/commands.yaml`
+里的模板名），`render_command` 优先用 playbook 渲染；playbook 不可用（单文件部署）
+时退回字面量 `cmd`。这样「改一处全对」，且 agent 拿到的仍是可复制命令。
+
+**`att_trace` 的已知缺陷要看见**：采集能出 `.att` 原件，但 ATT 的 python 后处理
+`att.py` 第 8 行 `import matplotlib.pyplot` 在本机失败（DTK 的 python3 没装
+matplotlib）⇒ 逐指令 CSV 出不来。所以该工具的 `cmd` 用 `--mode off`（只采集），
+输出里 `collect_ok=true / analyze_ok=false` 分开报，**不把「后处理缺依赖」说成
+「工具不存在」**。
+
 部署约束（重要）
 ----------------
 仓库里存在**只安装 engine/loop.py 的布局**（见 loop.py::_FallbackCard 的说明）。
@@ -45,6 +66,13 @@ from pathlib import Path
 
 #: 一次最多露几条。超过 5 条 agent 不看完（实测：列 12 条时它只读前 2 条）。
 MAX_TOOLS = 5
+
+#: **注册表**每个 stage 的条数上限（`check()` 用这个，不是 `MAX_TOOLS`）。
+#: 为什么要分开：2026-12-03 接入 4 条 profiler 工具后，has_candidate 变成 8 条、
+#: has_champion 7 条 —— 而 `MAX_TOOLS` 是**渲染**上限（agent 一次看几条）。
+#: 混用会让「注册表够全」和「界面别太长」互相打架：加工具就必然撑破渲染上限。
+#: 分开后：注册表可以有 8 条，渲染仍只露前 5 条（多的用 `--all` 看全）。
+STAGE_MAX = 12
 
 STAGES = ("no_candidate", "has_candidate", "has_champion")
 
@@ -80,15 +108,21 @@ STAGE_ORDER = {
         "check_means",         # 这条候选要跑，先把成本账写清
         "check_expect",        # expect 必须是数值，否则无法校准/证伪
         "isa_probe",           # 实现前先看它会编成什么
+        "kernel_trace",        # 跑一次真 dispatch：grid/耗时/占用（归因第一步）
+        "pmc_counters",        # 要写 pmc.txt 但不知道这卡有哪些计数器
         "measure_mode",        # 跑之前确认测量口径可 claim
         "method_options",      # 有候选但不确定方向 → 按瓶颈轴复核该试哪些方法
+        "kernel_stack",        # 想知道「谁调它」→ 调用链
     ],
     "has_champion": [
         "ablate",              # 收益来自哪一步（消融归因）
+        "att_trace",           # 冠军的指令级 trace（= SQTT 等价物）：真实执行流/stall
+        "pmc_counters",        # 归因要用计数器：先确认这卡到底有哪几列
         "check_diagnosis",     # 诊断四字段：假设 → 判定
         "check_closed_loop",   # 闭环四查：产出被下一环消费了吗
         "compare_bench",       # 两份测量是否可比（五元组）
         "measure_mode",        # claim 之前再确认一次口径
+        "kernel_trace",        # 冠军也要能出 dispatch 级耗时表
     ],
 }
 
@@ -203,6 +237,69 @@ TOOLS = [
         "cmd": "python3 -I scripts/compare_bench.py A.json B.json",
         "stages": ("has_champion",),
     },
+    # ------------------------------------------------------------------ #
+    # profiler 深度能力（2026-12-03 接入；**每条 cmd 都真跑通过**）
+    #
+    # 为什么是这四条：owner 要的 XProf / XCompute / SQTT **本机不存在**
+    # （find /opt /usr/local /workspace 全 0 结果），注册它们就是编造工具。
+    # 注册的是本机真实的等价能力，映射关系写进 `what` / `maps_to`。
+    # ------------------------------------------------------------------ #
+    {
+        "id": "kernel_trace",
+        "path": "scripts/rocprof_trace.py",
+        "what": "每次 launch 的 grid/耗时/占用",
+        "when": "候选跑出来了，但我说不清时间花在哪个 kernel、每次 launch 多大",
+        # 真命令：rocprofv2 --kernel-trace -d <out> <被采集命令>
+        "cmd": "python3 -I scripts/rocprof_trace.py --mode kernel-trace "
+               "--out /tmp/kernel-trace -- python3 -I scripts/pmc_kernel_driver.py "
+               "--card {card} --iters 1 --warmup 1",
+        "template": "kernel_trace",
+        "tool": "rocprofv2 --kernel-trace",
+        "stages": ("has_candidate", "has_champion"),
+    },
+    {
+        "id": "att_trace",
+        "path": "scripts/rocprof_trace.py",
+        "what": "指令级 trace（= SQTT 等价物）",
+        "when": "我要看冠军 kernel 的真实执行流与 stall，但静态 ISA 计数说明不了动态权重",
+        # 真命令：rocprofv2 -i <cfg> --plugin att <ISA> --mode off -d <out> <cmd>
+        # `--mode off` = 只采集不分析（分析阶段的 att.py 缺 matplotlib，见 known_issue）
+        "cmd": "python3 -I scripts/rocprof_trace.py --mode att "
+               "--out /tmp/att-trace -- python3 -I scripts/pmc_kernel_driver.py "
+               "--card {card} --iters 1 --warmup 1",
+        "template": "att_trace",
+        "tool": "rocprofv2 --plugin att",
+        "maps_to": "SQTT",
+        "stages": ("has_champion",),
+        "known_issue": "采集出 .att 原件可核验；逐指令 CSV 需 att.py 后处理，"
+                       "而它缺**两个**依赖：python 的 matplotlib + "
+                       "librocprofv2_att.so（/opt/dtk/rocprofiler/lib/hsa-amd-aqlprofile/"
+                       "librocprofv2_att.so，本机不存在）⇒ 分析阶段 skip。"
+                       "两个都补上后把 --mode off 改 file 即可。",
+    },
+    {
+        "id": "kernel_stack",
+        "path": "scripts/rocprof_trace.py",
+        "what": "kernel 调用链：谁调它",
+        "when": "我要改这个 kernel，但还没确认它是从哪条 Python/HIP 路径调起来的",
+        # 真命令：hipprof -d <out> -o <name> --kernel-stack --hip-trace <cmd>
+        "cmd": "python3 -I scripts/rocprof_trace.py --mode kernel-stack "
+               "--out /tmp/kernel-stack -- python3 -I scripts/pmc_kernel_driver.py "
+               "--card {card} --iters 1 --warmup 1",
+        "template": "kernel_stack",
+        "tool": "hipprof --kernel-stack",
+        "stages": ("has_candidate",),
+    },
+    {
+        "id": "pmc_counters",
+        "path": "scripts/pmc_counters.py",
+        "what": "本卡可用 PMC 计数器清单",
+        "when": "我要写 pmc.txt 采计数器，但不知道这卡到底有哪些列名",
+        "cmd": "python3 -I scripts/pmc_counters.py --list --filter SQ",
+        "template": "pmc_counters",
+        "tool": "rocprofiler XML（gfx_metrics.xml / metrics.xml）",
+        "stages": ("has_candidate", "has_champion"),
+    },
 ]
 
 #: 渲染时 id / what 两列的显示宽度（中文按 2 列算，见 _disp_width）。
@@ -269,9 +366,9 @@ def check(root=None):
                 % (stage, sorted(set(got) - expect), sorted(expect - set(got))))
         if len(got) != len(set(got)):
             raise AssertionError("STAGE_ORDER[%s] 有重复 id" % stage)
-        if not 3 <= len(got) <= MAX_TOOLS:
+        if not 3 <= len(got) <= STAGE_MAX:
             raise AssertionError(
-                "STAGE_ORDER[%s] 有 %d 条，必须 3–%d 条" % (stage, len(got), MAX_TOOLS))
+                "STAGE_ORDER[%s] 有 %d 条，必须 3–%d 条" % (stage, len(got), STAGE_MAX))
     covered = set()
     for t in TOOLS:
         covered |= set(t["stages"])
@@ -318,11 +415,61 @@ def resolve_script(tool, root=None):
     return resolve_path(tool.get("path"), root)
 
 
+def _instrument():
+    """加载 `Plugins/ops/instrument/__init__.py`（playbook 渲染器）；失败返回 None。
+
+    **为什么不 `import`**：本文件的设计约束是「不 import engine 兄弟模块」
+    （单文件部署也要能跑）。instrument 是 `Plugins/ops/` 下的另一层，同样用
+    `spec_from_file_location` 按路径加载，缺了就返回 None（退回字面量 cmd）。
+    """
+    import importlib.util
+    p = Path(__file__).resolve().parents[1] / "instrument" / "__init__.py"
+    if not p.is_file():
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("_toolbox_pb", str(p))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+    except (OSError, ImportError, SyntaxError):    # pragma: no cover - 部署裁剪
+        return None
+
+
+def _playbook_context(tool, card, root=None):
+    """给 playbook 模板的上下文：脚本绝对路径 + 卡绝对路径 + repo 根。
+
+    键名固定成 `script` / `card` / `repo` / `out`：模板里用 `{{script}}` 等，
+    这样**模板与工具 id 解耦**（一条模板可服务多个工具，改一处全对）。
+    """
+    return {
+        "script": str(resolve_script(tool, root)),
+        "card": _card_arg(card),
+        "repo": str(Path(root) if root is not None else repo_root()),
+        "out": "/tmp/%s" % str(tool.get("id") or "tool").replace("_", "-"),
+    }
+
+
 def render_command(tool, card, root=None):
     """把 `cmd` 渲染成**可直接复制执行**的命令：脚本路径绝对化。
 
-    `{card}` 换成卡的真实绝对路径（原有行为）；`path` 变成绝对路径（本补丁新增）。
+    两条路径，优先 playbook：
+      1. 工具声明了 `template`（`instrument/prompts/commands.yaml` 里的模板名）
+         **且** playbook 可用 → 用 `instrument.command()` 渲染；
+      2. 否则（单文件部署 / playbook 缺模板）→ 用字面量 `cmd`，`{card}` 换绝对
+         路径、`path` 相对路径换绝对路径。
+
+    **为什么优先 playbook**（2026-12-03，与 `nextstep.py` 同一条纪律）：
+    `cmd` 是给 agent 复制粘贴的；模板集中一处，改一处全对。字面量是**降级**，
+    不是主路径 —— 它只是保证「模板不在时命令仍可执行」。
     """
+    tpl = tool.get("template")
+    if tpl:
+        inst = _instrument()
+        if inst is not None:
+            try:
+                return inst.command(tpl, **_playbook_context(tool, card, root))
+            except (KeyError, TypeError, ValueError):   # pragma: no cover - 模板漂移
+                pass                                   # 退回字面量
     cmd = str(tool.get("cmd") or "").replace("{card}", _card_arg(card))
     rel = str(tool.get("path") or "")
     if rel:
@@ -454,6 +601,13 @@ def detail():
         lines.append("  什么时候用：%s" % t["when"])
         lines.append("  适用状态  ：%s" % " / ".join(t["stages"]))
         lines.append("  文件      ：%s" % " + ".join(tool_paths(t)))
+        if t.get("tool"):
+            lines.append("  底层工具  ：%s" % t["tool"])
+        if t.get("maps_to"):
+            lines.append("  等价于    ：%s（本机没有这个工具名，用上面的真工具替代）"
+                         % t["maps_to"])
+        if t.get("known_issue"):
+            lines.append("  已知缺陷  ：%s" % t["known_issue"])
         lines.append("  命令      ：%s" % t["cmd"])
     return "\n".join(lines)
 
