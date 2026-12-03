@@ -4080,7 +4080,10 @@ def write_report(out_path, card, rec, plan=None, floor=None, cmdline=""):
     sig_note = _report_fill(
         frags["wr_significant"] if d.get("significant")
         else frags["wr_insignificant"])
-    floor_section = ""
+    # ★ 2026-12-04 attempt-23：**§4 必须永远渲染**。
+    # 原来 floor 为空时 floor_section="" → 整个 `## 4` 标题消失 →
+    # 节号跳成 1,2,5,6,3,7,8,9（实测）。
+    floor_section = "## 4. 有效流量与达成率\n\n（本轮未采集地板：没跑 judge/atlas 分母，或 floor.ok=False）\n"
     if floor is not None and getattr(floor, "ok", False):
         floor_section = _report_fill(
             frags["wr_floor"],

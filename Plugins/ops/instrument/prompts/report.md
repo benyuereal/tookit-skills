@@ -86,6 +86,7 @@ report.md — loop.py 报告渲染模板（`write_report` 落盘 / `cmd_report` 
 | 基线（base） | {{base_ms}} ms（MAD {{base_mad}}） |
 | 本实现（cand） | {{cand_ms}} ms（MAD {{mad}}） |
 | Δ | {{delta}}（{{sig_note}}） |
+{{shape_section}}
 {{floor_section}}
 ## 5. 正确性
 
@@ -95,7 +96,6 @@ report.md — loop.py 报告渲染模板（`write_report` 落盘 / `cmd_report` 
 - `decision` = **{{decision}}**
 - 理由：{{why}}
 
-{{shape_section}}
 ## 7. 依据（工具输出）
 
 <!-- 若本轮调过 kernel_trace / pmc_counters / isa_probe / att_trace，
