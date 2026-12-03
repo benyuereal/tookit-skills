@@ -5,10 +5,10 @@
 > **依据**：外部方法论参考（GPU/Ascend 优化架构）+ 本项目 7 轮真 Claude 实测数据
 > **一句话**：**先定位、再换库、后改码；每一步都留证据，没证据的数不进结论。**
 
-![算子优化标准工作流 · 我们的实现版](assets/optimization-workflow.png)
+![算子优化标准工作流 · 我们的实现版](assets/optimization-workflow-v2style.png)
 
 > 图例：**绿**=已有且真臂验证 ｜ **黄**=有机制但未接线／需手动 ｜ **红**=缺失。
-> 原图：`docs/assets/optimization-workflow.png`（渲染脚本逻辑见本节末）。
+> 原图：`docs/assets/optimization-workflow-v2style.png`（v2 风格：浅底 + 强描边 + 彩色标题；渲染脚本 `deliverables/render_workflow_v2style.py`）。
 
 ---
 
