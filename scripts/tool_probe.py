@@ -267,7 +267,7 @@ def probe_compute_peak():
 
 
 def probe_gpu_lock():
-    lock = Path("/tmp/opbench-gpu.lock")
+    lock = Path(os.environ.get("OPBENCH_LOCK_DIR") or "/tmp", "opbench-gpu.lock")
     flock = which("flock")
     if not flock:
         return "missing", "flock 不在 PATH（GPU 串行化无工具保障）"

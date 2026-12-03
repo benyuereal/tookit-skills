@@ -22,6 +22,7 @@
 | **实操：从零用起来** | [`HOW-TO-USE.md`](HOW-TO-USE.md) | 三种驱动方式、常见坑 |
 | **交给评测方怎么测** | [`OPBENCH-USAGE.md`](OPBENCH-USAGE.md) | 三臂对照怎么跑 |
 | **技术债清单** | [`DEBT.md`](DEBT.md) | D1-D24 |
+| **临时文件放哪（必读）** | [`TMP-DIRS.md`](TMP-DIRS.md) | 跑批/归档/agent 临时脚本落点；`/tmp` 是根盘，2026-12-03 满了 98% |
 
 ---
 

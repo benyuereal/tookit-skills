@@ -278,11 +278,90 @@ LONG_CMD_S = 60
 
 
 def _find_card_dir(cwd):
-    """从 cwd 向上找最近的含 `candidates.yaml` 的目录。找不到返回 None。"""
+    """找 cwd 这次跑用的卡 —— **双向找**。
+
+    ## 为什么必须双向（2026-12-03 真臂实锤）
+
+    臂布局（opbench 的 attempt 目录）：
+    ```
+    attempt-1/                                     ← cwd
+    └── skill/Plugins/ops/skills/op-moe-layer-l1/  ← 卡在**下方**
+        └── candidates.yaml
+    ```
+    旧版只从 cwd **向上**找 → 永远返回 `None`。
+
+    ## 后果链（budget=1800 真臂，实测）
+
+    ```
+    _find_card_dir → None
+        ↓
+    _ledger_lines(None) → 永远 0 条
+        ↓
+    L4 预算门在 50% 后拦所有 >60s 的非引擎命令
+        ↓
+    agent 想诊断 dirty 窗口的坏数 → 被连拒 3 次
+        ↓
+    静默空转 58% 预算 → 交付坏数（0.1946 vs 门槛 0.1824）
+    ```
+
+    ## 修法
+
+    双向找，向下优先：
+      ① 向下：`<cwd>/skill/Plugins/ops/skills/*/candidates.yaml`（臂的形态）
+         —— 命中多张时**优先有账本/收据**的那张（bundle 里 10+ 张卡，只有一张本轮用了）
+      ② 向上：父目录链上的 `candidates.yaml`（仓库直跑 / 老布局）
+
+    **同一个 bug 的第二次复发**（`ops_stop.py::_find_card` 已修过，漏了这里）。
+    """
     try:
         p = pathlib.Path(cwd or ".").resolve()
     except (OSError, ValueError):
         return None
+
+    # ① 向下找臂内 bundle
+    try:
+        base = p / "skill" / "Plugins" / "ops" / "skills"
+        if base.is_dir():
+            cands = []
+            for d in sorted(base.iterdir()):
+                try:
+                    if not (d / "candidates.yaml").is_file():
+                        continue
+                except OSError:
+                    continue
+                # **本轮刚写过**的判据（2026-12-03：bundle 里 10+ 张卡
+                # 都从仓库拷了 runs/loop 历史，"有产物"对每张都成立 → 选错）。
+                # 正解：mtime 最新（本轮写过的）+ `.artifacts/<arm>/<卡>_*` 存在。
+                own_run = False
+                newest = 0.0
+                for sub in ("runs/loop", "runs/receipts"):
+                    try:
+                        for f in (d / sub).glob("*"):
+                            try:
+                                newest = max(newest, f.stat().st_mtime)
+                            except OSError:
+                                continue
+                    except OSError:
+                        pass
+                # `.artifacts/*/<卡名>_*`（本轮运行目录）
+                try:
+                    for arm_dir in (p / "skill" / ".artifacts").glob("*"):
+                        if not arm_dir.is_dir():
+                            continue
+                        if any(arm_dir.glob("%s_*" % d.name)):
+                            own_run = True
+                            break
+                except OSError:
+                    pass
+                cands.append((own_run, newest, d))
+            if cands:
+                # own_run 优先，其次 mtime 降序
+                cands.sort(key=lambda x: (not x[0], -x[1], str(x[2])))
+                return cands[0][2]
+    except OSError:
+        pass
+
+    # ② 向上（仓库直跑 / 老布局）
     for cand in [p] + list(p.parents):
         try:
             if (cand / "candidates.yaml").is_file():

@@ -1,0 +1,14 @@
+pub-2048:
+  params:
+    E: 8
+    H: 1024
+    I: 512
+    M: 2048
+  note: from advtest/workload.jsonl
+pub-4096:
+  params:
+    E: 8
+    H: 1024
+    I: 512
+    M: 4096
+  note: from advtest/workload.jsonl

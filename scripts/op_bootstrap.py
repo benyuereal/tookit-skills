@@ -601,6 +601,72 @@ def build_variants_yaml(name, inputs, outputs, pattern):
     }]}
 
 
+#: 每种访问模式对应的方法 id —— **全部来自 `references/method_registry.json`**（不编造）。
+#: 这是 `methods:` 骨架的来源：消融至少要能删两项，骨架必须真的给 ≥2 条，
+#: 否则 `ablate.preflight_ablate()` 判「方法数 < 2」→ 冠军链后半段永远不可达。
+_METHODS_BY_PATTERN = {
+    "elementwise": (
+        ("memory.coalesced_access", "合并全局访问，减少无效事务"),
+        ("memory.vectorized_global_access", "向量化 load/store，提高每指令搬运字节"),
+    ),
+    "elementwise-2in": (
+        ("memory.coalesced_access", "合并多输入流的全局访问"),
+        ("memory.vectorized_global_access", "向量化多输入 load 与单输出 store"),
+    ),
+    "reduce": (
+        ("memory.vectorized_global_access", "向量化读入，减少归约前的访存次数"),
+        ("latency.wavefront_shuffle_ds_bpermute", "用 shuffle/bpermute 做波内归约，少走 LDS"),
+    ),
+    "gather": (
+        ("memory.coalesced_access", "让间接访问的地址分布尽量连续"),
+        ("memory.aligned_layout_transform", "预排布索引/数据，降低随机访存代价"),
+    ),
+    "gemm": (
+        ("memory.lds_tiling", "分块进 LDS 复用，降低全局带宽压力"),
+        ("compute.thread_coarsening", "线程级粗化/寄存器分块，提高计算密度"),
+    ),
+    "layer": (
+        ("memory.coalesced_access", "合并各段的首尾访存"),
+        ("latency.waitcnt_pipeline", "段间流水与等待调度，压 launch 间空隙"),
+    ),
+}
+
+
+def build_methods_skeleton(pattern):
+    """建卡时生成 `methods:` 骨架（消融用的「改动清单」，**必须 ≥2 条**）。
+
+    ## 为什么 bootstrap 必须生成它（孤儿契约）
+
+    16 张卡的 `candidates.yaml` 里 **0 张**有 `methods:`，bootstrap 也不生成；
+    而 `ablate.preflight_ablate()` 硬性要求「方法数 ≥ 2」才允许消融。
+    于是冠军一定下来，`plan_next` 就永远推 `ablate`，后面 isa/paired/claim/
+    promote/deliver/sediment 六类全部不可达（实测 16/16 张卡）。
+
+    ## 为什么不编造、也不给空表
+
+      · 骨架里的 id **全部来自 `references/method_registry.json`**（31 条方法，
+        带 trigger_metric / trigger_direction），不是随手编的名字；
+      · `status: todo` 明确标「只是候选改动，还没实测」，等 agent 实测后改。
+      · **不能给空 `methods: []`**：`len(methods) < 2` 与「没有这个键」在
+        `ablate` 眼里完全等价（都判方法数不足），空表 = 孤儿契约照旧。
+
+    ## 为什么按 pattern 选
+
+    `pattern` 是本函数里唯一**已经决定分母**的量（bytes 由它算出来），
+    方法清单跟着访问模式走才有依据 —— 选一个和 bottleneck 无关的方法，
+    消融结果必然 all_missing。
+    """
+    ids = _METHODS_BY_PATTERN.get(pattern) or _METHODS_BY_PATTERN["layer"]
+    return [{
+        "id": mid,
+        "desc": desc,
+        # 本卡方法清单的状态（不是 method_registry 的字段）：
+        #   todo   还没试（bootstrap 给的就是这个）
+        #   tried  试过，等消融判归因
+        "status": "todo",
+    } for mid, desc in ids[:3]]
+
+
 def build_candidates_yaml(name, pattern, bytes_mb, shape_names=None):
     """建卡时生成一个**可跑的**候选队列。
 
@@ -666,9 +732,15 @@ def build_candidates_yaml(name, pattern, bytes_mb, shape_names=None):
                             "loop.py 只接受它作校准（CALIBRATION_ONLY），不计收益；"
                             "未实测，给不出数值",
         }],
+        # `methods:` 是**消融的改动清单**，不是候选队列。缺它时
+        # `ablate.preflight_ablate()` 判「方法数 < 2」→ 冠军链后半段全堵死
+        # （16 张卡 0 张有它，实测整条后半段不可达）。骨架按本卡的访问模式
+        # 从方法登记表里取，标 `status: todo`（还没试过，不是结论）。
+        "methods": build_methods_skeleton(pattern),
         "refuted": [],
         "note": ("由 op_bootstrap 生成。真实候选请按 op-optimize 的方向预算补进 "
-                 "candidates；baseline-ref 只用于校准。"),
+                 "candidates；baseline-ref 只用于校准。`methods:` 是消融用的"
+                 "改动清单骨架（status: todo），实测后改成这张卡真实做了什么。"),
     }
 
 

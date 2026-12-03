@@ -21,6 +21,7 @@
     python3 -I scripts/gen_tool_registry.py            # 生成
     python3 -I scripts/gen_tool_registry.py --check    # 与现有文件比对，不一致非 0
 """
+import os
 import argparse
 import json
 import subprocess
@@ -94,7 +95,8 @@ CMDS = {
     "nan_inf_scan": "python3 -I -c \"import torch; torch.isnan(x).sum()\"",
     "bw_calibrate": "python3 -I scripts/bw_calibrate.py",
     "compute_peak": "python3 -I Plugins/ops/skills/op-roofline/tools/calibrate_bf16_peak.py",
-    "flock": "flock /tmp/opbench-gpu.lock -c '<bench>'",
+    "flock": "flock %s -c '<bench>'" % os.path.join(
+        os.environ.get("OPBENCH_LOCK_DIR") or "/tmp", "opbench-gpu.lock"),
     "kfd": "ls /dev/kfd /dev/dri/renderD*",
     "rocm_bandwidth_test": "/opt/dtk/bin/rocm-bandwidth-test",
     "rocminfo": "rocminfo | grep -c Agent",

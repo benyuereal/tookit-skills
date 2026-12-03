@@ -29,7 +29,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 DEFAULT_RECORDS = REPO / ".artifacts" / "driver" / "records"
-BENCH_GLOBS = ("/tmp/opbench-run/arm-*/*/attempt-1/results/bench_std.json",)
+_OPB_ROOT = (os.environ.get("OPBENCH_ISOLATED_ROOT")
+             or os.path.join(os.environ.get("OPBENCH_ROOT",
+                                             "/workspace/claude-session"), "runs"))
+BENCH_GLOBS = (os.path.join(_OPB_ROOT, "arm-*/*/attempt-1/results/bench_std.json"),)
 
 
 def _load_jsonl(p: Path):

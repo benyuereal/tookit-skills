@@ -21,7 +21,9 @@ import os
 import sys
 from pathlib import Path
 
-ROOT = "/tmp/opbench-run"
+ROOT = (os.environ.get("OPBENCH_ISOLATED_ROOT")
+        or os.path.join(os.environ.get("OPBENCH_ROOT",
+                                        "/workspace/claude-session"), "runs"))
 TASKS_DIR = Path("/workspace/toolkit-opbench/tasks")
 
 

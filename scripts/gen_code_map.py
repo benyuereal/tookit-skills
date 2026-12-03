@@ -159,6 +159,15 @@ GROUPS = [
         ("scripts/caliber_stamp.py", "给旧 bench_std 标 comparable=false（不改数字）；缺字段就是不可比，不编造 sclk"),
         ("scripts/doc_cmd_check.py", "文档里的 `python3 -I <path>` 是否存在：把「文档写了但跑不到」变成可执行门禁（--baseline 只报新增）"),
         ("scripts/segment_profile.py", "不改被测实现，按 kernel 拆段 + 量段间空档：回答「固定开销占比」和「该不该换段」"),
+        ("Plugins/ops/engine/ctx.py", "runs/ctx.json 与从产物推导当前阶段（phase 真源 = plan_next）"),
+        ("scripts/ctx_status.py", "ctx.py 的 CLI 入口（engine 层不放 CLI）"),
+        ("Plugins/ops/engine/_nextstep_p0b.py", "P0-B 实验期临时补丁（待清理）"),
+        ("Plugins/ops/engine/_ns_p0b.py", "P0-B 实验期临时补丁（待清理）"),
+        ("scripts/verify_cmd_l4.py", "L4（业务）验证：真跑 plan_next 给的 cmd 并检查产物"),
+        ("Plugins/ops/engine/state_machine.py", "轻量级状态机：显式进度载体（五出口 + 硬门 + dry_run 唯一闸）"),
+        ("scripts/brief.py", "从工作沉淀 brief.md：分区 + 幂等 + 人工区保护"),
+        ("scripts/pmc_counters.py", "本卡可用 PMC 计数器清单（从 XML 定义解析 + 真机核对）"),
+        ("scripts/rocprof_trace.py", "rocprofv2 / hipprof 的统一 trace 包装器（三种模式一个 JSON）"),
     ]),
 ]
 

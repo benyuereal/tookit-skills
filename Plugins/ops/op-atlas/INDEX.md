@@ -59,6 +59,7 @@
 | [`moe-gating-curated`](cards/moe-gating-curated.yaml) | moe | measured | — | latency | accuracy 门通过；baseline 的 MAD 与中位之比超… |
 | [`moe-grouped-gemm-bf16`](cards/moe-grouped-gemm-bf16.yaml) | moe | measured | — | compute | grouped BF16 GEMM 达 80 TFLOPS，与 ca… |
 | [`moe-grouped-gemm`](cards/moe-grouped-gemm.yaml) | moe | draft | — | mixed | 无本算子独立实测；grouped 比稠密循环快一条来自 librar… |
+| [`moe-layer-l1-opt-nofeed`](cards/moe-layer-l1-opt-nofeed.yaml) | moe | draft | — | memory | bootstrap 新建，尚无实测 |
 | [`moe-layer-l1`](cards/moe-layer-l1.yaml) | moe | draft | — | memory | bootstrap 新建，尚无实测 |
 | [`moe-pipeline-fusion`](cards/moe-pipeline-fusion.yaml) | moe | measured | — | mixed | M/exp<32 用部分融合，>64 用全拆分；全融合不可用 |
 | [`moe-shared-expert`](cards/moe-shared-expert.yaml) | moe | draft | — | compute | 无实测：索引卡，实现层待按证据推进 |

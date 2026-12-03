@@ -857,7 +857,15 @@ def write_json(path, payload):
     return out
 
 
-def show_symbol_check(kernel, res, claims, notes, as_json=False):
+def show_symbol_check(kernel, res, claims, notes, as_json=False, out=None):
+    """符号作用域检查。`out` 给了就**落盘**（下游 isa_state 靠这个文件判完成）。
+
+    2026-12-03 实测缺陷：`--kernel X --expect Y --out Z` 这条路径从来没写过
+    Z —— 全文件只有 `--method` 分支与身份校验分支调 `write_json`。
+    后果是 cmd 看起来完整（rc=0、JSON 打到 stdout），但产物不落盘，
+    上游 `nextstep.isa_state()` 永远判 done=False → ISA 任务死循环。
+    **`--out` 是契约，不是装饰**：给了没写 = 静默丢数据。
+    """
     missing = [k for k, v in (claims or {}).items() if v == 0]
     payload = {
         "kernel": kernel, "symbol_found": True,
@@ -869,6 +877,12 @@ def show_symbol_check(kernel, res, claims, notes, as_json=False):
         "discipline": ("只统计该符号块；符号匹配不到时本工具 exit 2，"
                        "**不允许回退成整文件扫描**"),
     }
+    if out:
+        # 落盘放在打印之前：`--out` + `--json` 同时给时两个出口都要有。
+        # 文件里**不**写 `out` 自己（避免自引用；调用方本来就知道路径），
+        # 但 stdout 的 payload 带上它，方便人核对"写到哪了"。
+        write_json(out, payload)
+        payload["out"] = str(out)
     if as_json:
         print(json.dumps(payload, ensure_ascii=False, indent=1))
         return 0 if not missing else 1
@@ -1280,7 +1294,7 @@ def main(argv=None):
             return 0 if payload["verdict"] != "implementation_failed" else 1
         expects = [x.strip() for x in a.expect.split(",") if x.strip()]
         claims = check_claims(res["block"], expects)
-        rc = show_symbol_check(a.kernel, res, claims, notes, a.json)
+        rc = show_symbol_check(a.kernel, res, claims, notes, a.json, a.out)
         return rc
 
     # ---------------- 无符号作用域的普通诊断（旧行为，保留）
