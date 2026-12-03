@@ -2593,8 +2593,17 @@ def cmd_status(a):
     # opt 手写 7 个脚本，根因都是这个。按当前状态只露 3–5 条（多了不看）。
     _toolbox = _engine("toolbox")
     if _toolbox is not None:
-        _stage = ("has_champion" if best
-                  else "has_candidate" if pend else "no_candidate")
+        # **stage 与「下一步」同源**（2026-12-03 修）：
+        # 原来 stage 由 `best` 算（只认 ACCEPTED、排除 NUMERICS_PENDING_E2E），
+        # 「下一步」由 plan_next 算（从 knowledge 看冠军）—— 两套冠军判定，
+        # 实测出现 stage=has_candidate 却推 ablate（has_champion 的工具）。
+        # 现在优先按「下一步的 action」反查注册表 → 两边必然一致。
+        _act = (_plan or {}).get("action") if isinstance(_plan, dict) else None
+        _stage_by_plan = (_toolbox.stage_for_tool(_act, None)
+                          if (_act and hasattr(_toolbox, "stage_for_tool")) else None)
+        _stage = (_stage_by_plan
+                  or ("has_champion" if best
+                      else "has_candidate" if pend else "no_candidate"))
         try:
             _tools_txt = _toolbox.render(card, _stage)
         except Exception as _e:                  # noqa: BLE001
@@ -5582,6 +5591,19 @@ def _cmd_toolbox(a):
     if tb is None:
         print(_c("toolbox 模块加载失败", WARN))
         return 2
+    if getattr(a, "selfcheck", False):
+        # 逐条验证：脚本存在 + `--help` 能跑。**给 agent 的命令必须条条能跑。**
+        r = tb.selfcheck(getattr(a, "card", None))
+        if r["ok"]:
+            print("[ok] selfcheck：%d 条工具全部存在且 --help 可执行" % r["n"])
+            return 0
+        print("[bad] selfcheck：%d/%d 条不通：" % (len(r["bad"]), r["n"]),
+              file=sys.stderr)
+        for b in r["bad"]:
+            print("  ✗ %-20s %s" % (b.get("id"), b.get("why")), file=sys.stderr)
+            if b.get("tail"):
+                print("      %s" % b["tail"], file=sys.stderr)
+        return 1
     if getattr(a, "check", False):
         try:
             tb.check()
@@ -5817,6 +5839,9 @@ def main():
     tb.add_argument("--all", action="store_true", help="全部工具明细（含 when）")
     tb.add_argument("--check", action="store_true",
                     help="自检：TOOLS 的 path 全存在 + STAGE_ORDER 与 TOOLS 一致")
+    tb.add_argument("--selfcheck", action="store_true", dest="selfcheck",
+                    help="逐条验证每条工具的脚本存在且 `--help` 可执行"
+                         "（给 agent 的命令必须条条能跑；2026-12-03 路径基准事故）")
 
     ab = sub.add_parser(
         "ablate",

@@ -289,6 +289,106 @@ def _pad(s, width):
     return s + " " * max(0, width - _disp_width(s))
 
 
+def resolve_path(p, root=None):
+    """**唯一**的声明路径解析入口：`scripts/x.py` / `engine/y.py` → 绝对路径。
+
+    ## 为什么必须是唯一入口（2026-12-03 实测）
+
+    `render()` 此前**过滤用 `repo_root()`、输出用裸相对路径** —— 基准不一致：
+    - 过滤：`(root / "scripts/x.py").is_file()` → 通过
+    - 输出：`python3 -I scripts/x.py` → agent 在臂里（cwd=attempt-1/）执行时
+      解析成 `attempt-1/scripts/x.py`（那是 agent 自己的目录）→ **必失败**
+
+    实测后果：agent 读到「可用工具」却一条都跑不通，猜路径也错，
+    最后回 `loop.py run` → 注册表工具使用数 ≈ 0。
+
+    **规则：凡给 agent 的命令，路径必须来自这个函数。**
+    """
+    if not p:
+        return Path("")
+    pp = Path(str(p))
+    if pp.is_absolute():
+        return pp
+    r = Path(root) if root is not None else repo_root()
+    return r / pp
+
+
+def resolve_script(tool, root=None):
+    """工具的脚本路径（`path` 字段）→ 绝对路径。过滤与渲染**都调它**。"""
+    return resolve_path(tool.get("path"), root)
+
+
+def render_command(tool, card, root=None):
+    """把 `cmd` 渲染成**可直接复制执行**的命令：脚本路径绝对化。
+
+    `{card}` 换成卡的真实绝对路径（原有行为）；`path` 变成绝对路径（本补丁新增）。
+    """
+    cmd = str(tool.get("cmd") or "").replace("{card}", _card_arg(card))
+    rel = str(tool.get("path") or "")
+    if rel:
+        abs_p = str(resolve_script(tool, root))
+        if rel in cmd:
+            cmd = cmd.replace(rel, abs_p, 1)
+        elif abs_p not in cmd:
+            # cmd 里没引用 path（少见）→ 保守不动，selfcheck 会把它抓出来
+            pass
+    return cmd
+
+
+def stage_for_tool(tool_id, default=None):
+    """工具 id → 它适用的**第一个** stage。用于让 `status` 的 stage 与「下一步」同源。
+
+    ## 为什么需要（2026-12-03 实测）
+
+    `status` 里 stage 由 `best`（**只认 ACCEPTED，排除 NUMERICS_PENDING_E2E**）算，
+    而「下一步」由 `nextstep.plan_next`（**从 knowledge 看冠军**）算 —— 两套冠军判定。
+
+    实测：本卡冠军 `impl-a` 是 `ACCEPTED_NUMERICS_PENDING_E2E`
+    → `best` 空 → stage=`has_candidate`（工具推 check_means）
+    但「下一步」推 `ablate`（has_champion 的工具）→ **自相矛盾**。
+
+    改成：stage 从「下一步」的 action 反查注册表 → 两边同源。
+    """
+    for t in TOOLS:
+        if t.get("id") == tool_id:
+            st = t.get("stages") or ()
+            return st[0] if st else (default or DEFAULT_STAGE)
+    return default or DEFAULT_STAGE
+
+
+def selfcheck(card=None):
+    """逐条验证：脚本存在 + `python3 -I <脚本> --help` 能跑（≤10s）。
+
+    返回 `{"ok": bool, "n": int, "bad": [{id, path, why, rc, tail}]}`。
+    **每条都验**，不抽样 —— 因为给 agent 的命令必须条条能跑。
+    """
+    import subprocess
+    import sys as _sys
+    out = {"ok": True, "n": len(TOOLS), "bad": []}
+    for t in TOOLS:
+        p = resolve_script(t)
+        if not p.is_file():
+            out["ok"] = False
+            out["bad"].append({"id": t.get("id"), "path": str(p),
+                               "why": "脚本不存在"})
+            continue
+        cmd = [_sys.executable, "-I", str(p), "--help"]
+        try:
+            r = subprocess.run(cmd, capture_output=True, text=True, timeout=10)
+        except (subprocess.TimeoutExpired, OSError) as e:
+            out["ok"] = False
+            out["bad"].append({"id": t.get("id"), "path": str(p),
+                               "why": "%s: %s" % (type(e).__name__, e)})
+            continue
+        if r.returncode != 0:
+            out["ok"] = False
+            tail = ((r.stderr or r.stdout or "").strip().splitlines() or [""])[-1]
+            out["bad"].append({"id": t.get("id"), "path": str(p),
+                               "why": "`--help` 退出码 %d" % r.returncode,
+                               "rc": r.returncode, "tail": tail[:200]})
+    return out
+
+
 def _card_arg(card):
     """把卡目录换成命令里可复制的绝对路径。"""
     p = Path(card)
@@ -325,9 +425,11 @@ def render(card, stage=None):
     for tool in tools_for(stage):
         if shown >= MAX_TOOLS:
             break
-        if any(not (root / p).is_file() for p in tool_paths(tool)):
+        # **过滤与渲染共用 resolve_path**（2026-12-03 修：原来过滤按 root、
+        # 输出用裸相对路径 → 臂里必失败）
+        if any(not resolve_path(p, root).is_file() for p in tool_paths(tool)):
             continue
-        cmd = tool["cmd"].replace("{card}", _card_arg(card))
+        cmd = render_command(tool, card, root)
         lines.append("  · %s%s%s" % (_pad(tool["id"], ID_WIDTH),
                                      _pad(tool["what"], WHAT_WIDTH), cmd))
         shown += 1
@@ -338,7 +440,8 @@ def render(card, stage=None):
     hidden = len(TOOLS) - shown
     if hidden > 0:
         lines.append("  另有 %d 个工具按状态另显（全部清单 + 何时用："
-                     "python3 -I Plugins/ops/engine/loop.py -C <卡> toolbox --all）" % hidden)
+                     "python3 -I %s -C <卡> toolbox --all）"
+                       % (hidden, str(resolve_path("Plugins/ops/engine/loop.py", root))))
     return "\n".join(lines)
 
 
