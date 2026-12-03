@@ -2349,95 +2349,6 @@ def _budget_line():
     return "剩余预算  %d 分 %02d 秒%s" % (_m, _s, _warn)
 
 
-def cmd_state(a):
-    """轻量级状态机 —— 显式的「进度载体」（实现在 `engine/state_machine.py`）。
-
-    ## 为什么（2026-12-03 实测）
-
-    `plan_next` 是**无状态重算**：每次从文件重新推断下一步。后果：
-      · 同一卡连跑 4 轮 `task_type` 可能不变（它不知道「我试过了」）；
-      · 卡住时无处查「现在第几步」；
-      · 无法限制重试次数 → 无限循环。
-
-    状态机补「进度」这一层：step（第几步）+ history（怎么走到这）+ retry（失败
-    几次）+ reason（为什么停）+ skipped（哪条归因被判跳过）。
-
-    ## 用法
-
-        loop.py -C <卡> state                    # 打印当前状态
-        loop.py -C <卡> state --json             # 机器读（单行）
-        loop.py -C <卡> state --run 3            # 推进最多 3 步
-        loop.py -C <卡> state --run 3 --dry-run  # 只推进状态，不真跑命令
-        loop.py -C <卡> state --reset            # 重置到 INIT（先备份）
-
-    `--dry-run` 是 reviewer 的验证入口：**绝不执行任何命令**（唯一执行闸在
-    `state_machine._run_cmd`），每步只记「本会执行什么 cmd」。
-    """
-    print("ℹ️  state 是**调试/编排入口**；日常进度看 `status` 第一行（那里已自动显示阶段）。")
-    print("    分工：`status` 给「我在哪」；`state --run N` 给「自动推进 N 步」。")
-    print("    依据（跨 115 个真臂统计）：status 被看 216 次、next 仅 2 次 ——")
-    print("    agent 的自然循环是 run→status，所以「进度」必须嵌在 status 里才好用。")
-    print()
-    m = _engine("state_machine")
-    if m is None:
-        print(_c("state_machine.py 不存在（引擎未安装完整）", WARN))
-        return 2
-
-    if getattr(a, "reset", False):
-        _ctx, bak = m.reset_state(a.card)
-        print("[state] 已重置到 INIT（旧状态备份：%s）" % (bak or "（原本没有）"))
-        return 0
-
-    n = int(getattr(a, "steps", 0) or 0)
-    if n <= 0:
-        ctx = m.load_state(a.card)
-        if ctx is None:
-            if _want_json(a):
-                _json_line(json.dumps({"ok": False, "action": "state",
-                                       "why": "无 state.json（还没开始）。"
-                                              "跑 `state --run N` 启动。",
-                                       "card": Path(a.card).name},
-                                      ensure_ascii=False))
-            else:
-                print("无 state.json（还没开始）。跑 `state --run N` 启动。")
-            return 0
-        d = ctx.to_doc()
-        if _want_json(a):
-            _json_line(json.dumps(d, ensure_ascii=False))
-        else:
-            print(m.describe(ctx))
-        return 0
-
-    out = m.run(a.card,
-                max_iterations=int(getattr(a, "max_iter", 5) or 5),
-                dry_run=bool(getattr(a, "dry_run", False)),
-                max_steps=n,
-                budget_s=int(getattr(a, "budget", 900) or 900),
-                agent_cmd=getattr(a, "agent_cmd", None))
-    if _want_json(a):
-        # 契约：`history` 里有每步「做了什么 / 本会执行什么」，`reason` 是终止原因
-        _json_line(json.dumps({
-            "ok": out.get("ok"), "action": "state", "card": Path(a.card).name,
-            "step": out.get("step"), "steps": out.get("steps"),
-            "iteration": out.get("iteration"),
-            "max_iterations": out.get("max_iterations"),
-            "blocked": out.get("blocked"), "reason": out.get("reason"),
-            "target_met": out.get("target_met"),
-            "best_ms": out.get("best_ms"), "must_beat": out.get("must_beat"),
-            "retry": out.get("retry"), "skipped": out.get("skipped"),
-            "done_tasks": out.get("done_tasks"),
-            "terminated": out.get("terminated"),
-            "state_path": out.get("state_path"),
-            "history": out.get("history"),
-        }, ensure_ascii=False))
-    else:
-        print(m.describe(out.get("state") or {}))
-        print("\n本次推进 %d 步 → %s（%s）"
-              % (out.get("steps") or 0, out.get("step"),
-                 out.get("reason") or out.get("blocked") or "未终止"))
-    return 0 if str(out.get("step")) == "FINISHED" else 1
-
-
 def cmd_next(a):
     """打印「下一步做什么」—— 给 agent 和人都只用读这几行。"""
     ns = _nextstep()
@@ -2461,7 +2372,7 @@ def cmd_next(a):
 
 #: `do --exec` 允许执行的 loop.py 子命令（都是一次性动作）。
 #: `next` / `do` 会再次进入协调器 → 成环，明确拒绝（见 _cmd_do 的 docstring）。
-_ONE_SHOT_SUBCMDS = ("state", "status", "queue", "report", "enumerate", "resume", "record",
+_ONE_SHOT_SUBCMDS = ("status", "queue", "report", "enumerate", "resume", "record",
                      "promote", "claim", "run", "probe", "impl-broken",
                      "direction-refuted", "stalled", "verify", "adopt",
                      "diagnose", "toolbox", "paired", "ablate")
@@ -6005,19 +5916,6 @@ def main():
     ap.add_argument("-C", "--card", required=True, help="算子卡目录（含 candidates.yaml）")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
-    stt = sub.add_parser("state",
-                         help="轻量级状态机：当前第几步 / 流转历史 / 重试 / 终止原因")
-    stt.add_argument("--run", dest="steps", type=int, default=0, metavar="N",
-                     help="推进最多 N 步（0=只打印当前状态）")
-    stt.add_argument("--budget", type=int, default=900, help="预算秒（85%% 时主动收尾）")
-    stt.add_argument("--max-iter", type=int, default=5, help="最大优化轮次")
-    stt.add_argument("--dry-run", action="store_true", help="只推进状态，不真跑命令")
-    stt.add_argument("--reset", action="store_true", help="重置到 INIT（谨慎）")
-    stt.add_argument("--agent-cmd", default=None, dest="agent_cmd", metavar="CMD",
-                     help="真 LLM 路径：起 agent 的命令（如 `claude -p`），"
-                          "prompt 从 stdin 喂进去；不给则 ANALYZING 诚实失败")
-    stt.add_argument("--json", action="store_true", help="机器可读（单行 JSON）")
-
     st = sub.add_parser("status", help="当前最强 + 待做 + 记录数")
     st.add_argument("--json", action="store_true", dest="json_out",
                     help="末行输出结构化摘要（AUDIT-STRUCTURE S3）")
@@ -6254,7 +6152,7 @@ def main():
     # 仍按原来的必填处理（argparse 式报错、rc=2），默认行为不变。
     if a.cmd == "claim" and a.tag is None and not _want_json(a):
         ap.error("the following arguments are required: --tag")
-    handler = {"state": cmd_state, "status": cmd_status, "next": cmd_next, "do": _cmd_do,
+    handler = {"status": cmd_status, "next": cmd_next, "do": _cmd_do,
                "record": cmd_record,
                "claim": cmd_claim, "promote": cmd_promote, "queue": cmd_queue, "run": cmd_run,
                "probe": cmd_probe,

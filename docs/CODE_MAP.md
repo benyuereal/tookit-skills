@@ -44,7 +44,7 @@
 | 查「这个操作以前谁做过」 | `scripts/atlas_query.py` / `scripts/recall.py` | 图谱查询 / 跨卡检索 |
 | 算分：深度/覆盖/质量 | `scripts/scorecard.py` / `scripts/depth.py` | 三维可机检 |
 
-## 四、全量清单（按角色分组，共 125 个文件）
+## 四、全量清单（按角色分组，共 124 个文件）
 
 ### ① 驱动一次优化（入口）
 
@@ -208,13 +208,12 @@
 | `scripts/segment_profile.py` | 不改被测实现，按 kernel 拆段 + 量段间空档：回答「固定开销占比」和「该不该换段」 |
 | `Plugins/ops/engine/ctx.py` | runs/ctx.json 与从产物推导当前阶段（phase 真源 = plan_next） |
 | `scripts/ctx_status.py` | ctx.py 的 CLI 入口（engine 层不放 CLI） |
-| `Plugins/ops/engine/_nextstep_p0b.py` | P0-B 实验期临时补丁（待清理） |
-| `Plugins/ops/engine/_ns_p0b.py` | P0-B 实验期临时补丁（待清理） |
 | `scripts/verify_cmd_l4.py` | L4（业务）验证：真跑 plan_next 给的 cmd 并检查产物 |
-| `Plugins/ops/engine/state_machine.py` | 轻量级状态机：显式进度载体（五出口 + 硬门 + dry_run 唯一闸） |
 | `scripts/brief.py` | 从工作沉淀 brief.md：分区 + 幂等 + 人工区保护 |
 | `scripts/pmc_counters.py` | 本卡可用 PMC 计数器清单（从 XML 定义解析 + 真机核对） |
 | `scripts/rocprof_trace.py` | rocprofv2 / hipprof 的统一 trace 包装器（三种模式一个 JSON） |
+| `Plugins/ops/engine/_nextstep_p0b.py` | （待补充职责说明） |
+| `Plugins/ops/engine/_ns_p0b.py` | （待补充职责说明） |
 
 ---
 

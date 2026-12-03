@@ -102,7 +102,12 @@ def bump_iteration(card) -> dict:
 
 
 def record_failure(card, *, phase, plan, why) -> dict:
-    """记一次失败。**同 plan 不重复记**（否则重度重复的方案会刷屏）。"""
+    """记一次失败。**同 plan 不重复记**（否则重度重复的方案会刷屏）。
+
+    ★ 2026-12-03：让 `MAX_RETRY` 真生效 —— 之前它定义了但主循环没人读（摆设）。
+    同一 phase 失败超过 MAX_RETRY 次 → 在 ctx 里置 `suspended`，
+    `status` 会显示「已卡住」并建议换方向，而不是无限重试。
+    """
     c = load_ctx(card)
     c["retry"] = dict(c.get("retry") or {})
     c["retry"][phase] = int(c["retry"].get(phase, 0)) + 1
@@ -112,6 +117,10 @@ def record_failure(card, *, phase, plan, why) -> dict:
         fps.append({"plan": key, "why": str(why or "")[:200],
                     "at": time.strftime("%Y-%m-%dT%H:%M:%S")})
         c["failed_plans"] = fps[-20:]      # 只留最近 20 条
+    # ★ MAX_RETRY 真生效：同一 phase 失败太多次 → 标记卡住（给人/agent 看的信号）
+    if int(c["retry"].get(phase, 0)) >= MAX_RETRY:
+        c["suspended"] = ("%s 已失败 %d 次（上限 %d）—— 同一方向不该再试，"
+                          "换方向或人工介入" % (phase, int(c["retry"][phase]), MAX_RETRY))
     save_ctx(card, c)
     return c
 
@@ -345,11 +354,21 @@ def summary_line(card, width=110) -> str:
         best = ev.get("best_ms") or {}
         must = ev.get("must_beat") or {}
         tail = ""
-        if best and must:
-            b = min(best.values())
-            m = min(must.values())
-            tail = (" · 未达标 best=%.4f must=%.4f" % (b, m)) if b >= m else \
-                   (" · 已达标 best=%.4f" % b)
+        if must:
+            # ★ 2026-12-03 修假绿：**逐档比**，不许拿不同档位的 min 互比。
+            # 原实现 `min(best) < min(must)` 会在「best 只有 pub-2048、must 还有 pub-4096」
+            # 时输出「已达标」——而 pub-4096 根本没测（真卡实测就是这个 false green）。
+            missing = [k for k in must if k not in best]
+            failed = [k for k, v in must.items() if k in best and best[k] >= v]
+            if failed:
+                k = failed[0]
+                tail = " · 未达标 %s best=%.4f must=%.4f" % (k, best[k], must[k])
+            elif missing:
+                tail = " · 未测 %s（**未达标**）" % ",".join(missing[:2])
+            elif best:
+                tail = " · 已达标 %d 档" % len(must)
+        if c.get("suspended"):
+            return ("⚠️ 卡住：%s" % str(c["suspended"])[:90])[:width]
         _tt = ph.get("task_type") or ""
         s = "第 %d 轮 · %s%s · 已试 %d 方向（%d 失败）%s" % (
             int(c.get("iteration") or 0), ph["phase"],
