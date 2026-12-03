@@ -3830,6 +3830,142 @@ def _report_fill(tpl, **ctx):
     return _REPORT_PH.sub(lambda m: str(ctx.get(m.group(1), "")), tpl)
 
 
+#: 本轮 transcript 里有没有真的调用 MCP 工具（不是文本提及）。
+#:
+#: 2026-12-03 B 方案：证据门从 Write/Edit 挪到「引擎生成 report 时检查」——
+#: report.md 是 write_report 写的，agent 没有 Write 事件，原来的门永远不触发。
+_TOOL_EVIDENCE_NAMES = ("kernel_trace", "pmc_counters", "isa_probe", "att_trace",
+                        "kernel_stack", "where_time_goes", "why_slow")
+
+
+def _mcp_calls_this_round():
+    """扫当前会话 transcript，返回本轮调过的 MCP 工具名集合。
+
+    找 transcript 的路径：claude 把会话写在 `~/.claude/projects/<cwd slug>/*.jsonl`。
+    拿不到就返回空集（fail-open：不因为是新环境就把所有 run 判 invalid）。
+    """
+    import glob as _glob
+    import os as _os
+    try:
+        cwd = _os.getcwd()
+        slug = cwd.replace("/", "-")
+        cands = _glob.glob(_os.path.expanduser(
+            "~/.claude/projects/%s/*.jsonl" % slug))
+        if not cands:
+            return set()
+        newest = max(cands, key=_os.path.getmtime)
+        names = set()
+        with open(newest, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if '"tool_use"' not in line or "mcp__" not in line:
+                    continue
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                content = (d.get("message") or {}).get("content")
+                if not isinstance(content, list):
+                    continue
+                for b in content:
+                    if (isinstance(b, dict) and b.get("type") == "tool_use"
+                            and str(b.get("name") or "").startswith("mcp__")):
+                        names.add(str(b.get("name")).replace("mcp__ops-toolbox__", ""))
+        return names
+    except Exception:                                 # noqa: BLE001
+        return set()
+
+
+#: evidence 段算「填了」的判据（业主：一个数字 + 一个名字即可，不卡格式）
+_EVIDENCE_WORDS = ("kernel", "pmc", "占比", "ms", "%", "us", "µs", "vgpr", "lds")
+
+
+def _evidence_filled(text):
+    """evidence 段填了吗。只看非注释、非空的实质行。"""
+    if not text:
+        return False
+    body = []
+    in_comment = False
+    for line in str(text).splitlines():
+        st = line.strip()
+        if st.startswith("<!--"):
+            in_comment = True
+            continue
+        if in_comment:
+            if "-->" in st:
+                in_comment = False
+            continue
+        if st:
+            body.append(st)
+    if not body:
+        return False
+    joined = "\n".join(body)
+    if "未调用工具" in joined:                        # 明确声明没调，算合规
+        return True
+    # ★ 模板占位本身也算「没填」——它是引擎写的提示，不是 agent 的依据。
+    # 实测（2026-12-03）：占位文本「（本轮已调用：kernel_trace —— 把关键数字贴这里）」
+    # 含 kernel 和 %，会被关键词判据误判成已填 → 门形同虚设。
+    if "把关键数字贴在这里" in joined or "本轮已调用：" in joined:
+        return False
+    return any(w.lower() in joined.lower() for w in _EVIDENCE_WORDS)
+
+
+def _shape_section(rec, card):
+    """B4：逐档耗时表（base vs cand），**每档独立一行，禁止跨档对比**。
+
+    实测踩过：pub-4096 的 0.2886 与 pub-2048 的 0.17 被写成一句
+    「0.2886 vs 0.17」—— 那是 §2 shape 混标的同类错误。
+    """
+    rows = []
+    # ① 记录自带逐档数据（shapes）
+    shp = (rec or {}).get("shapes")
+    if isinstance(shp, list) and shp:
+        for s in shp:
+            if not isinstance(s, dict):
+                continue
+            rows.append((str(s.get("uuid") or s.get("shape") or "?"),
+                         s.get("base_ms"), s.get("median_ms") or s.get("cand_ms")))
+    # ② 单档记录
+    if not rows:
+        rows.append((str((rec or {}).get("shape") or "?"),
+                     (rec or {}).get("base_ms"), (rec or {}).get("cand_ms")))
+    out = ["## 2b. 逐档耗时（**每档独立，禁止跨档对比**）", "",
+           "| 档位 | base (ms) | 本实现 (ms) | Δ |", "|---|---|---|---|"]
+    for name, b, c in rows:
+        try:
+            bf, cf = float(b), float(c)
+            d = "%.2f%%" % ((cf / bf - 1.0) * 100.0) if bf else "?"
+            out.append("| `%s` | %.4f | %.4f | %s |" % (name, bf, cf, d))
+        except (TypeError, ValueError):
+            out.append("| `%s` | %s | %s | ? |" % (name, b or "未测", c or "未测"))
+    out += ["", "> ⚠️ 各档 base 不同，**只能同档内比 Δ**；不许拿 4096 的数比 2048。", ""]
+    return "\n".join(out)
+
+
+def _check_evidence_gate(report_path, mcp_names):
+    """B3：report 的「依据」段填了吗。返回 (ok, why)。
+
+    判据（业主：一个数字 + 一个名字即可）：
+      · 本轮没调分析类工具 → 通过（evidence 段会是「未调用工具」）
+      · 调了但 evidence 段仍是模板注释/空 → 不过
+      · 段里出现 kernel/pmc/占比/ms/% 等 → 通过
+    """
+    try:
+        txt = Path(str(report_path)).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return True, ""                    # 读不到就 fail-open，不误伤
+    # 抠出「## 依据（工具输出）」到下一个 ## 之间
+    m = re.search(r"##\s*依据（工具输出）\s*(.*?)(?=\n##\s|\Z)", txt, re.S)
+    seg = m.group(1) if m else ""
+    hits = [n for n in (mcp_names or ()) if n in _TOOL_EVIDENCE_NAMES]
+    if not hits:
+        return True, ""                    # 没调分析类工具，不要求
+    if _evidence_filled(seg):
+        return True, ""
+    return False, ("本轮调过 %s，但 report 的「依据」段没有数字。"
+                   "把工具返回的关键数字（kernel 名 + 耗时/占比）贴进 `## 依据（工具输出）` 段"
+                   % ", ".join(sorted(hits)))
+
+
 def write_report(out_path, card, rec, plan=None, floor=None, cmdline=""):
     """按 opbench 题面的六问，用**实测数据**填一份 report.md 骨架。
 
@@ -3880,9 +4016,39 @@ def write_report(out_path, card, rec, plan=None, floor=None, cmdline=""):
             frags["wr_next"], next_action=nxt,
             next_why=(plan or {}).get("why", ""),
             next_cmd=(plan or {}).get("cmd", ""))
+    # ══ 2026-12-03 B 方案：evidence 段 + 逐档表 ══
+    # 证据门从 Write/Edit 挪到这里：report 由引擎写，agent 没有 Write 事件，
+    # 原来的 hook 永远不触发。现在引擎自己在生成时报「本轮调过什么工具」。
+    _mcp = _mcp_calls_this_round()
+    # ★ WB（2026-12-03）：MCP 工具执行时已把输出落盘到 <attempt>/results/tool_evidence.jsonl。
+    # 优先用它填「依据」段 —— 否则 agent 没有 Write 事件，占位语会被判「未填」，
+    # 每轮必然 invalid:no_evidence 且不可补救。
+    _ev_real = ""
+    try:
+        _te = _engine("tool_evidence")
+        if _te is not None:
+            _ev_real = _te.format_evidence(Path.cwd())
+    except Exception:                       # noqa: BLE001
+        _ev_real = ""
+    if _ev_real:
+        _ev = _ev_real
+    elif _mcp:
+        _hits = [n for n in _mcp if n in _TOOL_EVIDENCE_NAMES]
+        if _hits:
+            _ev = ("（本轮已调用：%s —— 把关键数字贴在这里，如 kernel 名 + 占比%%）"
+                   % ", ".join(sorted(_hits)))
+        else:
+            _ev = ("（本轮已调用 MCP：%s，但都不是分析类；"
+                   "如无分析数据，写「未调用工具」）" % ", ".join(sorted(_mcp)))
+    else:
+        _ev = "未调用工具"
+    _shape_sec = _shape_section(rec, card)
+
     text = _report_fill(
         frags["wr_main"],
         card_name=card.name,
+        evidence=_ev,
+        shape_section=_shape_sec,
         tag=d.get("tag"),
         measure_mode=d.get("measure_mode"),
         claim_note=claim_note,
@@ -4900,6 +5066,14 @@ def cmd_run(a):
                     [p for p in sys.argv if p != "-I"])
                 _p = write_report(a.report, card, _last, plan=_plan,
                                   floor=_floor_obj, cmdline=_cmd)
+                # ══ B3：证据门检查（写 report 之后、写账本之前）══
+                # 有 mcp 调用但 evidence 段没填 → 判 invalid:no_evidence
+                _ev_ok, _ev_why = _check_evidence_gate(_p, _mcp_calls_this_round())
+                if not _ev_ok:
+                    _last = dict(_last or {})
+                    _last["decision"] = "invalid:no_evidence"
+                    _last["why"] = _ev_why
+                    print(_c("⚠️ 证据门：%s" % _ev_why, WARN))
                 print("[report] 已生成 %s" % _p, flush=True)
             except Exception as _e:              # noqa: BLE001
                 print(_c("[report] 写失败：%s: %s" % (type(_e).__name__, _e), WARN),

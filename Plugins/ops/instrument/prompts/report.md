@@ -95,6 +95,13 @@ report.md — loop.py 报告渲染模板（`write_report` 落盘 / `cmd_report` 
 - `decision` = **{{decision}}**
 - 理由：{{why}}
 
+{{shape_section}}
+## 依据（工具输出）
+
+<!-- 若本轮调过 kernel_trace / pmc_counters / isa_probe / att_trace，
+     把原始关键数字贴在此处；未调则写「未调用工具」。 -->
+{{evidence}}
+
 ## 6. 复跑
 
 ```bash
