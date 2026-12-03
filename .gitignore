@@ -50,3 +50,8 @@ HANDOFF-TO-39.md
 *-host-x86_64-unknown-linux-gnu-*
 *.resolution.txt
 .artifacts/
+
+# persist 写回的状态文件（运行时产生、跨 attempt 用，不进版本库）
+# 2026-12-03：加了 must_beat 后真臂会真优化，每轮都写这两个文件 → 会脏工作区。
+Plugins/ops/skills/*/baselines/base.json
+Plugins/ops/skills/*/baselines/baseline_history.jsonl
