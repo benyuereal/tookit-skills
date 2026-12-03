@@ -2656,6 +2656,22 @@ def cmd_status(a):
                                                            _plan.get("action"))
         print("下一步    %s —— %s" % (_lbl, str(_plan.get("why", ""))[:100]))
         print("命令      %s" % _plan.get("cmd", ""))
+        # ★ 工具指令（2026-12-03 实测）：只列"可用工具"无效（34 次调用 0 次 MCP），
+        # 但明确命令会让模型真的调用。把工具写成「下一步的必做前置」，紧跟命令之后。
+        _stage_tool = {
+            "no_candidate":  ("toolbox_list",  "先看清这张卡能用哪些工具，再动手"),
+            "has_candidate": ("kernel_trace",  "先看时间花在哪个 kernel 上，再决定改哪里"),
+            "has_champion":  ("pmc_counters",  "先看为什么慢（带宽/算力/延迟/寄存器），再决定下一步"),
+        }
+        _act = str(_plan.get("action") or "")
+        _st = ("no_candidate" if _act in ("explore", "card") else
+               "has_champion" if _act in ("ablate", "claim", "promote", "stop") else
+               "has_candidate")
+        if _st in _stage_tool:
+            _tid, _twhy = _stage_tool[_st]
+            print("工具      mcp__ops-toolbox__%s —— %s" % (_tid, _twhy))
+            print("          ★ 跑上面的命令之前，先调用这个工具；把返回的关键数字贴进报告的 evidence")
+
     except Exception as _e:                      # noqa: BLE001
         print(_c("下一步    算不出来（%s: %s）" % (type(_e).__name__, _e), WARN))
     # **单轮视图之外还有「多轮编排」**：scripts/advance.py 是唯一入口
