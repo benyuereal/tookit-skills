@@ -130,6 +130,12 @@ def analyze(S, H, topk, d, bm, thr, bi, split, replicate_h=None,
 
     return {
         "blocks": blocks, "ctas": ctas, "mmas": mmas, "kv_mb": kv_bytes / 2**20,
+        # 本模型的回答就是「哪个上限先到顶」，所以 bound 必须由两个地板**算**出来，
+        # 不能只写在 MODEL_SPEC 里当常量。derive.py 的 emit_json 读 r["bound"]
+        # 决定 roofline.json 的 cost_bound/binding；漏这个键会让 cost_bound=None，
+        # 下游 floor/propose/loop 的 bound 门全部判「缺 bound」。
+        # 实测 2026-12-03：漏键 → cost_bound=None → explore 的 roof 无绑定结论。
+        "bound": "compute" if mma_us > mem_us else "memory",
         "mem_us": mem_us, "mma_us": mma_us, "split": split,
         "combine_us": combine_us, "combine_mb": combine_bytes / 2**20,
         "per_block": per_block,
