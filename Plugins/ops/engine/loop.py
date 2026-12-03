@@ -743,17 +743,42 @@ def run_repeated(cmd, ab_json, card, reps, env):
             return None
         ab_list.append(json.loads(out.read_text()))
     ab = ab_list[0]
+    # ★ 2026-12-04 修：**repeat 必须按 (tag, shape) 分档聚合**。
+    #
+    # 实测（attempt-24）：原实现只按 tag 聚合 →
+    #   impl-e pub-2048: repeat_ms=[0.18240, 0.30320] spread=0.655
+    #   impl-e pub-4096: repeat_ms=[0.18240, 0.30320] spread=0.398
+    # 同一个数组！因为 ab.py 每个 run 是一个 shape，2080 和 4096 的 ms
+    # 被 append 进同一个 list → spread 变成跨档差（65%/40%），不是噪声底。
+    # 业主判据：**两档必须分开存分开算**。
+    def _run_shape(run, ab_doc):
+        """这个 run 对应哪个 shape（优先级：run.shape > ab.shape > shape_names[i]）。"""
+        sh = run.get("shape") or run.get("shape_name") or run.get("uuid")
+        if sh:
+            return str(sh)
+        sh = ab_doc.get("shape")
+        if sh:
+            return str(sh)
+        names = ab_doc.get("shape_names") or []
+        idx = run.get("shape_index")
+        if isinstance(idx, int) and 0 <= idx < len(names):
+            return str(names[idx])
+        return ""
+
     rep = {}
     for x in ab_list:
         for run in x.get("runs") or []:
+            shp = _run_shape(run, x)
             for v in run.get("variants") or []:
                 if v.get("ms") is not None:
-                    rep.setdefault(v["tag"], []).append(float(v["ms"]))
-    for run in ab.get("runs") or []:
+                    rep.setdefault((v["tag"], shp), []).append(float(v["ms"]))
+    for i, run in enumerate(ab.get("runs") or []):
         base = run.get("base_ms")
+        shp = _run_shape(run, ab)
         for v in run.get("variants") or []:
-            ms = rep.get(v["tag"]) or []
+            ms = rep.get((v["tag"], shp)) or []
             v["repeat_ms"] = ms
+            v["repeat_shape"] = shp
             v["repeat_spread"] = ((max(ms) - min(ms)) / base
                                   if len(ms) > 1 and base else None)
     return ab
@@ -3861,8 +3886,30 @@ def _keep_better(path, doc):
         return []
     old_impl = str(old.get("impl") or "")
     new_impl = str(doc.get("impl") or "")
-    if old_impl != new_impl:
-        return []                      # 实现变了，旧的数不适用
+
+    # ★ 2026-12-04 修：**impl 字符串不同 ≠ 实现不可比**。
+    #
+    # 实测（attempt-24）：旧 bench_std 是 impl-f（0.17552/0.28944，好），
+    # 新的是 impl-g（0.29776/0.53456，慢 63%/86%）。原实现因为
+    # `old_impl != new_impl` 直接 `return []` → **更差的覆盖了好的**。
+    #
+    # 但 impl 字符串里带的是**变体名**（"... — 变体 impl-f"），
+    # 它们往往指向同一份 `_common.py`。真正的"实现变了"要看文件 sha256。
+    # 所以：先比 `impl_verified.sha256`，同一文件 → 按 ms 比；
+    # 文件都不同（或都没 sha256）→ 才放弃。
+    def _impl_sig(d):
+        v = d.get("impl_verified") or {}
+        return str(v.get("sha256") or ""), str(v.get("path") or "")
+
+    _old_sha, _old_path = _impl_sig(old)
+    _new_sha, _new_path = _impl_sig(doc)
+    if _old_sha and _new_sha:
+        if _old_sha != _new_sha:
+            return []                  # 真不同文件（或不同版本），数不可比
+        # 同一文件：即使 impl 字符串（含变体名）不同，也可以按 ms 比
+    elif old_impl != new_impl:
+        # 没有 sha256 可判：退回旧逻辑（字符串比）
+        return []
     kept = []
     for r in doc.get("shapes") or []:
         o = old_rows.get(str(r.get("uuid")))
@@ -4059,6 +4106,91 @@ def _check_evidence_gate(report_path, mcp_names):
     return False, ("本轮调过 %s，但 report 的「依据」段没有数字。"
                    "把工具返回的关键数字（kernel 名 + 耗时/占比）贴进 `## 7. 依据（工具输出）` 段"
                    % ", ".join(sorted(hits)))
+
+
+def _base_health(card, shape, base_ms):
+    """本次 retested 分母健康吗。返回 {ok, deviation_pct, history_ms, why}。
+
+    2026-12-04：attempt-24 的 pub-4096 base 重测成 0.30432，
+    历史最好 0.2894（上臂）/ 任务线 0.2880 —— 慢 5%，是坏分母。
+    对坏分母算 delta 会把「其实只慢 0.5%」放大成「慢 4.89%」。
+    """
+    out = {"ok": True, "deviation_pct": None, "history_ms": None, "why": ""}
+    try:
+        _b = float(base_ms)
+    except (TypeError, ValueError):
+        return out
+    if not _b:
+        return out
+    # 历史最好：账本里同 shape 的最快 base_ms。
+    # **必须多根查**：真臂的账本在 .artifacts/<arm>/<op>_<attempt>/runs/loop，
+    # 卡内 runs/loop 只是拷进去的旧数据（实测 read_records(card) 拿不到本轮）。
+    try:
+        best = None
+        _roots = [Path(str(card)) / "runs" / "loop"]
+        try:
+            _roots.append(artifact_dir(Path(str(card))) / "runs" / "loop")
+        except Exception:                             # noqa: BLE001
+            pass
+        _roots.append(Path.cwd() / "runs" / "loop")
+        for _rd in _roots:
+            if not _rd.is_dir():
+                continue
+            for _f in sorted(_rd.glob("*.jsonl")):
+                for _ln in _f.read_text(encoding="utf-8", errors="replace").splitlines():
+                    _ln = _ln.strip()
+                    if not _ln:
+                        continue
+                    try:
+                        r = json.loads(_ln)
+                    except ValueError:
+                        continue
+                    if str(r.get("shape") or "") != str(shape or ""):
+                        continue
+                    rb = r.get("base_ms")
+                    if isinstance(rb, (int, float)) and not isinstance(rb, bool) and rb > 0:
+                        if best is None or rb < best:
+                            best = float(rb)
+        # ★ 优先用**任务线 must_beat** 作为水位参照（最可靠）：
+        # attempt-24 实测：pub-4096 全轮 base 在 0.303–0.306，而任务线 0.2880
+        # → 整轮窗口偏慢 5%+，不是单条脏。用账本最快 base（本臂 0.3030）比不出来。
+        _must = {}
+        try:
+            _defn = Path(str(card)).parent.parent.parent / ".." / "tasks"
+            for _dp in (Path.cwd() / "tasks", Path(str(card)).parents[3] / "tasks"):
+                _f = _dp / str(Path(str(card)).name) / "definition.json"
+                if _f.is_file():
+                    _must = json.loads(_f.read_text(encoding="utf-8")).get("must_beat") or {}
+                    break
+        except Exception:                             # noqa: BLE001
+            pass
+        _limit = None
+        for _k, _v in (_must or {}).items():
+            if str(_k) == str(shape or ""):
+                try:
+                    _limit = float(_v)
+                except (TypeError, ValueError):
+                    pass
+        if _limit:
+            out["must_beat"] = _limit
+            dev2 = (_b / _limit - 1.0) * 100.0
+            out["deviation_vs_must_pct"] = round(dev2, 3)
+            if dev2 > 3.0:
+                out["ok"] = False
+                out["why"] = ("本次重测分母 %.5f 比任务线 %.4f 慢 %.2f%% —— "
+                              "整轮窗口偏慢，Δ 不可信（对任务线算只有 %+.2f%%）"
+                              % (_b, _limit, dev2, (_limit / _b - 1.0) * 100.0))
+        if best and out["ok"]:
+            out["history_ms"] = best
+            dev = (_b / best - 1.0) * 100.0
+            out["deviation_pct"] = round(dev, 3)
+            if dev > 3.0:
+                out["ok"] = False
+                out["why"] = ("本次重测分母 %.5f 比历史最好 %.5f 慢 %.2f%% —— "
+                              "疑似脏窗口，Δ 不可信" % (_b, best, dev))
+    except Exception:                                 # noqa: BLE001
+        pass
+    return out
 
 
 def write_report(out_path, card, rec, plan=None, floor=None, cmdline=""):
@@ -5083,6 +5215,12 @@ def cmd_run(a):
                 # 纪律 3：基线必须**同窗口重测**。ab.py 每轮重测 base（retested）；
                 # ledger 表示用了账本旧分母（此时 Δ 不许写进报告结论）。
                 "base_source": "retested",
+                # ★ 2026-12-04 修：retested 分母可能落在脏窗口。
+                # 实测（attempt-24）：pub-4096 重测成 0.30432，而任务线 0.2880、
+                # 上臂 0.2894 —— 慢了 5%，属于坏分母。对它算出的 -4.89% 无意义
+                # （对 0.2880 实际是 -0.5%，只能 inconclusive）。
+                # 这里记下「本次 base 相对历史最好偏离多少」，超 3% 标 suspect。
+                "base_health": _base_health(card, _run_shape, run["base_ms"]),
                 "fm_ms": run.get("fm_ms"), "fm_ratio": run.get("fm_ratio"),
                 "cand_ms": v.get("ms"), "mad": v.get("mad"),
                 "delta_pct": v.get("delta_pct"), "ratio_vs_base": v.get("ratio_vs_base"),

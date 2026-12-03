@@ -20,7 +20,7 @@
 import torch
 
 # TODO(必填)：填真实实现名
-VARIANTS = ("ref-heavy",)
+VARIANTS = ("impl-f", "ref-heavy",)
 
 INPUT_NAMES = ("x", "gate_w", "w1", "w3", "w2",)
 
@@ -77,6 +77,24 @@ def runner_kwargs(params):
 def get_runner(name, **kwargs):
     if name not in VARIANTS:
         raise ValueError("未知变体 %r（可选 %s）" % (name, " / ".join(VARIANTS)))
+    if name == "impl-f":
+        return _load_impl_f()
     if name == "ref-heavy":
         return lambda *a, **kw: reference(*a, params=kw)
     raise RuntimeError("变体 %r 的 adapter 尚未实现" % name)
+
+
+def _load_impl_f():
+    """冠军变体 impl-f：由 persist 从 attempt 源码持久化（baselines/impl-f.py）。"""
+    import importlib.util as _ilu
+    import sys as _s
+    from pathlib import Path as _P
+
+    base = _P(__file__).resolve().parent / "baselines"
+    if str(base) not in _s.path:
+        _s.path.insert(0, str(base))      # 实现可能依赖同目录的 kernels.py
+    spec = _ilu.spec_from_file_location("_impl_f", base / "impl-f.py")
+    m = _ilu.module_from_spec(spec)
+    _s.modules["_impl_f"] = m
+    spec.loader.exec_module(m)
+    return lambda *a, **kw: m.moe_layer(*a)

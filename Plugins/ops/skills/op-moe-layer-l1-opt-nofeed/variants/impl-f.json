@@ -1,0 +1,9 @@
+{
+  "tag": "impl-f",
+  "impl_path": "baselines/impl-f.py",
+  "entry": "moe_layer",
+  "sha256": "f637f7021b130f890eae822614e652d0b5a610fc70a559ced4459623bd0580e1",
+  "ms": 0.17552000284194946,
+  "source": "persisted-by-persist",
+  "ts": "2026-12-03T20:12:05"
+}
