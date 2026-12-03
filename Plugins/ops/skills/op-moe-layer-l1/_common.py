@@ -35,6 +35,7 @@ INPUT_NAMES = ("x", "gate_w", "w1", "w3", "w2")
 TOP_K = 2
 
 VARIANTS = (
+    "impl-d",
     "ref-heavy",
     "impl-a",
     "lightop-1000-128",
@@ -211,6 +212,8 @@ def get_runner(name, **kwargs):
     if name not in VARIANTS:
         raise ValueError("未知变体 %r（可选 %s）" % (name, " / ".join(VARIANTS)))
     p = dict(kwargs or {})
+    if name == "impl-d":
+        return _load_impl_d()
     if name == "ref-heavy":
         return lambda *a, **kw: reference(*a, params=p)
     if name == "impl-a":
@@ -288,3 +291,19 @@ def _load_impl_a():
     _s.modules["_impl_a"] = m
     spec.loader.exec_module(m)
     return lambda *a, **kw: m.moe_layer(*a)
+
+
+def _load_impl_d():
+    """冠军变体 impl-d：由 persist 从 attempt 源码持久化（baselines/impl-d.py）。"""
+    import importlib.util as _ilu
+    import sys as _s
+    from pathlib import Path as _P
+
+    base = _P(__file__).resolve().parent / "baselines"
+    if str(base) not in _s.path:
+        _s.path.insert(0, str(base))      # 实现可能依赖同目录的 kernels.py
+    spec = _ilu.spec_from_file_location("_impl_d", base / "impl-d.py")
+    m = _ilu.module_from_spec(spec)
+    _s.modules["_impl_d"] = m
+    spec.loader.exec_module(m)
+    return lambda *a, **kw: m.evaluate(*a)

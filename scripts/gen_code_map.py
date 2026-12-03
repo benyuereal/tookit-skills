@@ -106,6 +106,7 @@ GROUPS = [
         ("scripts/branch.py", "K-Branch 生成骨架：空间 → 生成变体 → 体检（**不实现计时**，"
                               "选优复用 loop.py run 同口径）"),
         ("scripts/method_options.py", "从方法目录里挑「当前瓶颈轴该试哪些方法」：只排序、不判定"),
+        ("scripts/innovate.py", "P0–P3 全失效后的算法级重写候选：gate（P0–P3 否证）+ precondition 三态判定，只排序、不判定"),
         ("scripts/fmla_patch.py", "给 FlashMLA-das 打 d=512 支持补丁"),
         ("scripts/minimal_repro.py", "kernel 崩了/算错了，用递减实验定位到根因"),
         ("scripts/ablate.py", "消融归因（纯读：不跑 bench / 不写 runs/ / 不改卡片）"),

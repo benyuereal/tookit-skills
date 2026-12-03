@@ -1,0 +1,808 @@
+# 创新算法（算法级重写）——「传统优化全部失效」时的最后手段
+#
+# 与 bottleneck-surfaces.yaml / optimization-rules.yaml 的分工：
+#   · bottleneck-surfaces.yaml：瓶颈 → 手法（P1–P3 的结构变换）
+#   · method_registry.json： 瓶颈轴 → 31 个方法（调结构 / 调参数）
+#   · 本文件：               「换算法」——改的是**计算本身写出什么、读写多少**，
+#                            不是 tile / stage / num_warps / occupancy。
+#
+# 纪律（比手法值钱）：
+#   1. **先有 gate，再有候选。** P0–P3 每一档都必须有证据否掉，才允许进入本模块。
+#      没有证据 ⇒ 只输出候选清单，禁止进实现。gate 定义见本文件 `gate:`。
+#   2. **每条必须写 math_equivalence。** 创新算法最大的风险是「快了但结果变了」。
+#      写不出等价性要求（严格等价 / 容差内 / 近似）的条目，不许进表。
+#   3. **refuted 必须写机制。** 「试过，慢」等于没写；空数组表示「未收集到」，
+#      不等于「没有失败案例」。
+#   4. **不许编造论文数字。** 本仓没有原文的，exemplars 里写 `todo: 待核实`，
+#      不写具体倍数 / 年份 / 作者。需要数字时去本机实测（但本模块默认不跑基准）。
+#
+# 机器可读的消费方：scripts/innovate.py --card <卡>
+# 人读版：Plugins/ops/skills/op-optimize/references/innovation-catalog.md
+
+version: 1
+updated: '2026-12-03'
+module: algorithmic-innovations
+title: 创新算法（算法级重写）
+status: draft
+
+statement: >
+  当 P0–P3（roofline 定位 / 换库 / 融合 / tiling·流水 / tensor-core·warp 专门化）
+  全部被证据否掉时，剩下的唯一杠杆是**换算法**：改计算的组织方式，让 HBM 往返、
+  物化中间态、被跳过的空工作量下降。它比调参贵一个数量级，收益也大一个数量级，
+  代价是**等价性风险**——必须逐条写清楚「什么条件下结果不变、怎么验」。
+
+when_to_use: >
+  P0–P3 每一档都有本卡证据（不是直觉）否掉；且创新算法所需的 precondition
+  在卡上可判定为真。判据在 gate 段和每条 preconditions 里，不在这一段。
+
+when_not_to_use: >
+  ① 任一级无证据；② 契约是 bitwise 逐位对齐；③ 只能靠近似（截断 / 抽样 / 降采样）
+  换速度；④ 没有 fp32 参考实现可对拍；⑤ 参考实现**已经**是目标算法
+  （例：baseline 就是 flash-attn，再提 io-aware 重写等于重写参考）。
+
+discipline:
+  - id: gate-first
+    statement: 没有 P0–P3 的否证证据，不许把本模块的候选写进 candidates.yaml 去跑。
+  - id: equivalence-first
+    statement: 先写等价性与验证方法，再写实现。写不出就说明还没想清楚。
+  - id: no-approx-as-equivalent
+    statement: 近似算法必须在 math_equivalence.mode 里显式写 approx，并单独过高精度参考门；不许标成等价。
+  - id: traffic-account
+    statement: 收益必须来自可数的字节 / 可数的运算，不许用「应该会快」当预期。
+  - id: reference-already-done
+    statement: 动手前先确认参考实现没做过同一件事；重复实现不是创新。
+  - id: boundary-cases
+    statement: 分块 / 在线 / 稀疏算法必须先过边界：空块、单块、尾部块、全 mask 行、全 0 行。
+
+# ---------------------------------------------------------------------------
+# GATE：P0–P3 阶梯。每一级都要有「已经试过并否掉」的证据。
+#
+# 证据来源（按优先级）：
+#   ① `--gate-evidence <json>` 显式文件（推荐；schema 见 evidence_schema）
+#   ② 卡内 knowledge/strategy_memory.json + knowledge/refuted_methods.json
+#   ③ 卡内 roofline.json（只够证明 P0 的 roofline 定位做了）
+# 任何一级为 unknown / pending ⇒ gate.ok=false ⇒ 只许看候选，不许进实现。
+# ---------------------------------------------------------------------------
+gate:
+  id: p0-p3-exhausted
+  statement: >
+    创新算法是最后手段。P0–P3 没有逐级否证就上算法级重写，等于用「换算法」
+    掩盖「没定位」——这正是本仓反复出现的失败形态（跳过 profiler 直接改代码）。
+  reject_policy: >
+    任一 level 的 status 不是 pass ⇒ gate.ok=false。此时 scripts/innovate.py
+    仍输出排序（帮人准备），但文本首屏必须打「禁止进入实现」，
+    且 --strict-gate 要以退出码 2 拒绝。
+  levels:
+    - level: P0
+      name: 定位 + 换库
+      items:
+        - id: roofline
+          what: 用 roofline 定位 binding（memory / compute / latency / occupancy）
+          satisfied_when: 卡内 roofline.json 有 binding，或 CLI --binding 显式给出
+          evidence_where: <card>/roofline.json
+        - id: library-swap
+          what: 换库 / 换后端评估（route-eval：hipBLASLt / CUTLASS / lightop / aiter / TileLang / flash-attn 系）
+          satisfied_when: 有 route-eval 结论（尝试过至少一条换库路线并记录否掉原因）
+          evidence_where: <card>/knowledge/strategy_memory.json（backend.* / route.*）或 candidates.yaml 的 route_eval
+      refuted_when: 两项都是「已做」或「已否」，不是「没做」
+    - level: P1
+      name: 算子融合
+      items:
+        - id: fusion
+          what: 相邻算子融合 / epilogue 融合 / 省 HBM 往返
+          satisfied_when: 本卡至少有一条融合类方法被实测否掉（method_id 属 fusion 组）
+          min_refuted: 1
+          # memory.fusion_combine 是卡内知识用的本地 method_id（method_registry 里没有），
+          # gate 推导按 id 字符串匹配，两边都收；新人加本地 id 时补到这里。
+          related_methods: [memory.epilogue_fusion, memory.fusion_combine]
+      refuted_when: 有 failed/ineffective/refuted 的融合尝试 + 证据
+    - level: P2
+      name: tiling / 流水 / 驻留
+      items:
+        - id: tiling-pipeline
+          what: tile 形状、stage、双缓冲、occupancy、split-K、waitcnt 流水
+          satisfied_when: 本卡至少 3 条 tiling/流水类方法被实测否掉
+          min_refuted: 3
+          related_methods:
+            - compute.launch_config_wave64
+            - compute.register_pressure_control
+            - compute.thread_coarsening
+            - memory.lds_tiling
+            - memory.lds_bank_conflict
+            - latency.waitcnt_pipeline
+            - latency.ilp_unroll
+            - latency.split_k_streamk
+            - latency.persistent_scheduler
+            - latency.reduce_barrier
+      refuted_when: ≥3 条有证据的否证，且不是同一条重复计数
+    - level: P3
+      name: tensor-core / warp 专门化
+      items:
+        - id: tensor-core-warp
+          what: MMAC / MMOP 利用、warp 专门化、launch 几何与 wave 宽
+          satisfied_when: 本卡至少一条 tensor-core / warp 类方法被实测否掉，或明确「已用满」
+          min_refuted: 1
+          related_methods:
+            - compute.mmac_tensor_core
+            - compute.mixed_precision_fp8_bf8
+            - compute.fast_math_intrinsics
+            - compute.inline_asm_builtin
+      refuted_when: 有证据（含「本机无 MMAC 路径 / 已跑满」的推导）
+  evidence_schema:
+    format: json
+    example: |
+      {
+        "schema": 1,
+        "card": "op-xxx",
+        "levels": {
+          "P0": {"roofline": {"verdict": "done", "evidence": "roofline.json binding=memory"},
+                 "library-swap": {"verdict": "refuted", "evidence": "hiBLASLt 2.1x slower on M=1"}},
+          "P1": {"fusion": {"verdict": "refuted", "evidence": "runs/loop/xxx.jsonl#L3"}},
+          "P2": {"tiling-pipeline": {"verdict": "refuted", "evidence": "6 组 tile 全负"}},
+          "P3": {"tensor-core-warp": {"verdict": "refuted", "evidence": "MMAC 已 92% 占用"}}
+        }
+      }
+    verdict_enum: [done, refuted, ineffective, failed, pending, unknown]
+
+# ---------------------------------------------------------------------------
+# 信号词表：每条 precondition 引用其中一个 signal，由 scripts/innovate.py
+# 从卡的 roofline.json / contract.yaml / shapes.yaml / atlas yaml / knowledge 推断。
+# 取值三态：true / false / unknown（unknown = 证据不足，不是「不满足」）。
+# 推断规则写在这里，是为了让「为什么这条候选适用」可审计。
+# ---------------------------------------------------------------------------
+signals:
+  - id: traffic_enumerable
+    meaning: HBM 字节数可枚举（roofline 有 bytes，或 atlas 卡有 floor_inputs.bytes_mb）
+  - id: intermediate_materialized
+    meaning: 存在可消除的中间态物化 / 多趟 HBM 往返（attention 的 S×S logits、MoE 的展开 token）
+  - id: reference_not_already_optimized
+    meaning: 参考实现尚未做过同一条算法级优化（否则重写参考 == 重复实现）
+  - id: intermediate_needs_two_pass
+    meaning: 中间态需要两遍扫描（如 softmax 的 max→exp/sum）且当前实现物化了两遍
+  - id: has_softmax
+    meaning: 语义里含 softmax / 归一化指数（online 统计与平移不变性的对象）
+  - id: running_stat_needed
+    meaning: 需要 running max / running sum 的数值稳定归约（online 统计的适用条件）
+  - id: has_reduction
+    meaning: 存在可结合的归约（行/列求和、softmax 归一化、top-k 加权和、combine）
+  - id: chunkable_computation
+    meaning: 计算可按块分解且块间独立（GEMM / attention / norm 行块）
+  - id: sram_fits
+    meaning: 片上容量装得下「块 + 双缓冲」（需 LDS/VGPR 预算；unknown 表示未算）
+  - id: has_backward
+    meaning: 存在反向 / 可重计算的激活生命周期（activation checkpointing 的前提）
+  - id: memory_pressure_evidenced
+    meaning: 有实测证据表明压力来自「保存中间态」（而非带宽/算力本身）
+  - id: tolerance_allows_reorder
+    meaning: 契约容差允许重排求和顺序；bitwise 契约时为 false
+  - id: parallel_gain_available
+    meaning: 拆开后能增加并行度 / 填满 CU，且归约开销吃不掉收益
+  - id: reduction_cost_accounted
+    meaning: 合并/归约的额外往返与原子争用已计入成本账
+  - id: has_sparse_structure
+    meaning: 存在可跳过的工作：MoE 路由 / 稀疏 mask / causal 三角 / 高 padding 率
+  - id: sparsity_rate_high
+    meaning: 可跳过比例足够高（经验门槛：跳过的工作要大于索引/元数据开销）
+  - id: load_balance_handled
+    meaning: 稀疏化后负载均衡与容量因子有处理（dropless 不丢 token）
+  - id: low_precision_path_available
+    meaning: 目标机有可用的低精度路径（fp8/bf16 MMA、低精度存储）；需 target probe
+  - id: error_budget_provable
+    meaning: 精度重排的误差预算可逐项证明（累加 / 存储 / 传输各自的上界）
+  - id: identity_candidate_found
+    meaning: 能写出一条减少操作数且不改变结果的恒等式（softmax 平移、分配律、log-sum-exp）
+  - id: strict_equivalence_provable
+    meaning: 恒等式可代数证明，不依赖近似
+  - id: numerical_stability_checked
+    meaning: 恒等式在浮点下不更差（最好更稳，如 max-shift 防溢出）
+
+# ---------------------------------------------------------------------------
+# 八类算法级重写。排序 key 由 scripts/innovate.py 计算，priority 只做同分 tie-break。
+# target_bindings 是「这类创新主要治哪个绑定点」，用来在给定 binding 时排序；
+# 不是「只能用于该 binding」。
+# ---------------------------------------------------------------------------
+innovations:
+
+  # ---------------------------------------------------------------- 1
+  - id: io-aware-rewrite
+    name: IO-aware 算法设计（按 HBM 流量重写，而不是按 FLOPs 优化）
+    priority: 2
+    target_bindings: [memory]
+    target_families: [attention, gemm, moe, norm, linear-attn, kv]
+    related_methods: [memory.epilogue_fusion, memory.aligned_layout_transform]
+    statement: >
+      把「这个算子要读写多少字节」当成第一性目标重新设计算法：
+      先数 HBM 流量（几趟读、几趟写、中间态是否落盘），再让分块/融合/重算
+      按最小流量组织。原型是 FlashAttention 的 IO-aware 设计。
+    idea: >
+      对每个工作单元写出字节账：输入读、输出写、中间态写+读、mask/索引的额外读。
+      目标不是少一次 launch，而是少一趟 HBM。账算完再决定分块与融合边界。
+    criterion: >
+      当 roofline 判定 memory-bound（或 occupancy 由 LDS/VGPR 限制而字节账显示中间态占比高），
+      且 P1 的融合尝试已经否掉（说明不是「少一次 launch」能解决的）时，才允许考虑本类。
+      判据：能写出「改写前 bytes / 改写后 bytes」两列账，差值 ≥ 收益门槛。
+    preconditions:
+      - id: traffic-enumerable
+        statement: HBM 字节数可枚举（roofline 有 bytes，或 atlas 卡有 floor_inputs.bytes_mb）
+        signal: traffic_enumerable
+        on_missing: reject
+      - id: reference-not-io-aware
+        statement: 参考实现尚未做过同一条 IO-aware 优化（baseline 不是 flash-attn / FlashMLA 这类已 IO-aware 的库）
+        signal: reference_not_already_optimized
+        on_missing: reject
+      - id: intermediate-materialized
+        statement: 存在可消除的中间态物化或多趟 HBM 往返
+        signal: intermediate_materialized
+        on_missing: reject
+      - id: tolerance-allows-reorder
+        statement: 契约容差允许浮点重排（不是 bitwise 逐位契约）
+        signal: tolerance_allows_reorder
+        on_missing: reject
+    math_equivalence:
+      mode: tolerance
+      statement: 输出与朴素 fp32 参考在 contract.yaml 的容差内一致；数学语义不许变。
+      floating_point_note: >
+        IO-aware 只改计算顺序与数据落点，不改数学；但重排求和会让末位不同 ⇒
+        必须按容差验，不许宣称 bitwise。若契约是 bitwise，本条禁用。
+      tolerance_source: <card>/contract.yaml tolerance.vs_fp32_ref（缺省时按卡内 benchmark judge 口径）
+    verification:
+      - kind: reference-tolerance
+        how: 用 _common.reference()（fp32 逐元素参考）对拍；max_abs ≤ contract.tolerance.vs_fp32_ref.max_abs，cosine ≥ contract.cosine
+        pass: 所有 shapes.yaml 档位 + 边界形状全过，不许只验主形状
+      - kind: hbm-traffic
+        how: 改写前后各采一次 hipprof --pmc，比 TCC_MISS×128B / 墙钟；同时手算 bytes 账两列
+        pass: 实测字节下降与手算账一致（差 >10% 说明账算错，先修账）
+      - kind: boundary
+        how: 空 batch / 极短序列 / 非 tile 整数倍 / mask 全 false 行
+        pass: 与参考一致，不丢行不重复计
+      - kind: bitwise
+        how: 不适用（本类不承诺 bitwise）
+        pass: —
+    expected_gain: >
+      上界由 roofline 的字节账决定：若中间态物化占 HBM 流量的一半，改写后理论可
+      接近峰值带宽；实际收益取决于碎片访问/额外索引税。**本机未实测，不写具体倍数。**
+    risks:
+      - 重排后数值漂移触发 must_beat 精度门
+      - 字节账少算「输入被重读」的次数 → 假收益（本仓踩过：少算 1/3 的活）
+      - 碎片化访问（gather / 非对齐）把省下的字节又还回去
+      - 把「少一次 launch」当成「少一趟 HBM」
+    refuted:
+      - case: 把 FA3 的 Hopper 专属优化当成 DCU 可移植算法
+        mechanism: >
+          FA3 的 warp-specialization / TMA 路径在 DCU 上不可移植；本仓 flash-attn 线是
+          CUDA kernel 的 HIP 化，上游版本串变的是本地 commit，「升级上游带来新算法」是空集。
+        source: Plugins/ops/skills/op-stack-design/references/libraries.md §7
+      - case: 参考实现已经是 flash-attn 时再提 io-aware 重写
+        mechanism: 重复实现参考；收益只可能来自「参考未覆盖的变体/形状」，不是算法本身
+        source: Plugins/ops/op-atlas/cards/flash-attention-fwd.yaml baseline_ref
+    exemplars:
+      - name: FlashAttention-1（IO-aware 分块注意力）
+        note: >
+          原型论文。本仓无原文，**不写具体倍数/年份**；DCU 侧可参考
+          op-stack-design/references/libraries.md §7 的 flash-attn 边界说明。
+        todo: 待核实：论文标题、年份、作者、宣称倍数——以原始论文为准，本卡不写
+      - name: FlashMLA（MLA 的 prefill/decode）
+        note: 同上，库画像见 libraries.md §7
+        todo: 待核实：具体可移植到 gfx938 的入口与限制（见 libraries-bounds.md FlashMLA 段）
+
+  # ---------------------------------------------------------------- 2
+  - id: online-statistics
+    name: 在线统计量（running max/sum + 重缩放，避免两遍扫描/物化）
+    priority: 3
+    target_bindings: [memory, latency]
+    target_families: [attention, norm, sampling, moe]
+    related_methods: [latency.reduce_barrier, latency.wavefront_shuffle_ds_bpermute]
+    statement: >
+      把需要「先扫一遍求 max/sum，再扫一遍算归一化」的归约改成单遍在线更新：
+      维护 running max / running sum，读到新块就重缩放旧累加器。
+      典型是 online softmax；数学上**严格等价**，不是近似。
+    idea: >
+      两遍扫描的根因是 softmax 需要 max 防溢出。online 版本用
+      m_new = max(m_old, x)、s_new = s_old·exp(m_old−m_new) + exp(x−m_new)，
+      最后输出 s/sum。块间只要维护 (m, s, out_acc) 三元组即可。
+    criterion: >
+      语义里出现「先求 max、再归一化」或「先求 sum、再乘回去」的两遍形态，
+      且中间态当前被物化到 HBM（或需要一次额外 kernel）时，才允许试。
+      判据：能指出「哪一趟扫描/哪块中间态」会被消除。
+    preconditions:
+      - id: has-reduction
+        statement: 存在可结合的归约（softmax 归一化 / 行和 / 加权和）
+        signal: has_reduction
+        on_missing: reject
+      - id: running-stat-needed
+        statement: 归约需要数值稳定的 running max/sum（softmax、layernorm 的均值+方差），不是单次求和
+        signal: running_stat_needed
+        on_missing: reject
+      - id: two-pass-removable
+        statement: 当前实现确实两遍扫描或物化了中间态（否则 online 化没有收益）
+        signal: intermediate_needs_two_pass
+        on_missing: reject
+      - id: reference-not-online
+        statement: 参考实现尚未是在线统计（参考已 online ⇒ 重复实现）
+        signal: reference_not_already_optimized
+        on_missing: reject
+      - id: tolerance-allows-reorder
+        statement: 契约容差允许重缩放带来的浮点重排（不是 bitwise 契约）
+        signal: tolerance_allows_reorder
+        on_missing: reject
+    math_equivalence:
+      mode: strict
+      statement: >
+        严格等价（代数恒等），不是近似：online 重缩放不引入任何截断/抽样，
+        最终结果与两遍实现同属一个数学定义。**注意区分**：数学等价 ≠ 浮点位级相同。
+      floating_point_note: >
+        代数上严格等价；浮点上与两遍参考必有舍入差（重缩放次数越多差越大）。
+        验证按契约容差走，但**不许**因为「容差内」就把本条归类为近似——
+        近似是「数学定义变了」，本条没有。
+    verification:
+      - kind: proof
+        how: 写出不变式（m, s, out_acc 的定义与更新式），证明最终 out = Σexp(x−m)/Σexp(x−m) 与两遍实现相同
+        pass: 不变式在每块更新后成立；无「先算后补」的隐藏依赖
+      - kind: reference-tolerance
+        how: 对 fp32 两遍参考；max_abs ≤ contract.max_abs、cosine ≥ contract.cosine
+        pass: 全部 shapes + 边界；误差不应随序列长度单调爆炸（记误差-长度曲线）
+      - kind: boundary
+        how: 全 -inf 行（全 mask）、单元素块、空块、极值（±FLT_MAX/1e4）输入
+        pass: mask 行输出与参考语义一致（0 或 NaN 语义按契约）；不许出现 -inf−(-inf)=NaN
+      - kind: bitwise
+        how: 期望不一致；若某实现宣称 bitwise，除非同求和顺序否则为假
+        pass: 记录实际差异，不承诺 bitwise
+    expected_gain: >
+      两遍 → 一遍、免物化中间态；收益上界 = 被消除的那趟 HBM 流量。
+      对小中间态（<L2）可能被 cache 吃掉，收益趋近 0。**本机未实测。**
+    risks:
+      - mask 边界：-inf 参与 running max 的更新 → NaN（必须显式处理全 mask 行）
+      - 空块/单块退化：重缩放公式在块为 0 时除零或误差放大
+      - 重缩放次数多 → 累计误差（记录误差-长度曲线，不只看主形状）
+      - 把「数学严格等价」误读成「bitwise」→ 测试写错
+    refuted: []   # 未收集到本机实测失败案例——不等于没有；新增失败必须回填
+    exemplars:
+      - name: online softmax（Rabe & Staats 2021 / Milakov & Gimelshein 2018 一类工作）
+        note: >
+          online 归一化的通用思想；本仓无原文。
+        todo: 待核实：具体论文归属与 DCU 上是否有现成实现——以原文和实测为准，不写倍数
+      - name: FlashAttention 的分块 online softmax
+        note: 论文把 online softmax 与 IO-aware 分块结合；本仓 libraries.md §7 只写了库边界
+        todo: 待核实：本机 flash-attn 的 online 路径是否已覆盖目标形状
+
+  # ---------------------------------------------------------------- 3
+  - id: sram-tiling
+    name: SRAM tiling（让中间结果留在片上，不落 HBM）
+    priority: 4
+    target_bindings: [memory, occupancy]
+    target_families: [attention, gemm, moe, norm, linear-attn]
+    related_methods: [memory.lds_tiling, memory.lds_bank_conflict]
+    statement: >
+      按片上容量（LDS / 寄存器 / 每 CU 的 SRAM）切块，让块内中间结果在片上
+      被消费完再写回，避免每一块都走 HBM。原型是 FlashAttention / FlashMLA 的
+      分块（tile）做法：Q/K/V 的块在片上完成 QK^T、softmax、PV。
+    idea: >
+      先算片上预算：块大小的中间态 × 双缓冲是否装得下 LDS/VGPR。
+      再决定块形状与消费顺序（行块 / 列块 / KV 块）。块越大越省 HBM，
+      但 occupancy 会掉——这是本类最真实的 trade-off。
+    criterion: >
+      当前实现存在「块间中间结果落 HBM 再读回」或「块太大导致驻留降档」的实测证据时，
+      才允许重切。判据：能同时写出 HBM 流量账与 LDS/VGPR 预算表。
+    preconditions:
+      - id: chunkable
+        statement: 计算可按块分解且块间足够独立（GEMM / attention / norm 行块）
+        signal: chunkable_computation
+        on_missing: reject
+      - id: sram-fits
+        statement: 块 + 双缓冲装得下片上容量（需算 LDS/VGPR；没算过就是 unknown）
+        signal: sram_fits
+        on_missing: conditional
+      - id: occupancy-not-destroyed
+        statement: 重切后驻留不降档（本仓已见：2-stage 双缓冲把 occupancy 16→8 waves，0.65x）
+        signal: sram_fits
+        on_missing: conditional
+      - id: tolerance-allows-reorder
+        statement: 契约容差允许分块累加的顺序变化
+        signal: tolerance_allows_reorder
+        on_missing: reject
+    math_equivalence:
+      mode: strict
+      statement: >
+        严格等价（分块只改数据落点与消费顺序，不改数学定义）。
+        块边界必须完整覆盖：不许漏算尾块，不许重复计入边界块。
+      floating_point_note: >
+        分块累加顺序变化会产生浮点末位差异；按契约容差验，不承诺 bitwise。
+    verification:
+      - kind: reference-tolerance
+        how: 对 fp32 参考；容差同 contract；报告 max 误差而非均值
+        pass: 全 shapes + 尾块形状
+      - kind: boundary
+        how: 形状不是 tile 整数倍 / 序列长度 1 / 空块 / 单块
+        pass: 尾块不丢、不重复算；结果与参考一致
+      - kind: resource
+        how: inspect_so.py / 编译产物看 LDS、VGPR；算 occupancy = min(LDS 档, VGPR 档, wave 档)
+        pass: 重切后 occupancy 不降，或 HBM 降幅足以覆盖 occupancy 损失（写清判据）
+      - kind: hbm-traffic
+        how: hipprof --pmc 对比 TCC_MISS×128B
+        pass: HBM 字节下降
+    expected_gain: >
+      片上保留中间态可把 HBM 往返降一个数量级（上界），实际卡在 LDS/VGPR 预算
+      与 occupancy；本仓已两次踩到「重切反而慢」的反例（见 refuted）。**本机未实测。**
+    risks:
+      - tile 变大 → LDS/VGPR 爆 → occupancy 降档，净负
+      - 尾块浪费（padding）吃掉落盘收益
+      - 双缓冲把 LDS 翻倍，直接把 resident 卡死（本仓实测 1 CTA/CU）
+      - 误把「LDS 冲突率降低」当收益（冲突可能已被流水隐藏）
+    refuted:
+      - case: 2-stage 双缓冲把 occupancy 16→8 waves
+        mechanism: 双缓冲把 LDS 需求翻倍，驻留档位下降，实测 0.65x
+        source: Plugins/ops/op-atlas/families/attention.md 结构性陷阱
+      - case: 128×128×BK64×2stage 的 LDS 64KB 把驻留卡在 1 CTA/CU
+        mechanism: >
+          roofline 的 layer_why 与 PMC 都指向 resident=1；压 tile 的变体（BK=32）
+          实测反而慢 2.2%——只降 LDS 不动流水不够。
+        source: Plugins/ops/skills/op-moe-layer-l1/roofline.json + knowledge/strategy_memory.json
+      - case: 把「融合大算力主体」当通用收益
+        mechanism: 融合只对 memory-bound 链成立；compute-bound 主体做融合净负
+        source: Plugins/ops/op-atlas/families/attention.md（libraries.md §3）
+    exemplars:
+      - name: FlashAttention / FlashMLA 的分块
+        note: 库画像与可用边界见 libraries.md §7、libraries-bounds.md
+        todo: 待核实：目标形状在 flash-attn 系里的 tile 粒度上限
+      - name: CK Tile / hytlass 的 LDS 流水
+        note: 本仓 libraries.md §2 有 hytlass 的 tile/流水编译期定型说明
+        todo: 待核实：目标 gfx 下 LDS 预算常数
+
+  # ---------------------------------------------------------------- 4
+  - id: recompute-for-memory
+    name: 重计算换显存（activation checkpointing 系）
+    priority: 5
+    target_bindings: [memory]
+    target_families: [attention, gemm, moe, norm, linear-attn]
+    related_methods: []
+    statement: >
+      不保存中间激活（或中间结果），反向时重算一遍，用 FLOPs 换显存/带宽。
+      原型是 activation checkpointing。本仓以**前向 kernel** 为主，本类多数情况
+      不适用——这正是写清楚 preconditions 的意义。
+    idea: >
+      先找「被保存但只用一次」的中间态；若重算它的代价（FLOPs）低于保存/读回的
+      字节代价（memory-bound 时），就重算。反向图不存在时，这条没有适用对象。
+    criterion: >
+      layer=engine/训练、且实测证据显示压力来自保存中间态（不是带宽/算力本身）时，
+      才允许。单 kernel 前向优化的场景直接判不适用。
+    preconditions:
+      - id: has-backward
+        statement: 存在反向 / 可重计算的激活生命周期（前向 kernel 没有）
+        signal: has_backward
+        on_missing: reject
+      - id: memory-pressure-evidenced
+        statement: 实测证据表明压力来自「保存中间态」，而非带宽/算力本身
+        signal: memory_pressure_evidenced
+        on_missing: conditional
+      - id: recompute-cost-accounted
+        statement: 重算的 FLOPs 成本低于省下的字节成本（需 cost_account）
+        signal: reduction_cost_accounted
+        on_missing: conditional
+    math_equivalence:
+      mode: strict
+      statement: >
+        严格等价：重算的是同一个函数，结果必须一致。**注意 RNG 语义**：
+        dropout / 随机 mask 必须复用同一份 mask，不能重采样，否则数学上就不等价。
+      floating_point_note: 同一函数同输入同实现 ⇒ 理想 bitwise；若重算路径实现不同，按容差验。
+    verification:
+      - kind: reference-tolerance
+        how: 前向/反向输出对 fp32 参考；dropout mask 复用检查（同 seed 两次一致）
+        pass: 与参考一致；重算路径与保存路径输出一致（理想 bitwise）
+      - kind: memory
+        how: 记录峰值显存 / 中间态字节，重算前后各一次
+        pass: 显存下降且墙钟不变差；若墙钟变差，必须用字节账证明净收益
+      - kind: boundary
+        how: 无 dropout / 有 dropout / 多消费者中间态
+        pass: 多消费者时只重算一次（或成本账按消费者数计）
+    expected_gain: >
+      用 FLOPs 换显存；memory-bound 时可能净赚，compute-bound 时净负。
+      **本机前向 kernel 场景基本不适用**——本条更多是防止误用。
+    risks:
+      - 重算 FLOPs 压过省下的字节（compute-bound 净负）
+      - dropout/RNG 重采样 → 结果变了（最隐蔽的不等价）
+      - 多消费者中间态被重算多次，成本账翻倍
+      - 前向 kernel 优化里套 checkpointing → 没有可省的生命周期
+    refuted:
+      - case: 把 activation checkpointing 套到无反向的推理 kernel 上
+        mechanism: "没有可省的激活生命周期，重算只会多算；本仓算子是前向 kernel（layer=kernel）"
+        source: Plugins/ops/op-atlas/cards（layer 字段）+ op-optimize 经验
+    exemplars:
+      - name: Activation checkpointing（Chen et al. 2016 一类工作）
+        note: 经典重计算换显存；本仓无原文
+        todo: 待核实：论文归属与显存-计算 trade-off 公式——不写具体倍数
+
+  # ---------------------------------------------------------------- 5
+  - id: associative-reorder
+    name: 结合律/分配律重排（split-K / tree reduction / 重结合）
+    priority: 6
+    target_bindings: [latency, occupancy]
+    target_families: [gemm, attention, moe, norm, linear-attn]
+    related_methods: [latency.split_k_streamk, latency.persistent_scheduler]
+    statement: >
+      用结合律/分配律把一次长的归约或一次串行依赖拆成可并行的多段：
+      split-K 的部分和、tree reduction、把 Σ 拆成多块归约再合并。
+      数学等价；浮点上因结合律不成立，结果会与参考有末位差。
+    idea: >
+      先找「归约长度 / 串行依赖」是否是瓶颈（latency-bound 或 grid 欠填）。
+      拆开后必须付「部分和物化 + 合并」的代价——短 K 上这笔账常常为负。
+    criterion: >
+      latency-bound / grid 欠填（SQ_WAVES 低、CU_ACTIVITY 低）且有实测证据时，
+      才允许。K 太短或合并开销 > 并行收益时判不适用的证据（本仓已有）。
+    preconditions:
+      - id: has-reduction
+        statement: 存在可结合的归约（K 维求和、树形归约、combine）
+        signal: has_reduction
+        on_missing: reject
+      - id: tolerance-allows-reorder
+        statement: 契约容差允许浮点结合律差异（不是 bitwise 契约）
+        signal: tolerance_allows_reorder
+        on_missing: reject
+      - id: parallel-gain
+        statement: 拆开后能增加并行度 / 填满 CU，且合并开销吃不掉收益
+        signal: parallel_gain_available
+        on_missing: conditional
+      - id: reduction-cost
+        statement: 部分和物化 + 合并的额外往返/原子争用已计入成本账
+        signal: reduction_cost_accounted
+        on_missing: conditional
+    math_equivalence:
+      mode: strict
+      statement: >
+        数学等价（结合律/分配律成立）；**浮点结合律不成立** ⇒ 与参考不 bitwise，
+        必须在契约容差内，并记录求和顺序变化。
+      floating_point_note: >
+        这是「数学严格等价、浮点有末位差」的典型。禁止用「反正容差内」掩盖
+        「改变了归约定义」（例如把 sum 换成 top-k 近似）。
+    verification:
+      - kind: reference-tolerance
+        how: 对 fp32 参考；容差同 contract；记录 max 误差
+        pass: 全 shapes
+      - kind: order-sensitivity
+        how: 输入按不同顺序/不同块划分跑两遍，比较输出差异；对输入做缩放扰动看误差是否放大
+        pass: 差异在容差内，且不随 split 数增加爆炸
+      - kind: boundary
+        how: K 不能整除 split 数、单 split 退化、空 split
+        pass: 尾部 split 处理正确，不重复/不漏
+      - kind: cost-account
+        how: 部分和字节 + 合并 kernel 次数 + 归约开销，和并行收益比
+        pass: net_positive 才跑；neutral/net_negative 直接判 refuted（不消耗实验轮次）
+    expected_gain: >
+      换并行度与减少串行往返；收益取决于 grid 欠填/尾波占比。
+      短 K 上常为负（本仓已实测否掉 split-K）。**本机未实测。**
+    risks:
+      - K 太短：归约/合并开销 > 并行收益（本仓三票否决）
+      - 部分和物化多一趟 HBM → memory-bound 时净负
+      - 原子累加争用 → 更慢
+      - 把「数学等价」当「bitwise」；校验写错
+    refuted:
+      - case: split-K 在短 K 上三票否决
+        mechanism: K=1024 / tile 长度下拆 K 的归约开销 > 并行收益；本卡实测否决
+        source: Plugins/ops/references/method_catalog.md §八
+      - case: persistent scheduler +18.6% 慢
+        mechanism: grid 已够、重入开销没有收益；调度不是瓶颈时换调度只有负收益
+        source: method_catalog.md §八（本卡 knowledge/strategy_memory.json）
+    exemplars:
+      - name: split-K / Stream-K GEMM 调度
+        note: hytlass 的 KernelSchedule（serial/parallel split-K、stream-K）是编译期模板实例
+        todo: 待核实：目标形状的 K 长度与 split 数的盈亏平衡点（本机必须实测）
+      - name: tree reduction
+        note: 归约树化是通用并行模式；本仓见 latency.wavefront_shuffle_ds_bpermute
+        todo: 待核实：wave64 下的 shuffle 树写法与代价
+
+  # ---------------------------------------------------------------- 6
+  - id: block-sparse-compute
+    name: 块稀疏计算（只在非空块上算，含 MoE 的 dropless 化）
+    priority: 7
+    target_bindings: [compute, memory]
+    target_families: [moe, attention, gemm, linear-attn]
+    related_methods: []
+    statement: >
+      把「按最大形状算、空的部分 padding 掉」改成「只对非空块调度计算」。
+      原型是 MegaBlocks 的 dropless MoE：专家分配成块，不丢 token、不为空专家付算力；
+      attention 里对应 causal 三角的块跳过与稀疏 mask 跳块。
+    idea: >
+      先把工作划分成块，标出数学上为空的块（无 token / mask=0 / 三角外），
+      只对非空块发射计算。代价是索引/元数据与负载均衡——空块收益必须大于这笔税。
+    criterion: >
+      存在可跳过的工作（MoE 路由 / 稀疏 mask / causal / 高 padding 率）且
+      跳过比例足够高时，才允许。纯 dense、无 mask 且 padding_waste≈0 时直接不适用。
+    preconditions:
+      - id: has-sparse-structure
+        statement: 存在可跳过的工作：MoE 路由 / 稀疏 mask / causal 三角 / 高 padding 率
+        signal: has_sparse_structure
+        on_missing: reject
+      - id: sparsity-rate
+        statement: 可跳过比例足够高（跳过的工作要大于索引/元数据开销）
+        signal: sparsity_rate_high
+        on_missing: conditional
+      - id: load-balance
+        statement: 稀疏化后负载均衡与容量因子有处理（dropless：不丢 token）
+        signal: load_balance_handled
+        on_missing: conditional
+    math_equivalence:
+      mode: strict
+      statement: >
+        **严格等价（不丢 token）。** 只允许跳过「数学上为空」的块：
+        mask=0、无 token、三角外。不许用近似稀疏（top-k 截断、抽样、容量溢出丢 token）
+        换速度——那会在 math_equivalence 里变成 approx，本表不允许。
+      floating_point_note: >
+        跳过空块不改变求和项（0 项不贡献），因此理想情况可 bitwise；
+        若重排了非空块的顺序，按容差验。
+    verification:
+      - kind: token-conservation
+        how: 统计 Σ 每专家 token 数、总 token 数；与输入 token 数比
+        pass: 丢 0 个 token（dropless）；容量溢出路径显式记录并证明不触发或被处理
+      - kind: reference-tolerance
+        how: 与非稀疏 dense 参考对拍；容差同 contract
+        pass: 全 shapes + 空专家 / 全 0 行 / 尾部块
+      - kind: boundary
+        how: 空专家、所有 token 集中到一个专家、mask 全 false、非块整数倍
+        pass: 与 dense 参考一致；空块跳过不产生 NaN/越界
+      - kind: cost-account
+        how: 索引/元数据字节 + 块调度开销 vs 跳过的计算/搬运
+        pass: net_positive 才跑
+    expected_gain: >
+      计算与搬运 ∝ 非空块比例；MoE dropless 把 padding 浪费转成按需算。
+      收益取决于稀疏率与块粒度。**本机未实测。**
+    risks:
+      - 丢 token（容量因子 / 溢出）→ 严格不等价（最危险）
+      - 索引元数据与 gather 开销吃掉稀疏收益（本仓见 gather 压缩端到端 +3.2%）
+      - 负载不均 → 尾块主导，稀疏度再高也没用
+      - 块太细 → 调度开销；块太粗 → 跳过比例低
+    refuted:
+      - case: 把稀疏化实现成近似（top-k 截断 / 采样）
+        mechanism: 换速度但结果变了；本模块要求 strict，不允许
+        source: 本模块纪律 discipline.no-approx-as-equivalent
+      - case: gather 压缩单 kernel 快 0.84% 但端到端慢 3.2%
+        mechanism: 省的是 kernel 内字节，代价是额外 gather 索引与 launch；端到端才是判据
+        source: Plugins/ops/skills/op-moe-layer-l1/knowledge/strategy_memory.json
+    exemplars:
+      - name: MegaBlocks（dropless MoE，块稀疏）
+        note: 本仓无原文；MoE 侧可参考 libraries.md §5（moe_c 的精度×gfx 矩阵）
+        todo: 待核实：MegaBlocks 的块分配算法与容量处理——不写具体倍数
+      - name: causal / 稀疏 mask 的块跳过
+        note: 本仓 attention.md 已记「causal 工作量减半但耗时只降到 0.60」的半块浪费
+        source: Plugins/ops/op-atlas/cards/flash-attention-fwd.yaml last_verdict.next_probe
+        todo: 待核实：块粒度与三角边界对齐后的实际收益
+
+  # ---------------------------------------------------------------- 7
+  - id: precision-reorder
+    name: 精度重排（fp32 累加 / bf16 存储 / fp8 传输）
+    priority: 8
+    target_bindings: [memory, compute]
+    target_families: [gemm, attention, moe, norm, linear-attn, kv]
+    related_methods: [compute.mixed_precision_fp8_bf8, memory.vectorized_global_access]
+    statement: >
+      在误差预算内重新分配每个环节的精度：累加器用 fp32 保精度、
+      存储/传输用 bf16/fp8 省字节、必要处再升回。字节 ∝ 位宽，算力受低精度 MMAC 支持。
+    idea: >
+      把「每个张量/每个阶段用什么精度」当独立变量重排：读入精度、计算精度、
+      累加精度、写出精度、传输精度。先写误差预算（每步误差上界），再选组合。
+    criterion: >
+      契约容差允许（rtol/max_abs/cosine 明确）且目标机存在低精度路径时，才允许。
+      bitwise 契约直接禁用。必须逐项写误差预算，不许只写「差不多」。
+    preconditions:
+      - id: tolerance-allows-reorder
+        statement: 契约容差允许精度变化（不是 bitwise 契约）
+        signal: tolerance_allows_reorder
+        on_missing: reject
+      - id: low-precision-path
+        statement: 目标机有可用低精度路径（fp8/bf16 MMA、低精度存储）；需 target probe
+        signal: low_precision_path_available
+        on_missing: conditional
+      - id: error-budget
+        statement: 误差预算可逐项证明（累加 / 存储 / 传输各自上界），并留安全余量
+        signal: error_budget_provable
+        on_missing: conditional
+    math_equivalence:
+      mode: tolerance
+      statement: >
+        容差内等价。必须写明 rtol / max_abs / cosine 与误差预算分解；
+        「差不多」不是等价性论证。若误差预算证明不了，本类禁用。
+      floating_point_note: >
+        精度变化改变的是数值表示，不是数学定义 ⇒ 必须按容差验；
+        若下游有对精度敏感的选择（top-k 边界、argmax 平局），必须单独验。
+    verification:
+      - kind: reference-tolerance
+        how: 对 fp32 参考；报 max 误差（不是均值）+ cosine；全 shapes
+        pass: max_abs ≤ contract.max_abs 且 cosine ≥ contract.cosine
+      - kind: error-budget
+        how: 逐项记录每个环节的精度与误差上界，和实测 max 误差对账
+        pass: 实测 ≤ 预算；超出说明某一步错了
+      - kind: boundary
+        how: 极值输入（溢出/下溢）、denorm、top-k 边界平局
+        pass: 不产生 inf/nan；选择类输出与参考一致
+      - kind: target-probe
+        how: 目标机编译探针确认低精度指令/路径真实可用（method_registry 要求 requires_target_probe）
+        pass: ISA 层面确认；只信源码/表格不算证据
+    expected_gain: >
+      搬运字节 ∝ 位宽、算力受低精度 MMAC 支持；收益取决于哪一环节是瓶颈。
+      **「换 dtype 反而慢」本仓有实测先例**（见 refuted），必须先算行宽 × M-block 数。
+    risks:
+      - 字节没省反增（分块重复读，本仓 sparse_fp8 实测）
+      - 精度门过了但选择类输出变了（top-k 边界）
+      - 目标机低精度路径不存在（表格/源码≠可用，必须 target probe）
+      - 误差预算只算主形状，边界形状炸
+    refuted:
+      - case: sparse_fp8 的 BLOCK_M=16 让每个 M-block 各读一遍 topk KV
+        mechanism: >
+          h_q=64 时 NMB=4，字节比 bf16 还多——慢是分块重复读，不是 dtype；
+          h16（NMB=1）才反转。
+        source: Plugins/ops/skills/op-optimize/references/candidates.md 反直觉清单
+      - case: Triton 无法把 VGPR 压到 <64（waves_per_eu 恒 79、maxnreg 不支持）
+        mechanism: 低精度/资源目标在工具链里不可达时，参数层怎么调都没用
+        source: Plugins/ops/skills/op-moe-layer-l1/knowledge/strategy_memory.json
+    exemplars:
+      - name: mixed precision GEMM / FP8 路径
+        note: method_registry compute.mixed_precision_fp8_bf8 有触发指标与 requires_target_probe
+        source: Plugins/ops/references/method_registry.json
+        todo: 待核实：gfx938 的 fp8/bf8/tf32 具体指令形态与容差（见 method_registry 的 precision_scope，不许外推）
+      - name: fp32 累加 + bf16 存储
+        note: 通用做法；本仓 op-moe-w8a8 等卡的 contract 有 dtype/tolerance 可参考
+        todo: 待核实：目标机累加器精度与 MMAC 的匹配关系
+
+  # ---------------------------------------------------------------- 8
+  - id: math-identity
+    name: 数学恒等变换（如 softmax 平移不变性、分配律反向使用）
+    priority: 9
+    target_bindings: [compute]
+    target_families: [attention, norm, gemm, activation, moe, sampling]
+    related_methods: []
+    statement: >
+      用恒等式把表达式变形，去掉冗余计算或中间态，且**不引入任何近似**：
+      例如 softmax(x+c)=softmax(x)（平移不变性）、(A+B)C=AC+BC（反向使用以减少重复计算）、
+      log-sum-exp 合并、sigmoid 与 tanh 的关系等。数学上严格等价，浮点上可能更稳。
+    idea: >
+      看到重复子表达式 / 可消去的常量 / 可交换的归一化，就写恒等式。
+      恒等式必须能代数证明，且浮点实现不更差。
+    criterion: >
+      能写出一条「减少操作数或中间态」且可代数证明的恒等式时，才允许。
+      写不出证明、或只能靠近似（多项式近似 exp 等）时，不属于本类。
+    preconditions:
+      - id: identity-candidate
+        statement: 能写出一条减少操作数且不改变结果的恒等式
+        signal: identity_candidate_found
+        on_missing: reject
+      - id: strict-equivalence
+        statement: 恒等式可代数证明，不依赖近似
+        signal: strict_equivalence_provable
+        on_missing: reject
+      - id: numerical-stability
+        statement: 恒等式在浮点下不更差（最好更稳，如 max-shift 防溢出）
+        signal: numerical_stability_checked
+        on_missing: conditional
+    math_equivalence:
+      mode: strict
+      statement: 严格等价（代数恒等），不允许任何近似。
+      floating_point_note: >
+        恒等式在实数域成立；浮点下需检查是否引入新的舍入灾难
+        （典型反例：把大数相减改成小量相加，或相反）。
+    verification:
+      - kind: proof
+        how: 写出恒等式并代数证明；标注成立条件（如 c 为常数、分母非 0）
+        pass: 证明无漏洞；条件在卡上成立
+      - kind: reference-tolerance
+        how: 对 fp64 参考对拍（比 fp32 更严）；全 shapes
+        pass: 误差不高于原实现
+      - kind: boundary
+        how: 极值 / 0 / denorm / 全 mask 行 / 除零边界
+        pass: 不出现 inf/nan，数值稳定性不更差
+      - kind: bitwise
+        how: 只有在实现完全等价（同顺序同精度）时才承诺 bitwise
+        pass: 否则按容差验，并记录差异
+    expected_gain: >
+      去掉冗余乘加或中间态；收益 = 被消掉的运算/字节，通常是小而确定的一笔。
+      若主体已 memory-bound，收益可能被带宽吃掉。**本机未实测。**
+    risks:
+      - 恒等式在浮点下不成立（结合律）→ 需要额外容差论证
+      - 数学上省了但被发射/内存墙吃掉（本仓见「删掉 32 条 mul 只换回 1.1%」）
+      - 隐藏的语义变化（例如平移后 max 变化影响下游选择）
+      - 把近似（exp 多项式、1/√x 近似）混进「恒等式」里
+    refuted: []   # 未收集到本机失败案例——不等于没有
+    exemplars:
+      - name: softmax 平移不变性（max-shift / 减常数不变）
+        note: 数值稳定性的标准做法；本仓 attention 语义里含 softmax
+        todo: 待核实：本机实现是否已做 max-shift（若已做，本条无收益）
+      - name: log-sum-exp 合并 / 分配律反向使用
+        note: 通用恒等变换；本仓无原文
+        todo: 待核实：目标算子上能落地的具体恒等式（必须逐条写证明）
