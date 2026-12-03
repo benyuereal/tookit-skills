@@ -1,22 +1,23 @@
 methods:
-  - id: "memory.coalesced_access"
-    desc: "合并各段的首尾访存"
-    status: "todo"
-  - id: "latency.waitcnt_pipeline"
-    desc: "段间流水与等待调度，压 launch 间空隙"
-    status: "todo"
-
+- id: memory.coalesced_access
+  desc: 合并各段的首尾访存
+  status: todo
+- id: latency.waitcnt_pipeline
+  desc: 段间流水与等待调度，压 launch 间空隙
+  status: todo
 defaults:
-  base: ref-heavy
+  base: impl-f
   rounds: 3
   bench_args:
   - --base
-  - ref-heavy
+  - impl-f
   - --shapes
   - pub-2048,pub-4096
   - --measure-mode
-  - event_isolated
+  - event_batched
   - --rounds
+  - '3'
+  - --repeat
   - '3'
   acc_args:
   - --shape

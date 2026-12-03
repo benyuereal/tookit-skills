@@ -19,3 +19,8 @@ variants:
     traffic_passes: 0
     note: fp32 参考，只用于正确性对照，不是性能候选
   note: '**不得用于性能对比**：未优化的参考实现'
+- name: impl-f
+  source: baselines/impl-f.py（impl-a + 输出 buffer 复用 + gate tile 32→16）
+  status: implemented
+  role: competitor
+  note: 当前可运行最强实现；作为竞速基线
