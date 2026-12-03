@@ -812,6 +812,62 @@ def _tool_gate(payload):
         "（本门只拦一次；若工具不可用，直接重跑这条 run 即可放行。）")
 
 
+def _mcp_named(payload, names):
+    """transcript 里是否调用过指定名字的 MCP 工具（子串匹配）。"""
+    tp = payload.get("transcript_path") or ""
+    if not tp or not os.path.exists(tp):
+        return False
+    try:
+        with open(tp, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if '"tool_use"' not in line or "mcp__" not in line:
+                    continue
+                if not any(n in line for n in names):
+                    continue
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                for b in (d.get("message") or {}).get("content") or []:
+                    if (isinstance(b, dict) and b.get("type") == "tool_use"
+                            and any(n in str(b.get("name") or "") for n in names)):
+                        return True
+    except OSError:
+        return False
+    return False
+
+
+def _evidence_gate(payload):
+    """报告落盘时，若这轮调过测量类工具，报告里必须引用它的输出。
+
+    实测（attempt-15）：调了 kernel_trace，但 report.md 里没有 kernel 耗时分布 ——
+    "调了但没用"。本门只拦一次，避免把交付卡死。
+    """
+    if (payload.get("tool_name") or "") not in ("Write", "Edit"):
+        return ALLOW, ""
+    ti = payload.get("tool_input") or {}
+    fp = str(ti.get("file_path") or "")
+    if not fp.endswith("report.md"):
+        return ALLOW, ""
+    if not _mcp_named(payload, ("kernel_trace", "pmc_counters", "isa_probe", "att_trace")):
+        return ALLOW, ""
+    body = str(ti.get("content") or "")
+    if any(k in body for k in ("依据", "kernel", "Kernel", "PMC", "占比", "耗时分布")):
+        return ALLOW, ""
+    marker = os.path.join(os.getcwd(), ".evidence_gate_once")
+    try:
+        if os.path.exists(marker):
+            return ALLOW, ""
+        with open(marker, "w"):
+            pass
+    except OSError:
+        return ALLOW, ""
+    return BLOCK, (
+        "报告里没有引用本轮工具的输出。\n"
+        "把 kernel_trace / pmc 的关键数字（kernel 名 + 耗时占比，或瓶颈轴判定）写进报告「依据」段，再保存。\n"
+        "（本门只拦一次；确认没有可引用内容，直接重试保存即可放行。）")
+
+
 def main():
     try:
         raw = sys.stdin.read()
@@ -841,6 +897,12 @@ def main():
     if _tgrc == BLOCK:
         print(_tgwhy, file=sys.stderr)
         _emit_decision(_tgwhy)
+        return BLOCK
+    # 证据门：报告落盘时必须引用工具输出（只拦一次）
+    _egrc, _egwhy = _evidence_gate(payload)
+    if _egrc == BLOCK:
+        print(_egwhy, file=sys.stderr)
+        _emit_decision(_egwhy)
         return BLOCK
     # L4 进度门：**在 _worth_checking 之前判**。它管的是"时间"，不是"动作类型"——
     # `timeout 900 hipprof ...` 这种命令不含 .py，_worth_checking 会直接放行。
