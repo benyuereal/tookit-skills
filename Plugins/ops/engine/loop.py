@@ -2630,19 +2630,57 @@ def _ctx_failed_line(card):
         return ""
 
 
+def _budget_from_records(card, recs):
+    """从账本最近一条的 ts 推「这一轮已过了多少秒」→ 余量。
+
+    注：拿不到总预算时返回 None（模板会写「—」，不编造）。
+    """
+    import os as _os
+    import time as _t
+    try:
+        tot = float(_os.environ.get("OPBENCH_BUDGET_S") or 0)
+    except (TypeError, ValueError):
+        tot = 0
+    if tot <= 0 or not recs:
+        return None
+    try:
+        last = recs[-1]
+        ts = str(last.get("ts") or "")
+        if len(ts) >= 19:
+            started = _t.mktime(_t.strptime(ts[:19], "%Y-%m-%dT%H:%M:%S"))
+            return max(0, int(tot - (_t.time() - started)))
+    except (ValueError, OverflowError):
+        pass
+    return None
+
+
+def _budget_left_s():
+    """剩余预算秒数（读 OPBENCH_DEADLINE_TS 环境变量）。拿不到返回 None。"""
+    import os as _os
+    import time as _t
+    try:
+        dl = float(_os.environ.get("OPBENCH_DEADLINE_TS") or 0)
+        if dl > 0:
+            return max(0, int(dl - _t.time()))
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
 def cmd_status(a):
     card, cands, recs = a.card, load_candidates(a.card), read_records(a.card)
     pend = [c for c in cands["candidates"]
             if isinstance(c, dict) and c.get("status", "pending") == "pending"]
-    # ★ 状态注入（2026-12-03）：agent 每次看 status 都看到「我在第几步」
-    # 依据：115 个真臂统计 status 44% / next 0.4% → 状态必须嵌在 status
-    _sl = _ctx_line(a.card)
-    if _sl and not _want_json(a):
-        print(_sl)
-        _fl = _ctx_failed_line(a.card)
-        if _fl:
-            print(_fl)
-        print()
+    _blk_printed = False
+    # 兜底：模板块不可用时，退回原单行（至少告诉它「第几步」）
+    if not _blk_printed:
+        _sl = _ctx_line(a.card)
+        if _sl and not _want_json(a):
+            print(_sl)
+            _fl = _ctx_failed_line(a.card)
+            if _fl:
+                print(_fl)
+            print()
     print("卡片      %s" % card)
     # **第一行就说下一步**。实测（2026-11-28）：C 臂唯一一次执行 loop.py 就是
     # `status`，读到「待做 0」就走了。它不会再读第二屏 —— 所以下一步必须在这儿。
@@ -2656,6 +2694,47 @@ def cmd_status(a):
                                                            _plan.get("action"))
         print("下一步    %s —— %s" % (_lbl, str(_plan.get("why", ""))[:100]))
         print("命令      %s" % _plan.get("cmd", ""))
+        # ★ stage 模板块（2026-12-03，业主设计）：role/rules/context/next 四段。
+        # 必须传真实 _plan —— 传 None 会让字段全变「—」且 stage 误判 blocked（已实测）。
+        # 注意：禁止写进 harness prompt（三臂必须逐字相同），只在这里渲染。
+        # 2026-12-03：预算。status 由部分场景拿不到 OPBENCH_DEADLINE_TS
+        # （agent 手动跑、或 staging 没传），此时从记录里的 started_at 推。
+        _bl = _budget_left_s()
+        if _bl is None:
+            try:
+                _bl = _budget_from_records(card, recs)
+            except Exception:                         # noqa: BLE001
+                _bl = None
+        try:
+            _sp = _engine("stage_prompt")
+            if _sp is not None and not _want_json(a):
+                # tool_id/tool_args 用与工具行相同的 stage 映射（保证两处一致）
+                _stg_map = {
+                    "no_candidate":  ("toolbox_list", {}),
+                    "has_candidate": ("kernel_trace", None),
+                    "has_champion":  ("pmc_counters", None),
+                }
+                _act0 = str((_plan or {}).get("action") or "")
+                _st0 = ("no_candidate" if _act0 in ("explore", "card") else
+                        "has_champion" if _act0 in ("ablate", "claim", "promote", "stop") else
+                        "has_candidate")
+                _tid0, _ta0 = _stg_map.get(_st0, ("", {}))
+                if _tid0 and _ta0 is None:
+                    try:
+                        _ta0 = {"card": str(Path(str(card)).resolve())}
+                        if _tid0 == "kernel_trace":
+                            _ta0.update({"kernel_filter": "", "iters": 1})
+                    except OSError:
+                        _ta0 = {}
+                _blk = _sp.render_stage_block(
+                    Path(str(card)), _plan, budget_left=_bl,
+                    tool_id=_tid0, tool_args=_ta0)
+                if _blk:
+                    print(_blk)
+                    print()
+                    _blk_printed = True
+        except Exception:                             # noqa: BLE001
+            pass
         # ★ 工具指令（2026-12-03 实测）：只列"可用工具"无效（34 次调用 0 次 MCP），
         # 但明确命令会让模型真的调用。把工具写成「下一步的必做前置」，紧跟命令之后。
         _stage_tool = {
@@ -4042,6 +4121,22 @@ def write_report(out_path, card, rec, plan=None, floor=None, cmdline=""):
                    "如无分析数据，写「未调用工具」）" % ", ".join(sorted(_mcp)))
     else:
         _ev = "未调用工具"
+    # ★ 2026-12-03 接 tool_evidence（业主补的通道）：
+    # 占位语会被 _evidence_filled 判成「没填」→ 有 mcp 调用就必然 invalid 且不可补救。
+    # 所以这里用 MCP server 落盘的 `results/tool_evidence.jsonl` 填真数字。
+    try:
+        import importlib.util as _ilu
+        _te_p = Path(__file__).resolve().parent / "tool_evidence.py"
+        if _te_p.is_file():
+            _spec = _ilu.spec_from_file_location("_te_for_report", str(_te_p))
+            _te = _ilu.module_from_spec(_spec)
+            sys.modules["_te_for_report"] = _te
+            _spec.loader.exec_module(_te)
+            _ev_real = _te.format_evidence(Path.cwd())
+            if _ev_real:
+                _ev = _ev_real
+    except Exception:                                 # noqa: BLE001
+        pass
     _shape_sec = _shape_section(rec, card)
 
     text = _report_fill(
