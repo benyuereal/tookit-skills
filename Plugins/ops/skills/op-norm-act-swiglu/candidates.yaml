@@ -1,8 +1,16 @@
-# op-norm-act-swiglu 候选队列
-#
-# 三合一：add + RMSNorm + SwiGLU，输出半宽。
-# 基线是两步法（lightop.fused_add_rms_norm + fuse_silu_and_mul），369.1 MB 流量。
-# 融合后 167.8 MB（降到 45.5%）—— 这是全部收益来源。
+methods:
+  - id: "memory.coalesced_access"
+    desc: "合并各段的首尾访存"
+    status: "todo"
+  - id: "latency.waitcnt_pipeline"
+    desc: "段间流水与等待调度，压 launch 间空隙"
+    status: "todo"
+    # op-norm-act-swiglu 候选队列
+    #
+    # 三合一：add + RMSNorm + SwiGLU，输出半宽。
+    # 基线是两步法（lightop.fused_add_rms_norm + fuse_silu_and_mul），369.1 MB 流量。
+    # 融合后 167.8 MB（降到 45.5%）—— 这是全部收益来源。
+
 defaults:
   rounds: 5
   no_sweep: true

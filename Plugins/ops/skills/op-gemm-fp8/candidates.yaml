@@ -1,7 +1,15 @@
-# op-gemm-fp8 候选队列
-#
-# 2026-12-01 建：此前本卡没有 candidates.yaml，next_candidate() 恒为 None，
-# 多轮迭代无从派起。本文件只登记一条可派候选，不改契约、不改 floor。
+methods:
+  - id: "memory.coalesced_access"
+    desc: "合并各段的首尾访存"
+    status: "todo"
+  - id: "latency.waitcnt_pipeline"
+    desc: "段间流水与等待调度，压 launch 间空隙"
+    status: "todo"
+    # op-gemm-fp8 候选队列
+    #
+    # 2026-12-01 建：此前本卡没有 candidates.yaml，next_candidate() 恒为 None，
+    # 多轮迭代无从派起。本文件只登记一条可派候选，不改契约、不改 floor。
+
 defaults:
   bench_args:
   - '--base'

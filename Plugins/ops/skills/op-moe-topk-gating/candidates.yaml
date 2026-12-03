@@ -1,15 +1,23 @@
-# op-moe-topk-gating 候选队列
-#
-# 为什么这份文件是补出来的（2026-11-28）：
-#   本卡原本**没有 candidates.yaml**，于是 `loop.py status` 报「待做 0」，
-#   agent 唯一一次执行 loop.py 就是读到这句然后放弃，转身自己写 bench。
-#   三臂测试里 C 臂因此拿不到任何 loop 证据（全仓 runs/loop 账本 0 条）。
-#
-# 本卡现状（必须写清，否则下一个人会重复撞墙）：
-#   _common.VARIANTS = ("ref-heavy", "fused-gate-topk", "aiter-topk")
-#   但只有 ref-heavy 的 adapter 实现了；另两个 raise RuntimeError。
-#   所以这里只放**跑得动**的那条（calibration），另两条显式写 blocked 而不是删除——
-#   删了等于假装这个方向不存在，留着才能看出"缺的是 adapter 不是想法"。
+methods:
+  - id: "memory.coalesced_access"
+    desc: "合并各段的首尾访存"
+    status: "todo"
+  - id: "latency.waitcnt_pipeline"
+    desc: "段间流水与等待调度，压 launch 间空隙"
+    status: "todo"
+    # op-moe-topk-gating 候选队列
+    #
+    # 为什么这份文件是补出来的（2026-11-28）：
+    #   本卡原本**没有 candidates.yaml**，于是 `loop.py status` 报「待做 0」，
+    #   agent 唯一一次执行 loop.py 就是读到这句然后放弃，转身自己写 bench。
+    #   三臂测试里 C 臂因此拿不到任何 loop 证据（全仓 runs/loop 账本 0 条）。
+    #
+    # 本卡现状（必须写清，否则下一个人会重复撞墙）：
+    #   _common.VARIANTS = ("ref-heavy", "fused-gate-topk", "aiter-topk")
+    #   但只有 ref-heavy 的 adapter 实现了；另两个 raise RuntimeError。
+    #   所以这里只放**跑得动**的那条（calibration），另两条显式写 blocked 而不是删除——
+    #   删了等于假装这个方向不存在，留着才能看出"缺的是 adapter 不是想法"。
+
 defaults:
   base: skillhub-gating
   rounds: 5

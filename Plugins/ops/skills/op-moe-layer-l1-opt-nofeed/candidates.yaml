@@ -1,3 +1,11 @@
+methods:
+  - id: "memory.coalesced_access"
+    desc: "合并各段的首尾访存"
+    status: "todo"
+  - id: "latency.waitcnt_pipeline"
+    desc: "段间流水与等待调度，压 launch 间空隙"
+    status: "todo"
+
 defaults:
   base: ref-heavy
   rounds: 3

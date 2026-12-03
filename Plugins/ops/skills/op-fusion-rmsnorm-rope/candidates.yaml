@@ -1,8 +1,15 @@
-# op-fusion-rmsnorm-rope 候选实现
-#
-# 2026-12-01 更新：此前是裸 list、只有 reference 与两趟 torch 对照，没有可派候选。
-# 本次补 directions 段 + 一条融合实现候选（variant: hip-fused，不在 VARIANTS 里）。
-# 已有条目保持原状（只追加，不改 status）。
+methods:
+  - id: "memory.coalesced_access"
+    desc: "合并各段的首尾访存"
+    status: "todo"
+  - id: "latency.waitcnt_pipeline"
+    desc: "段间流水与等待调度，压 launch 间空隙"
+    status: "todo"
+    # op-fusion-rmsnorm-rope 候选实现
+    #
+    # 2026-12-01 更新：此前是裸 list、只有 reference 与两趟 torch 对照，没有可派候选。
+    # 本次补 directions 段 + 一条融合实现候选（variant: hip-fused，不在 VARIANTS 里）。
+    # 已有条目保持原状（只追加，不改 status）。
 
 defaults:
   bench_args:

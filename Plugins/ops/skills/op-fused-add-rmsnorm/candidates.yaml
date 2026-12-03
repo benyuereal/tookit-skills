@@ -1,8 +1,16 @@
-# op-fused-add-rmsnorm 候选队列
-#
-# 本卡是**校准件**：字节数完全确定（3*M*H*2B），分母没有争议。
-# 2026-11-25 实测：自研寄存器驻留实现 0.1210ms vs lightop 0.2030ms = 快 40.5%，
-# 两者输出最差差 1.0 ULP（同一件事），且自研离 fp32 参考更近。
+methods:
+  - id: "memory.coalesced_access"
+    desc: "合并各段的首尾访存"
+    status: "todo"
+  - id: "latency.waitcnt_pipeline"
+    desc: "段间流水与等待调度，压 launch 间空隙"
+    status: "todo"
+    # op-fused-add-rmsnorm 候选队列
+    #
+    # 本卡是**校准件**：字节数完全确定（3*M*H*2B），分母没有争议。
+    # 2026-11-25 实测：自研寄存器驻留实现 0.1210ms vs lightop 0.2030ms = 快 40.5%，
+    # 两者输出最差差 1.0 ULP（同一件事），且自研离 fp32 参考更近。
+
 defaults:
   rounds: 5
   no_sweep: true

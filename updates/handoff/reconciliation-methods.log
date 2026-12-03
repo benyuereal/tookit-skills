@@ -1,0 +1,22 @@
+
+=== 2026-12-03T21:19:55 补 methods: 骨架 ===
+filled=16 skipped=0 failed=0
+  filled op-flash-mla (2 methods)
+  filled op-fused-add-rmsnorm (2 methods)
+  filled op-fusion-add-rmsnorm-quant (2 methods)
+  filled op-fusion-rmsnorm-rope (2 methods)
+  filled op-gated-add (2 methods)
+  filled op-gemm-bf16 (2 methods)
+  filled op-gemm-fp8 (2 methods)
+  filled op-moe-gating-curated (2 methods)
+  filled op-moe-layer-l1-opt-nofeed (2 methods)
+  filled op-moe-layer-l1 (2 methods)
+  filled op-moe-topk-gating (2 methods)
+  filled op-moe-w8a8 (2 methods)
+  filled op-mqa-logits (2 methods)
+  filled op-norm-act-swiglu (2 methods)
+  filled op-rmsnorm-fused (2 methods)
+  filled op-silu-mul (2 methods)
+
+=== 2026-12-03T21:20:22 修 methods YAML 格式 ===
+fixed=13 failed=3

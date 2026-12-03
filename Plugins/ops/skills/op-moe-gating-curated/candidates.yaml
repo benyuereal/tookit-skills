@@ -1,8 +1,16 @@
-# op-moe-gating-curated 候选队列
-#
-# 题面问「该选哪个实现 + 耗时下限在哪」。所以候选按**实现选型**排，
-# 不按「改哪个参数」排：这一段在 M=8192 上也才 2.4 MB 流量，
-# 结构上不存在能靠 tiling/融合再省一个数量级的空间。
+methods:
+  - id: "memory.coalesced_access"
+    desc: "合并各段的首尾访存"
+    status: "todo"
+  - id: "latency.waitcnt_pipeline"
+    desc: "段间流水与等待调度，压 launch 间空隙"
+    status: "todo"
+    # op-moe-gating-curated 候选队列
+    #
+    # 题面问「该选哪个实现 + 耗时下限在哪」。所以候选按**实现选型**排，
+    # 不按「改哪个参数」排：这一段在 M=8192 上也才 2.4 MB 流量，
+    # 结构上不存在能靠 tiling/融合再省一个数量级的空间。
+
 defaults:
   base: skillhub-gating
   rounds: 5
