@@ -17,6 +17,7 @@ attempt 收尾时把下面 6 类产物合并回**仓库级卡目录**（共享�
 | base | `.artifacts/.../runs/loop/base.json` | `<卡>/baselines/base.json` + `<卡>/baselines/baseline_history.jsonl`（append 去重）|
 | overlay | `<卡>/runs/advance/overlay.yaml` | `<卡>/runs/advance/overlay.yaml`（整体替换，保留 updated_at 最晚那份）|
 | variant（B4）| attempt 里的冠军实现源码（`scripts/` / `baselines/` / `_common.py::_load_<tag>` 指向的文件）| `<卡>/baselines/<tag>.py` + `<卡>/variants/<tag>.json` + `<卡>/_common.py`（**只追加**注册）|
+| brief | 由卡内数据**重新派生**（不来自 attempt）| `<卡>/knowledge/brief.md` 的 auto 区（人工区一字不动；见 `scripts/brief.py`）|
 
 `<skill>` 指 attempt 内的 staged skill 根（`<attempt>/skill/`，兼容直接把
 skill 根当 attempt 传入）。`<卡>` 指 `Plugins/ops/skills/<card_name>`。
@@ -52,6 +53,21 @@ skill 根当 attempt 传入）。`<卡>` 指 `Plugins/ops/skills/<card_name>`。
 （`_common.py.bak-persist-<ts>`）、**幂等**（已注册就跳过）、**只追加**（不删不改
 已有行）、**`py_compile` 校验**（先内存 compile，落盘后临时副本 py_compile）、
 找不到锚点则 skipped 且**不动原文件**。找不到冠军源码只是 `skipped` 不是 error。
+
+## brief：每轮写回后刷新简报的 auto 区（2026-12-03）
+
+`knowledge/brief.md` 是一张卡的**沉淀**（人工区 + 三个机器维护的 auto 区），
+不是本轮证据：不进 loop-evidence 门、不参与 claim/D4 轮次统计。它的作用是让
+agent 先读约 60 行再动手，而不是通读 1400 行（wave3 实测 67% 预算花在读文件）。
+
+本步骤只做一件事：把**仓库卡里**的 brief.md 用卡里**已有的**数据重新派生一遍
+（`scripts/brief.py::update_card`，等价于 `brief.py --update`）。三条硬约束：
+
+1. **不新建**：卡里没有 brief.md 就 skipped（它是人立的资产，不是自动生成的产物）；
+2. **只动 auto 区**：渲染前后对人工区取 sha256，不一致就拒绝写入并记 warning；
+3. **失败不进 errors**：简报不是证据，写不进去不该把整轮判 invalid
+   （B4 冠军源码是证据，所以那里失败进 errors；这里不同）。但**必须可见** ——
+   写进 `warnings` 与 `detail["brief"]`，不许静默。
 
 ## 只读约定
 
@@ -1131,6 +1147,72 @@ def _persist_champion_variant(ctx: dict, base_doc: dict) -> dict:
         return {"status": "error", "tag": tag, "why": str(e)}
 
 
+def _load_brief_script(repo: Path):
+    """按路径加载 `scripts/brief.py`（不 import 包：scripts/ 不是包）。
+
+    加载失败返回 None —— 老仓库/裁剪副本里可能没有这个脚本，那不是错误。
+    """
+    p = Path(repo) / "scripts" / "brief.py"
+    if not p.is_file():
+        return None
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("_op_brief", str(p))
+        if spec is None or spec.loader is None:
+            return None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception:                            # noqa: BLE001
+        return None
+
+
+def _step_brief(ctx: dict) -> dict:
+    """brief：用**卡里已有的数据**重新派生 `knowledge/brief.md` 的 auto 区。
+
+    幂等：同状态渲染结果逐字节相同 → 不写盘、报 `no-op`。
+    不新建：卡里没有 brief.md → `absent`（**不是错误**，只是这张卡还没立简报）。
+    人工区保护由 `brief.update_card` 内部保证（渲染前后 sha256 比对）。
+    """
+    card_dir = ctx["card_dir"]
+    target = card_dir / KNOWLEDGE_REL / "brief.md"
+    if not target.is_file():
+        ctx["skipped"].append({
+            "what": "brief",
+            "why": "卡里没有 knowledge/brief.md（简报是人立的资产，不自动新建）"})
+        return {"status": "absent", "wrote": False, "lines": None}
+
+    mod = _load_brief_script(ctx["repo_root"])
+    if mod is None:
+        # 脚本缺失不是「简报过期」，但也不能假装成功
+        ctx["warnings"].append(
+            "scripts/brief.py 不存在或加载失败，本轮跳过简报刷新：%s" % target)
+        return {"status": "unavailable", "wrote": False, "lines": None}
+
+    before = _read_bytes(target, "仓库 brief")
+    try:
+        res = mod.update_card(card_dir, repo_root=ctx["repo_root"])
+    except Exception as e:                        # noqa: BLE001
+        ctx["warnings"].append("简报刷新抛异常（不影响本轮写回）：%s: %s"
+                               % (type(e).__name__, e))
+        return {"status": "error", "wrote": False, "why": str(e), "lines": None}
+
+    if not res.get("ok"):
+        why = "; ".join(str(x.get("why")) for x in (res.get("errors") or [])) \
+            or "unknown"
+        ctx["warnings"].append("简报刷新未完成（不影响本轮写回）：%s" % why)
+        return {"status": res.get("status") or "error", "wrote": False,
+                "why": why, "lines": res.get("lines")}
+
+    after = _read_bytes(target, "仓库 brief")
+    wrote = after != before
+    if not wrote:
+        ctx["skipped"].append({"what": "brief",
+                               "why": "auto 区已是最新（逐字节相同）"})
+    return {"status": "written" if wrote else "no-op", "wrote": wrote,
+            "lines": res.get("lines")}
+
+
 def _step_base(ctx: dict) -> dict:
     """base：晋升基线 → `<卡>/baselines/base.json` + 追加 `baseline_history.jsonl`。
 
@@ -1670,6 +1752,7 @@ def persist_attempt(attempt_dir, card_name, *, dry_run=False, repo_root=None) ->
         "attempt_card": skill / SKILLS_REL / card_name,
         "card_dir": card_dir,
         "dry_run": bool(dry_run),
+        "repo_root": card_base,
         "persist_ts": persist_ts,
         "skipped": report["skipped"],
         "warnings": report["warnings"],
@@ -1689,7 +1772,10 @@ def persist_attempt(attempt_dir, card_name, *, dry_run=False, repo_root=None) ->
                      ("receipts", _step_receipts),
                      ("knowledge", _step_knowledge),
                      ("base", _step_base),
-                     ("overlay", _step_overlay)):
+                     ("overlay", _step_overlay),
+                     # brief 放最后：它派生自上面几步刚写回的账本/知识，
+                     # 放在前面会拿到上一轮的旧数据。
+                     ("brief", _step_brief)):
         _run_step(report, name, fn, ctx)
 
     report["written"] = _summarize_written(report["detail"])

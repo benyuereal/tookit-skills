@@ -19,7 +19,7 @@
 ----
     python3 -I scripts/caliber_stamp.py --dry-run          # 只列出会被标的
     python3 -I scripts/caliber_stamp.py                    # 真写
-    python3 -I scripts/caliber_stamp.py --root /tmp/opbench-run   # 换扫描根
+    python3 -I scripts/caliber_stamp.py --root \$OPBENCH_ROOT/runs   # 换扫描根
 """
 import argparse
 import json

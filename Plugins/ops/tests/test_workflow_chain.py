@@ -372,12 +372,26 @@ def test_run_produces_ledger_record(tmp_path, monkeypatch):
 # =====================================================================
 
 def _claim_record(card: Path):
+    """一条**真的可 claim** 的记录。
+
+    2026-12-03 修：原夹具只填了「cmd 五项」要的字段（command/impl/env/
+    measure_mode/evidence_kind），没填 `claim_gate` 要的 caliber 五问 /
+    significant / acc_ok —— 于是它断言「五项齐全 → claim PASS」，而按项目
+    自己的定义这条记录**不可 claim**（口径没声明 = 分母不可信）。这是夹具
+    假绿：claim 的 verdict 改成与 `claim_gate` 同源（死锁2）后立刻暴露。
+    补齐字段，断言（五项名字 + PASS）不变。
+    """
     return {
         "ts": "2026-01-01T00:00:00", "card": card.name, "tag": "c-claim",
         "measure_mode": "event_isolated", "decision": "ACCEPTED_BITEXACT",
         "command": "python3 loop.py -C %s run c-claim" % card,
         "impl": "impl.py:run", "env": {"torch": "2.11.0", "device": "gfx938"},
         "evidence_kind": "vendor_library", "cand_ms": 1.0, "base_ms": 1.2,
+        # claim_gate 的三条硬门：口径齐全 / 显著 / 有精度
+        "caliber": {"what": "op_call", "alloc": False, "state": "hot",
+                    "shape": "s0", "device": "gfx938"},
+        "significant": True,
+        "acc_ok": True,
     }
 
 
@@ -645,8 +659,13 @@ def test_artifact_chain_order(tmp_path, monkeypatch):
     plan = nextstep.plan_next(card)
     record("implement", plan.get("action") == "implement",
            "变体没实现时 next 给了 %r（跳过了 implement）" % plan.get("action"))
-    assert "VARIANTS" in plan.get("cmd", "") or "_common" in plan.get("cmd", ""), \
-        "implement 的指令没指向变体实现处：%r" % plan.get("cmd")
+    # implement 的 cmd **必须是空的**（写代码没有 shell 命令，见
+    # test_plan_cmd_contract.py 的契约）；要动手的地方改由 manual_steps 说。
+    assert not (plan.get("cmd") or "").strip(), \
+        "implement 编出了 shell 命令：%r" % plan.get("cmd")
+    steps = " ".join((plan.get("detail") or {}).get("manual_steps") or [])
+    assert "VARIANTS" in steps or "_common" in steps, \
+        "implement 的 manual_steps 没指向变体实现处：%r" % steps
 
     # ---------------------------------------------------------------- ab_test
     # 上游：候选登记（candidates.yaml）。没登记的 tag 不许跑（没方向/预期无法记账）。

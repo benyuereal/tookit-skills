@@ -146,12 +146,23 @@ def test_hip_variant_counts_as_runnable(tmp_path):
 
 
 def test_pending_without_variant_becomes_implement(tmp_path):
+    """变体没实现 → implement；**cmd 必须为空**（写代码没有 shell 命令）。
+
+    历史 bug：这里原来 `cmd = "编辑 <卡>/_common.py：把 X 加进 VARIANTS"`，
+    而模板把它渲染成「照做（复制粘贴即可）」—— agent 粘进 shell 直接报错。
+    实现变体是模型写代码，不是命令；契约要求空 cmd + manual_steps 说明动手项。
+    （`test_plan_cmd_contract.py` 有全量契约判据，这里只锁这一个分支。）
+    """
     card = make_card(tmp_path, candidates=[cand("c1", None)])
     plan = ns.plan_next(card)
     assert plan["action"] == "implement", plan
     assert plan["task_type"] == "implement", plan
     assert plan["detail"]["tag"] == "c1"
-    assert "VARIANTS" in plan["cmd"]
+    assert not (plan.get("cmd") or "").strip(), \
+        "implement 编出了 shell 命令（写代码没有命令）：%r" % plan.get("cmd")
+    steps = plan["detail"].get("manual_steps") or []
+    assert any("VARIANTS" in s or "_common.py" in s for s in steps), \
+        "implement 没告诉 agent 该动哪个文件：%r" % (steps,)
 
 
 def test_empty_queue_becomes_explore(tmp_path):

@@ -1,10 +1,7 @@
 <!-- main -->
 下一步：{{label}}（{{action}}）
 
-为什么：{{why}}
-
-照做（复制粘贴即可）：
-    {{cmd}}{{self_checks}}{{problems}}{{expect}}{{produces}}{{on_failure}}{{also}}{{spec}}
+为什么：{{why}}{{cmd_block}}{{need}}{{manual_steps}}{{self_checks}}{{problems}}{{expect}}{{produces}}{{on_failure}}{{also}}{{spec}}
 
 {{status_line}}
 
@@ -60,3 +57,15 @@
 
 <!-- spec_item -->
   {{key}} {{value}}
+
+<!-- cmd_block -->
+照做（复制粘贴即可）：
+    {{cmd}}
+
+<!-- need -->
+需要你提供（不是命令，我拿不到）：
+{{items}}
+
+<!-- manual_steps -->
+需要你动手（没有对应的 shell 命令，得你改代码/文件）：
+{{items}}
