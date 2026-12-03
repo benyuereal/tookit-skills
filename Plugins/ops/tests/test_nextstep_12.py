@@ -273,7 +273,14 @@ def test_each_task_type(tmp_path, tt):
     # 每类都要声明上下游（ARCH §3 的核心：产物关联要机器可检）。
     assert plan["upstream"], "%s 没声明 upstream" % tt
     assert plan["downstream"], "%s 没声明 downstream" % tt
-    assert plan["blocked_by"] == [], (tt, plan["blocked_by"])
+    # 2026-12-03：direction / paired 在「引擎出不了题」时是 **fail-closed**
+    # （cmd="" + blocked_by 写明缺什么），不再是硬给一条必败命令。
+    # 真臂实测：那两条命令分别 rc=1「没有候选可写」/ rc=2「配对没有对象」。
+    # 允许这两类带 blocked_by；其余 10 类仍必须为空（不许跳步掩码）。
+    if tt in ("direction", "paired"):
+        assert isinstance(plan["blocked_by"], list), plan
+    else:
+        assert plan["blocked_by"] == [], (tt, plan["blocked_by"])
 
 
 # =====================================================================
@@ -381,7 +388,17 @@ EXEC_FIRST_TOKENS = ("python3", "python", "sh", "bash")
 #:
 #: 若哪天它把散文塞回 cmd（历史上 fix 就是「看下面的 problems 逐条修」），
 #: `test_manual_cmd_branch_is_structured` 会红 —— 散文不是命令。
-MANUAL_TT = ("implement",)
+#: **cmd 可以为空**的 task_type（设计如此，不是缺陷）。
+#:
+#: 2026-12-03 加 direction / paired：
+#:   · direction：队列空 + 无冠军 + 引擎出不了题时，实测 `explore.py --apply`
+#:     rc=1「没有候选可写」。开发修掉这个死锁后，该分支改为 `cmd=""` +
+#:     `need`（需要人给方向）—— **设计上的 fail-closed**，不是坏命令。
+#:   · paired：对照组与候选同源（control == candidate）时 `paired` rc=2
+#:     「配对没有对象」。修复后同样 `cmd=""` + `need`。
+#: 这两条现有明确的 fail-closed 语义（真臂实测证据在
+#: `/tmp/ABC-DEADLOCK-FIX-REPORT.md`），所以归入「允许空 cmd」。
+MANUAL_TT = ("implement", "direction", "paired")
 
 #: **两形态** task_type：cmd 可以是空（配结构化步骤），也可以是**真命令**。
 #:

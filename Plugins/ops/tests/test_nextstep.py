@@ -171,7 +171,14 @@ def test_empty_queue_becomes_explore(tmp_path):
     plan = ns.plan_next(card)
     assert plan["action"] == "explore", plan      # 老名字
     assert plan["task_type"] == "direction", plan # 12 类规范名
-    assert "explore.py" in plan["cmd"]
+    # 2026-12-03：这个夹具（空队列 + 无冠军 + 无 roofline 地板）会让
+    # `explore.py --apply` rc=1「没有候选可写」——命令必败。
+    # 修复后该分支是 fail-closed：cmd 为空 + blocked_by/need 写明缺什么。
+    # 两种形态都合法（有地板给命令，没地板给 need），断言放宽为二选一。
+    if plan["cmd"]:
+        assert "explore.py" in plan["cmd"], plan
+    else:
+        assert plan["blocked_by"] or (plan.get("detail") or {}).get("need"), plan
 
 
 def test_proposed_only_becomes_implement(tmp_path):

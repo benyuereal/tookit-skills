@@ -1,7 +1,7 @@
 <!-- main -->
 下一步：{{label}}（{{action}}）
 
-为什么：{{why}}{{cmd_block}}{{need}}{{manual_steps}}{{self_checks}}{{problems}}{{expect}}{{produces}}{{on_failure}}{{also}}{{spec}}
+为什么：{{why}}{{cmd_block}}{{tools_hint}}{{need}}{{manual_steps}}{{self_checks}}{{problems}}{{expect}}{{produces}}{{on_failure}}{{also}}{{spec}}
 
 {{status_line}}
 

@@ -1814,7 +1814,26 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
             # ★ 两态分开写：**「有没有当前最强」决定 agent 该做什么**。
             #   混成一句「先确立当前最强」会在 knowledge 已有 best 时给出错误指导
             #   （那时要做的是**跑出赢过它的记录**，不是去补 knowledge）。
+            # 第三种态：账本里最快的那条**就是**当前最强本身（sediment 刚把
+            # 它蒸馏进 knowledge）。这时「没有赢过它的记录」是真的但会误导 ——
+            # 该做的是**跑一条新的、更快的**，不是去账本里翻一条不存在的记录。
+            _same = None
             if _cur:
+                for _r in _weak:
+                    _ms = _r.get("cand_ms")
+                    if (_num(_ms) and abs(float(_ms) - _cur["ms"]) < 1e-9
+                            and str(_r.get("tag") or "") == _cur["variant"]):
+                        _same = _r
+                        break
+            if _same is not None:
+                _champ_blocked.append(
+                    "账本里最好的一条（%r %.4f ms，%s）**就是** knowledge 的当前"
+                    "最强本身 —— 它没有「赢过自己」，所以算不上新一轮的冠军。"
+                    "冠军链要的是**赢过这个数的记录**：去跑一条新的、更快的，"
+                    "否则 ablate/isa/promote/deliver/sediment 不会再前进"
+                    % (str(_same.get("tag") or ""), _cur["ms"],
+                       _decisions().WEAK_BASELINE_DECISION))
+            elif _cur:
                 _champ_blocked.append(
                     "账本里只有 %s（只赢题面基线，不是当前最强）—— 冠军链不能从"
                     "这里起步：knowledge 的当前最强是 %s（%.4f ms），账本里还没有"

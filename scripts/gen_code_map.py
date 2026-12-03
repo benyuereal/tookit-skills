@@ -167,6 +167,7 @@ GROUPS = [
         ("scripts/rocprof_trace.py", "rocprofv2 / hipprof 的统一 trace 包装器（三种模式一个 JSON）"),
         ("Plugins/ops/engine/_nextstep_p0b.py", "（待补充职责说明）"),
         ("Plugins/ops/engine/_ns_p0b.py", "（待补充职责说明）"),
+        ("scripts/mcp_toolbox_server.py", "MCP 工具服务器：把 engine/toolbox.py 的 17 个工具注册成 Claude Code 可调用的 MCP tools"),
     ]),
 ]
 
