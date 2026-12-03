@@ -188,7 +188,8 @@ class Fixture:
         """真的走一遍 Claude Code 那条路：子进程 + stdin JSON。"""
         cp = subprocess.run([sys.executable, "-I", str(self.hook)],
                             input=json.dumps(payload), capture_output=True,
-                            text=True, cwd=str(self.root), timeout=180)
+                            text=True, cwd=str(self.root), timeout=180,
+                            env={**os.environ, "OPS_GATE_TOOL_GATE": "off"})
         return cp.returncode, cp.stdout + cp.stderr
 
     def write_payload(self, path, tool="Edit"):
@@ -204,6 +205,11 @@ class Fixture:
         2026-12-02 起，绕过引擎直接跑 `bench/ab.py` 会被 ops_gate 的 G 规矩
         直接拦下（测量必须走引擎）—— 那测不到本文件的契约/身份闸。所以这里
         走引擎入口；直跑测量脚本的拦截另由 `hooks/test_ops_gate_rules.py` 覆盖。
+
+        **2026-12-03**：本文件测的是**硬门**（契约/重建/写权），夹具里没有
+        mcp 调用 → `_tool_gate`（软约束，只拦一次）必然拦下 → 硬门用例全红。
+        所以这里关掉工具门（`OPS_GATE_TOOL_GATE=off`）；它的行为另由
+        `test_ops_gate.py::TestToolGate` 专门覆盖。真臂默认**不关**。
         """
         eng = self.root / "Plugins" / "ops" / "engine" / "loop.py"
         return self.hook_rc(self.bash_payload(

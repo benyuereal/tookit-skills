@@ -789,6 +789,12 @@ def _tool_gate(payload):
 
     只拦**一次**（marker 文件）：万一 MCP 不可用，重试即可放行，不会死锁。
     """
+    # 测试/调试开关：`OPS_GATE_TOOL_GATE=off` 时跳过。
+    # 为什么需要：test_ops_gate 的夹具测的是**硬门**（契约/重建/写权），
+    # 里面当然没有 mcp 调用 → 本门必然拦一次 → 硬门用例全红。
+    # 默认**开**（真臂有效：实测 MCP 0→1），只在测试里关。
+    if str(os.environ.get("OPS_GATE_TOOL_GATE") or "").lower() in ("off", "0", "false"):
+        return ALLOW, ""
     if (payload.get("tool_name") or "") != "Bash":
         return ALLOW, ""
     cmd = str((payload.get("tool_input") or {}).get("command") or "")
@@ -892,12 +898,6 @@ def main():
     if name and name != "PreToolUse":
         return ALLOW
     payload = _normalize_payload(payload)
-    # 调用型门：run 之前必须先落地一次 MCP 工具调用（只拦一次）
-    _tgrc, _tgwhy = _tool_gate(payload)
-    if _tgrc == BLOCK:
-        print(_tgwhy, file=sys.stderr)
-        _emit_decision(_tgwhy)
-        return BLOCK
     # 证据门：报告落盘时必须引用工具输出（只拦一次）
     _egrc, _egwhy = _evidence_gate(payload)
     if _egrc == BLOCK:
@@ -950,6 +950,15 @@ def main():
         print(reason, file=sys.stderr)
         _emit_decision(reason)
         return BLOCK
+    # 调用型门：**必须放在所有硬门之后** —— 它是软约束（只拦一次、可重试放行），
+    # 不该抢在契约/精度/写权边界这些硬门之前判。
+    # 实测（2026-12-03）：放开头会拦掉 7 个 test_ops_gate 用例（它们测的是硬门）。
+    if rc != BLOCK:
+        _tgrc, _tgwhy = _tool_gate(payload)
+        if _tgrc == BLOCK:
+            print(_tgwhy, file=sys.stderr)
+            _emit_decision(_tgwhy)
+            return BLOCK
     if msg:
         print(msg, file=sys.stderr)
     if rc == BLOCK and msg:
