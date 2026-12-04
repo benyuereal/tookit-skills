@@ -1594,6 +1594,111 @@ def _target_shapes(defaults):
     return shapes or ([single] if single else [])
 
 
+def _known_variant_tags(card) -> set:
+    """卡的已注册变体名（`_common.py` 的 `VARIANTS` 元组 + `HIP_VARIANTS` 字典）。
+
+    只读、拿不到返回空集 —— 调用方据此决定「能不能按已知变体放行」。
+    """
+    names = set()
+    p = Path(str(card)) / "_common.py"
+    try:
+        txt = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return names
+    for pat in (r"(?m)^VARIANTS\s*=\s*\(([^)]*)\)",
+                r"(?m)^HIP_VARIANTS\s*=\s*\{([^}]*)\}"):
+        m = re.search(pat, txt)
+        if m:
+            names.update(re.findall(r"[\"']([A-Za-z0-9_.\-]+)[\"']", m.group(1)))
+    return names
+
+
+def _synth_calibration_candidate(card, cands, tag) -> dict:
+    """为「**已注册变体**但不在候选队列」的 tag 合成一个 calibration 候选。
+
+    ## 为什么（真臂 attempt-13 实测，2026-12-05）
+
+    persist 回写写了三件里的两件半：`baselines/<tag>.py` + `variants/<tag>.json`
+    + `_common.py` 注册 —— **没写 `candidates.yaml` 条目**。于是引擎拒跑自己的冠军：
+    「不在 candidates.yaml 的队列里」；agent 只能现场补 direction/expect/action_class
+    才能测（实测花了约 2 分钟）。这是 D25 的第二半。
+
+    ## 语义边界（不越权）
+
+    `purpose=calibration` —— 与 bootstrap 的 `baseline-ref` 同口径：
+    **不声称优化收益、不消耗方向预算**，记录里带 `source=engine:known-variant-certify`
+    可审计。要当优化候选，仍需正式写进 `candidates.yaml`。
+    """
+    bound = str((cands.get("bottleneck") or {}).get("bound") or "")
+    allowed = BOUND_ACTIONS.get(bound)
+    if not allowed:
+        allowed = set().union(*BOUND_ACTIONS.values()) if BOUND_ACTIONS else set()
+    action = sorted(allowed)[0] if allowed else "improve-locality"
+    dirs = {str(x.get("id")) for x in (cands.get("directions") or [])
+            if isinstance(x, dict)}
+    direction = "baseline" if "baseline" in dirs else (
+        sorted(dirs)[0] if dirs else "baseline")
+    return {
+        "id": str(tag),
+        "status": "pending",
+        "priority": 1,
+        "direction": direction,
+        "action_class": action,
+        "purpose": "calibration",
+        "source": "engine:known-variant-certify",
+        "counts_as_optimization": False,
+        "expect": "certify：复测已持久化的冠军变体（不声称新收益）",
+        "cost_account": {
+            "saves": "不声称收益（certify 用途）",
+            "adds": "无：直接跑已注册变体，不改代码",
+            "fits": "不适用",
+            "verdict": "neutral",
+            "basis": "引擎自动登记：%s 在 _common.VARIANTS 里但不在候选队列" % tag,
+        },
+        "change_scope": "不改代码：直接跑 _common.VARIANTS 里已登记的 %s" % tag,
+        "expected_evidence": "runs/loop 里出现 tag=%s 的同批 A/B 实测" % tag,
+        "precise_target_evidence": "runs/loop/*.jsonl 里 tag=%s 的 cand_ms/base_ms" % tag,
+        "_auto_synth": True,
+    }
+
+
+def _autosynth_known_variants(card, cands, declared, tags, refuted=()) -> list:
+    """把 tags 里「已知变体但未登记」的补进 `cands`/`declared`；返回补上的列表。
+
+    幂等：已声明或已判死的 tag 不动。
+    """
+    added = []
+    known = _known_variant_tags(card)
+    for tag in tags:
+        t = str(tag)
+        if t in declared or t in set(refuted or ()):
+            continue
+        if t not in known:
+            continue
+        cand = _synth_calibration_candidate(card, cands, t)
+        cands.setdefault("candidates", []).append(cand)
+        declared[t] = cand
+        added.append(t)
+    return added
+
+
+def _self_compare_problem(tags, base, explicit_base=None) -> str:
+    """候选 == 当前 base（且没显式指定对照）时的问题文案；空 = 没问题。
+
+    为什么（真臂 attempt-13 实测）：base 被提升成 impl-hip 后，agent 又跑
+    `run impl-hip` —— 自己跟自己比，判 INCONCLUSIVE（−0.24% 在噪声内），
+    既不能 claim 也不能交付，白烧一轮。这里提前拦住并给可执行出路。
+    """
+    if not base or explicit_base:
+        return ""
+    same = [str(t) for t in (tags or ()) if str(t) == str(base)]
+    if not same:
+        return ""
+    return ("候选 %s 就是**当前基线**（base=%s）—— 自己跟自己比只会得到 "
+            "INCONCLUSIVE。要么 `--base-impl <对照>` 明确对照，要么直接做"
+            "下一层候选（换结构/换语言/新方向）。" % ("、".join(same), base))
+
+
 def _card_variant_names(card):
     """卡的已知变体名集合（candidates.yaml 的 `variant` + `defaults.base` +
     `_common.py::VARIANTS`）。拿不到就返回空集（调用方据此不校验）。
@@ -4788,9 +4893,19 @@ def _bench_std_roots(card):
         cwd = Path.cwd().resolve()
         card_p = Path(card).resolve()
         repo = Path(__file__).resolve().parents[3]
-        # ① cwd：只要不是仓库根、也不是卡目录本身
-        if cwd not in (card_p, repo):
+        # ① cwd —— **不再排除仓库根**。
+        #
+        # 原来写的是 `if cwd not in (card_p, repo)`，本意是「仓库根不是交付物位置」。
+        # 但 `next` 给的命令就是 `--bench-std results/bench_std.json`，而 agent
+        # 几乎总在仓库根执行 → 文件真落在 `<repo>/results/bench_std.json`，
+        # 而这里刚好把它排除掉 ⇒ `_five_tuple_of` 永远读不到 ⇒ 记录缺五元组
+        # ⇒ `is_first_champion()` 判 False ⇒ **冠军链不可达**（实测 op-silu-mul）。
+        #
+        # 保留排除的只有卡目录本身（`--bench-std` 写进卡内时由 ② 覆盖）。
+        if cwd != card_p:
             out.append(cwd / "results" / "bench_std.json")
+        if repo != cwd and repo != card_p:
+            out.append(repo / "results" / "bench_std.json")
     except (OSError, ValueError):
         pass
     # ② 卡内
@@ -5091,6 +5206,14 @@ def cmd_run(a):
             # 去拦它；记录里 forced=true 留痕，事后能查出是谁把死马又跑了一遍
             forced.add(tag)
         elif tag not in declared:
+            _added = _autosynth_known_variants(card, cands, declared, [tag], refuted)
+            if _added:
+                print("[calibration] %s 是卡的**已注册变体**（_common.py::VARIANTS），"
+                      "但不在 candidates.yaml 队列里 → 本次已按 **calibration** 自动登记："
+                      "不声称优化收益、不消耗方向预算（与 bootstrap 的 baseline-ref 同口径）。"
+                      "要把它当优化候选，仍需正式写进 candidates.yaml。"
+                      % "、".join(_added), flush=True)
+                continue
             print(_c("拒绝跑 %s：不在 candidates.yaml 的队列里。先把它写进队列"
                      "（带 direction + expect），再跑 —— 没登记的实验记账无从谈起。" % tag, WARN))
             return 2
@@ -5189,6 +5312,12 @@ def cmd_run(a):
     print("base：%s（provenance=%s）—— %s"
           % (_base_res.get("base") or "未定", _base_res.get("provenance"),
              _base_res.get("reason") or ""), flush=True)
+    # 自己跟自己比 = 必然 INCONCLUSIVE（真臂 attempt-13 实测）
+    _selfcmp = _self_compare_problem(a.tags, _base_res.get("base"),
+                                     getattr(a, "base_impl", None))
+    if _selfcmp:
+        print(_c("拒绝跑：" + _selfcmp, WARN))
+        return 2
     _calib = bool(a.tags) and all(
         (declared.get(t) or {}).get("purpose") == "calibration" for t in a.tags)
     _check_base_role(card, d, calibration=_calib)
@@ -5602,6 +5731,11 @@ def cmd_run(a):
             _rec = {
                 "ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "card": card.name,
                 "tag": v["tag"], "skv": run.get("skv"),
+                # ★ 2026-12-05：候选 id 与被跑的变体名**不是一回事**，两者都要记。
+                # `tag` 一直是变体名（历史原因，下游按它建索引）；而 `ablate`
+                # 要找的是候选 id（`<冠军>-no-<方法>`）。只记变体名时，消融件
+                # 跑过也认不出来（实测 op-silu-mul 的 split-2）。
+                "candidate": _cid_of(v["tag"]) or v["tag"],
                 "direction": (declared.get(_cid_of(v["tag"])) or {}).get("direction"),
                 # 2026-12-03 修：原来写 `ab.get("shape", {})` 是整个 dict，
                 # 但账本 schema 的 `shape` 是**字符串档位名**（见 4747 行的 shape_key）。
