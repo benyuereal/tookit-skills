@@ -177,6 +177,7 @@ GROUPS = [
         ("scripts/surface_levels.py", "surfaces.yaml 的 level 分布统计（判据脚本）"),
         ("scripts/check_data_contract.py", "数据契约验收：docs/DATA-CONTRACT-AUDIT.md §五 10 条判据的可执行版"),
         ("scripts/scaffold_p0_variant.py", "P0 换库脚手架：给换库候选生成可填的实现文件 + 两处注册说明"),
+        ("scripts/gen_level_candidates.py", "按 P1/P2/P3/P4 层级从 surfaces.yaml 生成候选"),
     ]),
 ]
 

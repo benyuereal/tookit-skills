@@ -59,11 +59,32 @@ SURFACES_FALLBACK = (
 
 
 def load_surfaces():
-    """可用的攻击面 id 列表。表读不到才用兜底（兜底也会被打印出来）。"""
+    """可用的攻击面 id 列表。表读不到才用兜底（兜底也会被打印出来）。
+
+    只要 id 的调用方用这个（`explore.py` 等）；需要 `level` / `class` /
+    `transform` 的用 `load_surfaces_detail()`。
+    """
     d = card.read_yaml(SURFACES, {})
     ss = d.get("surfaces") if isinstance(d, dict) else d
     out = [s.get("id") for s in ss or [] if isinstance(s, dict) and s.get("id")]
     return out or list(SURFACES_FALLBACK)
+
+
+def load_surfaces_detail() -> list:
+    """攻击面**完整条目**（id / level / class / transform / legality …）。
+
+    ## 为什么需要（2026-12-04）
+
+    生成侧要把 surface 变成候选，而候选必须带 `level`（P0–P4）——
+    `load_surfaces()` 只返回 id，level 在这一处被丢掉了，
+    于是「按层调度」在生成侧就断了（全仓候选 level 分布曾是 {None:75, P0:5}）。
+
+    返回 list[dict]；表读不到返回 []（**不编兜底** —— 兜底没有 level，
+    编一套假的 level 分布比没有更糟）。
+    """
+    d = card.read_yaml(SURFACES, {})
+    ss = d.get("surfaces") if isinstance(d, dict) else d
+    return [dict(s) for s in (ss or []) if isinstance(s, dict) and s.get("id")]
 
 
 def _rec_shape_name(rec):

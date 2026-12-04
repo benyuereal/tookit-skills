@@ -8,9 +8,9 @@
     python3 loop.py -C <算子卡目录> queue
     python3 loop.py -C <算子卡目录> run maxn32 [--skv 32768 131072]
     python3 loop.py -C <算子卡目录> report
-    python3 loop.py -C <算子卡目录> impl-broken <tag> --why "锚点只改到一个 body，算错"
-    python3 loop.py -C <算子卡目录> direction-refuted <tag> --why "机制：合并 buffer ⇒ 生命周期重叠 ⇒ 溢出"
-    python3 loop.py -C <算子卡目录> direction-refuted --direction fuse-kv-splits --why "结构上不可能"
+    python3 loop.py -C <算子卡目录> impl-broken <tag> --reason "锚点只改到一个 body，算错"
+    python3 loop.py -C <算子卡目录> direction-refuted <tag> --reason "机制：合并 buffer ⇒ 生命周期重叠 ⇒ 溢出"
+    python3 loop.py -C <算子卡目录> direction-refuted --direction fuse-kv-splits --reason "结构上不可能"
     python3 loop.py -C <算子卡目录> verify --tag <tag>
 
 完成判定由**外部命令**裁决，不由模型口述：
@@ -415,13 +415,34 @@ def _bound_map():
 
 
 def _class_of(direction):
-    """direction(surface id) → class。来自 class_members 的反查表。"""
-    # references/ 是**知识**，留在 skills/op-optimize/ 下（见 docs/ENGINE.md 模块表）；
-    # engine 只读它。原先写 Path(__file__).parent 是因为实现和知识同目录，
-    # 迁移后 engine 在 Plugins/ops/engine/，必须显式跨目录。
-    p = Path(__file__).resolve().parents[1] / "skills" / "op-optimize" / "references" / "bound-to-class.yaml"
+    """direction(surface id) → class。
+
+    ## 真源顺序（2026-12-04 修）
+    ① **`surfaces.yaml` 的 `class` 字段** —— 权威。每条手法本来就写了 class，
+       而这张表还带 level/check/transform，是完整知识。
+    ② `bound-to-class.yaml` 的 `class_members` —— 历史反查表，只作兜底
+       （兼容不在 surfaces 里的老 direction id）。
+
+    为什么改成这个顺序：两份定义已经漂移过 —— `class_members` 漏了
+    `epilogue-expansion` / `lds-read-form` / `mls-path` / `vmem-vector-width`
+    四条，导致这 4 条手法生成的候选被归因门判「不在 surfaces.yaml 里」
+    （其实在，只是反查表没收录），**P3/P4 阶梯直接断在这里**。
+    现在以 surfaces.yaml 为准，`class_members` 补全并当派生视图（有测试守着一致）。
+    """
+    base = Path(__file__).resolve().parents[1] / "skills" / "op-optimize" / "references"
+    # ① 权威：surfaces.yaml 自带 class
     try:
-        d = _CARD.read_yaml(p, {})
+        sd = _CARD.read_yaml(base / "surfaces.yaml", {})
+        items = sd if isinstance(sd, list) else (sd.get("surfaces") or [])
+        for it in items:
+            if isinstance(it, dict) and str(it.get("id")) == str(direction):
+                cls = str(it.get("class") or "").strip()
+                return cls or None
+    except Exception:                                            # noqa: BLE001
+        pass
+    # ② 兜底：class_members（历史 id）
+    try:
+        d = _CARD.read_yaml(base / "bound-to-class.yaml", {})
     except Exception:                                            # noqa: BLE001
         return None
     for cls, ids in (d.get("class_members") or {}).items():
@@ -506,6 +527,14 @@ def bottleneck_problems(cands, tags=None, card=None):
             continue
         d = c.get("direction")
         if not d:
+            continue
+        # ★ P0 换库豁免（2026-12-04）：它的瓶颈证据在 registry 的 coverage 里，
+        # 不在 surfaces.yaml（换库没有对应的攻击面 id，这是 schema 的边界，不是
+        # 候选漏写）。三条同时满足才放行：level=P0 + library + coverage 非空。
+        # 缺任何一条仍按原规则挡（没有 coverage 的换库才是真没归因）。
+        if (str(c.get("level") or "").upper() == "P0"
+                and str(c.get("library") or "").strip()
+                and isinstance(c.get("coverage"), dict) and c.get("coverage")):
             continue
         cls = _class_of(str(d))
         if cls is None:
@@ -891,7 +920,7 @@ def is_noise_record(rec):
     """这条记录是不是「噪声过大、未形成决策」。"""
     if str(rec.get("decision")) != "INCONCLUSIVE":
         return False
-    why = str(rec.get("why") or "")
+    why = str(rec.get("reason") or "")
     return "本轮不可信" in why and "噪声" not in why or "MAD/median" in why
 
 
@@ -1651,7 +1680,7 @@ def _resolve_run_base(card, defaults, explicit=None, promoted=None):
         "unknown_shapes": unknown_shapes,
         "declared": declared or None,
         "source": None,
-        "why": "",
+        "reason": "",
         "injectable": False,
     }
     if known and shapes and not matched:
@@ -1665,37 +1694,37 @@ def _resolve_run_base(card, defaults, explicit=None, promoted=None):
     if explicit:
         res["base"] = str(explicit).strip()
         res["provenance"] = BASE_PROVENANCE_OVERRIDE
-        res["why"] = ("本轮 base 由 agent 显式指定（--base-impl %s），不是引擎从 "
+        res["reason"] = ("本轮 base 由 agent 显式指定（--base-impl %s），不是引擎从 "
                       "knowledge 选的最强" % res["base"])
     elif promoted and promoted.get("base"):
         res["base"] = str(promoted["base"]).strip()
         res["provenance"] = BASE_PROVENANCE_PROMOTED
         res["source"] = str(artifact_dir(card) / "runs" / "loop" / "base.json")
-        res["why"] = "本轮 base 取引擎上一轮晋升的基线（runs/loop/base.json）"
+        res["reason"] = "本轮 base 取引擎上一轮晋升的基线（runs/loop/base.json）"
     elif len(variants) == 1:
         res["base"] = variants[0]
         res["provenance"] = BASE_PROVENANCE_BEST
         _hit = sorted(matched)[0]
         res["source"] = "knowledge/best_known.json#best.%s" % _hit
-        res["why"] = ("本轮 base 取 knowledge/best_known.json 的当前最强：%s"
+        res["reason"] = ("本轮 base 取 knowledge/best_known.json 的当前最强：%s"
                       "（%s, %.4f ms）" % (variants[0], _hit, matched[_hit]["ms"]))
     elif declared:
         res["base"] = declared
         res["provenance"] = BASE_PROVENANCE_TASK
-        res["why"] = ("knowledge 里没有可直接用于本轮各档的单一当前最强 → 退回"
+        res["reason"] = ("knowledge 里没有可直接用于本轮各档的单一当前最强 → 退回"
                       "卡声明的题目基线 %s（判定会降级成 %s）"
                       % (declared, DECISION_VS_TASK_BASELINE))
     else:
-        res["why"] = ("既没有 knowledge 当前最强、卡也没声明 base —— 本轮 base "
+        res["reason"] = ("既没有 knowledge 当前最强、卡也没声明 base —— 本轮 base "
                       "不明，判定只能记 %s" % DECISION_VS_TASK_BASELINE)
     if unknown_shapes:
-        res["why"] += ("；%s 在 knowledge 里没有已知最强（未测），该档不能声称"
+        res["reason"] += ("；%s 在 knowledge 里没有已知最强（未测），该档不能声称"
                        "打赢了当前最强" % ", ".join(unknown_shapes))
     # 多档的最强不是同一个实现 → 一个 --base 覆盖不了所有档，退回题目基线并降级。
     if not explicit and not promoted and len(variants) > 1:
         res["base"] = declared or res["base"]
         res["provenance"] = BASE_PROVENANCE_TASK
-        res["why"] = ("本轮各 shape 的当前最强不是同一个实现（%s）—— 单一 base "
+        res["reason"] = ("本轮各 shape 的当前最强不是同一个实现（%s）—— 单一 base "
                       "无法同时对齐，退回题目基线 %s（判定降级）"
                       % (", ".join("%s=%s" % (s, matched[s]["variant"])
                                    for s in sorted(matched)), res["base"]))
@@ -1972,7 +2001,7 @@ def _scenarios_json(table):
                 "status": "SEALED" if sealed else "OPEN",
                 "sealed": sealed,
                 "refutes": int(info.get("refutes") or 0),
-                "why": item.get("why"),
+                "reason": item.get("reason"),
                 "check": item.get("check"),
             })
         entry = {"id": s.get("id"), "statement": s.get("statement"),
@@ -2001,7 +2030,7 @@ def cmd_enumerate(a):
         scs = load_scenarios()
         if not scs:
             if _want_json(a):
-                _json_line(json.dumps({"ok": False, "why": "没有 scenarios.yaml"},
+                _json_line(json.dumps({"ok": False, "reason": "没有 scenarios.yaml"},
                                       ensure_ascii=False))
             else:
                 print("没有 scenarios.yaml")
@@ -2025,7 +2054,7 @@ def cmd_enumerate(a):
         print(_c("找不到 %s" % SURFACES_PATH, WARN), file=sys.stderr)
         if _want_json(a):
             _json_line(json.dumps({"ok": False,
-                                   "why": "找不到 %s" % SURFACES_PATH},
+                                   "reason": "找不到 %s" % SURFACES_PATH},
                                   ensure_ascii=False))
         return 2
 
@@ -2220,7 +2249,7 @@ def _enumerate_by_scenario(a):
     if s is None:
         print(_c("未知场景 %r；可用：%s" % (a.scenario, sorted(scs)), WARN))
         if _want_json(a):
-            _json_line(json.dumps({"ok": False, "why": "unknown scenario",
+            _json_line(json.dumps({"ok": False, "reason": "unknown scenario",
                                    "scenario": a.scenario,
                                    "available": sorted(scs)}, ensure_ascii=False))
         return 2
@@ -2236,7 +2265,7 @@ def _enumerate_by_scenario(a):
         sid = item.get("id")
         info = table.get(sid)
         state = "SEALED" if (info and info["exhausted"]) else "OPEN"
-        line = "%-4d %-18s %-6s %s" % (i, sid, state, item.get("why", ""))
+        line = "%-4d %-18s %-6s %s" % (i, sid, state, item.get("reason", ""))
         print(_c(line, WARN) if state == "SEALED" else line)
         if state == "SEALED":
             print("     └ 已封（证伪 %d 次）——本场景跳过它" % info["refutes"])
@@ -2249,8 +2278,8 @@ def _enumerate_by_scenario(a):
         if er.get("applies_when"):
             print("  适用条件 %s" % er["applies_when"])
         print("  决策     %s" % er.get("decision", ""))
-        if er.get("why"):
-            print("  理由     %s" % er["why"])
+        if er.get("reason"):
+            print("  理由     %s" % er["reason"])
         print("  注意     engine 级数字带 scope，不要当单算子结论引用")
 
     if s.get("dead_ends"):
@@ -2270,7 +2299,7 @@ def _enumerate_by_scenario(a):
                 "status": "SEALED" if sealed else "OPEN",
                 "sealed": sealed,
                 "refutes": int(info.get("refutes") or 0),
-                "why": item.get("why"),
+                "reason": item.get("reason"),
                 "check": item.get("check"),
             })
         out = {"card": a.card.name,
@@ -2499,7 +2528,7 @@ def _cmd_do(a):
     out = {"ok": True, "action": "do",
            "task_type": plan.get("task_type"),
            "next_action": plan.get("action"),
-           "why": plan.get("why"), "cmd": cmd,
+           "reason": plan.get("reason"), "cmd": cmd,
            "upstream": plan.get("upstream") or [],
            "downstream": plan.get("downstream") or [],
            "blocked_by": plan.get("blocked_by") or [],
@@ -2733,7 +2762,7 @@ def cmd_status(a):
         _lbl = {"run": "跑实验", "implement": "实现变体", "explore": "出题",
                 "baseline": "先测基线", "stop": "停止"}.get(_plan.get("action"),
                                                            _plan.get("action"))
-        print("下一步    %s —— %s" % (_lbl, str(_plan.get("why", ""))[:100]))
+        print("下一步    %s —— %s" % (_lbl, str(_plan.get("reason", ""))[:100]))
         print("命令      %s" % _plan.get("cmd", ""))
         # ★ stage 模板块（2026-12-03，业主设计）：role/rules/context/next 四段。
         # 必须传真实 _plan —— 传 None 会让字段全变「—」且 stage 误判 blocked（已实测）。
@@ -3015,7 +3044,7 @@ def cmd_status(a):
         # 机器读的摘要：调 status 的人（driver/CI）不用解析上面那些中文行。
         _json_line(json.dumps({
             "card": card.name,
-            "next": ({"action": _plan.get("action"), "why": _plan.get("why"),
+            "next": ({"action": _plan.get("action"), "reason": _plan.get("reason"),
                       "cmd": _plan.get("cmd")} if _plan else None),
             "candidates": {"pending": len(pend), "proposed": len(prop),
                            "refuted": len(cands["refuted"]),
@@ -3055,7 +3084,7 @@ def cmd_queue(a):
         mark = "已跑过" if c["id"] in done else ""
         print("%-3s %-22s [%s] %s" % (c.get("priority", "-"), c["id"],
                                       c.get("direction", "无方向"), c.get("hypothesis", "")))
-        for k in ("expect", "why", "evidence"):
+        for k in ("expect", "reason", "evidence"):
             if c.get(k):
                 print("      %-8s %s" % (k, c[k]))
         fails = c.get("fails") or []
@@ -3067,11 +3096,11 @@ def cmd_queue(a):
     if d.get("stalled"):
         print("\n# 停滞（变慢但结构变了 —— 可以当父代，方向未封）")
         for r in d["stalled"]:
-            print("%-22s %-28s %s" % (r["id"], r.get("what_changed", ""), r.get("why", "")))
+            print("%-22s %-28s %s" % (r["id"], r.get("what_changed", ""), r.get("reason", "")))
     if d["refuted"]:
         print("\n# 已判死（别重开；机制比结论重要）")
         for r in d["refuted"]:
-            print("%-22s %-10s %s" % (r["id"], r.get("kind", "impl"), r.get("why", "")))
+            print("%-22s %-10s %s" % (r["id"], r.get("kind", "impl"), r.get("reason", "")))
     dw = done_when_problems(d)
     if dw:
         print()
@@ -4085,7 +4114,7 @@ def _keep_better(path, doc):
         if o_ms < n_ms:                # 磁盘上的更快 -> 留它
             kept.append({"uuid": r.get("uuid"), "kept_ms": o_ms,
                          "discarded_ms": n_ms,
-                         "why": "磁盘上更快，拒绝用更慢的结果覆盖交付物"})
+                         "reason": "磁盘上更快，拒绝用更慢的结果覆盖交付物"})
             r.update({k: o.get(k) for k in
                       ("median_ms", "min_ms", "iters", "warmup", "l2_flush_bytes")
                       if k in o})
@@ -4270,7 +4299,7 @@ def _base_health(card, shape, base_ms):
     历史最好 0.2894（上臂）/ 任务线 0.2880 —— 慢 5%，是坏分母。
     对坏分母算 delta 会把「其实只慢 0.5%」放大成「慢 4.89%」。
     """
-    out = {"ok": True, "deviation_pct": None, "history_ms": None, "why": ""}
+    out = {"ok": True, "deviation_pct": None, "history_ms": None, "reason": ""}
     try:
         _b = float(base_ms)
     except (TypeError, ValueError):
@@ -4332,7 +4361,7 @@ def _base_health(card, shape, base_ms):
             out["deviation_vs_must_pct"] = round(dev2, 3)
             if dev2 > 3.0:
                 out["ok"] = False
-                out["why"] = ("本次重测分母 %.5f 比任务线 %.4f 慢 %.2f%% —— "
+                out["reason"] = ("本次重测分母 %.5f 比任务线 %.4f 慢 %.2f%% —— "
                               "整轮窗口偏慢，Δ 不可信（对任务线算只有 %+.2f%%）"
                               % (_b, _limit, dev2, (_limit / _b - 1.0) * 100.0))
         if best and out["ok"]:
@@ -4341,7 +4370,7 @@ def _base_health(card, shape, base_ms):
             out["deviation_pct"] = round(dev, 3)
             if dev > 3.0:
                 out["ok"] = False
-                out["why"] = ("本次重测分母 %.5f 比历史最好 %.5f 慢 %.2f%% —— "
+                out["reason"] = ("本次重测分母 %.5f 比历史最好 %.5f 慢 %.2f%% —— "
                               "疑似脏窗口，Δ 不可信" % (_b, best, dev))
     except Exception:                                 # noqa: BLE001
         pass
@@ -4399,7 +4428,7 @@ def write_report(out_path, card, rec, plan=None, floor=None, cmdline=""):
     if nxt:
         next_section = _report_fill(
             frags["wr_next"], next_action=nxt,
-            next_why=(plan or {}).get("why", ""),
+            next_why=(plan or {}).get("reason", ""),
             next_cmd=(plan or {}).get("cmd", ""))
     # ══ 2026-12-03 B 方案：evidence 段 + 逐档表 ══
     # 证据门从 Write/Edit 挪到这里：report 由引擎写，agent 没有 Write 事件，
@@ -4466,7 +4495,7 @@ def write_report(out_path, card, rec, plan=None, floor=None, cmdline=""):
         floor_section=floor_section,
         acc_block=acc_block,
         decision=d.get("decision"),
-        why=d.get("why"),
+        why=d.get("reason"),
         cmdline=(cmdline or _agent_cmd(
             "Plugins/ops/engine/loop.py",
             "-C %s run %s" % (card, d.get("tag")))),
@@ -4773,7 +4802,7 @@ def cmd_promote(a):
            "from": {"variant": info.get("from"), "ms": info.get("from_ms")},
            "to": {"variant": info.get("to"), "ms": info.get("to_ms")},
            "delta_pct": round(info.get("delta_pct") or 0.0, 1) if info else None,
-           "wrote": [], "why": why}
+           "wrote": [], "reason": why}
     if not ok:
         if getattr(a, "json_out", False):
             _json_line(json.dumps(out, ensure_ascii=False))
@@ -4840,7 +4869,7 @@ def _selfdev_precheck(card, cands, tags, forced=()):
                 text = _to_refuted(
                     text, r["tag"],
                     "cost_account 判 %s，不消耗实验轮次：%s"
-                    % (r["verdict"], r["why"]),
+                    % (r["verdict"], r["reason"]),
                     "cost_account", r.get("direction"))
             _write_candidates(p, text)
             for r in pre["refutations"]:
@@ -4848,10 +4877,10 @@ def _selfdev_precheck(card, cands, tags, forced=()):
                     "ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "card": card.name,
                     "tag": r["tag"], "direction": r.get("direction"),
                     "decision": "REFUTED_COST_ACCOUNT",
-                    "cost_account": r.get("cost_account"), "why": r["why"],
+                    "cost_account": r.get("cost_account"), "reason": r["reason"],
                 })
                 print(_c("已判 refuted（未跑实验）：%s —— cost_account=%s；依据：%s"
-                         % (r["tag"], r["verdict"], r["why"]), WARN))
+                         % (r["tag"], r["verdict"], r["reason"]), WARN))
             refuted_any = True
     for tag, ks in (pre.get("derived") or {}).items():
         print("note：%s 是 forge 生成的同方法超参变体，派生纪律字段 %s"
@@ -4897,7 +4926,7 @@ def cmd_run(a):
             kind = refuted[tag].get("kind", "impl")
             label = {"direction": "方向已证伪", "impl": "实现已判死"}.get(kind, "已判死")
             if not a.force:
-                print(_c("拒绝重跑 %s：%s —— %s" % (tag, label, refuted[tag].get("why", "")), WARN))
+                print(_c("拒绝重跑 %s：%s —— %s" % (tag, label, refuted[tag].get("reason", "")), WARN))
                 print("（确实有理由就加 --force，并在记录里写清楚为什么这次不一样）")
                 return 2
             # --force 是**显式否决**：这个 tag 已不在队列里，挂不上方向，就别拿方向预算
@@ -4991,7 +5020,7 @@ def cmd_run(a):
                  % (_base_res.get("base"), DECISION_VS_TASK_BASELINE), WARN))
     print("base：%s（provenance=%s）—— %s"
           % (_base_res.get("base") or "未定", _base_res.get("provenance"),
-             _base_res.get("why") or ""), flush=True)
+             _base_res.get("reason") or ""), flush=True)
     _calib = bool(a.tags) and all(
         (declared.get(t) or {}).get("purpose") == "calibration" for t in a.tags)
     _check_base_role(card, d, calibration=_calib)
@@ -5230,7 +5259,7 @@ def cmd_run(a):
                         "unbacked_number: %.6g ms（%s）\n"
                         "这个数没有引擎收据（runs/receipts/ 找不到同值 ±0.50%%）。\n"
                         "  reason=%s：%s"
-                        % (_m_c, _t_c, _r_c["reason"], _r_c["why"]), WARN), flush=True)
+                        % (_m_c, _t_c, _r_c["reason"], _r_c["reason"]), WARN), flush=True)
                 print(_c("[bench_std] ✗ 交付物拒写（fail-closed）：%d 个变体的数无收据"
                          % len(_bad_chk), WARN), flush=True)
                 return 2
@@ -5439,7 +5468,7 @@ def cmd_run(a):
                 "evidence_kind_source": _tol_meta.get("evidence_kind_source"),
                 "evidence_kind_frozen": True,
                 "tolerance_sha256": _tol_meta.get("sha256"),
-                "decision": decision, "why": why,
+                "decision": decision, "reason": why,
                 # A1：端到端质量门的完整证据（命令原文 + rc + 耗时 + 输出尾部）。
                 # None = 本轮没跑 e2e（不是「跑过且通过」）—— 消费方据此区分。
                 "e2e": _e2e_info,
@@ -5603,7 +5632,7 @@ def cmd_run(a):
                 if not _ev_ok:
                     _last = dict(_last or {})
                     _last["decision"] = "invalid:no_evidence"
-                    _last["why"] = _ev_why
+                    _last["reason"] = _ev_why
                     print(_c("⚠️ 证据门：%s" % _ev_why, WARN))
                 print("[report] 已生成 %s" % _p, flush=True)
             except Exception as _e:              # noqa: BLE001
@@ -5759,7 +5788,7 @@ def _probe_skip_notes(raw, stderr):
         for it in items or []:
             if isinstance(it, dict):
                 _add(it.get("name") or it.get("tag") or it.get("variant"),
-                     it.get("reason") or it.get("why") or it.get("message"))
+                     it.get("reason") or it.get("reason") or it.get("message"))
             elif isinstance(it, str):
                 m = re.match(r"^\s*(.+?)\s*(?:[:：]|——)\s*(.+)$", it)
                 if m:
@@ -5991,7 +6020,7 @@ def cmd_record(a):
     def _fail(why):
         print(_c(why, WARN))
         if _want_json(a):
-            _json_line(json.dumps({"ok": False, "why": why}, ensure_ascii=False))
+            _json_line(json.dumps({"ok": False, "reason": why}, ensure_ascii=False))
         return 2
 
     if not a.command:
@@ -6020,7 +6049,7 @@ def cmd_record(a):
         "cand_ms": a.ms, "mad": a.mad or 0.0,
         "delta_pct": delta,
         "decision": "RECORDED_EXTERNAL",
-        "why": "由 agent 自行测量后经 `record` 记账；快慢与合理性由 `claim` 审计",
+        "reason": "由 agent 自行测量后经 `record` 记账；快慢与合理性由 `claim` 审计",
         "measure_mode": a.mode,
         "impl": a.impl,
         "command": a.command,
@@ -6105,7 +6134,7 @@ def cmd_claim(a):
         except Exception:                        # noqa: BLE001
             passed = False
         key = CLAIM_CHECK_KEYS.get(name, name)
-        checks.append({"key": key, "name": name, "passed": passed, "why": why})
+        checks.append({"key": key, "name": name, "passed": passed, "reason": why})
         if not passed:
             reasons.append(key)
             ok = False
@@ -6160,7 +6189,7 @@ def cmd_claim(a):
         _probs = ["五元组检查异常: %s" % e]
     checks.append({"key": "stamp", "name": "数字五元组完整",
                    "passed": not _probs,
-                   "why": ("齐全，可进比较表" if not _probs
+                   "reason": ("齐全，可进比较表" if not _probs
                            else "缺：%s —— 不阻断 claim，但不可进入比较表"
                            % "; ".join(_probs)),
                    "blocking": False})
@@ -6174,7 +6203,7 @@ def cmd_claim(a):
     print("审计 %s / %s（记录时间 %s）" % (a.card.name, a.tag, rec.get("ts")))
     print("")
     for c in checks:
-        print("  %s %-12s %s" % ("✓" if c["passed"] else "✗", c["name"], c["why"]))
+        print("  %s %-12s %s" % ("✓" if c["passed"] else "✗", c["name"], c["reason"]))
     print("")
     if ok:
         print("结论：**PASS** —— 这条结论可以进报告（五项性质齐全）")
@@ -6350,7 +6379,7 @@ def _to_refuted(text, tag, why, kind, direction=None):
     body = "  - id: %s\n    kind: %s\n" % (_scalar(tag), _scalar(kind))
     if direction:
         body += "    direction: %s\n" % _scalar(direction)
-    body += "    why: %s\n    on: %s\n" % (_yaml_scalar(why), time.strftime("%Y-%m-%d"))
+    body += "    reason: %s\n    on: %s\n" % (_yaml_scalar(why), time.strftime("%Y-%m-%d"))
     m = re.search(r"(?m)^refuted:[ \t]*$\n?", text)
     if not m:
         text = text.rstrip("\n") + "\nrefuted:\n" + body
@@ -6377,7 +6406,7 @@ def _to_stalled(text, tag, why, what_changed, direction=None, ratio=None):
     if ratio is not None:
         body += "    ratio_vs_parent: %s\n" % _yaml_scalar(str(ratio))
     body += "    what_changed: %s\n" % _yaml_scalar(what_changed)
-    body += "    why: %s\n    on: %s\n" % (_yaml_scalar(why), time.strftime("%Y-%m-%d"))
+    body += "    reason: %s\n    on: %s\n" % (_yaml_scalar(why), time.strftime("%Y-%m-%d"))
     m = re.search(r"(?m)^stalled:[ \t]*$\n?", text)
     if not m:
         # stalled 段放在 refuted 之前（保持「越靠上越可用」的阅读顺序）
@@ -6424,7 +6453,7 @@ def cmd_impl_broken(a):
         print(_c("拒绝：%s 不在 candidates 段里（先把它写进队列，再谈失败次数）" % a.tag, WARN))
         return 2
     fails = list(cand.get("fails") or [])
-    fails.append("%s %s" % (time.strftime("%Y-%m-%d"), a.why))
+    fails.append("%s %s" % (time.strftime("%Y-%m-%d"), a.reason))
     n = len(fails)
     direction = cand.get("direction")
     text = p.read_text()
@@ -6436,7 +6465,7 @@ def cmd_impl_broken(a):
     append_record(card, {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "card": card.name, "tag": a.tag,
         "direction": direction, "decision": "IMPL_BROKEN", "n": n,
-        "exhausted": dead, "why": a.why,
+        "exhausted": dead, "reason": a.reason,
     })
     if dead:
         print("%s 连挂 %d 次 ⇒ 这个实现判死（已进 refuted，kind=impl）。" % (a.tag, n))
@@ -6498,16 +6527,16 @@ def cmd_direction_refuted(a):
     text = _set_field(text, _item_block(text, "directions", str(dir_id)), 4, "refutes", refutes)
     text = _set_field(text, _item_block(text, "directions", str(dir_id)), 4, "status", status)
     if cand is not None:
-        text = _to_refuted(text, a.tag, a.why, "direction", str(dir_id))
+        text = _to_refuted(text, a.tag, a.reason, "direction", str(dir_id))
     _write_candidates(p, text)
     append_record(card, {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "card": card.name, "tag": a.tag,
         "direction": str(dir_id), "decision": "DIRECTION_REFUTED",
-        "refutes": refutes, "exhausted": refutes >= MAX_DIRECTION_REFUTES, "why": a.why,
+        "refutes": refutes, "exhausted": refutes >= MAX_DIRECTION_REFUTES, "reason": a.reason,
         # 两证据门的原始证据随记录落账（事后能查「凭什么否的」）
         "evidence": [str(x) for x in (getattr(a, "evidence", None) or [])],
     })
-    print("方向 %s 已证伪 %d/%d —— %s" % (dir_id, refutes, MAX_DIRECTION_REFUTES, a.why))
+    print("方向 %s 已证伪 %d/%d —— %s" % (dir_id, refutes, MAX_DIRECTION_REFUTES, a.reason))
     if refutes >= MAX_DIRECTION_REFUTES:
         print(_c("方向 %s 已封：loop.py 不再受理 direction=%s 的任何候选。"
                  "下一个候选必须来自 op-constrain 重定后的约束。" % (dir_id, dir_id), WARN))
@@ -6537,13 +6566,13 @@ def cmd_stalled(a):
     direction = a.direction or (cand or {}).get("direction")
 
     text = p.read_text()
-    text = _to_stalled(text, a.tag, a.why, what_changed, direction,
+    text = _to_stalled(text, a.tag, a.reason, what_changed, direction,
                        ratio=getattr(a, "ratio", None))
     _write_candidates(p, text)
     append_record(card, {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "card": card.name, "tag": a.tag,
         "direction": direction, "decision": "STALLED",
-        "what_changed": what_changed, "why": a.why,
+        "what_changed": what_changed, "reason": a.reason,
         "ratio_vs_parent": getattr(a, "ratio", None),
     })
     print("候选 %s 已记入 stalled（结构变了：%s）" % (a.tag, what_changed))
@@ -6680,7 +6709,10 @@ def apply_e2e_decision(decision, e2e_cmd, card, variant=""):
         return d, None, ""
     ok, info = run_e2e_gate(card, cmd, variant=variant)
     if ok:
-        return ("ACCEPTED", info,
+        # 判定名从 decisions 取（单点定义）—— 不在两处各写一遍字面量
+        _dm = _engine("decisions")
+        _verified = str(getattr(_dm, "E2E_VERIFIED", "ACCEPTED")) if _dm else "ACCEPTED"
+        return (_verified, info,
                 "；端到端质量门通过（e2e rc=0，%.1fs）—— 已转正"
                 % (info.get("duration_s") or 0))
     return ("REJECTED_ACCURACY", info,
@@ -6778,7 +6810,7 @@ def _cmd_toolbox(a):
         print("[bad] selfcheck：%d/%d 条不通：" % (len(r["bad"]), r["n"]),
               file=sys.stderr)
         for b in r["bad"]:
-            print("  ✗ %-20s %s" % (b.get("id"), b.get("why")), file=sys.stderr)
+            print("  ✗ %-20s %s" % (b.get("id"), b.get("reason")), file=sys.stderr)
             if b.get("tail"):
                 print("      %s" % b["tail"], file=sys.stderr)
         return 1
@@ -6945,14 +6977,14 @@ def main():
 
     i = sub.add_parser("impl-broken", help="实现级失败：修实现，不耗方向预算")
     i.add_argument("tag")
-    i.add_argument("--why", required=True)
+    i.add_argument("--reason", required=True)
     i.add_argument("--json", action="store_true", dest="json_out",
                    help="末行输出 {ok,action,tag,why}")
 
     d = sub.add_parser("direction-refuted", help="方向级失败：回 constrain 重定约束")
     d.add_argument("tag", nargs="?")
     d.add_argument("--direction", help="直接点名方向（候选已不在队列里时用）")
-    d.add_argument("--why", required=True)
+    d.add_argument("--reason", required=True)
     d.add_argument("--evidence", action="append", default=[], metavar="TYPE:TEXT",
                    help="证否证据，可重复；至少两条**不同口径**（kernel:/e2e:/pmc:/isa:）"
                         "或一条 cost_account: 流量账。单一口径「更慢」不足以否方向")
@@ -6962,7 +6994,7 @@ def main():
     st = sub.add_parser("stalled",
                         help="变慢但结构变了：留作父代，不计方向预算、不封方向")
     st.add_argument("tag")
-    st.add_argument("--why", required=True, help="为什么这次更慢（机制）")
+    st.add_argument("--reason", required=True, help="为什么这次更慢（机制）")
     st.add_argument("--what-changed", required=True, dest="what_changed",
                     help="结构上变了什么（父代复用要看这个）")
     st.add_argument("--ratio", help="相对 parent 的耗时比（>1 表示更慢），有就写")
@@ -6972,7 +7004,7 @@ def main():
 
     f = sub.add_parser("refute", help=argparse.SUPPRESS)   # 已拆分，保留只为给出迁移提示
     f.add_argument("tag", nargs="?")
-    f.add_argument("--why")
+    f.add_argument("--reason")
     f.add_argument("--json", action="store_true", dest="json_out",
                    help="末行输出 {ok,action,tag,why}")
 
@@ -7079,7 +7111,7 @@ def main():
     finally:
         if not _JSON_EMITTED:
             _json_line(json.dumps({"ok": rc == 0, "action": a.cmd,
-                                   "tag": getattr(a, "tag", None), "why": why},
+                                   "tag": getattr(a, "tag", None), "reason": why},
                                   ensure_ascii=False))
         sys.stdout = real
         _REAL_STDOUT = None

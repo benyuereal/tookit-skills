@@ -2776,6 +2776,20 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
             print("[level] 待实现的都在已走完的层；别处有 %d 条更高层候选 → 先跑它们"
                   % len(_elsewhere), file=sys.stderr)
             todo = []
+    # ★ 低层优先**贯穿两阶段**（2026-12-04）：如果更低层已经有可跑的候选，
+    # 就先去跑它（⑤ ab_test），而不是继续实现更高层。
+    #
+    # 不修的话：引擎会把 P0–P4 五层**全实现一遍**才回来跑第一层 ——
+    # agent 时间全花在写代码上，而且高层可能根本不需要做（P0 换库可能就够了）。
+    if todo:
+        _low = []
+        for _x in pending:
+            if _x.get("variant") in variants and \
+                    str(_x.get("variant")) not in done_variants and \
+                    _level_rank(_x) < _level_rank(todo[0]):
+                _low.append(_x)
+        if _low:
+            todo = []        # 让 ⑤ ab_test 先跑更低层
     if todo:
         # ★ level 调度（2026-12-04）：**未走完的低层优先**。
         # 原来只按 priority 排 → 可能一上来就调 Triton 参数（P2），
