@@ -190,3 +190,18 @@ residency/layout/memory-path/isa-policy），而 shorten-max-chain 属 pipeline 
 本卡 `candidates.yaml` 的 bottleneck 块带 PMC 实测证据（DRAM 348 MB ÷ 1724 GB/s = 202 µs
 只占实耗 693 µs 的 29%）判 **mixed**。引擎原先无条件以 roofline.json 优先，
 把实测归因压掉 ⇒ pipeline 类候选全被拒。2026-12-05 改为「**带实测时间的源优先**」。
+
+## 九、2026-12-05 maxn32 的**适用边界**（反向证据，必须与 §八 一起读）
+
+| 档位 | 结果 | 口径 |
+|---|---|---|
+| S=32 / topk=2048 / SKV=32k | **−5.4%（engine ACCEPTED）** | event_isolated，base=hip-glm |
+| S=128（本卡默认档） | **四轮 AB/BA 比值 1.0011 / 0.9989 / 1.0013 / 0.9984，全在噪声门 1.0204 内 ⇒ 无可测收益** | event_isolated，同进程配对 |
+
+机制：S=32 的 grid 只有 64 CTA，恰好 1 轮填满 64 CU ⇒ 那个跨 lane
+`AllReduce<MaxOp>` 的等待**没有别的 CTA 可填**；S=128 有 4 轮，其它 CTA 的发射
+把这段时间吃掉了。⇒ 收益来自**占用粒度**，不是「指令更少」。
+
+**引用纪律**：写「maxn32 −5.4%」必须带 S=32；不得写成普适加速。
+生产 decode（M=32）落在小 S 侧，所以收益在真实场景里可用 —— 但那是 S=32 的功劳，
+不是这个 lever 的普适性。

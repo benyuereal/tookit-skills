@@ -7215,7 +7215,8 @@ def cmd_impl_broken(a):
     n = len(fails)
     direction = cand.get("direction")
     text = p.read_text()
-    text = _set_field(text, _cand_block(text, a.tag), 4, "fails", fails)
+    text = _set_field(text, _cand_block(text, a.tag),
+                      _entry_indent(text, "candidates", a.tag), "fails", fails)
     dead = n >= MAX_IMPL_FAILS
     if dead:
         text = _to_refuted(text, a.tag, "连挂 %d 次：%s" % (n, "；".join(fails)), "impl", direction)

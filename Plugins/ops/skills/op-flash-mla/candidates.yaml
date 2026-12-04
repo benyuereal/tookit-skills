@@ -7,6 +7,7 @@ methods:
     status: "todo"
 
 defaults:
+  base: hip-glm
   bench_args:
   - '--base'
   - 'hip-glm'
@@ -136,6 +137,16 @@ candidates:
     assert d['max_abs'] is not None and d['max_abs']<=1.0e-2 and d['cosine']>=0.9999,
     'maxn32 precision gate failed: %r'%d"
   adopted_on: 2026-12-05
+  scope_limit: >-
+    ONLY holds for small S (reverse evidence, 2026-12-05): at the S=128 anchor the
+    4-round AB/BA paired ratios are 1.0011 / 0.9989 / 1.0013 / 0.9984 (noise gate
+    1.0204) -- all inside noise, so this change produces NO measurable gain at S=128
+    and must not be cited as a general speedup. Mechanism: at S=32 the grid is 64 CTA
+    = one round filling 64 CU, so the AllReduce wait has nowhere to hide; at S=128
+    there are 4 rounds and other CTAs' issue fills that wait. The gain is bought by
+    occupancy granularity, not by fewer instructions. Production decode (M=32) sits on
+    the small-S side, so the win is real there. Evidence: runs/paired/20261205.jsonl
+
 - id: handwrite_mainloop
   refuted_evidence:
     - "kernel:ledger 二-20 —— num_stages 1 与 0 差异在噪声内，无流水重叠可买"
@@ -211,7 +222,8 @@ candidates:
   variant: mla-maxn32-e2e
   direction: shorten-max-chain
   parent_surface: barrier-width
-  status: pending
+  status: deferred
+  deferred_why: "被实测取代（2026-12-05）：本条的前提是「陈旧 running max 有精度代价，只能靠端到端不掉分来裁决」。但手写 HIP 版实测对 fp32 参考 max_abs=8.69e-04 / cos=0.9999979，与未改的 hip-glm 基线逐项相同 —— 陈旧上界只影响内部缩放 alpha，softmax 归一化后抵消。端到端门没有可测对象。真要做端到端，需要另立一条带模型路径与并发数的候选。"
   priority: 2
   hypothesis: maxn32 的精度代价在端到端评测上不可见
   reason: 它是本轮唯一进账，但非逐位一致，判据只能是 GPQA/HumanEval 不掉分
@@ -219,13 +231,16 @@ candidates:
   evidence: ledger §五
   expect_confidence: low
   expect_basis: 本条预期是**判据型**（多条件同时成立）或端到端指标，不是单一的"快了百分之几"。calibrate.py 无法把它折成数值比值，因此标 low —— 保留原文，不强行改成一个数（那会丢掉判据含义）。
+  fails:
+    - "2026-12-05 前提已被本次实测推翻，端到端没有可测对象：原假设是 maxn32 用陈旧 running max 会付精度代价，故判据只能是 GPQA/HumanEval 不掉分。但手写 HIP 版实测对 fp32 参考 max_abs=8.69e-04 / cosine=0.9999979，与未改的 hip-glm 基线完全相同（机制：陈旧上界只影响内部缩放 alpha，softmax 归一化后相互抵消）。⇒ 若要真端到端，另立一条带模型路径与并发数的 e2e 候选。"
 - id: prefill_fp8_bh64
   variant: mla-prefill-fp8-bh64
   expect_confidence: low
   expect_basis: "判据型：这条要回答的是「fp8 KV 的字节宽度能否把 prefill 从 22% 算力利用抬起来」，答案取决于 bh 与 h_q 的组合；给单一百分比会把两种结论混成一个数"
   direction: prefill-fp8-kv-bh64
   parent_surface: kv-byte-width
-  status: pending
+  status: deferred
+  deferred_why: "所需外部树在本机不存在（2026-12-05 核实：/workspace/fp8_mla/flashmla-fp8 与 flash_mla/cuda*.so 都没有）⇒ fp8-bh64 / fp8-bh64-qonly 两个变体也起不来。这是环境缺失，不是实现问题；补齐树后再开。"
   priority: 1
   hypothesis: |
     现役 flash_mla bf16 prefill（B_H=16、每 CTA 只算 1 个 query token）的算术强度只有 32 FLOP/B，
@@ -252,7 +267,8 @@ candidates:
   variant: mla-prefill-fp8kv-qbf16
   direction: fp8-kv-direct-read-qbf16
   parent_surface: kv-byte-width
-  status: pending
+  status: deferred
+  deferred_why: "同 prefill_fp8_bh64：依赖 /workspace/fp8_mla 树与 fp8 runner，本机均不存在（2026-12-05 核实）。decode 侧配方（Q bf16 + KV fp8 直读）已在 ledger §六 记录，prefill 实现需先有树。"
   priority: 1
   hypothesis: |
     prefill 现在走「fp8 cache → 上转 bf16 → bf16 kernel」，因为 flash_mla 的 sparse prefill
@@ -294,7 +310,8 @@ candidates:
   expect_basis: "判据型：这条只问「gather 是不是地板」，两种结果各自给出下一步；没有可预设的百分比"
   direction: prefill-gather-coalesce
   parent_surface: gather-transaction
-  status: pending
+  status: deferred
+  deferred_why: "依赖 prefill 档位的实测输入构造，而当前 shapes.yaml 的 prefill 档（prefill-8k / prefill-320k / prefill-glm53）在账本里都还是「未测」，本机也没有对应 bench_std 产物；先有基线才谈地板。"
   priority: 1
   hypothesis: |
     306 GB/s 是 kernel 抓得慢，还是 top-k gather 本身就这个地板？
@@ -309,7 +326,15 @@ candidates:
   parent_surface: barrier-width
   class: pipeline
   action_class: reduce-flops
-  status: pending
+  status: adopted
+  adopted_on: 2026-12-05
+  done_when: >-
+    python3 -I /workspace/tookit-skills/Plugins/ops/skills/op-flash-mla/bench/acc_probe.py
+    hip-glm-maxn32 --json /tmp/acc_maxn32_reg.json --s 32
+    && python3 -c "import json;d=json.load(open('/tmp/acc_maxn32_reg.json'))['qscale']['1']['rows'][0];
+    assert d['max_abs'] is not None and d['max_abs']<=1.0e-2 and d['cosine']>=0.9999,
+    'gate failed: %r'%d"
+  resolution: "2026-12-05 已落地：变换收进 dev/sparse_mla_hip_glm_maxn32.hip（两处 i_i_1 & 31 守卫，跳过跨 lane AllReduce<MaxOp>），以 hip-glm-maxn32 注册进 _common.VARIANTS。S=32/topk=2048/128k 实测 -5.4%（engine: ACCEPTED_VS_TASK_BASELINE），精度 max_abs=8.69e-04 / cos=0.9999979 与基线相同。本条要补的「可机器复跑」这一环已完成。"
   priority: 2
   variant: maxn32
   hypothesis: |
