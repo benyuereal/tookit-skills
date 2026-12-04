@@ -2517,6 +2517,18 @@ def cmd_next(a):
                                   % (_la, _la))
             for _r in (_rep.get("reasons") or [])[:3]:
                 _esc_lines.append("· " + str(_r))
+            # 语言档可用性：让 agent 知道哪档真能用（缺库/没权限的档要求它也做不到）
+            try:
+                _avail = _esc.available_languages() if _esc is not None else {}
+            except Exception:                                # noqa: BLE001
+                _avail = {}
+            if _avail:
+                _ok = [k for k, v in _avail.items() if v[0]]
+                _no = [("%s（%s）" % (k, str(v[1])[:40]))
+                       for k, v in _avail.items() if not v[0]]
+                _esc_lines.append("可用语言档：%s" % ", ".join(_ok))
+                if _no:
+                    _esc_lines.append("不可用：" + "；".join(_no))
             if _esc_lines:
                 print("\n强制晋升（**硬标准，不是建议**）：")
                 for _l in _esc_lines:

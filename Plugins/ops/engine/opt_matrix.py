@@ -527,8 +527,3 @@ def ceiling_blocks_escalation(card) -> tuple:
     if not hit:
         return False, ""
     return True, why + " ⇒ 不应再晋级 P 层（应收尾：交付 / 沉淀 / stop）"
-
-
-def matrix_for_level(level: str) -> dict:
-    """取某一层的传统手段定义（给 nextstep 渲染用）。"""
-    return STAGES.get(str(level).upper(), {})
