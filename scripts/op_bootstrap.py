@@ -667,15 +667,43 @@ def build_methods_skeleton(pattern):
     } for mid, desc in ids[:3]]
 
 
+#: 建卡阶段**不能**产出 `source=method_options` 候选的实测依据（2026-12-04 核对）。
+#:
+#: 任务 B1 要求「候选带 source=method_options + trigger_metric 的 PMC 实测值」。
+#: 在建卡这一刻，这三样都不存在：
+#:   ① **没有 PMC**：还没跑过任何 kernel。`scripts/method_options.py` 在
+#:      `metrics=None` 时对全部 31 条方法返回 `trigger_hit=False`，理由逐条是
+#:      「未采到该指标（不是命中，只是不知道）」（2026-12-04 实跑核对）。
+#:   ② **没有方法→方向的映射**：`method_registry.json` 的 31 个方法 id 与
+#:      `surfaces.yaml` 的 17 个方向 id 之间没有任何映射表；全仓 grep 方法 id
+#:      在 `surfaces.yaml` / `bottleneck-surfaces.yaml` 命中 **0**。没有它就无法把
+#:      方法落成 `candidates.yaml` 的 `direction`（loop.py 只认 surfaces id 或显式 class）。
+#:   ③ **没有 pattern 适配信息**：`bottleneck-surfaces.yaml` 的 6 个瓶颈块里
+#:      `pattern` / `family` / `level` 字段数均为 **0**
+#:      （`grep -cE '^\s+(pattern|family|level):'` 实测 = 0），无法按访问模式筛手法。
+#: ⇒ 按硬约束 1「不许用推断代替记录」，建卡时**不编方向**。第一个优化候选必须等
+#: roofline + PMC 采集之后，由 direction 阶段用 `method_options --metrics` 产出。
+BOOTSTRAP_NO_METHOD_OPTIONS_WHY = (
+    "建卡时无 PMC、无方法→方向映射、bottleneck-surfaces 无 pattern 字段；"
+    "按硬约束 1 不编方向，等 roofline + PMC 后由 direction 阶段用 "
+    "method_options --metrics 产出"
+)
+
+
 def build_candidates_yaml(name, pattern, bytes_mb, shape_names=None):
-    """建卡时生成一个**可跑的**候选队列。
+    """建卡时生成候选队列：**只有一条 calibration**，不产出优化候选。
 
-    只有一条 `baseline-ref`：它的作用是先把参考实现的实测值记下来
-    （`purpose: calibration`），不声称任何收益。之后的真实候选由
-    op-optimize 按方向补进来。
+    唯一一条 `baseline-ref` 的作用是先把参考实现的实测值记下来
+    （`purpose: calibration`），不声称任何收益。它显式标三件事，便于统计时排除：
+      · `source: bootstrap-calibration` —— 它不是 method_options 的产物；
+      · `counts_as_optimization: false` —— 不计入「优化候选」统计；
+      · `trigger_metric: null` + `trigger_reading.status: uncollected` ——
+        建卡时没有 PMC 读数，不是「采了但为 0」。
+    为什么建卡阶段给不出 `source=method_options` 的候选：见
+    `BOOTSTRAP_NO_METHOD_OPTIONS_WHY`（三条实测事实，不是判断）。
 
-    为什么必须有：`loop.py run` 会检查 tag 是否登记在 candidates.yaml，
-    空队列直接拒绝，建完卡也跑不起来。
+    为什么必须有这条 calibration：`loop.py run` 会检查 tag 是否登记在
+    candidates.yaml，空队列直接拒绝，建完卡连基线都跑不起来。
     """
     bound = {"elementwise": "memory", "elementwise-2in": "memory",
              "gather": "memory", "reduce": "memory",
@@ -722,6 +750,18 @@ def build_candidates_yaml(name, pattern, bytes_mb, shape_names=None):
             "class": {"memory": "residency", "compute": "pipeline",
                       "mixed": "residency"}.get(bound, "residency"),
             "purpose": "calibration",
+            # 来源与统计角色：B1 要求「候选带 source + trigger 读数」，而这条是
+            # **明确豁免的 calibration**。把三件事写成机器可读字段，统计脚本才能
+            # 把 calibration 从「优化候选」分母里剔掉，而不是靠 direction 猜。
+            "source": "bootstrap-calibration",
+            "counts_as_optimization": False,
+            # 没有 PMC 读数 ≠ 读数为 0：status=uncollected 明说「还没采」。
+            "trigger_metric": None,
+            "trigger_reading": {
+                "status": "uncollected",
+                "value": None,
+                "reason": BOOTSTRAP_NO_METHOD_OPTIONS_WHY,
+            },
             "variant": "ref-heavy",
             "expect": "仅取基线；不声称收益",
             # `expect` 是散文，`check_expect.py` 要求它要么是数值、
@@ -737,13 +777,131 @@ def build_candidates_yaml(name, pattern, bytes_mb, shape_names=None):
         # （16 张卡 0 张有它，实测整条后半段不可达）。骨架按本卡的访问模式
         # 从方法登记表里取，标 `status: todo`（还没试过，不是结论）。
         "methods": build_methods_skeleton(pattern),
+        # 机读的「本卡现在有没有优化候选」——不是散文，便于统计与门禁消费。
+        # count=0 是**设计事实**（建卡时无 PMC），不是「还没人补」。
+        "optimization_candidates": {
+            "available": False,
+            "count": 0,
+            "blocked_by": ["no_pmc_reading",
+                           "no_method_to_surface_map",
+                           "no_pattern_field_in_bottleneck_surfaces"],
+            "produced_by": "direction 阶段：scripts/method_options.py --metrics <PMC>",
+            "reason": BOOTSTRAP_NO_METHOD_OPTIONS_WHY,
+        },
         "refuted": [],
-        "note": ("由 op_bootstrap 生成。真实候选请按 op-optimize 的方向预算补进 "
-                 "candidates；baseline-ref 只用于校准。`methods:` 是消融用的"
-                 "改动清单骨架（status: todo），实测后改成这张卡真实做了什么。"),
+        "note": ("由 op_bootstrap 生成。**建卡阶段只产 calibration，不产优化候选**"
+                 "（无 PMC / 无方法→方向映射，见 baseline-ref.trigger_reading.reason）；"
+                 "真实候选由 direction 阶段在 roofline + PMC 之后用 "
+                 "`method_options --metrics` 产出，写入时带 source 与 trigger 读数。"
+                 "统计时用 `counts_as_optimization: false` 把 calibration 剔出分母。"
+                 "`methods:` 是消融用的改动清单骨架（status: todo），实测后改成"
+                 "这张卡真实做了什么。"),
     }
 
 
+def _is_optimization_candidate(c):
+    """这条候选是不是「声称要优化」（而不是校准/基线参照物）。
+
+    判据只用卡片里已有的字段，不猜：
+      · `purpose: calibration` → 不是
+      · `direction` / `action_class` 是 `baseline` → 不是（参照物，不是改动）
+    其余一律算优化候选 —— 宁可多查，不许漏查（漏查 = 编造的方向混进统计）。
+    """
+    if not isinstance(c, dict):
+        return False
+    if str(c.get("purpose") or "") == "calibration":
+        return False
+    if str(c.get("direction") or "") == "baseline":
+        return False
+    if str(c.get("action_class") or "") == "baseline":
+        return False
+    return True
+
+
+def optimization_candidate_problems(doc):
+    """B1 的数据契约：优化候选必须能追溯到 method_options + PMC 读数。
+
+    返回问题清单（空 = 合规）。三类判据，全部机检：
+
+      ① **优化候选**必须 `source: method_options`；
+      ② 必须带 `trigger_metric`（方法登记表里的指标名）与
+         `trigger_reading.status: measured` + 数值 `value`（PMC 实测）；
+          `status: uncollected` 只允许出现在 calibration 上；
+      ③ **校准/基线**必须显式 `counts_as_optimization: false`，
+         否则统计无法把「只取基线」从「优化候选」分母里剔掉 ——
+         这就是 B1 说的「baseline 候选只允许作为 calibration」。
+
+    为什么判据里要区分 measured / uncollected（而不是只看 value 是否为空）：
+    `method_options._trigger_hit` 对「没采到指标」返回 False 并明说
+    「不是命中，只是不知道」。把 uncollected 当成 0 读会把「没测」写成
+    「测了且不命中」，正是硬约束 1 禁止的以推断代替记录。
+    """
+    problems = []
+    cands = [c for c in (doc.get("candidates") or []) if isinstance(c, dict)]
+    for c in cands:
+        cid = str(c.get("id") or "?")
+        tr = c.get("trigger_reading") or {}
+        status = str(tr.get("status") or "")
+        if _is_optimization_candidate(c):
+            if str(c.get("source") or "") != "method_options":
+                problems.append(
+                    "候选 %s 是优化候选，但 source=%r（必须 method_options）"
+                    % (cid, c.get("source")))
+            if not str(c.get("trigger_metric") or "").strip():
+                problems.append(
+                    "候选 %s 是优化候选，但缺 trigger_metric（方法登记表的指标名）"
+                    % cid)
+            if status != "measured":
+                problems.append(
+                    "候选 %s 是优化候选，但 trigger_reading.status=%r（必须 measured）"
+                    "—— 没有 PMC 实测读数就不许作为优化候选进统计"
+                    % (cid, status or "缺"))
+            elif not isinstance(tr.get("value"), (int, float)) or isinstance(
+                    tr.get("value"), bool):
+                problems.append(
+                    "候选 %s 的 trigger_reading.status=measured，但 value=%r 不是数值"
+                    % (cid, tr.get("value")))
+        else:
+            if c.get("counts_as_optimization") is not False:
+                problems.append(
+                    "候选 %s 是校准/基线，但没写 counts_as_optimization: false —— "
+                    "统计无法把它剔出「优化候选」分母" % cid)
+            if status not in ("uncollected", "measured"):
+                problems.append(
+                    "候选 %s 的 trigger_reading.status=%r（只允许 uncollected/measured）"
+                    % (cid, status or "缺"))
+    return problems
+
+
+def check_candidate_file(card_dir):
+    """CLI 入口（`--check-candidates`）：校验一张卡的队列是否合 B1 契约。
+
+    返回 rc：0 = 合规，1 = 不合规，2 = 文件不在 / 解析不了（与既有 CLI 约定一致）。
+    读 YAML 的口径走 `engine/card.py`（归一化只在那里发生），不另起一套。
+    """
+    import yaml
+    p = Path(str(card_dir)) / "candidates.yaml"
+    if not p.is_file():
+        print("找不到 %s" % p, file=sys.stderr)
+        return 2
+    try:
+        doc = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+    except (OSError, ValueError) as e:
+        print("读不了 %s：%s" % (p, e), file=sys.stderr)
+        return 2
+    if isinstance(doc, list):
+        doc = {"candidates": doc}
+    probs = optimization_candidate_problems(doc)
+    opt = [c for c in (doc.get("candidates") or [])
+           if _is_optimization_candidate(c)]
+    cal = [c for c in (doc.get("candidates") or []) if isinstance(c, dict)
+           and not _is_optimization_candidate(c)]
+    print(json.dumps({"card": Path(str(card_dir)).name,
+                      "ok": not probs,
+                      "optimization_candidates": len(opt),
+                      "calibration_candidates": len(cal),
+                      "problems": probs}, ensure_ascii=False, indent=2))
+    return 0 if not probs else 1
 
 
 def _reindent(block, prefix):
@@ -1173,11 +1331,23 @@ def generate(name, title, family, math, shape_text, inputs_text,
         # "本卡没有 A/B 适配器"）——"建卡 → 闭环"必然断在最后一环，
         # 实测 agent 建完卡就退回手搓测量。
         cf2 = sd / "candidates.yaml"
-        cf2.write_text(yaml.safe_dump(
-            build_candidates_yaml(name, pattern, bytes_mb,
-                                  shape_names=list(shapes) if shapes else None),
-            allow_unicode=True, sort_keys=False), encoding="utf-8")
+        _cand_doc = build_candidates_yaml(
+            name, pattern, bytes_mb,
+            shape_names=list(shapes) if shapes else None)
+        # B1 数据契约自检：生成的队列必须能过 optimization_candidate_problems。
+        # 这里是**反向**用法 —— 如果哪天有人把一条 direction≠baseline 的候选
+        # 直接塞进 bootstrap（而没有 source/trigger 读数），建卡当场失败，
+        # 而不是等统计时才发现「80% 无方向」。
+        _cand_probs = optimization_candidate_problems(_cand_doc)
+        if _cand_probs:
+            raise RuntimeError(
+                "bootstrap 生成的 candidates 违反 B1 数据契约：\n  - "
+                + "\n  - ".join(_cand_probs))
+        cf2.write_text(yaml.safe_dump(_cand_doc, allow_unicode=True,
+                                      sort_keys=False), encoding="utf-8")
         out["written"].append(str(cf2))
+        out["candidate_contract"] = {"ok": True,
+                                     "optimization_candidates": 0}
 
         bd = sd / "bench"
         bd.mkdir(parents=True, exist_ok=True)
@@ -1419,6 +1589,30 @@ def selftest():
     assert cand.get("expect_confidence") == "low" and cand.get("expect_basis"), cand
     print("[ok] 反向：散文 expect 自带 expect_confidence: low + basis")
 
+    # ⑨ B1 数据契约（反向优先）：bootstrap 自己产出的队列必须合规
+    doc = build_candidates_yaml("t-b1", "elementwise-2in", 1.0)
+    assert not optimization_candidate_problems(doc), \
+        optimization_candidate_problems(doc)
+    assert doc["optimization_candidates"]["available"] is False
+    # 优化候选缺 source/trigger 读数 → 必须报
+    bad = {"candidates": [{"id": "x", "direction": "occupancy"}]}
+    probs = optimization_candidate_problems(bad)
+    assert any("source" in p for p in probs), probs
+    assert any("trigger_metric" in p for p in probs), probs
+    # 优化候选把「未采到」当读数 → 必须报（不许以推断代替记录）
+    half = {"candidates": [{"id": "x", "direction": "occupancy",
+                            "source": "method_options",
+                            "trigger_metric": "SQ_INSTS_MMOP",
+                            "trigger_reading": {"status": "uncollected"}}]}
+    assert any("必须 measured" in p
+               for p in optimization_candidate_problems(half)), half
+    # calibration 不写 counts_as_optimization → 必须报（剔不出分母）
+    cal = {"candidates": [{"id": "b", "direction": "baseline",
+                           "purpose": "calibration"}]}
+    assert any("counts_as_optimization" in p
+               for p in optimization_candidate_problems(cal)), cal
+    print("[ok] 反向：B1 契约拦得住「无 source / 无 trigger 读数 / calibration 未标记」")
+
     print("selftest PASS")
     return 0
 
@@ -1447,10 +1641,16 @@ def main(argv=None):
     ap.add_argument("--adopt", metavar="CARD_DIR",
                     help="把已存在的一张卡领养进仓库（拷目录 + 三处登记）。"
                          "给沙箱里 pyd 出来的卡用；不覆盖已存在目标")
+    ap.add_argument("--check-candidates", metavar="CARD_DIR", default=None,
+                    help="只校验一张卡的 candidates.yaml 是否满足 B1 数据契约"
+                         "（优化候选必须有 source=method_options + PMC trigger 读数；"
+                         "校准必须标 counts_as_optimization: false）。rc=1 表示不合规")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args(argv)
     if a.selftest:
         return selftest()
+    if a.check_candidates:
+        return check_candidate_file(Path(a.check_candidates))
     if a.adopt:
         try:
             r = adopt(a.adopt, do_register=not a.no_register)

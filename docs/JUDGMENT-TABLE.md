@@ -65,6 +65,33 @@
 
 ---
 
+## 候选统计口径（B1 · 2026-12-04）
+
+> 这条判据**不是** plan_next 的状态→action，而是「哪些候选计入优化统计」。
+> 单列在这里，是因为它决定 80% baseline 那个数字的分母。
+
+| 类别 | 判据（机器可读） | 计入「优化候选」 |
+|---|---|---|
+| 校准/基线 | `purpose: calibration` 或 `direction: baseline` 或 `action_class: baseline` | **否**（必须显式写 `counts_as_optimization: false`）|
+| 优化候选 | 以上三条都不成立 | **是**（必须 `source: method_options` + `trigger_metric` + `trigger_reading.status: measured`）|
+
+**三条不可放宽的理由**
+
+1. `trigger_reading.status: uncollected` 不等于「指标为 0」。
+   `method_options._trigger_hit` 对未采到的指标返回 `False` 并注明
+   「不是命中，只是不知道」；把它折成 0 就是以推断代替记录（硬约束 1）。
+2. 建卡阶段**没有 PMC**（还没跑过任何 kernel），所以 bootstrap 只能产
+   calibration；它必须显式标 `counts_as_optimization: false`，
+   否则统计分母会把「只取基线」算成「有方向但没优化」。
+3. 方法 id（`method_registry.json` 的 31 条）与方向 id（`surfaces.yaml` 的 17 条）
+   之间**没有映射表**（全仓 grep 方法 id 在两张 surfaces 表命中 0）。
+   在补上映射之前，「候选来自 method_options」无法落到 `candidates.yaml` 的
+   `direction` 字段上 —— 这是 B1 的结构性阻塞，不是 bootstrap 的疏漏。
+
+实现：`scripts/op_bootstrap.py::optimization_candidate_problems`（唯一判据）。
+
+---
+
 ## 一个概念只允许一个判据（必须收敛）
 
 | 概念 | 现在有几套 | 收敛到 |
