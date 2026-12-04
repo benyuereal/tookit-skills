@@ -111,6 +111,23 @@ def main(argv=None) -> int:
                     "status": "pending", "priority": 0,
                     "change_scope": "换库：%s" % eid,
                     "library": eid,
+                    # ★ 2026-12-04 修：这三项原来缺，导致 run 直接拒绝。
+                    #
+                    # ① `class: tier` —— 「换库」= 判断 shape 是否命中新库的
+                    #    调优表。surfaces.yaml 里 `table-miss` 的定义就是
+                    #    「该 shape 是否落在库的调优表里（未命中往往是最大收益）」，
+                    #    class 恰为 tier。**语义一致，不是为过门禁硬套。**
+                    #    （bound-to-class.yaml: mixed → classes 含 tier ✓）
+                    "class": "tier",
+                    # ② `action_class: route-eval` —— 换库不是「改 kernel」，
+                    #    是「换实现栈 + 评估路线」，与 A4 路线分流门同义。
+                    "action_class": "route-eval",
+                    # ③ `variant` —— 5 个库都没有已注册变体，所以它**不可直接 run**。
+                    #    填 library 名 → `loop.py run` 会走到「未知变体」并在
+                    #    bench 里抛异常（既不清楚又浪费一轮）。
+                    #    正确语义：这是「待实现」的候选，实现 = 写 baselines/<lib>.py
+                    #    并注册进 VARIANTS。nextstep 的 implement 分支会接住它。
+                    "variant": eid,
                     "coverage": {"binding_hit": True,
                                  "binding": bd,
                                  "binding_via": sorted(sv & want),
@@ -136,16 +153,51 @@ def main(argv=None) -> int:
         print()
     print("总产出 P0 候选:", len(out))
     # --apply：写进各卡 candidates.yaml（幂等 —— 已有同 id 不重复加）
-    if "--apply" in (argv or sys.argv[1:]):
+    #
+    # ★ 2026-12-04：加 `--card <名>` 选择器。**默认不写**，必须显式 --card 或 --all。
+    #
+    # 为什么（实测）：CARDS 里有 2 张卡，`--apply` 会对**每张**都写。
+    # 而 op-moe-layer-l1 是生产卡（业主资产），给它塞 P0 换库候选属于越界；
+    # 之前的做法只被「硬约束豁免 nofeed 卡」兜住，一旦 CARDS 扩表就会静默越界。
+    # 现在改成 opt-in：不写目标就不写，并把候选打出来供人看。
+    _apply = "--apply" in (argv or sys.argv[1:])
+    _all = "--all" in (argv or sys.argv[1:])
+    _want_card = None
+    _av = list(argv or sys.argv[1:])
+    if "--card" in _av:
+        i = _av.index("--card")
+        if i + 1 < len(_av):
+            _want_card = _av[i + 1]
+    if _apply and not (_all or _want_card):
+        print("\n⚠️  --apply 需要显式指定目标：`--card <卡名>` 或 `--all`。"
+              "（默认不写，避免误写生产卡）")
+        _apply = False
+    if _apply:
         by_card = {}
         for c in out:
             by_card.setdefault(c["card"], []).append(c)
         for cname, cands in by_card.items():
+            if not _all and _want_card and cname != _want_card:
+                print("  · 跳过 %s（--card 指定的是 %s）" % (cname, _want_card))
+                continue
             cp = REPO / "Plugins/ops/skills" / cname / "candidates.yaml"
             if not cp.is_file():
                 print("  ✗ 无 candidates.yaml: %s" % cname)
                 continue
             doc = yaml.safe_load(cp.read_text(encoding="utf-8")) or {}
+            # ★ 同时登记 direction —— 否则 run 的 budget_problems 会判
+            #   「direction=swap-library 不在 directions 段里」（实测复现）。
+            dirs = doc.setdefault("directions", [])
+            if isinstance(dirs, list) and not any(
+                    isinstance(d, dict) and d.get("id") == "swap-library"
+                    for d in dirs):
+                dirs.append({
+                    "id": "swap-library",
+                    "statement": ("换实现栈：判断该 shape 是否命中新库的调优表，"
+                                  "未命中往往是最大收益"),
+                    "status": "open", "refutes": 0,
+                })
+                print("  + %s: 登记 direction=swap-library" % cname)
             have = {str(x.get("id")) for x in (doc.get("candidates") or [])
                     if isinstance(x, dict)}
             added = []
