@@ -19,6 +19,7 @@
 | **做 P4 创新算法** | [`ladder/P4-ALGORITHMS.md`](ladder/P4-ALGORITHMS.md) | 重定义物化边界；L1–L5；推导四角色 |
 | **看阶梯总纲** | [`ladder/README.md`](ladder/README.md) | 两条独立轴 + 三份规格分流 |
 | **跑完整优化流程** | [`OPTIMIZATION-SOP.md`](OPTIMIZATION-SOP.md) | 8 步闭环 + 每步规格 + 实现状态 |
+| **看 14 步工作流图（配色规范）** | [`WORKFLOW-STANDARD.md`](WORKFLOW-STANDARD.md) | 图 + 7 类语义色（取自参考图）+ 每步引擎落点 |
 | **查状态→action 判定** | [`JUDGMENT-TABLE.md`](JUDGMENT-TABLE.md) | 17 行目标契约（行号被可达性用例引用）|
 
 ### 1.2 系统与实现
