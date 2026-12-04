@@ -95,7 +95,20 @@ def main_explore(argv=None):
         # 写 overlay 的实现在 engine/ledger.py（与 advance 的 forge 同一个函数）：
         # 原先这里要 importlib 加载 scripts/advance.py 才能拿到它。
         f = ledger.write_overlay(a.card, r["proposals"])
+        # ★ 2026-12-04 修：**同时把候选用到的新方向登记进卡的 directions 段**。
+        #
+        # `loop.py run` 校验 `direction` 必须在卡自己的 directions 段里：
+        #   「候选 X 的 direction=occupancy 不在 directions 段里（拼错？）」
+        # 而 bootstrap 的卡 directions 只有 `baseline` → explore 出的题
+        # **永远跑不了**（实测撞了两次：occupancy、memory-path）。
+        #
+        # 这里只登记**候选真的用到的**方向，且 status=open（待探索，不是结论）。
+        _reg = ledger.register_directions(
+            a.card, sorted({str(p.get("direction") or "")
+                            for p in r["proposals"] if p.get("direction")}))
         print("\n已写 %s（%d 条，status=proposed）" % (f, len(r["proposals"])))
+        if _reg:
+            print("已登记 direction：%s" % ", ".join(_reg))
         print("下一步：实现变体 → 把 status 改成 pending 并补 variant/done_when → "
               "`loop.py -C %s run <id>`" % a.card)
     return 0

@@ -1,0 +1,560 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""perf_targets —— 每张卡的**性能目标**（由 roofline 推导，不是拍脑袋）。
+
+## 为什么要有这个模块（一次真实失败的复盘）
+
+2026-12-04，Claude 臂在真卡 `op-moe-layer-l1` 上跑了一整轮：2400 秒预算只用了
+1232 秒，76 轮对话只落 2 条实测，最终 **0.16272 ms（基线 −11.95%）** 就宣告
+「交付完成」。而同一份 `roofline.json` 上白纸黑字写着：
+
+    achieved_tf = 89.67      同形状实测可达 achievable_tf = 213.9   → 只到 41.9%
+    gaps        = {compute: 0.5808, memory: 0.8089, latency: 0.0093}
+    ceiling     = cta_per_cu_bound, max_tf_at_current_grid = 90.0
+
+也就是说：**它把 41.9% 抬到约 47% 就宣布胜利了**，而引擎的 `next` 也同意了 ——
+因为 `nextstep` 的「收工」判据只有「12 类产物链齐了 + roofline 比冠军记录新」，
+**从来没有判过「性能够不够」**。判据缺一层，agent 就会在最便宜的地方停下。
+
+本模块补的就是这一层：把「达标线」从**该卡已有的数据**里推出来，
+再由 `nextstep` 拿它当「能不能收工」的硬判据（见 `nextstep._perf_gate` /
+`_perf_gate_plan`，行为锁在 `tests/test_perf_stop_gate.py`）。
+
+## 目标从哪来（全部机器可核，一处也不猜）
+
+| 目标 | actual 取自 | target 取自 | 计入门禁 |
+|---|---|---|---|
+| `bw_util` | `roofline.bw_gbs / peak_bw_gbs`；退而用 `contract.floor.peak` 当峰值；再退用 `gap_evidence.memory` 的 PMC 读带宽（**下界**）| `opt_matrix.bw_ceiling_for_m(M)`（M=1→95% … M≥160→70%，档间线性插值）| 只在 actual **不是下界**时计（下界证明不了"未达标"）|
+| `compute_util` | `achieved_tf / peak_tf`（硬件峰值）| `opt_matrix._COMPUTE_CEILING`（业主口径 75%）| 只在有硬件峰值 `peak_tf` 时计 |
+| `achieved_ratio` | `achieved_tf / achievable_tf`（同形状实测可达）| `ACHIEVED_RATIO_TARGET` = 0.70 | ✅ 主判据 |
+| `latency_tail` | `gaps.latency`（尾部/固定开销 stall 占比）| `LATENCY_TAIL_MAX` = 0.10 | ❌ 只报告 |
+
+**为什么 `compute_util` 有时不计入门禁**：本仓 roofline 的 `compute_util` 定义就是
+`achieved_tf / achievable_tf`（同形状可达口径）—— 与 `achieved_ratio` 是**同一个数**。
+两个阈值卡同一个数会把「一项不达标」算成「两项」，是虚报。所以：
+`peak_tf` 在（真·硬件峰值）→ 两条分开算；`peak_tf` 不在 → 算力只显示、由达成率代表。
+
+**为什么 `latency_tail` 不计入门禁**：`roofline.json` 自己写着
+`gaps.gap_note` = 「只用于排序，**不用于宣布 bound / near_peak**；三轴都小也不许
+early-stop」。把卡里明示"advisory，不是判据"的字段抬成停收工判据，就是**违背卡片
+自己的数据契约**。所以它只在首屏显示，不参与 `stop` 判定。
+
+## 判据纪律
+
+1. 推不出来 → `unknown` + **写明缺哪个字段**（`unknown` 列表），绝不猜一个数；
+2. 所有判据都不可解 → `verdict=unknown` → **不许拿未知当"未达标"卡死流程**
+   （那会把缺数据的卡永久锁在 `next` 里），也**不许当"达标"**（文案写明）；
+3. 物理触顶（`opt_matrix.at_physical_ceiling`）优先级最高：触顶即可停；
+4. 容差 `TOL`=0.5pt：实测噪声内的差距不算未达标，否则门禁会抖。
+
+**判据只有一份**：阈值/分档全部来自 `opt_matrix`（`bw_ceiling_for_m`、
+`_COMPUTE_CEILING`、`at_physical_ceiling`），本模块不另立一套。
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # Plugins/ops
+sys.path.insert(0, str(Path(__file__).resolve().parent))       # engine/
+from _loader import load_module as _load_module  # noqa: E402
+
+#: 四个目标的规范名（顺序 = 首屏显示顺序 = 报告表顺序）。
+TARGET_KEYS = ("bw_util", "compute_util", "achieved_ratio", "latency_tail")
+
+#: 判定容差（比例，0.005 = 0.5pt）。实测噪声内的差距不算未达标 ——
+#: 否则同一份数据在噪声边界上会来回翻判，agent 会看到「差 0.1pt」这种废话。
+TOL = 0.005
+
+#: `achieved_tf / achievable_tf` 的目标：离**同形状实测可达**还差 30% 以内。
+#: 分母是 achievable_tf（同形状实测可达，不是型号标称峰值），所以这个数
+#: 对 memory/compute/mixed 各类 bound 都可比。
+ACHIEVED_RATIO_TARGET = 0.70
+
+#: 尾部/固定开销（launch、prologue/epilogue、stall）占比上限。
+LATENCY_TAIL_MAX = 0.10
+
+_METRIC_LABEL = {
+    "bw_util": "带宽",
+    "compute_util": "算力",
+    "achieved_ratio": "达成率",
+    "latency_tail": "尾部",
+}
+
+
+# ══════════════════════════════════════════════════════════════════
+# 读数据（读不到一律返回空，不抛）
+# ══════════════════════════════════════════════════════════════════
+def _opt_matrix():
+    """`engine/opt_matrix.py`（阈值与触顶判定的**唯一**来源）。"""
+    try:
+        return _load_module("_ops_engine_opt_matrix",
+                            Path(__file__).resolve().parent / "opt_matrix.py")
+    except Exception:                                        # noqa: BLE001
+        return None
+
+
+def _read_json(p) -> dict:
+    try:
+        d = json.loads(Path(p).read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _read_yaml(p) -> dict:
+    p = Path(p)
+    if not p.is_file():
+        return {}
+    try:
+        import yaml
+        d = yaml.safe_load(p.read_text(encoding="utf-8"))
+    except Exception:                                        # noqa: BLE001
+        return {}
+    return d if isinstance(d, dict) else {}
+
+
+def _f(x):
+    """转 float；None/bool/非数/NaN/inf → None（**不把坏值当 0**）。"""
+    if isinstance(x, bool) or x is None:
+        return None
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    if v != v or v in (float("inf"), float("-inf")):
+        return None
+    return v
+
+
+def _pick_shape(shapes: dict, roof: dict) -> tuple:
+    """选 roofline 描述的那一档 shapes.yaml。
+
+    · `roofline.shape` 命中 → 用它（**唯一无歧义**的选法）；
+    · 只有单档 → 用它；
+    · 多档 + roofline 没写形状名 → 返回 `("", {})`：**不猜**（M 未知 → 带宽目标 unknown）。
+    """
+    name = roof.get("shape")
+    name = name if isinstance(name, str) else ""
+    if name and name in shapes:
+        return name, (shapes[name] if isinstance(shapes[name], dict) else {})
+    if len(shapes) == 1:
+        k = next(iter(shapes))
+        return k, (shapes[k] if isinstance(shapes[k], dict) else {})
+    return "", {}
+
+
+# ══════════════════════════════════════════════════════════════════
+# 每个目标的 actual
+# ══════════════════════════════════════════════════════════════════
+def _bw_actual(roof: dict, contract: dict, om) -> tuple:
+    """`(actual, source, is_lower_bound, missing)`。
+
+    取数优先级（越靠前越硬）：
+      ① `opt_matrix.utilizations()` 能算出 → 顶层 `bw_gbs/peak_bw_gbs`（**硬值**）；
+      ② 有实测带宽、峰值只在 `contract.floor.peak` → 用它（GB/s 才认，别的单位不认）；
+      ③ PMC 口径 `gap_evidence.memory` 的读带宽 / stream_read_peak → **下界**
+         （roofline 自己写明「只计读、不含写 ⇒ 是内存利用率的下界」）；
+      ④ 都没有 → unknown + 缺哪个字段。
+    """
+    if om is not None:
+        try:
+            u = om.utilizations(roof) or {}
+        except Exception:                                    # noqa: BLE001
+            u = {}
+        # ★ `opt_matrix.utilizations()` 只挡 TypeError/ZeroDivisionError，
+        #   **NaN/inf 会原样返回**。拿 NaN 当 actual 会让 `met=False` 变成
+        #   「未达标」——坏值不是测量值，必须降级成 unknown（`_f` 就干这个）。
+        _ubw = _f(u.get("bw_util"))
+        if _ubw is not None:
+            return (float(_ubw),
+                    "roofline.bw_gbs/peak_bw_gbs", False, "")
+
+    bw = _f(roof.get("bw_gbs"))
+    if bw is None:
+        bw = _f(roof.get("achieved_bw_gbs"))
+    floor = contract.get("floor") if isinstance(contract, dict) else {}
+    floor = floor if isinstance(floor, dict) else {}
+    peak = _f(floor.get("peak"))
+    if bw is not None and peak:
+        unit = str(floor.get("unit") or "").upper().replace(" ", "")
+        if unit and "GB/S" not in unit:
+            return (None, "", False,
+                    "contract.floor.peak 单位不是 GB/s（%r）" % floor.get("unit"))
+        return (bw / peak,
+                "roofline.bw_gbs/contract.floor.peak（%s）" % (floor.get("peak_source")
+                                                              or "contract"),
+                False, "")
+
+    ge = roof.get("gap_evidence") or {}
+    ge = ge.get("memory") if isinstance(ge, dict) else {}
+    ge = ge if isinstance(ge, dict) else {}
+    rb = _f((ge.get("measured") or {}).get("read_gbs"))
+    rp = _f((ge.get("denominator") or {}).get("gbps"))
+    if rb is not None and rp:
+        return (rb / rp,
+                "roofline.gap_evidence.memory（PMC 只计读，不含写）",
+                True, "")
+
+    return (None, "", False,
+            "roofline 拿不到可用的 bw_gbs/peak_bw_gbs（缺或非数），"
+            "且没有 gap_evidence.memory 的读带宽"
+            "（contract.floor.peak=%s）" % (floor.get("peak") or "缺"))
+
+
+def _ceiling_tf(roof: dict) -> tuple:
+    """`(max_tf_at_current_grid, kind, upgrade_path, note)` —— 当前**结构**上限。"""
+    c = roof.get("ceiling")
+    c = c if isinstance(c, dict) else {}
+    return (_f(c.get("max_tf_at_current_grid")), str(c.get("kind") or ""),
+            str(c.get("upgrade_path") or ""), str(c.get("note") or ""))
+
+
+# ══════════════════════════════════════════════════════════════════
+# 主入口
+# ══════════════════════════════════════════════════════════════════
+def evaluate(card) -> dict:
+    """推导这张卡的性能目标并给出达标判定。
+
+    返回 dict（**所有字段都给，缺的就是 None/空**）：
+
+        status      ok | partial | unknown     推导完整度
+        bound / binding / m / shape      画像（来自 roofline / shapes.yaml）
+        targets     {bw_util, compute_util, achieved_ratio, latency_tail} → float|None
+        actual      同名 actual → float|None
+        metrics     逐项明细（label/actual/target/met/delta/source/blocks/…）
+        met / short / unknown_metrics     三组 key
+        verdict     met | short | ceiling | unknown
+        ceiling     {hit, why}
+        unknown     [「缺什么」的人话]
+        note        一句话结论
+    """
+    card = Path(str(card))
+    om = _opt_matrix()
+    roof = _read_json(card / "roofline.json")
+    contract = _read_yaml(card / "contract.yaml")
+    shapes = _read_yaml(card / "shapes.yaml")
+    shape_name, shape_entry = _pick_shape(shapes, roof)
+
+    # ---- M（带宽目标的分档依据）------------------------------------
+    m = None
+    if om is not None:
+        try:
+            m = om.parse_m(shape_entry, roof, card)
+        except Exception:                                    # noqa: BLE001
+            m = None
+
+    unknown = []
+    if om is None:
+        unknown.append("opt_matrix 不可用 → 拿不到带宽分档阈值与算力上限")
+    bw_target = None
+    if m is not None and om is not None:
+        try:
+            bw_target = float(om.bw_ceiling_for_m(m))
+        except Exception:                                    # noqa: BLE001
+            bw_target = None
+    if m is None:
+        # ★ 不给「最保守的 95%」当目标：那是 `at_physical_ceiling` 的止损口径
+        #   （宁可判不出触顶，也不轻易宣布），**不是**「该达到多少」的目标。
+        #   目标推不出来就明说，不许拿一个兜底常数糊过去。
+        unknown.append("shapes.yaml/roofline 解析不出 M（opt_matrix.parse_m → None）"
+                       "⇒ 带宽目标没有分档依据")
+    compute_target = None
+    if om is not None:
+        compute_target = _f(getattr(om, "_COMPUTE_CEILING", None))
+    if compute_target is None:
+        unknown.append("opt_matrix._COMPUTE_CEILING 取不到 ⇒ 算力目标没有依据")
+
+    # ---- 逐项 actual ----------------------------------------------
+    metrics = []
+
+    bw_actual, bw_src, bw_lb, bw_miss = _bw_actual(roof, contract, om)
+    metrics.append(_metric(
+        "bw_util", bw_actual, bw_target, "ge",
+        source=bw_src, blocks=(bw_actual is not None and not bw_lb),
+        lower_bound=bw_lb, unknown=bw_miss))
+
+    a_tf = _f(roof.get("achieved_tf"))
+    ach_tf = _f(roof.get("achievable_tf"))
+    peak_tf = _f(roof.get("peak_tf"))
+    if peak_tf is None:
+        peak_tf = _f((roof.get("ceiling") or {}).get("peak_tf"))
+
+    cu_actual, cu_basis = None, ""
+    if a_tf is not None and peak_tf:
+        cu_actual = a_tf / peak_tf
+        cu_basis = "hardware_peak"
+        cu_src = "roofline.achieved_tf/peak_tf（硬件峰值）"
+        cu_miss = ""
+    elif a_tf is not None and ach_tf:
+        cu_actual = a_tf / ach_tf
+        cu_basis = "same_shape_achievable"
+        cu_src = "roofline.achieved_tf/achievable_tf（同形状可达口径）"
+        cu_miss = ""
+    else:
+        cu_src = ""
+        cu_miss = "roofline 缺 achieved_tf/achievable_tf ⇒ 算力利用率算不出"
+    metrics.append(_metric(
+        "compute_util", cu_actual, compute_target, "ge",
+        source=cu_src, blocks=(cu_basis == "hardware_peak"),
+        basis=cu_basis, unknown=cu_miss))
+
+    ar_actual = None
+    ar_miss = "roofline 缺 achieved_tf/achievable_tf ⇒ 达成率算不出"
+    if a_tf is not None and ach_tf:
+        ar_actual = a_tf / ach_tf
+        ar_miss = ""
+    metrics.append(_metric(
+        "achieved_ratio", ar_actual, ACHIEVED_RATIO_TARGET, "ge",
+        source="roofline.achieved_tf/achievable_tf", blocks=True,
+        unknown=ar_miss))
+
+    lat = _f((roof.get("gaps") or {}).get("latency"))
+    lat_miss = "roofline 缺 gaps.latency ⇒ 尾部/固定开销占比算不出"
+    if lat is None:
+        lat = _f(((roof.get("gap_evidence") or {}).get("latency") or {}).get("value"))
+    if lat is not None:
+        lat_miss = ""
+    metrics.append(_metric(
+        "latency_tail", lat, LATENCY_TAIL_MAX, "le",
+        source="roofline.gaps.latency（roofline 自述 advisory，只显示不判收工）",
+        blocks=False, unknown=lat_miss))
+
+    for x in metrics:
+        if x["actual"] is None and x["unknown"]:
+            unknown.append("%s：%s" % (x["label"], x["unknown"]))
+
+    # ---- 物理触顶（优先级最高）------------------------------------
+    hit, why = False, ""
+    if om is not None:
+        try:
+            hit, why = om.at_physical_ceiling(roof, m=m)
+        except Exception:                                    # noqa: BLE001
+            hit, why = False, ""
+
+    met = [x["key"] for x in metrics if x["applies"] and x["met"] is True]
+    short = [x["key"] for x in metrics
+             if x["applies"] and x["blocks"] and x["met"] is False]
+    unknown_metrics = [x["key"] for x in metrics
+                       if x["applies"] and x["actual"] is None]
+    blocking_known = [x for x in metrics
+                      if x["applies"] and x["blocks"] and x["actual"] is not None]
+
+    if hit:
+        verdict = "ceiling"
+    elif short:
+        verdict = "short"
+    elif not blocking_known:
+        verdict = "unknown"
+    else:
+        verdict = "met"
+
+    max_tf, ckind, upgrade, cnote = _ceiling_tf(roof)
+    targets = {x["key"]: x["target"] for x in metrics}
+    actual = {x["key"]: x["actual"] for x in metrics}
+    return {
+        "card": card.name,
+        "status": ("ok" if not unknown else
+                   ("unknown" if verdict == "unknown" else "partial")),
+        "bound": str(roof.get("bound") or ""),
+        "binding": str(roof.get("binding") or ""),
+        "m": m,
+        "shape": shape_name or (roof.get("shape") if isinstance(roof.get("shape"), str)
+                                else ""),
+        "targets": targets,
+        "actual": actual,
+        "metrics": metrics,
+        "met": met, "short": short, "unknown_metrics": unknown_metrics,
+        "achieved_tf": a_tf, "achievable_tf": ach_tf, "peak_tf": peak_tf,
+        "headroom": (ach_tf / a_tf) if (a_tf and ach_tf and a_tf > 0) else None,
+        "ceiling_tf": max_tf, "ceiling_kind": ckind,
+        "upgrade_path": upgrade, "ceiling_note": cnote,
+        "ceiling": {"hit": bool(hit), "why": why},
+        "verdict": verdict,
+        "unknown": unknown,
+        "note": _note(verdict, metrics, unknown),
+    }
+
+
+def _metric(key, actual, target, cmp, *, source="", blocks=True,
+            lower_bound=False, basis="", unknown="") -> dict:
+    m = {"key": key, "label": _METRIC_LABEL.get(key, key),
+         "actual": actual, "target": _f(target), "cmp": cmp,
+         "source": source, "blocks": bool(blocks), "applies": True,
+         "lower_bound": bool(lower_bound), "basis": basis,
+         "unknown": unknown, "met": None, "delta": None}
+    if m["actual"] is None or m["target"] is None:
+        return m
+    if cmp == "le":
+        m["met"] = bool(m["actual"] <= m["target"] + TOL)
+        m["delta"] = m["actual"] - m["target"]
+    else:
+        m["met"] = bool(m["actual"] >= m["target"] - TOL)
+        m["delta"] = m["actual"] - m["target"]
+    return m
+
+
+def _note(verdict, metrics, unknown) -> str:
+    if verdict == "ceiling":
+        return "已到物理极限（触顶即可停）"
+    if verdict == "short":
+        return "还有 %d 项硬目标未达标" % len(
+            [x for x in metrics if x["applies"] and x["blocks"] and x["met"] is False])
+    if verdict == "met":
+        return "所有硬目标都已达到"
+    return "目标不可判定（%s）" % ("；".join(unknown[:2]) if unknown else "缺数据")
+
+
+# ══════════════════════════════════════════════════════════════════
+# 文案（首屏一行 + 明细；给 agent 看，不是给机器读）
+# ══════════════════════════════════════════════════════════════════
+def _pct(x, nd=1) -> str:
+    if x is None:
+        return "—"
+    return ("%." + str(nd) + "f%%") % (float(x) * 100)
+
+
+def _slot(m) -> str:
+    lab = m["label"]
+    tgt = _pct(m["target"], 0)
+    if m["target"] is None:
+        return ("%s 未知/—" % lab) if m["actual"] is None \
+            else ("%s %s/—" % (lab, _pct(m["actual"])))
+    if m["actual"] is None:
+        return "%s 未知/%s" % (lab, tgt)
+    s = "%s %s/%s" % (lab, _pct(m["actual"]), tgt)
+    if m["lower_bound"]:
+        s += "（下界）"
+    return s
+
+
+def headline(ev: dict) -> str:
+    """首屏那一行（不含前缀，`loop.py next` 自己加「性能目标  」）。"""
+    if not ev:
+        return ""
+    slots = "  ".join(_slot(m) for m in ev.get("metrics") or [])
+    v = ev.get("verdict")
+    if v == "ceiling":
+        tail = "→ 已到物理极限（可停）"
+    elif v == "short":
+        tail = "→ 未达标，还有 %d 项" % len(ev.get("short") or [])
+    elif v == "met":
+        tail = "→ 达标"
+    else:
+        tail = "→ 不可判定（缺数据）"
+    return ("%s  %s" % (slots, tail)).strip()
+
+
+def notes(ev: dict) -> list:
+    """首屏的补充行（缩进显示）。只放**agent 必须知道**的：缺什么、为什么不算。"""
+    if not ev:
+        return []
+    out = []
+    for m in ev.get("metrics") or []:
+        if m["actual"] is None and m["unknown"]:
+            out.append("%s 不可判定：%s" % (m["label"], m["unknown"]))
+        elif m["lower_bound"]:
+            out.append("%s %s 是**下界** → 只报告，不作收工判据（来源：%s）"
+                       % (m["label"], _pct(m["actual"]), m["source"]))
+        elif m["key"] == "compute_util" and m.get("basis") == "same_shape_achievable":
+            out.append("算力与达成率同口径（roofline 没给硬件峰值 peak_tf）"
+                       "→ 只按达成率计数，不重复算一项")
+        elif m["key"] == "latency_tail" and m["target"] is not None:
+            out.append("尾部开销来自 roofline.gaps（卡片自述 advisory）→ 只显示，不判收工")
+    if ev.get("verdict") == "short" and ev.get("ceiling_tf"):
+        _meas = ev.get("achieved_tf")
+        out.append("roofline 当前结构上限 %s TF（%s，实测 %s TF）→ 要再上必须**换结构**：%s"
+                   % (_num(ev["ceiling_tf"]), ev.get("ceiling_kind") or "ceiling",
+                      _num(_meas), ev.get("upgrade_path") or "（upgrade_path 未给）"))
+    return out
+
+
+def _num(x) -> str:
+    v = _f(x)
+    return "—" if v is None else ("%g" % v)
+
+
+def gap_text(ev: dict) -> str:
+    """「还差多少」的具体数字（要求：不许只说『继续优化』）。"""
+    if not ev:
+        return "目标不可判定（perf_targets 不可用）"
+    parts = []
+    for m in ev.get("metrics") or []:
+        if not (m["applies"] and m["blocks"]):
+            continue
+        if m["met"] is False:
+            parts.append("%s %s / 目标 %s（差 %spt）"
+                         % (m["label"], _pct(m["actual"]), _pct(m["target"], 0),
+                            _pct(abs(m["delta"]), 1)[:-1] if m["delta"] is not None
+                            else "?"))
+        elif m["actual"] is None and m["unknown"]:
+            parts.append("%s未知（%s）" % (m["label"], m["unknown"]))
+    adv = [m for m in ev.get("metrics") or []
+           if not m["blocks"] and m["actual"] is not None and m["met"] is False]
+    txt = "还差：" + "；".join(parts) if parts else "目标已达标"
+    if adv:
+        txt += "；另（只报告）" + "、".join(
+            "%s %s（目标 %s）" % (m["label"], _pct(m["actual"]), _pct(m["target"], 0))
+            for m in adv)
+    return txt
+
+
+def brief(ev: dict) -> str:
+    """达标/触顶时的一句话（写进 stop 的 why）。"""
+    if not ev:
+        return "性能目标不可判定（perf_targets 不可用）"
+    if ev.get("verdict") == "ceiling":
+        return "已到物理极限，停止：%s" % (ev.get("ceiling") or {}).get("why", "")
+    items = ["%s %s/%s" % (m["label"], _pct(m["actual"]), _pct(m["target"], 0))
+             for m in ev.get("metrics") or []
+             if m["applies"] and m["blocks"] and m["actual"] is not None]
+    txt = "、".join(items) if items else "（无可用判据）"
+    if ev.get("verdict") == "short":
+        return "未达标 —— %s" % gap_text(ev)
+    if ev.get("verdict") == "unknown":
+        _u = list(ev.get("unknown") or [])
+        _more = ("（另 %d 项同类）" % (len(_u) - 2)) if len(_u) > 2 else ""
+        return ("目标不可判定（%s%s）—— 不拿未知当达标，按原判据收工"
+                % ("；".join(_u[:2]) or "缺数据", _more))
+    extra = [x for x in (ev.get("unknown") or [])]
+    return "达标：%s%s" % (txt, ("（另：%s）" % "；".join(extra)) if extra else "")
+
+
+def gate(card) -> tuple:
+    """**收工门**：`(blocked, reason, ev)`。
+
+    blocked=True ⇒ **不许 stop**，reason 已写成能给 agent 看的一句话
+    （含「还差多少」的具体数字）；blocked=False ⇒ 允许 stop，reason 说明
+    「达标」/「已到物理极限」/「目标不可判定」三者之一。
+    """
+    ev = evaluate(card)
+    v = ev.get("verdict")
+    if v == "short":
+        return True, "目标未达标 —— %s" % gap_text(ev), ev
+    if v == "ceiling":
+        return False, brief(ev), ev
+    if v == "met":
+        return False, brief(ev), ev
+    return False, brief(ev), ev
+
+
+#: `nextstep` 那边允许 `stop` 的三种理由（与 `gate()` 的 blocked=False 一一对应）。
+STOP_REASONS = ("met", "ceiling", "unknown")
+
+
+def describe(ev: dict) -> dict:
+    """给测试/报告用的稳定形状（不含内部临时字段）。"""
+    return {
+        "status": ev.get("status"), "verdict": ev.get("verdict"),
+        "m": ev.get("m"), "targets": dict(ev.get("targets") or {}),
+        "actual": dict(ev.get("actual") or {}),
+        "short": list(ev.get("short") or []),
+        "unknown": list(ev.get("unknown") or []),
+        "headline": headline(ev), "gap": gap_text(ev), "brief": brief(ev),
+    }
+
+
+__all__ = ["TARGET_KEYS", "TOL", "ACHIEVED_RATIO_TARGET", "LATENCY_TAIL_MAX",
+           "STOP_REASONS", "evaluate", "gate", "headline", "notes",
+           "gap_text", "brief", "describe"]

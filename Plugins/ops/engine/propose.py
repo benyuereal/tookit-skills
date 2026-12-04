@@ -58,6 +58,31 @@ def make(sig, n, direction, action_class, hypothesis, mechanism,
                    ("bound", "efficiency", "cta_per_cu", "rounds", "lds_ratio",
                     "serial_ratio", "achieved_us", "ceiling_us")},
     }
+    # ★ 2026-12-04 补：`run` 的四项纪律字段，`explore` 生成时必须给**骨架**。
+    #
+    # 原来一条都不给，于是拟做（proposed）转成待做（pending）后，
+    # `run` 逐条拒绝：「缺 cost_account / change_scope / expected_evidence /
+    # precise_target_evidence」。实测连续撞 4 次。
+    #
+    # 骨架的语义边界（**不越权替人做判断**）：
+    #   · `verdict: "unknown"` —— 机器派生的判断**只能是未知**，
+    #     不许替人拍板「这个改动一定划算」（那是 selfdev 的 `_auto` 规矩）；
+    #   · `saves`/`adds`/`fits` 写**本方向的理论形态**，不是实测结论；
+    #   · `basis` 指向推导来源（信号里的具体数字），可核。
+    # 人/agent 实测后把 verdict 改成 net_positive/metric 实测值即可。
+    d.setdefault("cost_account", {
+        "saves": "（未核算）本方向的理论收益形态：%s" % mechanism,
+        "adds": "（未核算）预期的额外开销：见 change_scope",
+        "fits": "（未核算）资源是否放得下：未验",
+        "verdict": "unknown",
+        "basis": expect_basis,
+        "_auto": True,
+    })
+    d.setdefault("change_scope", "单方向改动：%s（实施时收窄到一处）" % direction)
+    d.setdefault("expected_evidence", "（未实测）预期看到 %s 相关指标改善；"
+                                      "精确目标待实现后补" % direction)
+    d.setdefault("precise_target_evidence",
+                 "待定：实现后指明具体指标（如 geometry.ctas / lds_ratio / cand_ms）")
     if extra:
         d.update(extra)
     return d
@@ -185,7 +210,13 @@ def propose(sig):
     # ── 规则 2：每个 CU 摊不到 1 个 CTA ⇒ 占用率不足 ───────────────────────
     cpu = sig.get("cta_per_cu")
     if isinstance(cpu, (int, float)) and cpu < 1 and allow("occupancy"):
-        add("occupancy", "raise-parallelism",
+        # ★ 2026-12-04 修：`raise-parallelism` 不在 `loop.BOUND_ACTIONS` 的词表里
+        # （那边叫 `raise-concurrency`）→ explore 出的候选被 run 直接拒：
+        #   「动作类 'raise-parallelism' 不在允许集合 [...] 内」
+        # 即「生成器用的词，消费方不认」—— 与之前修的 methods:/route_eval
+        # 孤儿契约同构。**改生成器，不改 allowlist**：allowlist 是卡的
+        # 天花板判据（有推导依据），不能为迁就一个拼写而放宽。
+        add("occupancy", "raise-concurrency",
             "cta_per_cu = %.2f < 1：CTA 总数 %s 填不满 CU，SM 有闲的"
             % (cpu, sig.get("ctas")),
             "把块切小 / 增加并行维度让 CTA 数 ≥ CU 数；warp_reduce_shfl 可用来说明"

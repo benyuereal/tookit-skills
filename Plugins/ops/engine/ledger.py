@@ -458,6 +458,90 @@ def replan(prev_top, new_top, ledger=None) -> ReplanDecision:
 
 # ---------------------------------------------------------------- overlay
 
+#: 方向 id → 人读说明（只用于登记时补 statement；**id 必须来自 surfaces.yaml**）
+_DIRECTION_STATEMENT = {
+    "occupancy": "并行度与驻留：CTA 填不满 CU，或每 CU 驻留 CTA 不足",
+    "grid-tail": "grid 规模不整除 CU，尾轮有 CTA 空转",
+    "prefetch-depth": "流水深度：预取不够，延迟掩盖不足",
+    "barrier-width": "同步宽度：跨 lane/wave 的等待代价",
+    "layout-pack": "布局与对齐：向量化宽度、stride 对齐",
+    "table-miss": "是否命中库的调优表（换库/换档位）",
+    "fusion-boundary": "融合边界：段间是否真的省了 HBM 往返",
+    "precision-drop": "精度路径：能否换更快的精度",
+    "split-k": "K 轴切分（只在 K 够长时成立）",
+    "gather-path": "间接访问的地址分布（gather/scatter）",
+    "lds-read-form": "LDS 读形态：bank 冲突与读带宽",
+    "lsd-read-form": "LDS 读形态（别名）",
+    "cross-lane-fold": "跨 lane 归约的折叠",
+    "epilogue-expansion": "epilogue 展开与写回形态",
+    "vmem-vector-width": "VMEM 向量宽度",
+    "slc-policy": "SLC 策略（已证伪，仅留档）",
+    "mls-path": "MLS 模板路径",
+    "prefetch-depth-isa": "ISA 级预取深度",
+}
+
+
+def register_directions(card, direction_ids) -> list:
+    """把方向 id 登记进卡的 `candidates.yaml::directions` 段（幂等）。
+
+    ## 为什么必须自动登记（2026-12-04）
+
+    `loop.py run` 的校验是「候选的 direction 必须在卡自己的 directions 段里」，
+    而 bootstrap 建的卡只有 `baseline` 一个方向。于是 explore 出的题
+    **永远跑不了** —— 实测连撞两次：
+        「候选 X 的 direction=occupancy 不在 directions 段里（拼错？）」
+        「候选 X 的 direction=memory-path 不在 directions 段里」
+
+    这与 `propose` 的 action_class 词表不一致是同一类病：
+    **生成器产的东西，消费方不认**。
+
+    ## 边界
+
+      · 只登记**候选真的用到的**方向（不是把 surfaces 全抄一遍 ——
+        那会让方向预算分母虚高）；
+      · `status: open` —— 方向是「待探索的面」，不是结论；
+      · 幂等：已存在就不动（不覆盖 refutes 计数）。
+
+    返回**本次新登记**的 id 列表（空 = 没新增）。
+    """
+    from pathlib import Path as _P
+    want = [str(d).strip() for d in (direction_ids or []) if str(d or "").strip()]
+    if not want:
+        return []
+    cp = _P(str(card)) / "candidates.yaml"
+    if not cp.is_file():
+        return []
+    try:
+        import yaml
+        doc = yaml.safe_load(cp.read_text(encoding="utf-8")) or {}
+    except (OSError, ValueError, ImportError):
+        return []
+    if not isinstance(doc, dict):
+        return []
+    dirs = doc.get("directions")
+    if not isinstance(dirs, list):
+        dirs = doc["directions"] = []
+    have = {str(x.get("id")) for x in dirs if isinstance(x, dict)}
+    added = []
+    for d in want:
+        if d in have:
+            continue
+        dirs.append({"id": d,
+                     "statement": _DIRECTION_STATEMENT.get(
+                         d, "（未登记说明的攻击面）"),
+                     "status": "open", "refutes": 0})
+        added.append(d)
+    if not added:
+        return []
+    try:
+        import yaml
+        cp.write_text(yaml.safe_dump(doc, allow_unicode=True, sort_keys=False),
+                      encoding="utf-8")
+    except (OSError, ImportError):
+        return []
+    return added
+
+
 def write_overlay(card, entries):
     """把生成的候选写进 runs/advance/overlay.yaml（**只新增，不覆盖**）。
 

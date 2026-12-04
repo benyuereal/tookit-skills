@@ -2120,6 +2120,104 @@ def deliver_target(card) -> Path:
     return card
 
 
+# ══════════════════════════════════════════════════════════════════
+# 性能目标门（★ 2026-12-05 业主口径：跑赢基线不是交付判据）
+# ══════════════════════════════════════════════════════════════════
+#
+# 真实失败：`op-moe-layer-l1` 第 7 轮，2400s 预算只跑 1232s、76 轮对话 2 条实测，
+# 以「交付完成」收工；而同一份 roofline 上 achieved_tf/achievable_tf = 41.9%，
+# 目标 0.70。**收工判据只看「交付物在不在」，从没看过「性能够不够」**。
+#
+# 目标本身由 `engine/perf_targets.py` 从该卡的 roofline + contract + shapes 推
+# （阈值复用 opt_matrix，不在这里写常数）。
+
+
+def perf_targets_state(card):
+    """该卡的性能目标评估（`perf_targets.evaluate`）；不可用返回 None。"""
+    pt = _load("perf_targets")
+    if pt is None:
+        return None
+    try:
+        return pt.evaluate(card)
+    except Exception:                                        # noqa: BLE001
+        return None
+
+
+def _perf_gate(card) -> tuple:
+    """收工门：`(blocked, why, ev)`。blocked=True ⇒ **不许 stop**。
+
+    四种结论（判据全在 `perf_targets`，这里只做分类）：
+      · `short`   → blocked，why 写明**还差多少**（带宽/算力/达成率各差几个 pt）
+      · `ceiling` → 允许 stop，why=「已到物理极限，停止」
+      · `met`     → 允许 stop，why=「达标：…」
+      · `unknown` → 允许 stop，why=「目标不可判定（缺 X）」——
+        **不拿未知当未达标**（会把缺数据的卡永久锁死），也**不拿未知当达标**
+        （文案写清缺哪个字段）。
+    """
+    pt = _load("perf_targets")
+    if pt is None:
+        return False, "性能目标模块不可用（engine/perf_targets.py）—— 按原判据收工", {}
+    try:
+        blocked, why, ev = pt.gate(card)
+    except Exception as e:                                   # noqa: BLE001
+        return False, "性能目标评估失败（%s: %s）—— 按原判据收工" % (
+            type(e).__name__, str(e)[:80]), {}
+    return bool(blocked), str(why), (ev if isinstance(ev, dict) else {})
+
+
+def _r4(x):
+    """比例 → 4 位小数（进 plan detail；None 原样，不把未知写成 0）。"""
+    if isinstance(x, bool) or not isinstance(x, (int, float)):
+        return None
+    return round(float(x), 4)
+
+
+def _pdump(ev) -> dict:
+    """性能目标的**紧凑快照**（进 `plan["detail"]` / `--json`，不塞整个 metrics）。"""
+    if not ev:
+        return {}
+    return {"verdict": ev.get("verdict"), "m": ev.get("m"),
+            "targets": {k: _r4(v) for k, v in (ev.get("targets") or {}).items()},
+            "actual": {k: _r4(v) for k, v in (ev.get("actual") or {}).items()},
+            "short": list(ev.get("short") or []),
+            "unknown": list(ev.get("unknown") or [])}
+
+
+def _perf_steps(card, ev) -> list:
+    """「继续压」要动手做什么 —— 全部来自卡片自己的数据，不写通用鸡汤。"""
+    steps = []
+    up = str((ev or {}).get("upgrade_path") or "").strip()
+    if up:
+        steps.append("① 按 roofline 的升级路径改**结构**（不是再调参）：%s" % up[:400])
+    if (ev or {}).get("ceiling_tf") is not None:
+        steps.append("② 当前结构上限 %s TF（%s）—— 结构不动就上不去；"
+                     "换结构后必须重测，2 CTA/CU 档没有实测，不许线性外推"
+                     % (_show_num((ev or {}).get("ceiling_tf")),
+                        (ev or {}).get("ceiling_kind") or "ceiling"))
+    try:
+        om = _load("opt_matrix")
+        rec = om.recommend_stage(card) if om is not None else {}
+        acts = [a for a in (rec.get("actions") or []) if a.get("id")][:2]
+        if acts:
+            steps.append("③ 传统矩阵当前该做 %s：%s" % (
+                rec.get("stage") or "?",
+                "；".join("%s（%s）" % (a["id"], str(a.get("name") or ""))
+                          for a in acts)))
+    except Exception:                                        # noqa: BLE001
+        pass
+    steps.append("④ 在 candidates.yaml 加一条候选（写 `level`/`direction`/`means`），"
+                 "再跑 `loop.py run <tag>` 拿新的引擎实测；改口径不算")
+    return steps
+
+
+def _perf_need(ev) -> list:
+    """目标不可判定的项 → 「需要你提供」的东西（补数据，不是补一句话）。"""
+    out = []
+    for x in ((ev or {}).get("unknown") or [])[:3]:
+        out.append("补数据：%s（缺它这一项目标不可判定）" % x)
+    return out
+
+
 def _instrument_command(name, /, **ctx):
     """走 `instrument/prompts/commands.yaml` playbook 渲染命令。
 
@@ -2479,6 +2577,30 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
                                                       _doc["champ_blocked_by"])
         d["detail"] = kw
         return d
+
+    def _perf_gate_plan(head, tag, *, upstream=None, downstream=None, **kw):
+        """性能目标门的**唯一出口**：未达标 → 「继续优化」的 implement；否则 None。
+
+        为什么复用 `implement` 而不是新造 action：继续压 = **写新实现**（换结构 /
+        抬驻留 / 换指令），与 ⑨ implement 的语义完全一致；新造 action 要同时改
+        12 类契约、`ctx.TASK2PHASE`、账本写入和可达性用例，收益只是换个词。
+        区别放在文案与 detail：`perf_gate=True` + `perf_gap` + `perf_targets`。
+
+        返回 `(plan|None, why, ev)`：plan=None 表示**可以停**（达标 / 触顶 /
+        不可判定），why 由调用方写进 stop 文案。
+        """
+        blocked, why, ev = _perf_gate(card)
+        if not blocked:
+            return None, why, ev
+        return mk("implement",
+                  head + " —— **不许收工**（判据是 roofline 目标，不是跑赢基线）："
+                  + why + "。按 manual_steps 换结构继续压，直到触顶或达标",
+                  "",
+                  upstream=upstream, downstream=downstream,
+                  tag=tag, perf_gate=True, perf_gap=why,
+                  perf_targets=_pdump(ev),
+                  manual_steps=_perf_steps(card, ev),
+                  need=_perf_need(ev), **kw), why, ev
 
     # ================================================================ ⓪ stop
     # **stop 只由地板决定，与知识层无关**（knowledge 是「卡的历史最好」，
@@ -3404,7 +3526,38 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
             # 全部不可达（16 个 candidates.yaml 里 0 个有 methods:，
             # op_bootstrap 也不生成 → 后半段永远走不到）。
             # 现在：methods 够 → 推 ablate；不够 → **记 blocked 但继续往下判**。
+            # ★ 2026-12-04 修：**`ablate` 已跑过但 all_missing 时，不许再推 ablate**。
+            #
+            # 实测：冠军有、methods≥2，`ablate --champion <tag>` 跑通（rc=0）但
+            # 返回 `status=all_missing, measurable_n=0`（没有 `<tag>-no-<method>`
+            # 的实测记录）。而 next 见 `ab["done"]=False` 又推同一条 ablate 命令
+            # → **死循环**：每次都能跑，每次都不产生归因。
+            #
+            # 正确动作是**先造消融件**：把 `<tag>-no-<method>` 实现成变体并跑一次，
+            # 归因才有对照数据。所以 measurable_n==0 且有记录时，推 implement。
             if len(methods) >= 2:
+                _ran_no_data = (int(ab.get("records") or 0) > 0
+                                and int(ab.get("measurable_n") or 0) == 0)
+                if _ran_no_data:
+                    _ms = [str(m.get("id")) for m in methods if isinstance(m, dict)][:3]
+                    return mk("implement",
+                              _head + "，`ablate` 已跑过但**没有任何一项测到**"
+                              "（all_missing：账本里没有 `<冠军>-no-<方法>` 的记录）。"
+                              "再跑一次 ablate 只会重复同一结论 —— 先造消融件："
+                              "把 %s 各实现一个「删掉该改动」的变体并登记进 "
+                              "_common.VARIANTS，跑完再 ablate 才有对照数据"
+                              % "、".join("`%s-no-%s`" % (tag, m) for m in _ms),
+                              "",
+                              upstream=[_rel(cid, "runs/ablate/*.jsonl")],
+                              downstream=[_rel(cid, "_common.py")],
+                              tag=tag, champion_ms=c_ms, methods=len(methods),
+                              ablate_status="all_missing",
+                              manual_steps=_manual(
+                                  "为 %s 各实现一个「删掉该改动」的变体"
+                                  % "、".join("`%s`" % m for m in _ms),
+                                  "登记进 `_common.py::VARIANTS` + `get_runner` 分支",
+                                  "各跑一次 `loop.py run <冠军>-no-<方法>` 落账",
+                                  "然后重跑 next —— ablate 会按这些记录算 attribution"))
                 return mk("ablate",
                           _head + "，但还没有归因（%s）—— 消融回答「哪个改动真有效」"
                           % ab["reason"],
@@ -3635,20 +3788,38 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
                       upstream=[_rel(cid, "shapes.yaml")],
                       downstream=[_rel(cid, "roofline.json")],
                       tag=tag, all_done=True, reanalyze_reason="roofline 早于冠军记录")
-        # 分析已覆盖本轮结果：链已齐，且没有新东西可分析 → **收工**。
+        # 分析已覆盖本轮结果：链已齐，且没有新东西可分析 → 才考虑收工。
         # 不再给同一条 derive 命令（那是死循环）。也**不给 direction**：
         # 队列已空时 `explore --apply` 返回「没有候选可写」rc=1 且不改任何产物，
         # 下一轮仍是 direction —— 那只是把环从 analyze 挪到 direction，没解决。
         # `stop` 是契约里唯一允许给 `status` 的类，重复调用稳定（幂等）。
+        #
+        # ★ 2026-12-05：**「链齐」只是收工的必要条件，不是充分条件**。
+        #   业主真实失败（op-moe-layer-l1 第 7 轮）：链齐 + 交付齐 + 已沉淀 →
+        #   原实现在这里直接 stop，agent 照做收工；而 roofline 上
+        #   achieved_tf/achievable_tf = 41.9%、目标 0.70 —— 它把 42% 当 100% 交了。
+        #   现在先过性能目标门：未达标且未触顶 → 返回「继续优化 + 还差什么」。
+        _pplan, _pwhy, _pev = _perf_gate_plan(
+            _head + "，12 类产物链已齐、交付物齐",
+            tag,
+            upstream=[_rel(cid, "roofline.json"),
+                      _rel(cid, "results/bench_std.json")],
+            downstream=[_rel(cid, "candidates.yaml"), _rel(cid, "kernels/")],
+            all_done=True, chain_complete=True)
+        if _pplan is not None:
+            return _pplan
         return mk("stop",
                   _head + "，12 类产物链已齐，且 roofline 已覆盖这一轮的冠军记录"
                   "（不重复跑 derive —— 同一命令跑完还是同一句；队列也空，"
-                  "explore 无候选可写）—— **这个臂能做的都做完了，收工**。"
-                  "要继续就换题/换方向（新卡），不是在这里再跑一遍分析的命令",
+                  "explore 无候选可写）—— 性能目标：%s —— "
+                  "**这个臂能做的都做完了，收工**。"
+                  "要继续就换题/换方向（新卡），不是在这里再跑一遍分析的命令"
+                  % _pwhy,
                   _command("status", loop=_LOOP_PY, card=card),
                   upstream=[_rel(cid, "roofline.json")],
                   downstream=[],
-                  tag=tag, all_done=True, chain_complete=True)
+                  tag=tag, all_done=True, chain_complete=True,
+                  perf_targets=_pdump(_pev))
 
     # ================================================================ 无冠军分支
     # 有记录但还没产生 ACCEPTED 冠军：先看噪声（⑧ 之前的 ⑦），再看 claim。
@@ -3809,9 +3980,23 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
                     _leftTxt = "；预算剩 %ds" % int(max(0.0, _dlT - _t2.time()))
             except (TypeError, ValueError):
                 pass
+            # ★ 2026-12-05：有冠军时同样是「收工」，同样要过性能目标门。
+            #   没有冠军（champ is None）不改：那种状态没有"性能已达标"可言，
+            #   卡在缺数据上（且可达性用例 行6/行7 依赖这条出口）。
+            _pwhy2, _pev2 = "", {}
+            if champ is not None:
+                _pplan2, _pwhy2, _pev2 = _perf_gate_plan(
+                    "队列空（待做 0 / 拟做 0）+ 冠军 %r" % str(champ.get("tag") or ""),
+                    str(champ.get("tag") or ""),
+                    upstream=[_rel(cid, "roofline.json"),
+                              _rel(cid, "results/bench_std.json")],
+                    downstream=[_rel(cid, "candidates.yaml")])
+                if _pplan2 is not None:
+                    return _pplan2
             return mk("stop",
                       "队列空（待做 0 / 拟做 0）且没有可 claim 的冠军 —— 收工："
-                      "没有可跑的候选，引擎不为填满预算制造低价值方向" + _leftTxt,
+                      "没有可跑的候选，引擎不为填满预算制造低价值方向"
+                      + (("；性能目标：%s" % _pwhy2) if _pwhy2 else "") + _leftTxt,
                       _command("status", loop=_LOOP_PY, card=card),
                       upstream=[_rel(cid, "candidates.yaml")], downstream=[],
                       n_records=len(recs),
