@@ -213,13 +213,29 @@ def test_p0_candidate_gets_library_recipe(tmp_path):
     assert (det.get("library") or "") == "aiter-ck-moe"
 
 
-def test_p0_preferred_over_p2_despite_worse_priority(tmp_path):
-    """P0 priority=9、P2 priority=1 → 仍然先做 P0（层级优先于 priority）。"""
+def test_routed_level_beats_low_level_priority(tmp_path):
+    """瓶颈路由命中时（mixed → P2），**routed 层优先于低层的 priority 优势**。
+
+    ★ 2026-12-05 改期望（原用例名 `test_p0_preferred_over_p2_despite_worse_priority`）：
+    原期望锁的是路由之前的语义「P0 永远先做」。mixed bound 下 required_level=P2，
+    P0 < P2 → `run` 的强制晋升门**一定拒** —— 原期望等于让 nextstep 给一条自己
+    会拒绝的指令（「next 派 P0、run 拒 P0」的死锁）。
+    现在的前提是：**低层可跑（>= req）才优先**；低于 req 的候选不许当下一步。
+    夹具/判据没动，只改期望。
+    """
     card = _mkcard(tmp_path, [_p2_cand(), _p0_cand()])
     p = ns.plan_next(card)
-    assert p["task_type"] == "implement", p
     det = p.get("detail") or {}
-    assert str(det.get("tag")) == "p0-aiter", "应该选 P0，实际 %r" % det.get("tag")
+    route = det.get("route") or {}
+    assert route.get("level") == "P2", "mixed bound 应路由到 P2：%r" % (route,)
+    assert str(det.get("tag")) != "p0-aiter", (
+        "P0 低于路由层 P2，run 会拒，不能当下一步：%r" % (det,))
+    # 给的是 routed 层的东西：P2 的 v1 已实现且没跑过 → ab_test
+    assert p["task_type"] == "ab_test", p
+    assert str(det.get("tag")) == "p2-tile", det
+    p_axis = [x for x in ns._load("escalation").gate_problems(card, "p2-tile")
+              if str(x).startswith("【P 轴")]
+    assert not p_axis, "next 点名的候选被 P 轴强制门拒：%r" % (p_axis,)
 
 
 def test_exhausted_p0_moves_to_next_level(tmp_path):

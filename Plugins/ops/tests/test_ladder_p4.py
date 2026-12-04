@@ -18,8 +18,9 @@
 
 ③ **两份映射不许再漂移**：`class_members` 是派生视图，必须与 surfaces 一致。
 
-④ **低层优先贯穿两阶段**：P0 已实现可跑时，不该继续实现 P1–P4
-   （否则 agent 把五层全写了才回来跑第一层）。
+④ **routed 层优先贯穿两阶段**（2026-12-05 由「低层优先」改）：低层只有
+   `>= required_level` 时才优先；低于路由层的候选 `run` 必拒，不许当下一步。
+   没有瓶颈信号（kind=unknown）时才退化回旧的「低层优先」。
 
 ⑤ **生成器**：`gen_level_candidates.py` 要能产出 P1–P4 候选并登记 directions。
 """
@@ -138,7 +139,7 @@ def test_class_members_matches_surfaces():
     assert not bad, "class 不一致：%s" % bad
 
 
-# ---------------------------------------------------------------- ④ 低层优先贯穿两阶段
+# ---------------------------------------------------------------- ④ routed 层优先贯穿两阶段
 
 _ADAPTER = '''VARIANTS = ("v_p0",)
 
@@ -152,8 +153,16 @@ def get_runner(n, **k):
 '''
 
 
-def test_lower_level_runnable_defers_higher_implement(tmp_path):
-    """P0 已实现可跑 + P1 待实现 → 先跑 P0（ab_test），别急着实现 P1。"""
+def test_routed_level_defers_lower_runnable(tmp_path):
+    """routed 层（P1）待实现 + 更低层 P0 已实现可跑 → **先做 routed 层**（implement P1）。
+
+    ★ 2026-12-05 改期望（原用例名 `test_lower_level_runnable_defers_higher_implement`）：
+    原期望「P0 可跑就先跑 P0」是路由之前的语义。mixed bound 下路由首选 P2、
+    P2 池空 → 回退链落到 P1 → `required_level = P1`；P0 < P1，`run` 的
+    **【P 轴】强制晋升门一定拒**，所以「先跑 P0」等于给一条必被拒的指令
+    （「next 派 P0、run 拒 P0」的死锁）。
+    现在的前提是：**低层可跑（>= req）才优先**。夹具/判据没动，只改期望。
+    """
     card = tmp_path / "op-defer"
     (card / "bench").mkdir(parents=True)
     (card / "shapes.yaml").write_text("pub-2048:\n  params:\n    M: 2048\n", encoding="utf-8")
@@ -181,10 +190,18 @@ def test_lower_level_runnable_defers_higher_implement(tmp_path):
                        {"id": "layout-pack", "status": "open", "refutes": 0}],
         "candidates": cands}, allow_unicode=True), encoding="utf-8")
     p = ns.plan_next(card)
-    assert p.get("task_type") == "ab_test", (
-        "P0 已可跑，应该先跑它而不是实现 P1：%r" % p.get("task_type"))
     det = p.get("detail") or {}
-    assert str(det.get("tag")) == "p0-run", det.get("tag")
+    route = det.get("route") or {}
+    # P2 池空 → 路由回退到相邻层 P1（preferred 仍是 P2，level 落到 P1）
+    assert route.get("preferred") == "P2", route
+    assert route.get("level") == "P1", (
+        "P2 池空时应回退到 P1 而不是硬编 P0：%r" % (route,))
+    assert p.get("task_type") == "implement", (
+        "P0 低于路由回退层 P1，run 会拒；应先实现 routed 层 P1：%r" % p.get("task_type"))
+    assert str(det.get("tag")) == "p1-todo", det.get("tag")
+    p_axis = [x for x in ns._load("escalation").gate_problems(card, "p1-todo")
+              if str(x).startswith("【P 轴")]
+    assert not p_axis, "next 点名的候选被 P 轴强制门拒：%r" % (p_axis,)
 
 
 # ---------------------------------------------------------------- ⑤ 生成器

@@ -744,25 +744,131 @@ def _level_nogain_streak(recs, level: str) -> int:
 
 
 def _level_exhausted(recs, level: str) -> bool:
-    """该层是否已判走完。委托 escalation（含 form_exhausted 之外的 E1 判据）。"""
+    """该层是否已判走完（**旧判据**：同层连续 2 次 NO_GAIN）。
+
+    **只留给没有卡片上下文的调用方**（以及 `_level_done` 的降级路径）。
+    有了卡片一律走 `_level_done` —— 路由用的是 `escalation.level_spent`
+    （「候选池耗尽 / 还有候选从没跑过」也算没走完），两处判据必须同源，
+    否则会复现实测矛盾：next 打印「跳过已走完的层：P1, P2」，而
+    escalation 认为这两层没走完。
+    """
     _e = _load("escalation")
     if _e is not None:
         return _e.level_exhausted(recs, level)
     return _level_nogain_streak(recs, level) >= LEVEL_NOGAIN_STREAK
 
 
-def _candidate_sort_key(cand, recs, base_priority=None):
-    """挑候选的排序键：**未走完的低层优先** → 层内 priority → 未标层最后。
+def _level_done(card, recs, level: str, doc=None) -> bool:
+    """该层是否**已经没得做**（card-aware，**新判据**）—— 委托 `level_spent`。
 
-    第一项是布尔（True 排后面）：该层已连续 NO_GAIN 走完的候选往后放，
-    让引擎自然抬到下一层 —— 这就是「同层 2 次 NO_GAIN 强制提一层」的落地。
+    为什么必须换判据：`_level_exhausted` 只看账本（连续 2 次 NO_GAIN），
+    看不到候选池 —— 「该层还有 8 条候选从没跑过」时它会判走完，于是 nextstep
+    跳过整层；而 `run` 的强制门用的是 `level_spent`，认为该层没走完。
+    同一张卡两套结论 = 引擎自相矛盾（本次要收的第二个不一致）。
+
+    `escalation.level_spent(recs, card_or_doc, level)` 的三条判据：
+      · 连续 >=2 次 `REJECTED_NO_GAIN`（旧）
+      · >=3 个变体且最好进展 <0.5%（旧）
+      · **候选池全部终结 / 还有候选从没跑过**（新，需要卡片上下文）
+    传 `doc`（已加载的 candidates 文档）可省一次读盘。
+    """
+    if not level:
+        return False
+    _e = _load("escalation")
+    if _e is None:
+        return _level_exhausted(recs, level)
+    cand_doc = doc if isinstance(doc, dict) else card
+    return bool(_e.level_spent(recs, cand_doc, level)[0])
+
+
+def _route_snapshot(card) -> dict:
+    """当前卡的瓶颈路由结论（`escalation.route_level` 的薄包装）。
+
+    **失败不吞**：路由判据全来自卡片自己的机器字段（roofline / candidates /
+    账本），读不出来说明卡坏了 —— 该报错就报错，不许静默退回旧语义
+    （否则「next 讲 P0、run 拒 P0」的死锁会换了「无瓶颈信号」的壳复发）。
+    """
+    _e = _load("escalation")
+    if _e is None:
+        return {}
+    return _e.route_level(card) or {}
+
+
+def _route_detail(route) -> dict:
+    """进 `plan.detail.route` 的**稳定快照**（只有对外承诺的五个字段）。
+
+    为什么要进 detail：`loop.py next` 首屏只打印 `required_level` 一行，
+    看不到「为什么是这层 / 跳过了哪些层 / 回退链是什么」，agent 只能按自己的
+    直觉重排层级 —— 那正是 P0 换库被跳过的认知根因之一。
+    """
+    if not isinstance(route, dict):
+        route = {}
+    fallback = []
+    for item in (route.get("fallback") or []):
+        if isinstance(item, dict):
+            fallback.append({"level": str(item.get("level") or ""),
+                             "why": str(item.get("why") or "")})
+    return {"level": str(route.get("level") or ""),
+            "preferred": str(route.get("preferred") or ""),
+            "reason": str(route.get("reason") or ""),
+            "allowed_dirs": [str(x) for x in (route.get("allowed_dirs") or [])],
+            "fallback": fallback}
+
+
+def _route_kind(route) -> str:
+    """瓶颈种类（`unknown` = 没有可核信号 → **必须完全退化旧行为**）。"""
+    if not isinstance(route, dict):
+        return "unknown"
+    bn = route.get("bottleneck")
+    if not isinstance(bn, dict):
+        return "unknown"
+    return str(bn.get("kind") or "unknown")
+
+
+def _route_level(route) -> str:
+    """路由要求的**最低可做层**（空串 = 没有路由结论，走旧语义）。"""
+    if not isinstance(route, dict):
+        return ""
+    lv = str(route.get("level") or "").strip().upper()
+    return lv if lv in LEVEL_ORDER else ""
+
+
+def _below_route(cand, req: str) -> bool:
+    """候选层**低于**路由层 `req` → `run` 的强制晋升门一定拒。
+
+    `req` 为空（无瓶颈信号 / 路由给不出层）时恒 False —— 兼容旧语义。
+    「没标层」的候选不算低于：`gate_problems` 对空层不做 P 轴拦截。
+    """
+    if not req or req not in LEVEL_ORDER:
+        return False
+    lv = _level_of(cand)
+    return bool(lv) and LEVEL_ORDER.index(lv) < LEVEL_ORDER.index(req)
+
+
+def _candidate_sort_key(cand, recs, base_priority=None, req=None,
+                        level_done=None):
+    """挑候选的排序键：**低于路由层的排最后** → 该层是否走完 → 层级 → priority。
+
+    · 默认（`req` 为空 = 没有瓶颈信号，或调用方没有卡片上下文）：
+      **未走完的低层优先**，与旧行为逐位一致 —— 第 1 项恒 0、后三项就是原来的
+      `(是否走完, 层级, priority)`。这是兼容性关键（测试与老调用方都按它写）。
+    · 有路由（`req` 非空）：**低于 req 的候选排最后**（`run` 的强制门一定拒，
+      引擎不能给一条自己会拒绝的指令）；等于/高于 req 的按原层级与 priority。
+
+    `level_done` 传 card-aware 包装（plan_next 里是 `_route_done`）；不传则
+    退回旧判据 `_level_exhausted`（无卡片的调用方/单测）。
     """
     lv = _level_of(cand)
-    done = _level_exhausted(recs, lv) if lv else False
+    if level_done is not None:
+        done = level_done(lv) if lv else False
+    else:
+        done = _level_exhausted(recs, lv) if lv else False
     pri = cand.get("priority", 99)
     if base_priority is not None:
         pri = base_priority
-    return (1 if done else 0, _level_rank(cand), pri)
+    return (1 if _below_route(cand, req) else 0,
+            1 if done else 0,
+            _level_rank(cand), pri)
 
 
 def _slug(text: str) -> str:
@@ -772,14 +878,16 @@ def _slug(text: str) -> str:
     return out or "lib"
 
 
-def _skip_level_note(pool, chosen, recs, all_cands=None) -> str:
+def _skip_level_note(pool, chosen, recs, all_cands=None, req=None,
+                     level_done=None, route_note="") -> str:
     """选了高层候选时，显式说明**跳过了哪些低层、为什么**（业主 B3 判据）。
 
     为什么必须写：不写的话 agent 看到 P2 候选只会照着做，
     永远不会知道「P0 换库根本没试」——那是本仓最贵的浪费（最便宜的一层被跳过）。
 
-    理由只写**能从数据读出来的**三种，不编：
-      · 该层已连续 2 次 NO_GAIN（`_level_exhausted`）→ 走完了
+    理由只写**能从数据读出来的**，不编（按优先级取第一条）：
+      · 有瓶颈路由：该层低于路由层 → **路由有意跳过**（run 会拒，附路由 reason 短摘要）
+      · 该层已走完（新判据 `level_done` = `escalation.level_spent`）→ 走完了
       · 该层候选已实现（不在待实现池里）→ 会在跑实验时处理
       · 该层候选被前提拒（`premise_rejected`）→ 不可跑
     """
@@ -792,16 +900,29 @@ def _skip_level_note(pool, chosen, recs, all_cands=None) -> str:
              if c is not chosen and _level_of(c) and _level_rank(c) < rank]
     if not lower:
         return ""
+
+    def _done(level: str) -> bool:
+        if level_done is not None:
+            return bool(level_done(level))
+        return _level_exhausted(recs, level)
+
     by_level = {}
     for c in lower:
         by_level.setdefault(_level_of(c), []).append(c)
     parts = []
+    # 路由有意跳过的层合并成一条（逐层重复 reason 会把 why 撑得读不完）
+    _route_skipped = [l for l in LEVEL_ORDER if l in by_level and req
+                      and _below_route(by_level[l][0], req)]
+    if _route_skipped:
+        parts.append("跳过 %s（低于瓶颈路由层 %s，run 的强制门会拒）%s"
+                     % (", ".join(_route_skipped), req,
+                        ("：" + route_note) if route_note else ""))
     for l in LEVEL_ORDER:
-        if l not in by_level:
+        if l not in by_level or l in _route_skipped:
             continue
         cs = by_level[l]
-        if _level_exhausted(recs, l):
-            why = "已连续 %d 次 NO_GAIN，判该层走完" % LEVEL_NOGAIN_STREAK
+        if _done(l):
+            why = "该层已走完（候选池耗尽/连续 NO_GAIN，判据同 run 的强制门）"
         elif all(c in (pool or []) for c in cs):
             why = "待实现（下一条会先做它）"
         else:
@@ -2428,6 +2549,38 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
     # 证据只认本轮账本。**knowledge 绝不能进 calib**（它一旦进来，claim/D4
     # 就会把「卡的历史」算成「本臂本轮的工作」）。
     calib = [r for r in recs if claimable(r)]
+    # ★ 2026-12-05：**瓶颈路由是层级调度的唯一权威**（`escalation.route_level`）。
+    #
+    # 只在这里算一次，pick / skip / todo / ab_test 全部读同一个结论 —— 修的就是
+    # 「next 按旧判据派 P0、run 按新路由拒 P0」的两套语义（本仓最贵的那类 bug：
+    # 引擎给出的指令被自己的强制门拒绝，agent 怎么做都错）。
+    #
+    # `kind == "unknown"`（没有任何可核瓶颈信号）时**必须完全退化旧行为**：
+    # 旧卡/夹具没有 roofline.bound 时语义一个字节都不许变（兼容性关键）。
+    _route_info = _route_snapshot(card)
+    _route_kind_name = _route_kind(_route_info)
+    _route_req = _route_level(_route_info)
+    _route_active = bool(_route_req and _route_kind_name != "unknown")
+    # 只有**有瓶颈信号**时路由层才是「强制门」。
+    # `kind=unknown` 时 route 的 level 是线性结论（旧语义：第一个未走完层），
+    # 拿它过滤候选会把「线性已是 P2 时的 P1 候选」错误排到最后 —— 兼容性破坏。
+    _gate_req = _route_req if _route_active else ""
+    _route_note = str(_route_info.get("reason") or "")[:160]
+    _route_done_cache = {}
+
+    def _route_done(level: str) -> bool:
+        """该层是否走完（新判据，card-aware）—— 每个 level 每次只算一次。"""
+        if not level:
+            return False
+        if level not in _route_done_cache:
+            _route_done_cache[level] = _level_done(card, recs, level, doc=cands)
+        return _route_done_cache[level]
+
+    # 卡里（待做 + 拟做）**低于路由层**的候选：`run` 的强制晋升门一定拒。
+    # 记下来给两处用：① todo/runnable 过滤；② ④' 路由层断粮时的明确出口。
+    _routed_low = [c for c in (pending + proposed)
+                   if _below_route(c, _gate_req)]
+
     # 「拦住整条链」的理由容器（mk() 读它并并入 why/detail）。必须在冠军判定
     # **之前**定义：C3 在下面就可能往里写 champ_blocked_by。
     #   · ablate_blocked_by  —— fix-a-orphan：methods 不足的欠账；
@@ -2575,6 +2728,12 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
             kw.setdefault("champ_blocked_by", _doc["champ_blocked_by"])
             d["reason"] = "%s （**冠军链被挡住**：%s）" % (d["reason"],
                                                       _doc["champ_blocked_by"])
+        # ★ 2026-12-05：**每个计划都带瓶颈路由结论**（`plan.detail.route`）。
+        # `loop.py next` 首屏只有 `required_level` 一行，看不到「为什么是这层 /
+        # 跳过了哪些层 / 回退链是什么」；放进 detail 供 ctx/status/report 读取，
+        # 也让人工复核时能直接对账（判据全在 reason 里，可核）。
+        kw = dict(kw)
+        kw.setdefault("route", _route_detail(_route_info))
         d["detail"] = kw
         return d
 
@@ -3179,20 +3338,34 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
             continue                       # 已被上面拒掉（premise_rejected 已提前算）
         if c.get("variant") not in variants:
             todo.append(c)
-    # ★ level 调度（2026-12-04）：**走完的层不再投实现**。
+    # ★ level 调度（2026-12-05）：**与 `run` 的强制门同源**。
     #
-    # 「同层连续 2 次 NO_GAIN → 强制提一层」的落地：如果某层已判走完，
-    # 就不该继续往它投实现工作 —— 否则最贵的浪费是「明知死路还写代码」。
-    # 但**不能直接丢弃**：只有 P0 候选的卡仍要能推进（否则整卡卡死）。
-    # 所以只在「有其它层可选」时才过滤掉走完层。
+    # 两条过滤，缺一条就会复现「next 给出 run 会拒的指令」的死锁：
+    #   ① **低于路由层的候选** —— 强制晋升门一定拒（实测：next 派 P0 换库，
+    #      run 回「按瓶颈路由最低应从 P2 起做」）。引擎不能给一条自己会拒绝的指令。
+    #   ② **走完的层** —— 判据换成 `_route_done`（`escalation.level_spent`）：
+    #      候选池耗尽 / 还有候选从没跑过也算没走完；旧 `_level_exhausted` 只看
+    #      「连续 2 次 NO_GAIN」，会把还有 8 条没跑过候选的层误判走完（实测矛盾）。
+    #
+    # 「全卡只有低层候选」仍要能推进，但**不是**派一条必拒的指令：
+    # ④' 的「路由层断粮」分支会明确要求「先造 req 层候选」。
+    _todo_low = [x for x in todo if _below_route(x, _gate_req)]
+    if _todo_low:
+        if len(_todo_low) < len(todo):
+            print("[route] 跳过低于路由层 %s 的待实现候选：%s（run 的强制门会拒）"
+                  % (_gate_req,
+                     ", ".join(str(x.get("id")) for x in _todo_low[:MAX_LISTED])),
+                  file=sys.stderr)
+        todo = [x for x in todo if not _below_route(x, _gate_req)]
     _alt = [x for x in todo
-            if not (_level_of(x) and _level_exhausted(recs, _level_of(x)))]
+            if not (_level_of(x) and _route_done(_level_of(x)))]
     if _alt:
         # 有非走完层的候选可做 → 只在其中挑
         if len(_alt) < len(todo):
-            print("[level] 跳过已走完的层：%s（连续 %d 次 NO_GAIN）"
-                  % (", ".join(sorted({_level_of(x) or "?" for x in todo
-                                       if x not in _alt})), LEVEL_NOGAIN_STREAK),
+            print("[level] 跳过已走完的层：%s（判据 = escalation.level_spent："
+                  "候选池耗尽 / 连续 NO_GAIN）"
+                  % ", ".join(sorted({_level_of(x) or "?" for x in todo
+                                      if x not in _alt})),
                   file=sys.stderr)
             todo = _alt
     else:
@@ -3200,36 +3373,42 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
         # 该由 ab_test 跑的），就不要继续往死层投实现 —— 清空 todo 让它落下去。
         _elsewhere = [x for x in (pending + proposed)
                       if x not in todo and _level_of(x)
-                      and not _level_exhausted(recs, _level_of(x))]
+                      and not _route_done(_level_of(x))
+                      and not _below_route(x, _gate_req)]
         if _elsewhere:
             print("[level] 待实现的都在已走完的层；别处有 %d 条更高层候选 → 先跑它们"
                   % len(_elsewhere), file=sys.stderr)
             todo = []
-    # ★ 低层优先**贯穿两阶段**（2026-12-04）：如果更低层已经有可跑的候选，
-    # 就先去跑它（⑤ ab_test），而不是继续实现更高层。
+    # ★ 路由/低层优先**贯穿两阶段**（2026-12-04/05）：任务层已经有可跑的候选时，
+    # 先去跑它（⑤ ab_test），而不是继续实现更高层。
     #
     # 不修的话：引擎会把 P0–P4 五层**全实现一遍**才回来跑第一层 ——
     # agent 时间全花在写代码上，而且高层可能根本不需要做（P0 换库可能就够了）。
+    # 有路由时低于路由层的候选不参与（run 会拒），顺序由路由决定。
     if todo:
         _low = []
         for _x in pending:
             if _x.get("variant") in variants and \
                     str(_x.get("variant")) not in done_variants and \
+                    not _below_route(_x, _gate_req) and \
                     _level_rank(_x) < _level_rank(todo[0]):
                 _low.append(_x)
         if _low:
-            todo = []        # 让 ⑤ ab_test 先跑更低层
+            todo = []        # 让 ⑤ ab_test 先跑更低/路由层
     if todo:
-        # ★ level 调度（2026-12-04）：**未走完的低层优先**。
-        # 原来只按 priority 排 → 可能一上来就调 Triton 参数（P2），
-        # 把最便宜的换库（P0）永远跳过。走完的层（连续 2 次 NO_GAIN）排最后。
-        todo.sort(key=lambda c: _candidate_sort_key(c, recs))
+        # ★ level 调度（2026-12-05）：**有路由信号时路由层优先**；
+        # kind=unknown（没有任何瓶颈信号）时完全退化旧行为：未走完的低层优先。
+        todo.sort(key=lambda c: _candidate_sort_key(
+            c, recs, req=_gate_req, level_done=_route_done))
         c = todo[0]
         want = c.get("variant") or ("auto-" + str(c.get("id")))
         _kn = _knowledge_note(card, know, calib)
         _lv = _level_of(c)
         _skip_note = _skip_level_note(todo, c, recs,
-                                      all_cands=pending + proposed)
+                                      all_cands=pending + proposed,
+                                      req=_gate_req,
+                                      level_done=_route_done,
+                                      route_note=_route_note)
         _lib = str(c.get("library") or "").strip()
         # ── P0 换库通道（2026-12-04）──
         # P0 候选按设计**没有 variant**（换库不是改 kernel，是换实现栈）。
@@ -3296,25 +3475,47 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
             if calib and str(c.get("purpose") or "") == "calibration":
                 continue
             runnable.append(c)
-    # 同理：走完的层不再跑（有替代时才过滤，保证只有该层时仍能推进）
+    # ★ 路由（2026-12-05）：低于路由层的候选**不许当下一步**（run 的强制门
+    # 一定拒，引擎不能给一条自己会拒绝的指令）。**在前提检查之后**过滤 ——
+    # 前提账照记（stop 判据要用），只是不把它们当成可选动作。
+    # 「全卡只有低层可跑候选」不在这里兜底：④' 的「路由层断粮」分支会
+    # 明确要求「跑 routed 层 / 造 routed 层候选」，而不是派一条必拒的指令。
+    _runnable_low = [x for x in runnable if _below_route(x, _gate_req)]
+    if _runnable_low:
+        runnable = [x for x in runnable if not _below_route(x, _gate_req)]
+    # 同理：走完的层不再跑（新判据；有替代时才过滤，保证只有该层时仍能推进）
     _ralt = [x for x in runnable
-             if not (_level_of(x) and _level_exhausted(recs, _level_of(x)))]
+             if not (_level_of(x) and _route_done(_level_of(x)))]
     if _ralt and len(_ralt) < len(runnable):
         runnable = _ralt
     if runnable:
         known_variants = {str(e.get("variant")) for e in knowledge_best(know).values()
                           if isinstance(e, dict) and e.get("variant")}
-        # level 调度：低层优先；已知最强变体优先（先拿基线）；走完的层排最后
-        runnable.sort(key=lambda c: (
-            _candidate_sort_key(c, recs)[0],          # 该层是否已走完
-            0 if str(c.get("variant")) in known_variants else 1,
-            _candidate_sort_key(c, recs)[1],          # 层级
-            c.get("priority", 99)))
+
+        def _run_key(c):
+            """ab_test 排序：低于路由层最后 → 走完的最后 → **=req 最高优先级**
+            → 已知最强变体优先（先拿基线）→ priority。
+
+            无路由（kind=unknown）时把「已知最强」放回层级之前 —— 与改造前
+            `(done, known, rank, priority)` 逐位一致（兼容性关键）。
+            """
+            k = _candidate_sort_key(c, recs, req=_gate_req,
+                                    level_done=_route_done)
+            known = 0 if str(c.get("variant")) in known_variants else 1
+            if _route_active:
+                return (k[0], k[1], k[2], known, k[3])
+            return (k[0], k[1], known, k[2], k[3])
+
+        runnable.sort(key=_run_key)
         c = runnable[0]
         more = [x.get("id") for x in runnable[1:limit]]
         _kn = _knowledge_note(card, know, calib)
         _why = ("有 %d 条候选的变体已实现且可跑；先跑优先级最高的那条"
                 "（跑完引擎会自己判定并记账，不需要你再解释结果）" % len(runnable))
+        if _route_active:
+            _why = ("按瓶颈路由先做 **%s**（%s）。" % (_level_of(c) or _route_req,
+                                                      _route_note)
+                    + _why)
         if _kn:
             _why = _why + " " + _kn
         _rounds = int((cands.get("defaults") or {}).get("rounds") or 3)
@@ -3373,6 +3574,41 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
                               "看 `variant=... 跳过: ...` 那行",
                               "任何失败都**不要自己手搓测量**：跑完再 `next` 一次，"
                               "它会给出新的下一步"])
+
+    # ================================================================ ④' 路由层断粮
+    #
+    # 到这里：没有待实现候选（todo 空）也没有可跑候选（runnable 空）。
+    # 如果卡里只剩**低于路由层**的候选，`run` 的强制门会拒它们 —— 所以不许
+    # 退回去派一条必拒的指令（那正是本 bug 的元凶：next 派 P0、run 拒 P0）。
+    # 两个正确出口：routed 层有已实现候选没跑 → ⑤ 已接走（不会到这）；
+    # 否则明确要求「先造 req 层候选」。
+    # 冠军存在且**不低于**路由层时不拦：冠军链的交付/沉淀是合法动作。
+    _champ_cand = (_candidate_of(cands, str(champ.get("tag") or ""))
+                   if champ is not None else None)
+    if (_route_active and _routed_low
+            and (champ is None or _below_route(_champ_cand, _gate_req))):
+        _low_levels = sorted({_level_of(x) or "?" for x in _routed_low},
+                             key=LEVEL_ORDER.index)
+        return mk("implement",
+                  "按瓶颈路由应先做 **%s**（%s），但该层现在没有可做/可跑候选 —— "
+                  "卡里只剩更低层（%s）的候选，而 run 的强制门会拒它们。"
+                  "**先造 %s 层候选**（登记方向与改动手段），不要回去做 %s"
+                  % (_route_req, _route_note, "、".join(_low_levels),
+                     _route_req, "、".join(_low_levels)),
+                  "",
+                  upstream=[_rel(cid, "roofline.json"),
+                            _rel(cid, "candidates.yaml")],
+                  downstream=[_rel(cid, "candidates.yaml")],
+                  tag=None, level=_route_req,
+                  manual_steps=_manual(
+                      "读 `%s` 与 roofline：按路由判据（%s）还能对 %s 层动什么"
+                      % (_rel(cid, "candidates.yaml"), _route_note, _route_req),
+                      "在 `%s` 的 candidates 里登记 1-3 条 `level: %s` 的候选"
+                      "（id / direction / means / expect 四个字段要能核）"
+                      % (_rel(cid, "candidates.yaml"), _route_req),
+                      "底层候选（%s）**先不动**：路由判据变了或该层走完后它们"
+                      "才会重新生效" % "、".join(_low_levels),
+                      "登记后重跑 next —— 会给 implement/ab_test 的具体动作"))
 
     # ================================================================ ⑥-⑫ 冠军链
     if champ is not None:
