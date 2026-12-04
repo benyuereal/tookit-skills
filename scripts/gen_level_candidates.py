@@ -196,7 +196,10 @@ def _load_p4_catalog() -> list:
     import yaml as _y
     d = _y.safe_load(_P4_CATALOG.read_text(encoding="utf-8")) or {}
     items = d if isinstance(d, list) else (d.get("patterns") or [])
-    return [p for p in items if isinstance(p, dict) and p.get("id")]
+    # v3：`in_repo: false` 的 pattern 是「知识登记」，本仓做不了 → 不产候选
+    return [p for p in items
+            if isinstance(p, dict) and p.get("id")
+            and p.get("in_repo") is not False]
 
 
 def _p4_candidate_of(pattern: dict, families: set) -> dict:
@@ -216,6 +219,11 @@ def _p4_candidate_of(pattern: dict, families: set) -> dict:
         "priority": _PRIORITY.get("P4", 40),
         "change_scope": "algorithm",
         "idea": str(pattern.get("idea") or ""),          # ①②③ 哪条思想
+        # v3：改哪一层的物化边界 + 推导扮演什么角色（写候选时必须说清）
+        "boundary_layer": str(pattern.get("boundary_layer") or ""),
+        "boundary_redefined": str(pattern.get("boundary_redefined") or "")[:300],
+        "derivation_role": str(pattern.get("derivation_role") or ""),
+        "derivation_note": str(pattern.get("derivation_note") or "")[:300],
         "means": str(pattern.get("name") or "")[:200],
         "variant": None,
         "expect": "-5%",
