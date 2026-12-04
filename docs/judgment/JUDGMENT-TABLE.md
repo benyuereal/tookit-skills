@@ -35,6 +35,7 @@
 | 14 | 有冠军 + 缺 claim | `claim` | FLOW ⑦ 审计 | 五项 |
 | 15 | claim 过 + 未晋升 | `promote` | FLOW ⑧ 演进 | **新增硬门**（见 A2） |
 | 16 | 有冠军 + 缺交付物 | `deliver` | FLOW ⑩ 交付 | bench_std + report 并列 |
+| 17 | 链齐/收尾，但**性能目标未达标**且未触顶 | `implement`（继续优化）| [`ladder/PERF-TARGETS.md`](../ladder/PERF-TARGETS.md) | **跑赢基线不是交付判据**；文案必须给出差多少 pt |
 
 ---
 
@@ -59,6 +60,31 @@
 
 坏候选被 `premise_hard_problems` 剔除后，不能直接当"队列空"去出题。
 要么 `fix`（可修），要么 `stop`（不可修）——必须有一个显式出口。
+
+---
+
+## 行 17 专项：「收工」必须过性能目标门（2026-12-05）
+
+**业主口径**：「把『跑赢基线就算完』改成『达到 roofline 指标才算完』。」
+
+**它管哪几个出口**：`stop` 里凡是**已经产出冠军**的（⑫ 链齐、③ 队列空收尾）
+都要先过这道门。交付物缺仍然是 `deliver`（行 16 不变）—— 报告和数字是硬交付物，
+这条不许被性能目标门顶掉。
+
+| 状态 | 判据（机器可读） | action |
+|---|---|---|
+| 物理触顶 | `opt_matrix.at_physical_ceiling(roofline, m)` 为真 | `stop`（文案「已到物理极限」）|
+| 目标全达标 | `perf_targets.gate()` → `verdict == "met"` | `stop`（文案「达标：…」）|
+| 未达标且未触顶 | `verdict == "short"` | **`implement`**（不许 stop；文案给差多少 pt）|
+| 目标不可判定 | `verdict == "unknown"`（缺字段） | `stop`（文案「目标不可判定（缺 X）」）|
+
+目标**不是常数**：带宽阈值按 M 分档（`bw_ceiling_for_m`）、算力按
+`_COMPUTE_CEILING`、达成率按 `achieved_tf/achievable_tf ≥ 0.70`。
+推导规则与「什么情况下会误判」见 [`../ladder/PERF-TARGETS.md`](../ladder/PERF-TARGETS.md)。
+
+**为什么这一行必须存在**（真实失败）：`op-moe-layer-l1` 第 7 轮跑赢基线 11.95%
+就收工（2400 s 预算只用了 1232 s），而 roofline 上 `achieved_tf/achievable_tf`
+只有 **41.9%**、目标 0.70 —— 行 0–16 全部命中，没有一行问过「性能够不够」。
 
 ---
 

@@ -2566,6 +2566,29 @@ def cmd_next(a):
                     if _m is not None:
                         print("           M=%s → 带宽触顶阈值 %.1f%%"
                               % (_m, (_plan.get("bw_ceiling") or 0) * 100))
+        # ★ 性能目标（2026-12-05 业主口径）：把**这张卡的达标线**印在首屏。
+        #
+        # 真臂实测（op-moe-layer-l1 第 7 轮）：agent 跑赢基线 11.95% 就收工，
+        # 而 roofline 上 achieved_tf/achievable_tf = 41.9%（目标 70%）。
+        # 根因不是它偷懒，是**它从没见过达标线** —— 那个比值要它自己翻
+        # roofline.json、自己挑分母、自己算，于是它不算。
+        # 目标由 `engine/perf_targets.py` 从卡内 roofline/contract/shapes 推；
+        # 这里只负责显示（「能不能收工」的判定在 nextstep 的收工门，不在这）。
+        _pt = _engine("perf_targets")
+        if _pt is not None:
+            try:
+                _ev = _pt.evaluate(a.card) or {}
+            except Exception:                                # noqa: BLE001
+                _ev = {}
+            _hl = str(_pt.headline(_ev) or "") if _ev else ""
+            if _hl:
+                print("\n性能目标  " + _hl)
+                try:
+                    _note_lines = _pt.notes(_ev) or []
+                except Exception:                            # noqa: BLE001
+                    _note_lines = []
+                for _nl in _note_lines[:4]:
+                    print("          " + str(_nl))
         # 单步命令之外，明确告诉 agent 还有多轮编排入口（REVIEW-3-ADVANCE）：
         # 少了这一行，next 的语义就是「跑一条 / 停」，它会以为引擎只有单轮。
         print("\n多轮编排  想一次跑完整多轮（含队列空时自动 forge）→ "

@@ -165,3 +165,26 @@ def traditional_optimize(card):
 2. M 解析不出来 → 用最保守（最高）阈值
 3. 触顶 = **停止调优**，不是继续逼 agent 晋级
 4. 海光 DCU 上 P2 的 tiling 搜索默认跳过（`hygon_warning`）
+
+---
+
+## 8. 「打满即停」怎么落到**收工判定**上（2026-12-05）
+
+本文件的铁律是「**打满即停**」，但 2026-12-05 之前，引擎的收工判据只问
+「12 类产物链齐没齐」，**从没问过「打满了没有」** —— 于是真卡
+`op-moe-layer-l1` 第 7 轮以「跑赢基线 11.95%」收工，而 roofline 上
+`achieved_tf / achievable_tf` 只有 **41.9%**。
+
+现在「打满」这件事有**双向**落地（同一份阈值，两处消费）：
+
+| 方向 | 判据 | 结论 |
+|---|---|---|
+| 打满 → **允许停** | `at_physical_ceiling(roofline, m)`（带宽按 M 分档 + 算力 75%）| `stop`，文案「已到物理极限」|
+| 没打满 → **不许停** | `perf_targets.gate(card)` → `verdict == "short"` | `implement`（继续换结构压），文案给出**差多少 pt** |
+
+目标推导、四种收工结论、以及**误判边界**见
+[`PERF-TARGETS.md`](PERF-TARGETS.md)（代码 `engine/perf_targets.py`，
+测试 `tests/test_perf_targets.py`）。
+
+一句话：**「打满即停」只有配上「没打满不许停」才成立** —— 只写前一半，
+停的条件永远由 agent 自己决定，而它总会在最便宜的地方停。
