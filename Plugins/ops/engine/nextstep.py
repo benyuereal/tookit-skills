@@ -1501,7 +1501,22 @@ def ablate_state(card, tag) -> dict:
                 measurable.append(r)
         except (TypeError, ValueError):
             continue
-    done = bool(measurable) or bool(recs and not any(r.get("champion") for r in recs))
+    # ★ 2026-12-04 修：**删掉"有记录但没冠军字段 ⇒ done"的兜底**。
+    #
+    # 原实现：
+    #     done = bool(measurable) or bool(recs and not any(r.get("champion") for r in recs))
+    # 第二个条件的本意是「老记录格式没写 champion，也算跑过归因」。但实测它把
+    #     {"measurable_n": 0}
+    # 判成 done=True —— **明明一项都没测到**，却因为"没有 champion 字段"被当成完成。
+    # 这正是 `docs/JUDGMENT-TABLE.md` 行 11 明令禁止的「把没做归因当做完了」。
+    #
+    # 为什么可以直接删（不是收紧）：`loop.py ablate` 写的记录**一律带 champion**
+    # （全仓 `runs/ablate/` 0 个 jsonl，但代码路径上 `_ablate_record` 必写该字段）；
+    # 真有"没 champion 的老记录"时，它也无法证明是**这个冠军**的归因 ——
+    # 拿它给任意 tag 背书，等于用无关证据宣布完成。
+    #
+    # 现在只有一条路径能 done：命中记录里 measurable_n > 0（真的测到了）。
+    done = bool(measurable)
     return {"done": done, "records": len(recs), "hits": len(hits),
             "measurable_n": len(measurable),
             "why": ("已有 %d 条可测消融记录" % len(measurable)) if measurable else
