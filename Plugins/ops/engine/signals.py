@@ -66,15 +66,39 @@ def load_surfaces():
     return out or list(SURFACES_FALLBACK)
 
 
+def _rec_shape_name(rec):
+    """记录属于哪个形状（`pub-2048` 这种档位名）。**与 `nextstep.rec_shape_name`
+    同语义，改一处必须改两处。**
+
+    为什么不直接 `import nextstep`：本模块被 `scripts/explore.py` 按路径加载，
+    而 nextstep 会拖起整套引擎依赖（含 torch）；只为读一个字段不值。仓库里
+    `distill_knowledge._shape_of` / `scripts/brief.py` 也各有一份同逻辑副本。
+
+    账本里的 `shape` 有两种历史格式，都必须认：
+      · 字符串（2026-12-03 `e7757e7` 之后的写侧格式）：`'pub-2048'`；
+      · dict（之前的旧记录）：`{'_name': 'pub-2048', 'shape': ...}`，优先 `_name`。
+    """
+    s = rec.get("shape")
+    if isinstance(s, dict):
+        for k in ("_name", "shape"):
+            if s.get(k):
+                return str(s[k])
+        return ""
+    return str(s or "")
+
+
 def achieved_us(card_dir, shape=None):
     """从 runs/loop/*.jsonl 里取**已达到**的最小耗时（微秒）。没有就 None。
 
     只认 `measure_mode=event_isolated` 或未标注的记录：`back_to_back` 口径
     永远不可 claim（见 loop.py 的口径说明），拿它算达成率等于自己骗自己。
+
+    `shape` 按档位名过滤（两种 `shape` 格式都认，见 `_rec_shape_name`）；
+    旧实现只读 dict 的 `shape` 键，字符串记录一进来就 `AttributeError`。
     """
     best = None
     for d in card.load_roofline_measurements(card_dir):
-        if shape and (d.get("shape") or {}).get("shape") not in (None, shape):
+        if shape and _rec_shape_name(d) not in ("", shape):
             continue
         if str(d.get("measure_mode")) not in ("event_isolated", "unknown", "None"):
             continue
