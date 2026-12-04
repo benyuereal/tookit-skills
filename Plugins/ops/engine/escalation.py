@@ -75,6 +75,61 @@ from pathlib import Path
 #: 优化层级（低层先做）。与 nextstep / loop 共用，**单点定义**。
 LEVEL_ORDER = ("P0", "P1", "P2", "P3", "P4")
 
+# ══════════════════════════════════════════════════════════════════
+# **瓶颈 → 层** 的路由表（2026-12-05，业主口径）
+#
+#   业主：「从 P0 到 P4 并不一定是线性的……可以根据一些指标去判断转发到
+#         哪个层次」。
+#
+# 所以 P 层**不按 0→4 顺序遍历**，而是由卡片的瓶颈判据（`roofline.bound` /
+# `roofline.binding` / 已测 achieved vs 目标 / `bandwidth_utilization` /
+# `compute_utilization`）决定先转去哪一层。本表是「**瓶颈相邻性**」的单点定义：
+#
+#   · memory  —— 带宽到顶：只有「少搬字节 / 抬驻留」有意义
+#                → P1（layout / memory-path）→ P2（residency）→ P3/P4 → P0
+#   · compute —— 算力到顶：指令选择或换算法才有意义
+#                → P3（ISA）→ P4（换算法）→ P2/P1 → P0
+#   · mixed   —— 两个地板都没顶到，挡路的是第三样东西（占用率 / 依赖链 /
+#                固定开销）⇒ `bound-to-class.yaml` 的 first_try 是
+#                occupancy / prefetch-depth / grid-tail（**全在 P2**）
+#                → P2 → P1 → P3/P4 → P0
+#   · library —— 库能力不足（换库才是出路）→ P0 → 之后按方法层线性
+#
+# **P0 不在 `surfaces.yaml` 里**（surfaces 只有 P1×4 / P2×9 / P3×3 / P4×1），
+# 所以任何「用 surfaces 过滤 class」的实现都会把 P0 全灭。P0 是**兜底层**：
+#   · 每条序列的最后一级都是 P0；
+#   · P0 候选池非空时，其它层候选池全空/全终结，P0 仍必须可选（换库）。
+# 「不被永久排除」= 结构上不排除；不是「无视瓶颈永远先做 P0」。
+#
+# **回退链**（返回值 `fallback`）：首选层候选池空/走完 → 按本表**相邻性**取
+# 下一个（**不是按层号**：compute 的回退顺序是 P3→P4→P2→P1→P0）→ 最后兜底 P0。
+ROUTE_ORDERS = {
+    "memory": ("P1", "P2", "P3", "P4", "P0"),
+    "compute": ("P3", "P4", "P2", "P1", "P0"),
+    "mixed": ("P2", "P1", "P3", "P4", "P0"),
+    "library": ("P0", "P1", "P2", "P3", "P4"),
+}
+
+#: 回退链每层的一句话（自解释：为什么这是「相邻层」而不是「上一层」）。
+ROUTE_ADJACENCY = {
+    "memory": "内存带宽瓶颈的相邻层：先少搬字节/抬驻留，指令与算法不改字节量",
+    "compute": "算力瓶颈的相邻层：先榨指令/矩阵单元，再换算法降计算量",
+    "mixed": "混合瓶颈（第三样东西挡路）的相邻层：先抬占用率/流水，再省流量/指令",
+    "library": "库能力不足：先换库，再依次回到方法层",
+    "unknown": "线性回退（无瓶颈信号，按层号向上）",
+}
+
+#: roofline 里表示「库/实现不可用」的 token（**正向**信号，不靠「没有 bound」推断）。
+#: 只认机器可读字段：`binding` / `impl_status` / `library_status` / `capability`。
+LIBRARY_GAP_TOKENS = (
+    "unsupported", "not-implemented", "impl-broken", "no-kernel",
+    "missing-kernel", "library-missing", "no-library", "library-gap",
+)
+
+#: 物理触顶的阈值/判据**不在这里定义** —— 单点在 `opt_matrix`
+#: （`bw_ceiling_for_m` / `at_physical_ceiling` / `ceiling_blocks_escalation`），
+#: 本模块只消费它，不另立第二套阈值。
+
 #: 「同层连续几次 NO_GAIN 判该层走完」。业主定 2。
 NOGAIN_STREAK = 2
 
@@ -450,6 +505,338 @@ def _class_of(cand: dict) -> str:
     return ""
 
 
+# ------------------------------------------------------------------ 瓶颈判据
+
+_OPT_MATRIX_CACHE = None
+_OPT_MATRIX_TRIED = False
+
+
+def _opt_matrix():
+    """懒加载 `opt_matrix`（物理天花板 / 利用率的**单点定义**）。
+
+    原来 `escalation_report` 内联了一份 importlib；路由要复用同一套阈值，
+    改成模块级单次加载（失败返回 None，保持原有容错语义）。
+    """
+    global _OPT_MATRIX_CACHE, _OPT_MATRIX_TRIED
+    if _OPT_MATRIX_TRIED:
+        return _OPT_MATRIX_CACHE
+    _OPT_MATRIX_TRIED = True
+    try:
+        import importlib.util as _ilu
+        _p = Path(__file__).resolve().parent / "opt_matrix.py"
+        _sp = _ilu.spec_from_file_location("_opt_matrix_for_esc", str(_p))
+        _om = _ilu.module_from_spec(_sp)
+        _sp.loader.exec_module(_om)
+        _OPT_MATRIX_CACHE = _om
+    except Exception:                                    # noqa: BLE001
+        _OPT_MATRIX_CACHE = None
+    return _OPT_MATRIX_CACHE
+
+
+_BOUND_TO_CLASS_CACHE = None
+
+
+def _bound_to_class() -> dict:
+    """读 `bound-to-class.yaml`（bound→class、class→direction 的单一真源）。"""
+    global _BOUND_TO_CLASS_CACHE
+    if _BOUND_TO_CLASS_CACHE is not None:
+        return _BOUND_TO_CLASS_CACHE
+    p = (Path(__file__).resolve().parents[1] / "skills" / "op-optimize"
+         / "references" / "bound-to-class.yaml")
+    try:
+        import yaml
+        d = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+        _BOUND_TO_CLASS_CACHE = d if isinstance(d, dict) else {}
+    except Exception:                                    # noqa: BLE001
+        _BOUND_TO_CLASS_CACHE = {}
+    return _BOUND_TO_CLASS_CACHE
+
+
+def _class_members() -> dict:
+    """`class → [direction]`。**值就是候选的 `direction` 字段**（防拼错）。"""
+    m = _bound_to_class().get("class_members") or {}
+    out = {}
+    for k, v in (m.items() if isinstance(m, dict) else []):
+        if isinstance(v, (list, tuple)):
+            out[str(k)] = [str(x) for x in v]
+    return out
+
+
+def _bound_classes(bound: str) -> list:
+    """某 bound 允许的攻击面 class（`bound_to_class[bound].classes`）。"""
+    row = (_bound_to_class().get("bound_to_class") or {}).get(str(bound)) or {}
+    return [str(x) for x in (row.get("classes") or [])]
+
+
+def _bound_first_try(bound: str) -> list:
+    """某 bound 的 `first_try`（只用于**排序** allowed_dirs，不删其它方向）。"""
+    row = (_bound_to_class().get("bound_to_class") or {}).get(str(bound)) or {}
+    return [str(x) for x in (row.get("first_try") or [])]
+
+
+def _surfaces_by_level() -> dict:
+    """`{level: {direction: class}}`（surfaces.yaml 的 level/class 视图）。"""
+    out = {}
+    for s in _surfaces():
+        lv = str(s.get("level") or "").strip().upper()
+        sid = str(s.get("id") or "")
+        if lv in LEVEL_ORDER and sid:
+            out.setdefault(lv, {})[sid] = str(s.get("class") or "")
+    return out
+
+
+def _num(v):
+    """字段转有限 float；转不了（None / NaN / inf / 类型错）返回 None —— 不猜。"""
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return None
+    if x != x or x in (float("inf"), float("-inf")):
+        return None
+    return x
+
+
+def _shape_key(roof: dict) -> str:
+    """roofline 的 shape 名（`bound_by_regime` 的键）。取不到 `""`。"""
+    sh = roof.get("shape")
+    if isinstance(sh, str):
+        return sh.strip()
+    if isinstance(sh, dict):
+        for k in ("name", "shape", "id"):
+            if isinstance(sh.get(k), str) and sh[k].strip():
+                return sh[k].strip()
+    return ""
+
+
+def _roofline_bound(roof: dict) -> tuple:
+    """取 bound（memory/compute/mixed）→ `(bound, 来源, 证据)`；取不到 `("", "", "")`。
+
+    来源优先级（都是**机器可核字段**，不从散文推断）：
+      ① `roofline.bound` —— derive.py 的正式产物
+      ② `roofline.bound_by_regime[shape].bound` —— GEMM 类卡的 bound 随 M 变
+      ③ `roofline.binding` —— grouped_gemm 的结构性 binding，按引擎同一口径映射
+         （binding=compute → compute；occupancy/grid/padding/gather → mixed）
+    """
+    b = str(roof.get("bound") or "").strip().lower()
+    if b in ("memory", "compute", "mixed"):
+        return b, "roofline.bound", "roofline.bound=%s" % b
+    regimes = roof.get("bound_by_regime")
+    if isinstance(regimes, dict) and regimes:
+        key = _shape_key(roof)
+        row = regimes.get(key) if key else None
+        if isinstance(row, dict):
+            b2 = str(row.get("bound") or "").strip().lower()
+            if b2 in ("memory", "compute", "mixed"):
+                return (b2, "roofline.bound_by_regime",
+                        "roofline.bound_by_regime[%s].bound=%s" % (key, b2))
+    binding = str(roof.get("binding") or "").strip().lower()
+    if binding in ("memory", "compute", "mixed"):
+        return binding, "roofline.binding=bound", "roofline.binding=%s" % binding
+    if binding:
+        # 结构性 binding（occupancy / grid_quantization / padding / gather）=
+        # 两个地板都没顶到 → 归 mixed（与 grouped_gemm._bound_of 同口径）。
+        return ("mixed", "roofline.binding",
+                "roofline.binding=%s（结构性瓶颈 → 按引擎口径归 mixed）" % binding)
+    return "", "", ""
+
+
+def _utilization(roof: dict) -> dict:
+    """带宽 / 算力利用率与达成率 → `{bw_util, compute_util, achieved_ratio}`。
+
+    口径**复用 `opt_matrix.utilizations()`**（不另立第二套）：
+      · `bw_util`      = bw_gbs / peak_bw_gbs
+      · `compute_util` = achieved_tf / achievable_tf（同形状实测可达，不是标称峰值）
+    卡显式写了 `bandwidth_utilization` / `compute_utilization` 时以卡的为准
+    （业主点名的字段）。
+    """
+    out = {"bw_util": None, "compute_util": None, "achieved_ratio": None}
+    om = _opt_matrix()
+    if om is not None:
+        try:
+            u = om.utilizations(roof)
+            out["bw_util"] = _num(u.get("bw_util"))
+            out["compute_util"] = _num(u.get("compute_util"))
+        except Exception:                                # noqa: BLE001
+            pass
+    for k in ("bandwidth_utilization", "bandwidth_util"):
+        v = _num(roof.get(k))
+        if v is not None:
+            out["bw_util"] = v
+            break
+    for k in ("compute_utilization", "compute_util"):
+        v = _num(roof.get(k))
+        if v is not None:
+            out["compute_util"] = v
+            break
+    ach, able = _num(roof.get("achieved_tf")), _num(roof.get("achievable_tf"))
+    if ach is not None and able:
+        out["achieved_ratio"] = ach / able
+    return out
+
+
+def _library_gap(roof: dict, doc: dict, bound: str, evidence: list) -> tuple:
+    """库能力不足 → P0 换库是合法首选。返回 `(bool, 为什么)`。
+
+    **只认正向、机器可核的信号**（「没有 bound」不算库能力不足 —— 那是没数据）：
+      ① roofline 的库/实现状态字段出现 `LIBRARY_GAP_TOKENS`；
+      ② bound 缺失或 mixed，且**非 P0 层一条可做候选都没有**、只剩 P0 池可做
+         （= 其它攻击面没候选/全调不通，换库是唯一出路）。
+    """
+    blob = " ".join(str(roof.get(k) or "") for k in
+                    ("binding", "impl_status", "library_status", "capability",
+                     "support", "library")).lower().replace("_", "-")
+    for tok in LIBRARY_GAP_TOKENS:
+        if tok in blob:
+            evidence.append("roofline 声明库/实现状态含 %r" % tok)
+            return True, "roofline 声明库能力不足（%r）" % tok
+    if str(bound or "") not in ("", "mixed"):
+        return False, ""
+    _dead, p0_alive = level_pool(doc, "P0")
+    if not p0_alive:
+        return False, ""
+    others = []
+    for lv in LEVEL_ORDER[1:]:
+        _d, alive = level_pool(doc, lv)
+        if alive:
+            others.append(lv)
+    if others:
+        return False, ""
+    evidence.append("非 P0 层候选池全空/全终结，只剩 P0 换库可做")
+    return True, "非 P0 层候选池全空/全终结，只剩换库"
+
+
+def _bottleneck(card, doc=None, recs=None) -> dict:
+    """读卡上的**瓶颈信号**（不猜：没有字段就是 unknown）。
+
+    返回：
+    ```
+    {"kind": "memory|compute|mixed|library|unknown",
+     "source": "...", "bound": "", "evidence": [...],
+     "bw_util": .., "bw_ceiling": .., "compute_util": .., "compute_ceiling": ..,
+     "achieved_ratio": .., "m": ..,
+     "ceiling": bool, "ceiling_why": "", "hints": [...]}
+    ```
+
+    ★ **`roofline.gaps` 只是「先看哪一轴」的提示，不是早停依据**
+    （grouped_gemm 模型自己的数据契约：`gaps` 只做 advisory 排序，不宣布
+    bound / near_peak，三轴都小也不许据此停）。所以这里只在**完全没有 bound
+    信号**时拿 gaps 的最大轴猜一次「先看哪边」，且写进 `hints` 说明 advisory；
+    只要卡上有 bound，一律以 bound 为准 —— gaps 不禁止去任何一层。
+    """
+    card = Path(card)
+    doc = _load_candidates(card) if doc is None else doc
+    recs = _load_records(card) if recs is None else recs
+    roof = _load_roofline(card)
+    out = {"kind": "unknown", "source": "", "bound": "", "evidence": [],
+           "bw_util": None, "bw_ceiling": None,
+           "compute_util": None, "compute_ceiling": None,
+           "achieved_ratio": None, "m": None,
+           "ceiling": False, "ceiling_why": "", "hints": []}
+    ev = out["evidence"]
+
+    # ① 物理天花板（到了就停；阈值只在 opt_matrix 定义）
+    om = _opt_matrix()
+    if om is not None and roof:
+        try:
+            m = om.parse_m({}, roof, card)
+            out["m"] = m
+            out["bw_ceiling"] = om.bw_ceiling_for_m(m)
+            out["compute_ceiling"] = getattr(om, "_COMPUTE_CEILING", 0.75)
+            hit, why = om.at_physical_ceiling(roof, m=m)
+            out["ceiling"], out["ceiling_why"] = bool(hit), str(why or "")
+        except Exception:                                # noqa: BLE001
+            pass
+
+    # ② 利用率（卡的实测 vs 目标）
+    u = _utilization(roof)
+    out.update({k: u.get(k) for k in ("bw_util", "compute_util",
+                                      "achieved_ratio")})
+
+    # ③ bound（roofline 正式产物 > 卡内手工 bottleneck 块）
+    bound, src, why = _roofline_bound(roof)
+    if bound:
+        ev.append(why)
+    else:
+        bn = doc.get("bottleneck") if isinstance(doc, dict) else None
+        b2 = str((bn or {}).get("bound") or "").strip().lower() \
+            if isinstance(bn, dict) else ""
+        if b2 in ("memory", "compute", "mixed"):
+            bound, src = b2, "candidates.bottleneck.bound"
+            ev.append("candidates.yaml::bottleneck.bound=%s" % b2)
+    out["bound"], out["source"] = bound, src
+
+    # ④ 库能力不足（优先于三分类：它的结论是「先换库」）
+    lib, lib_why = _library_gap(roof, doc, bound, ev)
+    if lib:
+        out["kind"] = "library"
+        out["source"] = "library-gap"
+        ev.append(lib_why)
+        return out
+
+    # ⑤ 三分类：bound 是主判据
+    if bound in ("memory", "compute", "mixed"):
+        out["kind"] = bound
+        if out["bw_ceiling"] is not None and out["bw_util"] is not None:
+            ev.append("bw_util=%.1f%%（M=%s 阈值 %.0f%%）"
+                      % (out["bw_util"] * 100,
+                         out["m"] if out["m"] is not None else "?",
+                         out["bw_ceiling"] * 100))
+        if out["compute_util"] is not None:
+            ev.append("compute_util=%.1f%%（目标 %.0f%%）"
+                      % (out["compute_util"] * 100,
+                         (out["compute_ceiling"] or 0.75) * 100))
+        if out["achieved_ratio"] is not None:
+            ev.append("achieved/achievable=%.2f" % out["achieved_ratio"])
+        return out
+
+    # ⑥ 没有 bound：用利用率反推（接近各自触顶阈值的那一侧 = 瓶颈）
+    bw, cu = out["bw_util"], out["compute_util"]
+    bw_lim, cu_lim = out["bw_ceiling"], out["compute_ceiling"]
+    bw_hit = (bw is not None and bw_lim is not None and bw >= bw_lim * 0.9)
+    cu_hit = (cu is not None and cu_lim is not None and cu >= cu_lim * 0.9)
+    if bw_hit or cu_hit:
+        out["kind"] = ("mixed" if (bw_hit and cu_hit)
+                       else "memory" if bw_hit else "compute")
+        out["source"] = "utilization"
+        ev.append("无 bound，按利用率反推：bw_util=%s / compute_util=%s"
+                  % ("%.1f%%" % (bw * 100) if bw is not None else "?",
+                     "%.1f%%" % (cu * 100) if cu is not None else "?"))
+        return out
+
+    # ⑦ 仍无判据：gaps **只做排序提示**（不早停、不禁止任何层）
+    gaps = roof.get("gaps") if isinstance(roof.get("gaps"), dict) else {}
+    gc, gm = _num(gaps.get("compute")), _num(gaps.get("memory"))
+    if gc is not None or gm is not None:
+        out["hints"].append(
+            "roofline.gaps 仅排序提示（compute=%s memory=%s）—— 不宣布 bound、不早停"
+            % (gc, gm))
+        if gc is not None and gm is not None:
+            out["kind"] = "mixed" if abs(gc - gm) < 0.10 else (
+                "compute" if gc > gm else "memory")
+        elif gc is not None:
+            out["kind"] = "compute"
+        else:
+            out["kind"] = "memory"
+        out["source"] = "gaps(advisory)"
+        ev.append(out["hints"][-1])
+        return out
+
+    out["hints"].append("无 bottleneck 信号（roofline/candidates 都没有 bound 与利用率）")
+    return out
+
+
+def _level_available(recs, doc, level: str) -> bool:
+    """该层现在**有活可干**：池里还有非终态候选，且该层未被判走完。
+
+    两个条件缺一不可：
+      · 池空 → 没候选可跑（选中它只会让 required_level 指一个空层）；
+      · 池非空但已走完（连挂 / 形态到顶）→ 再投它违反晋升铁律。
+    """
+    _dead, alive = level_pool(doc, level)
+    if not alive:
+        return False
+    return not level_spent(recs, doc, level)[0]
+
 # ------------------------------------------------------------------ 层判定
 
 def level_of(cand) -> str:
@@ -660,29 +1047,13 @@ def _lowest_unfinished_level(card) -> str:
     return ""
 
 
-def required_level(card, cands=None) -> str:
-    """**最低可做层** = 第一个「有候选 且 尚未走完」的层。
+def _linear_level(recs, doc) -> str:
+    """**旧语义**：第一个「有候选且未走完」的层；全走完 → 最高层的下一层。
 
-    ## 语义（不要写成「最高走完层的下一层」—— 实测会错）
-
-    | 场景 | 返回 | 含义 |
-    |---|---|---|
-    | P0 有候选、未走完 | `""` | 不强制；正常做 P0 |
-    | P0 走完、P1 有候选 | `"P1"` | P0 候选被强制门拒，必须上 P1 |
-    | P0/P1 走完、P2 未走完 | `"P2"` | 更低层全拒 |
-    | 所有有候选的层都走完 | 最高层+1（无则 `""`）| 该造新层候选 / 换语言 |
-
-    ## 第一版踩的坑（真实卡）
-
-    `op-moe-layer-l1` 有 212 条历史记录（含旧 P2 的两连 NO_GAIN）。
-    第一版只扫「有记录的层」→ 看到 P2 走完就返回 P3，
-    **把从未试过的 P0/P1 静默跳过** —— 正是「不能一直停在 P0」要防的反面。
-    现在从 P0 往上找，没候选的层跳过、没走完的层立即停下。
+    这是 `required_level` 在 2026-12-05 之前的行为。瓶颈路由在**没有瓶颈信号**
+    时必须退化成它（兼容性关键：`test_escalation.py` 42 条用例的语义就是
+    「层没耗尽就该去那层」）。
     """
-    card = Path(card)
-    recs = _load_records(card)
-    doc = _load_candidates(card) if cands is None else (
-        cands if isinstance(cands, dict) else {"candidates": cands})
     lv_cands = [level_of(c) for c in (doc.get("candidates") or [])
                 if isinstance(c, dict) and level_of(c)]
     if not lv_cands:
@@ -690,11 +1061,239 @@ def required_level(card, cands=None) -> str:
     with_c = sorted(set(lv_cands), key=LEVEL_ORDER.index)
     for lv in with_c:
         if not level_spent(recs, doc, lv)[0]:
-            return lv        # 这一层还没走完 → 从它起（更低已走完的会被门拒）
-    # 全走完：要求最高层的下一层（没有就空 —— 由换语言/换形态接管）
+            return lv
     i = LEVEL_ORDER.index(with_c[-1])
     return LEVEL_ORDER[i + 1] if i + 1 < len(LEVEL_ORDER) else ""
 
+
+def _route_surfaces(kind: str, level: str, bound: str = "") -> tuple:
+    """该层在该瓶颈下允许的攻击面 → `(allowed_classes, allowed_dirs)`。
+
+    · class 来自 `bound_to_class[kind].classes`；
+    · direction 来自 `class_members`（**值就是候选 `direction` 字段**），
+      再按 `surfaces.yaml` 的 level 过滤，保证「这个方向真的能在该层做」；
+    · `first_try` 只用来**排序**（先试业主点名的方向），不删其它方向；
+    · **P0 返回 `([], [])`**：P0 换库不走 surfaces 的 class 过滤
+      （surfaces.yaml 里根本没有 P0 条目），空 = 「不按 class 收窄」，不是禁止；
+    · 没有可用 bound 的（如 library 回退到方法层）返回空，表示不收窄。
+    """
+    if level == "P0":
+        return [], []
+    cls_bound = (kind if kind in ("memory", "compute", "mixed")
+                 else (bound if bound in ("memory", "compute", "mixed") else ""))
+    if not cls_bound:
+        return [], []
+    classes = _bound_classes(cls_bound)
+    members = _class_members()
+    at_level = _surfaces_by_level().get(level) or {}
+    dirs = []
+    for c in classes:
+        for d in members.get(c) or []:
+            if d in at_level:
+                dirs.append(d)
+    first = _bound_first_try(cls_bound)
+    ranked = sorted(enumerate(dirs),
+                    key=lambda t: (first.index(t[1]) if t[1] in first
+                                   else len(first), t[0]))
+    dirs = [d for _i, d in ranked]
+    cls_out = [c for c in classes
+               if any(d in at_level for d in (members.get(c) or []))]
+    return cls_out, dirs
+
+
+def _route_fallback(chain, chosen_i: int, kind: str, recs, doc) -> list:
+    """三级回退链：首选层池空/走完 → 相邻层 → **最后兜底 P0**。
+
+    元素 `{"level", "why"}`（自解释：为什么是这个回退顺序）。
+    P0 永远在链尾 —— 即使当前没有 P0 候选也标出来，说明「要换库得先造候选」。
+    """
+    out = []
+    base = ROUTE_ADJACENCY.get(kind, "回退")
+    for lv in chain[chosen_i + 1:]:
+        if lv == "P0":
+            continue
+        if _level_available(recs, doc, lv):
+            out.append({"level": lv,
+                        "why": "%s（%s → %s）" % (base, chain[chosen_i], lv)})
+    if chain[chosen_i] != "P0":
+        _dead, alive = level_pool(doc, "P0")
+        if alive:
+            out.append({"level": "P0",
+                        "why": "兜底：换库（P0 是兜底层，不经 surfaces 类过滤；"
+                               "其它层候选池空/走完时都可回 P0）"})
+        else:
+            out.append({"level": "P0",
+                        "why": "兜底：换库（当前卡里没有 P0 候选 —— "
+                               "要换库得先登记/造 P0 候选）"})
+    return out
+
+
+def _route_why(kind: str, bn: dict, preferred: str, level: str) -> str:
+    """一句话判据（可核：把命中的字段与数值写进 reason）。"""
+    ev = "；".join(bn.get("evidence") or [])[:220]
+    if kind == "memory":
+        why = ("memory bound（%s）→ 首选 %s：带宽到顶时只有「少搬字节 / 抬驻留」"
+               "有意义（P3/P4 的指令与算法手段不改字节量）"
+               % (ev or "带宽瓶颈", preferred))
+    elif kind == "compute":
+        why = ("compute bound（%s）→ 首选 %s：算力到顶先榨指令/矩阵单元，"
+               "P4 换算法为次选" % (ev or "算力瓶颈", preferred))
+    elif kind == "mixed":
+        why = ("mixed bound（%s）→ 首选 %s：两个地板都没顶到，挡路的是占用率/"
+               "流水/依赖链（bound-to-class 的 first_try 在 P2）"
+               % (ev or "混合瓶颈", preferred))
+    elif kind == "library":
+        why = ("库能力不足（%s）→ 首选 P0 换库：surfaces.yaml 没有 P0 条目，"
+               "P0 不参与 class 过滤，是兜底层" % (ev or "库/实现不可用"))
+    else:
+        why = "无瓶颈信号 → 线性退回最低未走完层"
+    if level and level != preferred:
+        why += "；%s 池空/已走完 → 回退 %s" % (preferred, level)
+    return why
+
+
+def _route_level(card, doc=None, recs=None) -> dict:
+    """`route_level` 的实现（可传入已加载的 candidates/records，省一次读盘）。"""
+    card = Path(card)
+    doc = _load_candidates(card) if doc is None else doc
+    if not isinstance(doc, dict):
+        doc = {"candidates": doc}
+    recs = _load_records(card) if recs is None else recs
+    bn = _bottleneck(card, doc=doc, recs=recs)
+    kind = str(bn.get("kind") or "unknown")
+    linear = _linear_level(recs, doc)
+    res = {"level": "", "axis": "p", "reason": "",
+           "allowed_classes": [], "allowed_dirs": [], "blocked": False,
+           "fallback": [], "preferred": "", "bottleneck": bn}
+
+    # ⓪ 物理触顶：不应再晋级（阈值在 opt_matrix，单点定义）
+    if bn.get("ceiling"):
+        res["blocked"] = True
+        res["reason"] = ("物理触顶：%s —— 到了就停，不再路由到更高层/换语言，"
+                         "应收尾（交付 / 沉淀 / stop）" % bn.get("ceiling_why"))
+        return res
+
+    # ① 没有瓶颈信号 → **线性退化**（兼容 required_level 旧语义）
+    if kind == "unknown":
+        res["level"] = linear
+        res["preferred"] = linear
+        if linear:
+            i = LEVEL_ORDER.index(linear)
+            res["fallback"] = _route_fallback(tuple(LEVEL_ORDER), i,
+                                              "unknown", recs, doc)
+            res["reason"] = ("无瓶颈信号（%s）→ 线性退回 %s"
+                             "（第一个有候选且未走完的层，兼容旧语义）"
+                             % ("；".join(bn.get("hints") or []) or "没有可核判据",
+                                linear))
+        else:
+            res["axis"] = "language"
+            res["reason"] = ("无瓶颈信号且 P 层没有可做候选（全走完/全空）→ "
+                             "P 轴到顶，转语言/实现形态轴（见 required_language）")
+        return res
+
+    # ② 有瓶颈信号 → 按「瓶颈相邻性」序列挑第一个有活可干的层
+    chain = ROUTE_ORDERS.get(kind) or tuple(LEVEL_ORDER)
+    preferred = chain[0]
+    res["preferred"] = preferred
+    chosen_i = None
+    for i, lv in enumerate(chain):
+        if _level_available(recs, doc, lv):
+            chosen_i = i
+            break
+
+    # ③ 三级回退都空：**不硬编 P0**（没有候选的层跑不了）→ 退回线性/语言轴
+    if chosen_i is None:
+        res["level"] = linear
+        res["reason"] = _route_why(kind, bn, preferred, "") + (
+            "；%s 及相邻层都没有可做候选 → 退回线性结论 %r"
+            % ("/".join(chain), linear))
+        if not linear:
+            res["axis"] = "language"
+        else:
+            res["fallback"] = _route_fallback(
+                tuple(LEVEL_ORDER), LEVEL_ORDER.index(linear), "unknown", recs, doc)
+        return res
+
+    level = chain[chosen_i]
+    res["level"] = level
+    res["reason"] = _route_why(kind, bn, preferred, level)
+    res["allowed_classes"], res["allowed_dirs"] = _route_surfaces(
+        kind, level, str(bn.get("bound") or ""))
+    res["fallback"] = _route_fallback(chain, chosen_i, kind, recs, doc)
+    return res
+
+
+def route_level(card) -> dict:
+    """**按瓶颈指标**决定该转去哪个 P 层（不是按层号 0→4 线性遍历）。
+
+    ## 判据（全部来自卡片自己的机器可核数据，不读散文）
+
+    | 瓶颈信号 | 首选层 | 为什么 |
+    |---|---|---|
+    | `roofline.bound=memory`（或 `bandwidth_utilization` 触顶） | **P1** | 带宽到顶只有「少搬字节 / 抬驻留」有意义（layout/memory-path 在 P1、residency 在 P2） |
+    | `roofline.bound=compute`（或 `compute_utilization` 触顶） | **P3** | 算力到顶要榨指令/矩阵单元（P3/ISA）；P4 换算法降计算量为次选 |
+    | `roofline.bound=mixed` | **P2** | 两个地板都没顶到，挡路的是占用率/流水/依赖链（`bound-to-class` 的 first_try 全在 P2） |
+    | 库能力不足（roofline 声明 unsupported / 非 P0 池全空、只剩换库） | **P0** | 换库是唯一出路；P0 不受 surfaces 类过滤 |
+    | 没有任何瓶颈信号 | **线性** | 退化到旧语义（第一个未走完的层）—— 兼容性关键 |
+    | 物理触顶（`opt_matrix.at_physical_ceiling`） | `""` + `blocked=True` | 到了就停，不再晋级 |
+
+    `bound` 读取顺序：`roofline.bound` → `roofline.bound_by_regime[shape]`
+    → `roofline.binding`（结构性口径）→ `candidates.yaml::bottleneck.bound`。
+    利用率口径复用 `opt_matrix.utilizations()`（阈值不另立）。
+    M 档触顶阈值只用 `opt_matrix.bw_ceiling_for_m(M)`（M=1→95% … M≥160→70%）。
+
+    ## P0 不能被永久排除
+
+    `surfaces.yaml` 有 17 条攻击面但**没有 P0**。任何「用 surfaces 过滤 class」
+    的实现都会把 P0 全灭 —— 所以本函数对 **P0 不做 class 过滤**
+    （`allowed_classes/allowed_dirs` 为空 =「不按 surfaces 收窄」，不是禁止），
+    且每条回退链的最后一级都是 P0；其它层候选池全空/全终结时，只要 P0 池有
+    非终态候选，`level` 就会落到 P0（换库）。
+
+    ## 三级回退链
+
+    首选层（候选池非空且未走完）→ 相邻层（按 `ROUTE_ORDERS` 的**瓶颈相邻性**，
+    **不是层号**：compute 的回退顺序是 P3→P4→P2→P1→P0）→ 最后兜底 P0。
+    链写进返回值 `fallback`（元素 `{"level","why"}`，自解释）。
+
+    ## `roofline.gaps` 的定位（已确认语义）
+
+    `gaps` 只是「**先看哪里**」的提示，**不是早停依据**：它不宣布 bound、
+    不禁止去任何一层。本函数只在完全没有任何 bound 信号时拿它猜一次
+    「先看哪轴」（写进 `bottleneck.hints` 并注明 advisory）；有 bound 时
+    gaps 一律不参与判定。
+
+    返回：
+    ```
+    {"level": "P1", "axis": "p"|"language", "reason": "...",
+     "allowed_classes": [...], "allowed_dirs": [...],
+     "blocked": False, "fallback": [{"level","why"}, ...],
+     # 附加（诊断用，不参与判定）："preferred": "P1", "bottleneck": {...}}
+    ```
+    """
+    return _route_level(card)
+
+
+def required_level(card, cands=None) -> str:
+    """**最低可做层**（对外签名/返回类型不变，内部委托 `route_level`）。
+
+    2026-12-05 起：P 层由**瓶颈指标**路由（业主口径），不再按 0→4 线性挑层。
+    没有瓶颈信号时 `route_level` 退化成旧的线性语义：
+
+    | 场景 | 返回 | 含义 |
+    |---|---|---|
+    | 有候选的层里第一个未走完的层 | 该层 | 从它起（更低层会被强制门拒） |
+    | 所有有候选的层都走完 | 最高层+1（无则 `""`）| 该造新层候选 / 换语言 |
+    | 没有任何候选 | `""` | 不强制（由换语言/换形态接管） |
+
+    有瓶颈信号时返回**路由结论**（可能高于线性最低层：例如 compute bound 且
+    P3 有候选 → 直接要 P3）。跳级由引擎自己授权，见 `gate_problems`。
+    """
+    card = Path(card)
+    if cands is None:
+        return str(route_level(card).get("level") or "")
+    doc = cands if isinstance(cands, dict) else {"candidates": cands}
+    return str(_route_level(card, doc=doc).get("level") or "")
 
 def _is_elementwise(card) -> bool:
     """普通逐元素算子（Triton 完全够用，换语言没有结构性收益）。"""
@@ -968,20 +1567,34 @@ def gate_problems(card, tag: str) -> list:
     if not cand:
         return []                      # 不在队列 → 由既有的「不在队列」门处理
     probs = []
-    req = required_level(card)
+    # ★ 2026-12-05：最低可做层由**瓶颈路由**给出（`route_level` 单点定义）。
+    _routing = _route_level(card, doc=doc)
+    req = str(_routing.get("level") or "")
+    _kind = str((_routing.get("bottleneck") or {}).get("kind") or "unknown")
+    _blocked = bool(_routing.get("blocked"))
     lv = level_of(cand)
     if req and lv and LEVEL_ORDER.index(lv) < LEVEL_ORDER.index(req):
         reasons = [r for r in escalation_reasons(card) if r.startswith(("E1", "E4"))]
+        _why = "；".join(reasons[:2]) or str(_routing.get("reason") or "")
         probs.append(
-            "【P 轴】强制晋升：候选 %s 是 %s，但已判必须从 %s 起做（%s）。"
-            "已走完的层不许再跑 —— 换层或换实现形态，不是再调一遍参数"
-            % (tag, lv, req, "；".join(reasons[:2])))
+            "【P 轴】强制晋升：候选 %s 是 %s，但按瓶颈路由最低应从 %s 起做（%s）。"
+            "被路由跳过的层不许再跑 —— 换层或换实现形态，不是再调一遍参数"
+            % (tag, lv, req, _why))
     # ★ 跳级门（2026-12-04）：不许跳过「未走完的低层」直接做高层。
     #
     # 真臂实测：P0 换库候选一条没试，Claude 直接在 P2 调参收工 ——
     # 层晋升门只拦「走完了还回头」，拦不住「跳过没走完的层」。
     # 逃生口：候选显式写 `skip_level_reason`（理由要可核，不是散文）。
+    # ★ 路由授权（2026-12-05）：有可核瓶颈信号时，**引擎自己**把最低可做层
+    #   抬到 req —— 这正是「按指标路由」的定义，跳级不再要求候选自写
+    #   `skip_level_reason`（那是 agent 自由裁量时的逃生口，和引擎决策无关）。
+    #   没有瓶颈信号（kind=unknown）时 `_low` 保持旧语义 → test_escalation.py
+    #   的 5 条跳级门用例语义不变。
     _low = _lowest_unfinished_level(card)
+    if _blocked:
+        _low = ""             # 物理触顶：不再用跳级门拦，交给收尾分支
+    elif _kind and _kind != "unknown" and req:
+        _low = req
     if _low and lv and LEVEL_ORDER.index(lv) > LEVEL_ORDER.index(_low):
         _why = str(cand.get("skip_level_reason") or "").strip()
         _ev = str(cand.get("skip_level_evidence") or "").strip()
@@ -1021,7 +1634,8 @@ def gate_problems(card, tag: str) -> list:
 def escalation_report(card) -> dict:
     """给 nextstep / 报告用的完整晋升状态（**含物理触顶**）。"""
     card = Path(card)
-    req = required_level(card)
+    _route = _route_level(card)
+    req = str(_route.get("level") or "")
     lang, why = required_language(card, req)
     rep = {
         "required_level": req,
@@ -1029,15 +1643,15 @@ def escalation_report(card) -> dict:
         "language_reason": why,
         "reasons": escalation_reasons(card),
         "physical_ceiling": {"blocked": False, "reason": ""},
+        # 瓶颈路由快照（判据 / 允许方向 / 回退链都在里面；下游想按指标施策直接用）
+        "route": _route,
     }
-    # 物理触顶（传统手段的止损铁律）：触顶后不该再晋级
+    # 物理触顶（传统手段的止损铁律）：触顶后不该再晋级。
+    # 判据/阈值单点在 `opt_matrix`（`_opt_matrix()` 懒加载一次），这里只消费。
     try:
-        import importlib.util as _ilu
-        _p = Path(__file__).resolve().parent / "opt_matrix.py"
-        _sp = _ilu.spec_from_file_location("_opt_matrix_for_esc", str(_p))
-        _om = _ilu.module_from_spec(_sp)
-        _sp.loader.exec_module(_om)
-        _b, _w = _om.ceiling_blocks_escalation(card)
+        _om = _opt_matrix()
+        _b, _w = (_om.ceiling_blocks_escalation(card)
+                  if _om is not None else (False, ""))
         rep["physical_ceiling"] = {"blocked": bool(_b), "reason": _w}
         if _b:
             # 触顶：不该再要求换语言/晋级（再往上也是白费）
