@@ -158,3 +158,35 @@ K 维：gemm1 K=1024/BK=64 → 16 次迭代；gemm2 K=512 → 8 次。
 - **P3 ISA** 已试 3 条（vmem-vector-width 等），暂无采纳
 - **P4** 已试 int8 精度路径（accuracy 失败）
 - 结构主攻仍是 **P1 融合（gemm2+combine）/ 抬驻留（HIP 重写）**，预期 -10%~-19%
+
+## 9. 第一笔真实性能收益（attempt-21/22，2026-12-05 06:19）
+
+| 变体 | pub-2048 | pub-4096 | vs 冠军 impl-hip (0.16272/0.26816) |
+|---|---|---|---|
+| `impl-fastmath` | **0.15976** | 0.26096 | **-1.8% / -2.7%**（v_rcp 近似 + HIP/图不变） |
+| `impl-kpack` | **0.15712** | 0.26264 | **-3.4% / 略慢 pub-4096**（fastmath + Triton 后端 kpack=2） |
+
+判定与持有情况：
+- attempt-21：impl-fastmath `ACCEPTED_NUMERICS_PENDING_E2E`，但那一轮 **撞 $6 成本上限**
+  被 harness 判 error（现归类 `budget_exhausted`），没 claim；
+- attempt-22：impl-kpack 0.15712 **被误降级**成 `ACCEPTED_VS_TASK_BASELINE`
+  （knowledge stale + 降级判据只看 base 是否最强），且没进 persist
+  —— 实现一度丢失，已用 persist 冠军管线恢复进仓库卡（`baselines/impl-kpack.py`
+  + `_common.VARIANTS` + 候选条目，purpose 改 performance）。
+
+## 10. 本轮修掉的 5 个「让成果留不下来」的 bug
+
+| # | bug | 后果 | 修复 |
+|---|---|---|---|
+| 1 | 成本上限切断被当 `status=error` | 有效样本作废、重跑被预算守卫挡住 | `_hit_cost_cap` → `budget_exhausted`；守卫按最新一轮预算 |
+| 2 | 降级只看 base 是否最强 | 真赢（-4.1%）被判 VS_TASK_BASELINE | `_should_downgrade`：候选 < knowledge 最强 → 不降级；promoted base 可压过 stale knowledge |
+| 3 | persist 只写冠军 | ACCEPTED 非冠军实现随 attempt 丢失 | `_step_accepted_variants`（源码+注册+候选，purpose=performance） |
+| 4 | 已注册变体复测被语言门拦 | 恢复的 -4.1% 实现无法再测/claim | `_is_registered_variant` → 语言轴放行 |
+| 5 | 方向证伪不回写（上一轮） | P2 反复重试 | `_bump_direction_refutes` + persist `direction_counts` |
+
+## 11. 下一步
+
+- attempt-23（HEAD 含上述全部修复）正在跑，目标：把 `impl-kpack` 的 -3.4~-4.1%
+  正式测得 ACCEPTED → claim → 晋升为 base（当前 base 0.16272）。
+- 结构方向仍未动：gemm1 89.7/90 TF（当前结构上限），要突破需 **HIP 重写抬驻留**
+  （VGPR 80→≤64，2 CTA/CU，目标 133.7 TF）或 **P1 fusion**（gemm2+combine）。
