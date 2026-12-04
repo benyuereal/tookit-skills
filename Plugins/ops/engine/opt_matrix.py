@@ -340,6 +340,51 @@ def _is_hygon(roofline: dict, card) -> bool:
 # ══════════════════════════════════════════════════════════════════
 # 利用率（判据）
 # ══════════════════════════════════════════════════════════════════
+def achievable_reference(roof: dict) -> dict:
+    """达成率 / `compute_util` 的**同形状可达分母**（schema 兼容，单一真源）。
+
+    ## 为什么（2026-12-05 真臂 attempt-19 实测：误判物理触顶）
+
+    roofline schema 演进：
+      · **旧卡**：`achievable_tf` = 同形状实测可达（本卡 213.9）；
+      · **新卡**（derive 改判后）：`achievable_tf` = **同结构**实测上限
+        （本卡 90.0 = ceiling.occupancy_bound_tf），另给
+        `achievable_tf_dense_reference` = 同形状 dense 实测可达（213.9）。
+    旧消费方仍拿 `achievable_tf` 当分母 → `compute_util = 89.67/90 = 99.6%`
+    → `at_physical_ceiling` 判「物理触顶」→ **整卡停止优化**（真实 Claude
+    因此没跑 P0）。
+
+    返回 `{tf, basis, structure_ceiling_tf}`：
+      · 有 `achievable_tf_dense_reference` → 用它（basis=…dense_reference）；
+      · 否则用 `achievable_tf`（旧卡兼容）；
+      · 都没有 → `tf=None`（不猜）。
+    """
+    r = roof if isinstance(roof, dict) else {}
+    ref = r.get("achievable_tf_dense_reference")
+    try:
+        if ref is not None and float(ref) > 0:
+            return {"tf": float(ref),
+                    "basis": "achievable_tf_dense_reference",
+                    "structure_ceiling_tf": _num_or_none(r.get("achievable_tf"))}
+    except (TypeError, ValueError):
+        pass
+    a = r.get("achievable_tf")
+    try:
+        if a is not None and float(a) > 0:
+            return {"tf": float(a), "basis": "achievable_tf",
+                    "structure_ceiling_tf": None}
+    except (TypeError, ValueError):
+        pass
+    return {"tf": None, "basis": None, "structure_ceiling_tf": None}
+
+
+def _num_or_none(x):
+    try:
+        return float(x) if x is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
 def utilizations(roofline: dict) -> dict:
     """算 HBM 带宽利用率与算力利用率。**算不出来就标 unknown，不猜。**
 
@@ -350,11 +395,12 @@ def utilizations(roofline: dict) -> dict:
     out = {"compute_util": None, "bw_util": None, "source": [], "unknown": []}
 
     a = roofline.get("achieved_tf")
-    b = roofline.get("achievable_tf")
+    _ref = achievable_reference(roofline)
+    b = _ref["tf"]
     try:
         if a is not None and b:
             out["compute_util"] = float(a) / float(b)
-            out["source"].append("roofline.achieved_tf/achievable_tf")
+            out["source"].append("roofline.achieved_tf/%s" % _ref["basis"])
         else:
             out["unknown"].append("compute_util（roofline 缺 achieved/achievable）")
     except (TypeError, ZeroDivisionError):

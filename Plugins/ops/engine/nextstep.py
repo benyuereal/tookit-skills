@@ -2515,7 +2515,9 @@ def _route_eval_hint(card, champ=None, cand=None) -> dict:
     if not isinstance(d, dict):
         return {"needed": False}
     try:
-        able = float(d.get("achievable_tf"))
+        able = float(d.get("achievable_tf_dense_reference")
+                     if d.get("achievable_tf_dense_reference") is not None
+                     else d.get("achievable_tf"))
         ach = float(d.get("achieved_tf"))
         ratio = ach / able if able > 0 else None
     except (TypeError, ValueError):

@@ -323,7 +323,16 @@ def evaluate(card) -> dict:
         lower_bound=bw_lb, unknown=bw_miss))
 
     a_tf = _f(roof.get("achieved_tf"))
-    ach_tf = _f(roof.get("achievable_tf"))
+    # 达成率分母：新 schema 用 `achievable_tf_dense_reference`（同形状 dense 可达），
+    # 旧卡回退 `achievable_tf`；`achievable_tf` 本身只当「同结构上限」用。
+    _ach_ref = {"tf": _f(roof.get("achievable_tf")), "basis": "achievable_tf",
+                "structure_ceiling_tf": None}
+    if om is not None and hasattr(om, "achievable_reference"):
+        try:
+            _ach_ref = om.achievable_reference(roof) or _ach_ref
+        except Exception:                                # noqa: BLE001
+            pass
+    ach_tf = _ach_ref.get("tf")
     peak_tf = _f(roof.get("peak_tf"))
     if peak_tf is None:
         peak_tf = _f((roof.get("ceiling") or {}).get("peak_tf"))
@@ -337,7 +346,8 @@ def evaluate(card) -> dict:
     elif a_tf is not None and ach_tf:
         cu_actual = a_tf / ach_tf
         cu_basis = "same_shape_achievable"
-        cu_src = "roofline.achieved_tf/achievable_tf（同形状可达口径）"
+        cu_src = ("roofline.achieved_tf/%s（同形状可达口径）"
+                  % (_ach_ref.get("basis") or "achievable_tf"))
         cu_miss = ""
     else:
         cu_src = ""

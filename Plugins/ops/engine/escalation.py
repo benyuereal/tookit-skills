@@ -668,9 +668,12 @@ def _utilization(roof: dict) -> dict:
         if v is not None:
             out["compute_util"] = v
             break
-    ach, able = _num(roof.get("achieved_tf")), _num(roof.get("achievable_tf"))
-    if ach is not None and able:
-        out["achieved_ratio"] = ach / able
+    # 同口径：优先 dense_reference（新 schema），旧卡回退 achievable_tf
+    _able = _num(roof.get("achievable_tf_dense_reference")) or \
+        _num(roof.get("achievable_tf"))
+    ach = _num(roof.get("achieved_tf"))
+    if ach is not None and _able:
+        out["achieved_ratio"] = ach / _able
     return out
 
 
