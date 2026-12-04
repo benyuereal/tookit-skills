@@ -160,7 +160,11 @@ def main(argv=None):
         "measure_note": ("背靠背连续调用，kernel 间可能重叠 ⇒ 偏乐观。卡片/周报口径须用端到端（含每次分配）。"
                          "本卡未做三方对账，偏乐观幅度未测定。"
       "rmsnorm-fused 实测该差为 23%（140 vs 183 µs），可作量级参考。"),
-        "shape": {"s": a.s, "heads": a.heads, "d": d_qk, "topk": a.topk,
+        # `_name` 是**档位名**（shapes.yaml 的键），账本蒸馏/knowledge 门
+        # 按它归档；缺了它记录会被判「不属于任何形状」（实测：flash-mla 的
+        # 记录 shape='' ⇒ distill 永远认不出，best_known 恒空 ⇒ promote 不可达）。
+        "shape": {"_name": a.shape, "shape": a.shape,
+                  "s": a.s, "heads": a.heads, "d": d_qk, "topk": a.topk,
                   "nvalid": a.nvalid, "seed": a.seed},
         "runs": [],
     }

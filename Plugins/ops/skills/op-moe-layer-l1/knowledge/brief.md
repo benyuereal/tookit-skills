@@ -1,10 +1,10 @@
 # op-moe-layer-l1 工作简报
 
 <!-- auto:begin summary -->
-- **当前最强（event_batched 口径）**：pub-2048 **0.1627 ms**（`impl-hip`，比 base 快 11.9%）— runs/loop/20261204.jsonl:23
+- **当前最强（event_batched 口径）**：pub-2048 **0.1598 ms**（`impl-fastmath`，比 base 快 13.2%）— runs/loop/20261204.jsonl:58
 - 参考（旧口径 event_isolated，**不可混比**）：0.1824 ms（impl-a）— knowledge/best_known.json:10
 - pub-4096 未测（账本里没有 pub-4096 的可采纳记录）
-- 账本 270 条 / 57 轮（重跑 213）· 最近 2026-12-05T05:21:51 p1-layout-pack IMPL_BROKEN — runs/loop/20261205.jsonl:5
+- 账本 273 条 / 59 轮（重跑 214）· 最近 2026-12-05T05:21:51 p1-layout-pack IMPL_BROKEN — runs/loop/20261205.jsonl:5
 - 分析层记录 binding=occupancy bound=mixed layer=implementation；实测 95.80 µs vs 地板 95.44 µs（**分析输出，非定论**）— roofline.json:7,47,46
 - ⚠️ **分析数据可能不准（自己核对，别直接采信）**：① `layer_why`/`task.md` 的 LDS 叙述与 `roofline.json` 的 `pmc_crosscheck` **不一致**（模型 64 KB vs PMC 实测 32 KB）；② 里面还有 `residency_by_lds` / `residency_by_vgpr` / `likely_limiter` 几个实测数。**先把两边对一遍再定方向** — roofline.json:pmc_crosscheck
 - 候选 30 条 / 默认 base lightop-1000-128 / 口径 event_batched — candidates.yaml:9,137
@@ -14,8 +14,8 @@
 <!-- auto:begin reusable -->
 | 变体 | 耗时（当前口径） | 相对基线 | 怎么用 |
 |---|---|---|---|
-| `impl-hip` | 0.1627 ms | -11.9% | `loop.py run impl-hip --bench-std results/bench_std.json` |
-| `impl-q` | 0.1763 ms | -4.6% | ❌无候选 |
+| `impl-hip` | 0.1627 ms | -11.6% | `loop.py run impl-hip --bench-std results/bench_std.json` |
+| `impl-q` | 0.1763 ms | -4.2% | ❌无候选 |
 
 - **已注册**：`_common.py::VARIANTS` 里有、队列里也有候选（`impl-hip`），**不用改 `_common.py`**
 - ⚠️ 上表另有 `impl-q` 无候选：**这些不能直接 run**（原因见上）

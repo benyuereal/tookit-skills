@@ -49,7 +49,7 @@ directions:
 - id: raise-heads-per-wave
   statement: 抬 heads/wave 到 16（bm64）稀释「每 wave 重读整块 KV」，只被 VGPR 预算挡住
   status: open
-  refutes: 0
+  refutes: 1
 - id: bypass-tilelang-codegen
   statement: 绕开 tilelang 的布局转换与调度：手写主循环 HIP
   status: open
@@ -136,19 +136,6 @@ candidates:
     assert d['max_abs'] is not None and d['max_abs']<=1.0e-2 and d['cosine']>=0.9999,
     'maxn32 precision gate failed: %r'%d"
   adopted_on: 2026-12-05
-- id: bm64_vgpr_squeeze
-  variant: mla-bm64-vgpr-squeeze
-  direction: raise-heads-per-wave
-  parent_surface: occupancy
-  status: pending
-  priority: 1
-  hypothesis: 把 thr256 下的非 acc_o VGPR 从 ~190 压到 ~100，让 bm64 不再溢出
-  reason: bm64/thr256 是唯一把 heads/wave 抬到 16 的点（LDS/MFMA 实测 1.77→1.16），只被 scratch 141 B 毁掉
-  expect: 判据三条同时成立：scratch==0 且 heads/wave==16 且 DRAM≤500 MB
-  evidence: ledger §二 26 / §五
-  note: 不是改一个参数，是要改三个地方（gather 直落 shared / 减少 A_local 副本 / 合并 acc_s 临时），属重构级
-  expect_confidence: low
-  expect_basis: 本条预期是**判据型**（多条件同时成立）或端到端指标，不是单一的"快了百分之几"。calibrate.py 无法把它折成数值比值，因此标 low —— 保留原文，不强行改成一个数（那会丢掉判据含义）。
 - id: handwrite_mainloop
   refuted_evidence:
     - "kernel:ledger 二-20 —— num_stages 1 与 0 差异在噪声内，无流水重叠可买"
@@ -361,6 +348,11 @@ stalled:
 
     '
 refuted:
+- id: bm64_vgpr_squeeze
+  kind: direction
+  direction: raise-heads-per-wave
+  reason: "bm64 的可行性已被同卡 refuted:cross_head_kv_reuse_g64 用三条硬约束互斥证明不可行；本条要压的 ~128 VGPR 几乎全是 Q_spilt，而把 Q 搬出寄存器在 bm32 上已实测 +3.0x（refuted:q_in_shared）。更根本的是本条判据自身不可满足：heads/wave=16 且 m=64 要求 thr=256；而 thr=256 下放得下要求 2*bm*512/thr + 临时量(~128) <= 256 ⇒ bm <= 32。判据同时要求 heads/wave==16 与 scratch==0，二者互斥。"
+  on: 2026-12-05
 - id: gemm_is_bottleneck
   kind: claim
   reason: 否：热工作集下同一份 kernel 的 GEMM 路径达 135~138 TF（≈55% 峰值），GEMM 只占总时间约 21%（0.067/0.327）。瓶颈是 gather 带宽，不是 GEMM 效率。

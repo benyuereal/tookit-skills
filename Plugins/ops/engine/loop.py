@@ -5165,10 +5165,27 @@ def check_baseline_integrity(card):
 
 
 def _latest_record_for(card, tag):
-    """runs/loop/*.jsonl 里该 tag 的最后一条记录。"""
+    """runs/loop/*.jsonl 里该 tag 的最后一条记录。
+
+    ★ 2026-12-05：**候选 id 与变体名都认**。记录里的 `tag` 存的是变体名
+    （run 侧 `_cid_of` 映射后写的），而 promote/verify/ablate 的参数是候选 id。
+    只按 id 查 ⇒ 这些命令对「id ≠ variant」的卡永远判「没有记录」
+    （实测 flash-mla maxn32 → hip-glm-maxn32：账本 7 条、promote 说 0 条）。
+    """
+    want = {str(tag)}
+    try:
+        _c = next((c for c in (load_candidates(card).get("candidates") or [])
+                   if isinstance(c, dict) and str(c.get("id")) == str(tag)), None)
+        if _c and _c.get("variant"):
+            want.add(str(_c["variant"]))
+    except Exception:                                  # noqa: BLE001
+        pass
+    # 只要**测量记录**：verify/adopt 成功会写一条同 tag 的 VERIFY 记录
+    # （无 cand_ms），它排在测量记录之后，会把「最新」抢走并从而是
+    # claim=FAIL(caliber_incomplete,...) —— 晋升/归因全被这条空记录堵死。
     best = None
     for r in read_records(card):
-        if str(r.get("tag")) == str(tag):
+        if str(r.get("tag")) in want and r.get("cand_ms") is not None:
             best = r
     return best
 
@@ -6969,6 +6986,38 @@ def _section_span(text, key):
     return m.start(), (m.end() + nxt.start()) if nxt else len(text)
 
 
+def _section_item_indent(text, section):
+    """该段里列表项 id 行的实际缩进（0 或 2）。段里还没有条目时按 0。
+
+    种子用 `candidates` 段的风格：同一张卡的列表缩进通常一致；
+    两段都空时退回 0（顶格，最宽松）。
+    """
+    for sec in (section, "candidates"):
+        sp = _section_span(text, sec)
+        if sp is None:
+            continue
+        m = re.search(r"(?m)^( *)- id: ", text[sp[0]:sp[1]])
+        if m:
+            return len(m.group(1))
+    return 0
+
+
+def _entry_indent(text, section, item_id):
+    """条目字段的缩进量：id 行缩进 + 2。找不到返回 4（历史默认）。
+
+    卡片有两种列表缩进（`  - id:` 两格 / 顶格 `- id:`）。凡是往条目里
+    改写字段的地方都必须按实际缩进推，写死 4 格在顶格卡上会让
+    `_field_span` 匹配不到，于是**追加**一行错缩进的字段 ⇒ YAML 坏
+    （2026-12-05 实测：adopted_text 与 refutes 计数两处）。
+    """
+    sp = _section_span(text, section)
+    if sp is None:
+        return 4
+    seg = text[sp[0]:sp[1]]
+    m = re.search(r'(?m)^( *)- id: [\'"]?%s[\'"]?[ \t]*$' % re.escape(str(item_id)), seg)
+    return len(m.group(1)) + 2 if m else 4
+
+
 def _item_block(text, section, item_id):
     """段内 `- id: <item_id>` 那一块的绝对 [start, end)。
 
@@ -7080,10 +7129,15 @@ def _to_refuted(text, tag, why, kind, direction=None):
     # 同一 id 只能在一个落点：从 stalled 转 refuted 时要把 stalled 的残影清掉，
     # 否则两处各说各话（一处说「结构变了值得留」，一处说「机制不成立」）。
     text = _drop_item(text, "stalled", tag)
-    body = "  - id: %s\n    kind: %s\n" % (_scalar(tag), _scalar(kind))
+    # 缩进按 refuted 段现有条目的实际写法推（顶格 `- id:` 或两格 `  - id:`），
+    # 写死两格会在顶格卡上生成半缩进条目 ⇒ 后续每条都是坏 YAML。
+    _ri = _section_item_indent(text, "refuted")
+    _p, _q = " " * _ri, " " * (_ri + 2)
+    body = "%s- id: %s\n%skind: %s\n" % (_p, _scalar(tag), _q, _scalar(kind))
     if direction:
-        body += "    direction: %s\n" % _scalar(direction)
-    body += "    reason: %s\n    on: %s\n" % (_yaml_scalar(why), time.strftime("%Y-%m-%d"))
+        body += "%sdirection: %s\n" % (_q, _scalar(direction))
+    body += "%sreason: %s\n%son: %s\n" % (
+        _q, _yaml_scalar(why), _q, time.strftime("%Y-%m-%d"))
     m = re.search(r"(?m)^refuted:[ \t]*$\n?", text)
     if not m:
         text = text.rstrip("\n") + "\nrefuted:\n" + body
@@ -7228,8 +7282,9 @@ def cmd_direction_refuted(a):
     refutes += 1
     if refutes >= MAX_DIRECTION_REFUTES:
         status = "exhausted"
-    text = _set_field(text, _item_block(text, "directions", str(dir_id)), 4, "refutes", refutes)
-    text = _set_field(text, _item_block(text, "directions", str(dir_id)), 4, "status", status)
+    _ind = _entry_indent(text, "directions", str(dir_id))
+    text = _set_field(text, _item_block(text, "directions", str(dir_id)), _ind, "refutes", refutes)
+    text = _set_field(text, _item_block(text, "directions", str(dir_id)), _ind, "status", status)
     if cand is not None:
         text = _to_refuted(text, a.tag, a.reason, "direction", str(dir_id))
     _write_candidates(p, text)
