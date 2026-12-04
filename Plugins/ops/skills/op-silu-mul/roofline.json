@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "card": "op-silu-mul",
+  "shape": "s0",
+  "generated_at": "2026-12-04T21:08:44+08:00",
+  "generated_by": "op-roofline/derive.py + elementwise",
+  "result": {
+    "op": "elementwise",
+    "shape": {
+      "M": 8192,
+      "H": 4096,
+      "reads": 2,
+      "dtype_bytes": 2
+    },
+    "impl": "triton",
+    "predicted_us": 228.79,
+    "fixed_us": 90.9,
+    "fixed_share": 0.3973,
+    "launch_us": 54.08,
+    "ramp_us": 36.82,
+    "marginal_us": 137.89,
+    "bytes_total": 201326592,
+    "achieved_gbs": 879.9,
+    "marginal_gbs": 1460.0,
+    "peak_gbs": 1730.0,
+    "util": 0.5086,
+    "bound": "memory",
+    "verdict": "fixed-cost-bound",
+    "advice": "固定开销占 40%（90.9 us），先把 launch/斜坡压下去；此时调访存宽度几乎不动总时间",
+    "grid": 16384,
+    "waves_per_cu": 256.0,
+    "cta_per_cu": 8,
+    "resources": {
+      "ctas_per_cu": 8,
+      "vgpr_per_thread": 40,
+      "by_vgpr": 25,
+      "by_threads": 8
+    },
+    "model_limit": "只在 triton + H=4096 + bf16 + M=4096/8192/16384 上验证；H 变化靠小幅指数外推，未在其它 H 复测。固定项拆分依赖空 kernel 与同一 grid，换 grid 形状需重测。"
+  },
+  "context": {
+    "launch_ctas": 16384,
+    "resident_cta_per_cu": 8,
+    "waves": 256.0
+  },
+  "launch_ctas": 16384,
+  "resident_cta_per_cu": 8,
+  "bound": "memory",
+  "binding": "memory",
+  "cu_count": 64,
+  "resident_ctas_per_cu": 8,
+  "waves": 256.0,
+  "cost_bound": "memory",
+  "ceiling_basis": "derive 重叠地板 = max(内存地板, 算力地板)"
+}
