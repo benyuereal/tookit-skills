@@ -76,6 +76,10 @@ def _clone_real_card(tmp_path) -> Path:
         if src.is_dir():
             shutil.copytree(src, dst / name,
                             ignore=shutil.ignore_patterns("__pycache__"))
+    # ★ 清掉活账本：真卡 `<卡>/runs/` 会被别的实验/别的 agent 写，拿它当夹具前提
+    #   会让用例随现场漂移（2026-12-05 实测：真卡攒到 236 条记录 → 语言门触发 E2
+    #   → required_language 变 hip → plan 结构变化 → 这两条用例变红）。
+    shutil.rmtree(dst / "runs", ignore_errors=True)
     return dst
 
 

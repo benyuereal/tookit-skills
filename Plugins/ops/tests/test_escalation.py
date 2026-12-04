@@ -546,3 +546,67 @@ def test_pool_reasons_mentions_untouched(tmp_path):
     card = _card(tmp_path, cands, recs=[])
     rs = esc.pool_reasons(card)
     assert rs and "从没跑过" in rs[0], rs
+
+
+# ══════════════════════════════════════════════════════════════════
+# 记录归属（2026-12-05 真臂 attempt-9 实测出的盲区）
+# ══════════════════════════════════════════════════════════════════
+#
+# 真臂账本里的 tag 是**变体名**（`auto-p2-occupancy`），candidates.yaml 里没有
+# 同名候选；`level` 字段还被写成 `"unknown"`。于是 `_tried_classes` 恒空：
+#   · E1–E7 硬标准全哑（没有「试过什么 class」可判）；
+#   · 语言门永远 triton —— MoE-with-GEMM 卡跑了 3 条 residency 候选全 NO_GAIN，
+#     本该按「Triton 结构性天花板 → hip」升级，实际继续烧在 Triton 参数面上。
+# 修法：三层回退（候选命中 → 记录自带 direction 查 class_members → 记录 level）。
+
+def test_tried_classes_falls_back_to_record_direction(tmp_path):
+    """tag 不在候选里时，用记录自带的 `direction` 反推 class。"""
+    doc = {"candidates": [{"id": "occupancy", "level": "P2",
+                           "direction": "occupancy", "status": "pending"}]}
+    recs = [{"tag": "auto-p2-occupancy",     # 变体名，不是候选 id
+             "direction": "occupancy", "level": "unknown",
+             "decision": "REJECTED_NO_GAIN", "cand_ms": 0.24, "base_ms": 0.18}]
+    assert esc._tried_classes(recs, doc, "P2") == {"residency"}
+    # 层归属也要能从 direction 对应的候选推出来
+    assert esc._attr_of(recs[0], doc) == ("P2", "residency")
+
+
+def test_tried_classes_does_not_invent_when_unattributable(tmp_path):
+    """推不出来就返回空集 —— 不许「算它试过」（会误触发换语言/换层）。"""
+    doc = {"candidates": []}
+    recs = [{"tag": "x", "level": "unknown", "decision": "REJECTED_NO_GAIN"}]
+    assert esc._tried_classes(recs, doc, "P2") == set()
+    assert esc._attr_of(recs[0], doc) == ("", "")
+
+
+def test_moe_with_gemm_escalates_to_hip_after_pipeline_nogain(tmp_path):
+    """MoE-with-GEMM 复合算子：pipeline 类试过且无进展 → 语言门要求 hip。
+
+    这条直接复现 attempt-9 的失败模式：真卡上 `required_language` 曾返回 triton，
+    而它 −12% 的历史收益正是手写 HIP kernel 拿到的。
+    """
+    card = _card(tmp_path, [], name="op-moe-layer-l1")
+    (card / "candidates.yaml").write_text(yaml.safe_dump({
+        "candidates": [
+            {"id": "pipeline-knob", "level": "P1", "direction": "prefetch-depth",
+             "status": "refuted"},
+            {"id": "res-knob", "level": "P2", "direction": "occupancy",
+             "status": "pending"},
+        ]}, allow_unicode=True), encoding="utf-8")
+    (card / "runs" / "loop").mkdir(parents=True, exist_ok=True)
+    rows = [
+        # tag 是变体名（对不上候选 id），但带 direction → 仍要能归属成 pipeline
+        {"ts": "2026-12-05T00:00:01", "tag": "auto-pipe-a", "level": "unknown",
+         "direction": "prefetch-depth", "decision": "REJECTED_NO_GAIN",
+         "cand_ms": 0.20, "base_ms": 0.18},
+        {"ts": "2026-12-05T00:00:02", "tag": "auto-pipe-b", "level": "unknown",
+         "direction": "prefetch-depth", "decision": "REJECTED_NO_GAIN",
+         "cand_ms": 0.21, "base_ms": 0.18},
+    ]
+    (card / "runs" / "loop" / "20261205.jsonl").write_text(
+        "\n".join(json.dumps(r, ensure_ascii=False) for r in rows) + "\n",
+        encoding="utf-8")
+    assert "pipeline" in esc._tried_classes(
+        esc._load_records(card), esc._load_candidates(card), "")
+    lang, why = esc.required_language(card)
+    assert lang == "hip", (lang, why)

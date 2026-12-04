@@ -894,13 +894,76 @@ def form_exhausted(recs, level: str) -> bool:
     return best is None or best > -NO_PROGRESS_PCT
 
 
+#: `direction` → `class`（来自 `bound-to-class.yaml` 的 `class_members`，唯一真源）。
+#: 用于「记录 tag 对不上候选」时反推归属，见 `_attr_of`。
+_DIRECTION_CLASS_CACHE = None
+
+
+def _direction_class() -> dict:
+    global _DIRECTION_CLASS_CACHE
+    if _DIRECTION_CLASS_CACHE is None:
+        out = {}
+        for cls, dirs in (_class_members() or {}).items():
+            for d in dirs:
+                out.setdefault(str(d), str(cls))
+        _DIRECTION_CLASS_CACHE = out
+    return _DIRECTION_CLASS_CACHE
+
+
+def _attr_of(rec, doc) -> tuple:
+    """一条记录的 `(level, class)` 归属。**三层回退，不猜**。
+
+    ## 为什么需要回退（2026-12-05 真臂 attempt-9 实测）
+
+    真臂账本里的 tag 是**变体名**（`auto-p2-occupancy` / `auto-warp16` /
+    `auto-noclone`），`candidates.yaml` 里没有同名候选；`level` 字段还被写成
+    `"unknown"`。于是 `_tried_classes` 恒返回空集：
+
+      · E1–E7 硬标准全部哑火（没有「试过什么 class」可判）；
+      · 语言门永远停在 `triton`：这张卡是 **MoE-with-GEMM 复合算子**，跑了 3 条
+        residency 类候选全 `REJECTED_NO_GAIN`，本该按「Triton 结构性天花板 →
+        hip」升级，实际却继续在 Triton 参数面上烧预算 ——
+        而上一轮 −12% 的收益正是**手写 HIP kernel** 拿到的。
+
+    归属顺序：
+      ① 候选 id 命中（`tag == candidates[].id`）→ 用候选的 level/class（最硬）；
+      ② 记录自带 `direction` → 查 `bound-to-class.yaml::class_members` 得 class；
+      ③ 记录自带 level 有效 → 直接用。
+    都推不出来就返回 `("", "")` —— **不回退成「算它试过」**。
+    """
+    rec = rec or {}
+    tag = str(rec.get("tag") or "").strip()
+    cand = _cand_of(doc, tag) or {}
+    lv = level_of(cand)
+    cls = _class_of(cand)
+    d = str(rec.get("direction") or "").strip()
+    if not cls and d:
+        cls = _direction_class().get(d, "")
+    if not lv and d:
+        # 同一 direction 可能挂在多条候选上；取**最低**的那层（更保守）
+        lvs = [level_of(c) for c in (doc.get("candidates") or [])
+               if str(c.get("direction") or "").strip() == d and level_of(c)]
+        if lvs:
+            lv = sorted(lvs, key=LEVEL_ORDER.index)[0]
+    if not lv:
+        _rl = str(rec.get("level") or "").strip().upper()
+        lv = _rl if _rl in LEVEL_ORDER else ""
+    return lv, cls
+
+
 def _tried_classes(recs, doc, level: str) -> set:
+    """这些记录在 `level` 层「试过哪些 class」。
+
+    层归属走 `_attr_of` 的三层回退；`level` 为空时统计**全部**层
+    （调用方 `required_language` 就是要「不管哪层、试过哪些 class」）。
+    """
     out = set()
     for r in (recs or []):
-        if str(r.get("level") or "").strip().upper() != level:
+        lv, cls = _attr_of(r, doc)
+        if level and lv and lv != level:
             continue
-        c = _cand_of(doc, r.get("tag"))
-        cls = _class_of(c)
+        if level and not lv:
+            continue                  # 层不明 → 不计入任何具体层（不猜）
         if cls:
             out.add(cls)
     return out
