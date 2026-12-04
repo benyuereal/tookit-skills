@@ -2692,7 +2692,10 @@ def cmd_next(a):
                     _note_lines = _pt.notes(_ev) or []
                 except Exception:                            # noqa: BLE001
                     _note_lines = []
-                for _nl in _note_lines[:4]:
+                # 首屏 notes 上限从 4 提到 6：新增的「硬件上下文」和
+                # 「结构升级路径」都在尾部，4 条会把最有用的两行吃掉
+                # （真臂 attempt-13 实测：agent 只看到前半截）。
+                for _nl in _note_lines[:6]:
                     print("          " + str(_nl))
         # 单步命令之外，明确告诉 agent 还有多轮编排入口（REVIEW-3-ADVANCE）：
         # 少了这一行，next 的语义就是「跑一条 / 停」，它会以为引擎只有单轮。
