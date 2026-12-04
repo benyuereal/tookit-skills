@@ -1517,6 +1517,7 @@ def decide(base, cand, acc_base, acc_cand, tol, primary, stress_mult,
             pr = acc_cand.get(primary) or next(iter(acc_cand.values()), {})
             ulp = pr.get("max_ulp")
             cos = pr.get("cosine")
+            mabs = pr.get("max_abs")
             if ulp is not None:
                 if ulp == 0.0:
                     return "ACCEPTED_BITEXACT", (
@@ -1526,6 +1527,26 @@ def decide(base, cand, acc_base, acc_cand, tol, primary, stress_mult,
                     "显著加速 %.1f%%，acc_probe 实测最差 %.2f ULP（≤%d）、cosine=%.7f%s"
                     % (-cand.get("delta_pct", 0.0), ulp, int(MAX_ULP),
                        cos if cos is not None else 1.0, tail))
+            # ★ 2026-12-05：**不是所有算子都该用 ULP 判**。
+            #
+            # bf16/fp16 输出只有 8/10 位尾数，1 ULP 相对差就是 0.4%；对这类实现
+            # 报「423 ULP」既不是错也不是退化，而是量纲错了。原实现只认 `max_ulp`，
+            # 于是只报 `max_abs`+`cosine` 的适配器（按 contract 的**绝对容差**判）
+            # 测了也白测 —— 判定照样落回 ACCEPTED_NO_NUMERICS。
+            #
+            # 现在接受 `max_abs`（有 cosine 更好），由调用方的契约容差裁决。
+            # 判据不放宽：没有容差信息时仍不当「一致性」用。
+            if mabs is not None and tol:
+                _tol = float(tol)
+                _cs = cos if cos is not None else 1.0
+                if float(mabs) <= _tol:
+                    return "ACCEPTED_NUMERICS", (
+                        "显著加速 %.1f%%，acc_probe 实测 max_abs=%.2e（≤契约容差 %.1e）、"
+                        "cosine=%.7f%s"
+                        % (-cand.get("delta_pct", 0.0), float(mabs), _tol, _cs, tail))
+                return "REJECTED_ACCURACY", (
+                    "快 %.1f%% 但 max_abs=%.2e > 契约容差 %.1e ⇒ 数值不过，不许采纳"
+                    % (-cand.get("delta_pct", 0.0), float(mabs), _tol))
         # 真的一条精度数都没有 —— 保持原判：不许把「没测」读成「一致」。
         return "ACCEPTED_NO_NUMERICS", (
             "显著加速 %.1f%%，但**本卡未产出精度字段**（ab.py 不返回 maxdiff，"

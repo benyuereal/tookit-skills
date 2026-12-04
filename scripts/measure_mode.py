@@ -68,9 +68,38 @@ MODES = {
 }
 
 
+def normalize(mode):
+    """把带说明的口径字符串归一成 MODES 的键。
+
+    为什么需要：适配器习惯写人读的口径（`"event_isolated, per-iter sync"`、
+    `"back-to-back, no per-iter sync"`），而本模块的键是裸名。原实现直接
+    `MODES.get(str(mode))` ⇒ 带说明的串永远查不到 ⇒ `claimable()` 恒 False
+    ⇒ **该卡任何 run 都只能是 INCONCLUSIVE**（2026-12-05 实测 op-flash-mla：
+    实测 −5.4% 仍被判「口径不可 claim」）。
+
+    只做前缀/别名匹配，**不做模糊猜测**：认不出就返回 "unknown"（不可 claim）。
+    """
+    m = str(mode or "").strip().lower()
+    if m in MODES:
+        return m
+    head = m.split(",")[0].strip()
+    for sep in (" ", "/", "("):
+        head = head.split(sep)[0].strip()
+    head = head.replace("-", "_")
+    alias = {"back_to_back": "back_to_back", "isolated": "event_isolated",
+             "batched": "event_batched", "e2e": "end_to_end"}
+    if head in MODES:
+        return head
+    if head in alias:
+        return alias[head]
+    if m.startswith("back-to-back"):
+        return "back_to_back"
+    return "unknown"
+
+
 def claimable(mode):
     """这个模式能不能产出可 claim 的「加速」结论。"""
-    return bool((MODES.get(str(mode)) or {}).get("claimable"))
+    return bool((MODES.get(normalize(mode)) or {}).get("claimable"))
 
 
 def same_mode(base_mode, cand_mode):

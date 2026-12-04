@@ -40,14 +40,33 @@ from _common import (  # noqa: E402
 DEFAULT_BASE = "flash_mla"
 
 
-def _measure(run, q, kv, idx, rounds, warmup_ms, rep_ms):
+def _measure(run, q, kv, idx, rounds, warmup_ms, rep_ms, isolated=False):
     """多轮测量，返回 (median_of_medians, mad_of_medians, per_round)。
 
     每轮内部先 warmup 再取 median；跨轮再取 median——
     单轮 median 只能压住轮内抖动，跨轮漂移要靠第二层中位数。
+
+    `isolated=True` 走**逐次同步**：每次调用前后打 CUDA event 并同步等待，
+    于是不会出现「上一次 launch 与下一次重叠」。hcu 后端在背靠背连调时
+    确实会重叠（本卡实测 215.4 vs 234.2 µs，差 8.7%），而 claim 要求
+    event_isolated 口径。base 与 candidate 在同一模式下各测一遍，比值才成立。
     """
     meds = []
     for _ in range(rounds):
+        if isolated:
+            for _w in range(max(1, int(warmup_ms))):
+                run(q, kv, idx)
+            torch.cuda.synchronize()
+            ts = []
+            for _i in range(max(8, int(rep_ms))):
+                e0 = torch.cuda.Event(enable_timing=True)
+                e1 = torch.cuda.Event(enable_timing=True)
+                e0.record(); run(q, kv, idx); e1.record()
+                torch.cuda.synchronize()
+                ts.append(e0.elapsed_time(e1))
+            ts.sort()
+            meds.append(ts[len(ts) // 2])
+            continue
         st = bench_fn(lambda: run(q, kv, idx), warmup_ms=warmup_ms,
                       rep_ms=rep_ms, repeats=3)
         meds.append(st["median_ms"])
@@ -72,6 +91,9 @@ def main(argv=None):
     p.add_argument("--heads", type=int, default=64)
     p.add_argument("--tilelang-root", default=None)
     p.add_argument("--device", default=None)
+    p.add_argument("--measure-mode", default="back-to-back",
+                   choices=("back-to-back", "event_isolated"),
+                   help="背靠背（偏乐观，只筛方向）或逐次同步（可 claim）")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--warmup-ms", type=float, default=25.0)
     p.add_argument("--rep-ms", type=float, default=100.0)
@@ -105,6 +127,12 @@ def main(argv=None):
     scale = sm_scale_for(params)
 
     tags = [x.strip() for x in a.variants.split(",") if x.strip()]
+    # measure_mode 必须可选：aiter/loop 的 claim 只在 event_isolated 口径下成立
+    # （hcu 后端 kernel 间会重叠，背靠背对内联实现系统性有利）。
+    # 2026-12-05：本卡原先把口径写死成 back-to-back，于是所有 run 都只能
+    # INCONCLUSIVE —— 有实测收益也 claim 不了。
+    mm = str(getattr(a, "measure_mode", "back-to-back") or "back-to-back")
+    iso = mm.startswith("event")
     if not tags:
         print("--variants 为空：本适配器只测显式点名的变体，不猜", file=sys.stderr)
         return 2
@@ -127,7 +155,8 @@ def main(argv=None):
             "note": "per-round median → cross-round median；base 每轮重测",
         },
         "env": env_fingerprint(),
-        "measure_mode": "back-to-back, no per-iter sync",
+        "measure_mode": ("event_isolated, per-iter sync" if mm.startswith("event")
+                         else "back-to-back, no per-iter sync"),
         "measure_note": ("背靠背连续调用，kernel 间可能重叠 ⇒ 偏乐观。卡片/周报口径须用端到端（含每次分配）。"
                          "本卡未做三方对账，偏乐观幅度未测定。"
       "rmsnorm-fused 实测该差为 23%（140 vs 183 µs），可作量级参考。"),
@@ -143,7 +172,8 @@ def main(argv=None):
 
         try:
             base_med, base_mad, _ = _measure(_runner(a.base), q, kv, idx,
-                                             a.rounds, a.warmup_ms, a.rep_ms)
+                                             a.rounds, a.warmup_ms, a.rep_ms,
+                                             isolated=iso)
         except Exception as e:                     # noqa: BLE001
             print("base=%s 失败: %s: %s" % (a.base, type(e).__name__, e), file=sys.stderr)
             return 1
@@ -153,7 +183,8 @@ def main(argv=None):
         for tag in tags:
             try:
                 med, mad, _ = _measure(_runner(tag), q, kv, idx,
-                                       a.rounds, a.warmup_ms, a.rep_ms)
+                                       a.rounds, a.warmup_ms, a.rep_ms,
+                                       isolated=iso)
             except Exception as e:                 # noqa: BLE001
                 print("variant=%s 跳过: %s: %s" % (tag, type(e).__name__, e),
                       file=sys.stderr)

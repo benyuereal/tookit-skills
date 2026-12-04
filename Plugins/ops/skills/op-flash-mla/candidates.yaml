@@ -9,7 +9,7 @@ methods:
 defaults:
   bench_args:
   - '--base'
-  - 'flash_mla'
+  - 'hip-glm'
   - '--shape'
   - 'decode-glm53'
   - '--s'
@@ -24,6 +24,13 @@ defaults:
   - '32768'
   - '--rounds'
   - '3'
+  - '--measure-mode'
+  - 'event_isolated'
+  acc_args:
+  - '--shape'
+  - 'decode-glm53'
+  acc_qscale:
+  - 1
   s: 128
   topk: 2048
   nvalid: 2000
@@ -77,11 +84,15 @@ directions:
     机制与反例见 SKILL.md §八。
 candidates:
 - id: mainloop_restage
+  refuted_evidence:
+    - "kernel:ledger 二-20 —— num_stages 1 与 0 差异在噪声内，无流水重叠可买"
+    - "source:厂商 perf/sparse_mla/sparse_mla_fwd.py:314 —— 主循环 num_stages 由 get_best_config 固定为 0"
+    - "kernel:ledger 三 prefetch_on_h64_bm32 —— 同一手工预取手法 bm32/H64 上 +21.3%"
   variant: mla-mainloop-restage
   parent: prefetch_1slice
   direction: bypass-tilelang-codegen
   parent_surface: cross-lane-fold
-  status: pending
+  status: refuted
   priority: 2
   hypothesis: '沿 prefetch_1slice 留下的结构再走一步：它证明了「在 num_stages=0 的循环里 手工加预取 = 用循环携带依赖换重叠」。所以不要再手工搬 T.copy， 而是把 num_stages 从 0 打开、让编译器自己做软件流水， 保留它那段「切片0 索引前移」的地址算式（那是有效的部分）。
 
@@ -99,14 +110,21 @@ candidates:
   expect_confidence: low
   expect_basis: 本条预期是**判据型**（多条件同时成立）或端到端指标，不是单一的"快了百分之几"。calibrate.py 无法把它折成数值比值，因此标 low —— 保留原文，不强行改成一个数（那会丢掉判据含义）。
 - id: maxn32
-  variant: mla-maxn32
+  variant: hip-glm-maxn32
+  language: hip
   direction: shorten-max-chain
   parent_surface: barrier-width
+  level: P2
+  action_class: improve-locality
   status: pending
   priority: 1
   hypothesis: running max 不必每块更新，每 32 块求一次
   expect: 三个 SKV 档位一致 −11.7~−11.9%；非逐位一致
   evidence: ledger §二 30
+  measured_2026_12_05: "hand-written HIP hip-glm-maxn32: S=32/topk=2048/128k full pool,
+    -6.3% (215.4 -> 201.8 us, same-process interleaved, 5 rounds median),
+    vs fp32 reference max_abs=0.00087 / cos=0.9999979 == baseline bit-for-bit in metrics.
+    Saving comes from skipping the cross-lane AllReduce<MaxOp> on 31 of 32 blocks."
   note: 代码已验；进生产还差 GPQA/HumanEval 端到端一档。**2026-11-13 按 done_when 新规从 adopted 降回 pending**：它的变体由 `/tmp/alt/xform.py` 的 maxn 变换现场生成（不入库），仓库里没有任何可复跑命令能裁决这条结论 ⇒ 不满足「状态必须能被机器验证」。要重新 adopted：先把 xform 收进仓库并注册成可执行变体，再给本候选写
     done_when（correctness + 端到端质量门两段）。结论本身（−11.7%、非逐位）不变，变的只是「能不能被外部裁决」。
   expect_confidence: low
@@ -125,10 +143,14 @@ candidates:
   expect_confidence: low
   expect_basis: 本条预期是**判据型**（多条件同时成立）或端到端指标，不是单一的"快了百分之几"。calibrate.py 无法把它折成数值比值，因此标 low —— 保留原文，不强行改成一个数（那会丢掉判据含义）。
 - id: handwrite_mainloop
+  refuted_evidence:
+    - "kernel:ledger 二-20 —— num_stages 1 与 0 差异在噪声内，无流水重叠可买"
+    - "source:厂商 perf/sparse_mla/sparse_mla_fwd.py:314 —— 主循环 num_stages 由 get_best_config 固定为 0"
+    - "kernel:ledger 三 prefetch_on_h64_bm32 —— 同一手工预取手法 bm32/H64 上 +21.3%"
   variant: mla-handwrite-mainloop
   direction: bypass-tilelang-codegen
   parent_surface: cross-lane-fold
-  status: pending
+  status: refuted
   priority: 3
   hypothesis: 手写主循环 HIP，绕开 tilelang 的布局转换（64 条标量 LDS）
   reason: 所有参数面已实测否决，codegen 是剩余唯一解释（VALU/MFMA 3.11 vs fm 0.73，LDS/MFMA 1.67 vs 0.53）

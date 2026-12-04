@@ -1228,8 +1228,12 @@ def refutation_evidence_problems(evidence) -> list:
     if not ev:
         return ["证否必须带 `--evidence`（≥2 条独立证据，或 1 条 cost_account 流量账）。"
                 "单一口径的「更慢」不足以否掉一个方向（今天三条无效负结论的直接防护）"]
+    # 注意：这段文字里含字面百分号（「单 kernel −0.84%」），
+    # 与 `%`-格式化冲突 ⇒ 原先直接 % 会 TypeError，
+    # 导致 `direction-refuted` 这条命令**永远抛异常**（2026-12-05 实测）。
+    # 改用 f-string，字面 % 不再参与格式化。
     return ["证否只有 %d 条证据（type=%s）—— 需要 ≥2 条**不同口径**的独立证据"
-            "（如 kernel:单 kernel −0.84% + e2e:端到端 +3.2%），或一条 cost_account"
+            "（如 kernel:单 kernel −0.84%% + e2e:端到端 +3.2%%），或一条 cost_account"
             " 流量账；单一口径的「更慢」不足以 direction-refuted"
             % (len(ev), "/".join(sorted(types)))]
 

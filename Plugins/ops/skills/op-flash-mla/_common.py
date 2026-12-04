@@ -18,7 +18,7 @@ from pathlib import Path
 # 后果：任何想枚举"这张卡有哪些实现"的工具（engine/signals.available_variants）
 # 都只能靠正则猜。清单与 get_runner 的分支一一对应，新增分支时同步加这里。
 VARIANTS = ("tilelang", "tilelang-prefetch", "flash_mla", "hip-glm",
-            "fp8-bh64", "fp8-bh64-qonly")
+            "hip-glm-maxn32", "fp8-bh64", "fp8-bh64-qonly")
 
 
 CARD_DIR = Path(__file__).resolve().parent
@@ -448,6 +448,39 @@ def get_runner(name, tilelang_root=None, d_v=None, sm_scale=None):
             return res[0] if isinstance(res, (tuple, list)) else res
 
         return run
+
+    if name == "hip-glm-maxn32":
+        # hip-glm + running max 每 32 块刷新一次（跳过 31/32 次跨 lane AllReduce<MaxOp>）。
+        # 实测 2026-12-05：S=32/topk=2048/128k 真池，-6.3%（215.4→201.8 µs），
+        # 对 fp32 参考 max_abs=0.00087 / cos=0.9999979，与基线**完全相同**
+        # ⇒ 陈旧上界只影响内部缩放，不影响输出精度。依据：ledger §七 / candidates:maxn32。
+        import ctypes
+        import torch
+
+        so = CARD_DIR / "dev" / "libsparse_mla_hip_glm_maxn32.so"
+        if not so.exists():
+            raise RuntimeError("未找到 %s（先 aicc 编译 dev/sparse_mla_hip_glm_maxn32.hip）" % so)
+        lib = ctypes.CDLL(str(so))
+        lib.hip_sparse_mla_fwd.restype = None
+        lib.hip_sparse_mla_fwd.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p,
+            ctypes.c_int, ctypes.c_int, ctypes.c_float, ctypes.c_void_p]
+
+        def _run_maxn(q, kv, idx):
+            S, H, d_qk = q.shape
+            topk = idx.shape[-1]
+            if not (H == 64 and d_qk == 512 and dv == 512 and topk == 2048):
+                raise SystemExit(
+                    "hip-glm-maxn32 只支持 H=64/d_qk=512/d_v=512/topk=2048"
+                    "（收到 H=%d d_qk=%d d_v=%d topk=%d）" % (H, d_qk, dv, topk))
+            out = torch.empty((S, H, dv), dtype=q.dtype, device=q.device)
+            lib.hip_sparse_mla_fwd(
+                q.data_ptr(), kv.data_ptr(), idx.data_ptr(), out.data_ptr(),
+                S, int(kv.shape[0]), ctypes.c_float(scale),
+                ctypes.c_void_p(torch.cuda.current_stream().cuda_stream))
+            return out
+
+        return _run_maxn
 
     if name == "hip-glm":
         # 手写 HIP 前向（dev/sparse_mla_hip_glm.hip，split=2，GLM5.3 吸收式 MLA）。

@@ -172,3 +172,21 @@
 - 改动：无
 - 测量：cand=None ms / base=None ms / vs_base=None
 - claim：SKIPPED；噪声底 None
+
+## 八、2026-12-05 maxn32 落地（手写 HIP，本轮唯一进账）
+
+口径：gfx938 / 卡 0 独占 / `loop.py run` 的 event_isolated / S=32 / topk=2048 / SKV=32k / pool=full。
+
+| # | 结论 | 数 |
+|---|---|---|
+| 1 | **running max 每 32 块刷新：−5.4%（引擎判定 ACCEPTED_VS_TASK_BASELINE）** | `loop.py run maxn32 --s 32`，base=hip-glm |
+| 2 | 省的是**跨 lane `AllReduce<MaxOp>` 本身**，不是那句 `max()` | 只跳过 `m_i` 更新各省 0（210.7 vs 211.0 µs）；连 AllReduce 一起跳过才 −6.2% |
+| 3 | 精度**零代价**：vs fp32 参考 max_abs=8.69e-04 / cos=0.9999979，与基线**完全相同** | `bench/acc_probe.py`（本轮新增） |
+| 4 | N=2/4 出现 NaN，N=8/16/32 正常；收益在 8~32 之间基本平坦（−5.6~−6.3%） | 同进程 A/B |
+| 5 | 实现 = `dev/sparse_mla_hip_glm_maxn32.hip`（两处 `i_i_1 & 31` 守卫包住 AllReduce+max）+ `_common.VARIANTS["hip-glm-maxn32"]` | — |
+
+**为什么它没被之前的门拦住**：`roofline.json` 的静态模型判 bound=memory（只允许
+residency/layout/memory-path/isa-policy），而 shorten-max-chain 属 pipeline class。
+本卡 `candidates.yaml` 的 bottleneck 块带 PMC 实测证据（DRAM 348 MB ÷ 1724 GB/s = 202 µs
+只占实耗 693 µs 的 29%）判 **mixed**。引擎原先无条件以 roofline.json 优先，
+把实测归因压掉 ⇒ pipeline 类候选全被拒。2026-12-05 改为「**带实测时间的源优先**」。
