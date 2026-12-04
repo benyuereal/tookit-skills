@@ -44,7 +44,7 @@
 | 查「这个操作以前谁做过」 | `scripts/atlas_query.py` / `scripts/recall.py` | 图谱查询 / 跨卡检索 |
 | 算分：深度/覆盖/质量 | `scripts/scorecard.py` / `scripts/depth.py` | 三维可机检 |
 
-## 四、全量清单（按角色分组，共 133 个文件）
+## 四、全量清单（按角色分组，共 134 个文件）
 
 ### ① 驱动一次优化（入口）
 
@@ -223,6 +223,7 @@
 | `scripts/layered_report.py` | 分层报表 + 跳级检测（P0-P4 五层） |
 | `scripts/surface_levels.py` | surfaces.yaml 的 level 分布统计（判据脚本） |
 | `scripts/check_data_contract.py` | 数据契约验收：docs/DATA-CONTRACT-AUDIT.md §五 10 条判据的可执行版 |
+| `scripts/scaffold_p0_variant.py` | P0 换库脚手架：给换库候选生成可填的实现文件 + 两处注册说明 |
 
 ---
 

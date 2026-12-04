@@ -176,6 +176,7 @@ GROUPS = [
         ("scripts/layered_report.py", "分层报表 + 跳级检测（P0-P4 五层）"),
         ("scripts/surface_levels.py", "surfaces.yaml 的 level 分布统计（判据脚本）"),
         ("scripts/check_data_contract.py", "数据契约验收：docs/DATA-CONTRACT-AUDIT.md §五 10 条判据的可执行版"),
+        ("scripts/scaffold_p0_variant.py", "P0 换库脚手架：给换库候选生成可填的实现文件 + 两处注册说明"),
     ]),
 ]
 
