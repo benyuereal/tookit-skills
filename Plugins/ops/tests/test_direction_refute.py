@@ -163,3 +163,33 @@ def test_sealed_direction_blocks_budget(tmp_path):
     assert doc["directions"][0]["status"] == "exhausted"
     probs = L.budget_problems(doc, tags={"p2-occupancy"})
     assert probs and any("已证伪" in str(p) or "exhausted" in str(p) for p in probs), probs
+
+
+def test_bump_matches_variant_name_when_tag_is_candidate_id(tmp_path):
+    """`a.tags` 是候选 id，`recs_by_tag` 按**变体名**索引 —— 也要能回写。
+
+    真臂 attempt-18 实测：run `p0-swap-aiter-ck-grouped-gemm-moe`（候选 id），
+    记录 tag 是变体名 `aiter-ck-grouped-gemm-moe`；只遍历 a.tags 时一条都匹配不到，
+    方向回写永远为空。
+    """
+    text = """\
+directions:
+  - {id: swap-library, level: P0, class: tier, status: open, refutes: 0}
+  - {id: occupancy, level: P2, class: residency, status: open, refutes: 0}
+candidates:
+  - {id: p0-swap-aiter-ck-grouped-gemm-moe, level: P0, direction: swap-library, status: pending, variant: aiter-ck-grouped-gemm-moe}
+"""
+    card = _card(tmp_path, text)
+    declared = {"p0-swap-aiter-ck-grouped-gemm-moe": {
+        "id": "p0-swap-aiter-ck-grouped-gemm-moe", "level": "P0",
+        "direction": "swap-library", "library": "aiter",
+        "variant": "aiter-ck-grouped-gemm-moe"}}
+    recs = {"aiter-ck-grouped-gemm-moe": [
+        {"decision": "REJECTED_NO_GAIN"}, {"decision": "REJECTED_NO_GAIN"}]}
+    got = L._bump_direction_refutes(
+        card, {}, declared, recs, ["p0-swap-aiter-ck-grouped-gemm-moe"])
+    assert got == [("swap-library", 1, False)], got
+    doc = _doc((card / "candidates.yaml").read_text(encoding="utf-8"))
+    sw = [x for x in doc["directions"] if x.get("id") == "swap-library"][0]
+    assert sw["refutes"] == 1
+    assert doc["directions"][1]["refutes"] == 0, "别的方向不许动"

@@ -1818,7 +1818,14 @@ def _bump_direction_refutes(card, cands, declared, recs_by_tag, tags) -> list:
     except OSError:
         return []
     bumped = {}
-    for tag in tags:
+    # ★ `a.tags` 是**候选 id**，而 `recs_by_tag` 按**变体名**索引（ab.py 输出）。
+    #   真臂 attempt-18 实测：只遍历 a.tags → 一条都匹配不到 → 回写永远为空。
+    #   这里把 record 的实际变体名并进候选集（顺序：候选 id 先，变体名后）。
+    _walk = [str(t) for t in (tags or ())]
+    for _k in (recs_by_tag or {}).keys():
+        if str(_k) not in _walk:
+            _walk.append(str(_k))
+    for tag in _walk:
         recs = [r for r in (recs_by_tag or {}).get(str(tag), []) if r]
         if not recs:
             continue
