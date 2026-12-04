@@ -340,9 +340,9 @@ tookit-skills/
 | **② 模型预测**（7） | `design_space` `lang_select` `kernel_scaffold` `variant_forge` `forge_step` `floor` `derive`(in op-roofline) |
 | **③ 归因诊断**（5） | `isa_probe` `minimal_repro` `recall` `distill_knowledge` `ablate` |
 | **④ 评估评分**（8） | `depth` `scorecard` `evalrate` `skill_eval` `run_evals` `rank_impls` `self_iteration` `opbench_progress` |
-| **⑤ 门禁守卫**（17） | `check_means` `check_expect` `check_diagnosis` `check_closed_loop` `check_semantics` `check_transform` `check_curriculum` `check_s_direction` `check_schema_fields` `check_card_semantics` `opverify` `opcheck` `opmanifest` `opgate_checks` `gpu_guard` `par_check` `guard` |
+| **⑤ 门禁守卫**（17） | `check_means` `check_expect` `check_diagnosis` `check_closed_loop` `check_semantics` `check_transform` `check_curriculum` `check_s_direction` `check_schema_fields` `check_card_semantics` `opverify` `opcheck` `opmanifest` `opgate_checks` `gpu_guard` `guard` |
 | **⑥ 卡与吸纳**（10） | `op_bootstrap` `card_sync` `card_spec_check` `gen_card_index` `gen_gaps` `gen_code_map` `inbox` `ingest` `ingest_check` `review_apply` |
-| **⑦ 探针/杂**（10） | `tool_probe` `env_probe` `gen_tool_registry` `json_schema_mini` `template_render` `doc_cmd_check` `send_report` `state` `smoke_e2e` `fmla_patch` |
+| **⑦ 探针/杂**（10） | `tool_probe` `env_probe` `gen_tool_registry` `json_schema_mini` `template_render` `doc_cmd_check` `state` `smoke_e2e` `fmla_patch` |
 | **编排器**（6，见 A.4） | `advance` `coordinate` `self_evolve` + `engine/orchestrator` `engine/iterate` `engine/driver` |
 
 ## A.3 ★ 暴露面：70 个脚本，被测 agent 只被告知 2 个

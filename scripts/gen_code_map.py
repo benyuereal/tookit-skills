@@ -140,10 +140,8 @@ GROUPS = [
     ("⑨ 基建 / 工具链", [
         ("scripts/tool_probe.py", "逐个真跑一遍，把工具可用性变成机器判据"),
         ("scripts/opgate_checks.py", "ops 门禁的检查函数（从 hooks/ops_gate.py 拆出来）"),
-        ("scripts/par_check.py", "并行 agent 的写范围冲突检测"),
         ("scripts/json_schema_mini.py", "零依赖 JSON Schema 子集校验器"),
         ("scripts/roofline_golden.py", "模板的**绝对正确性**校验"),
-        ("scripts/send_report.py", "把进展汇报发到邮箱"),
         ("scripts/hygon-upstream-sync.py", "HYGON-AI GitHub 开源上游同步工具（dcu skills 用）"),
         ("scripts/gen_code_map.py", "生成 docs/CODE_MAP.md 本身（按角色分组；由测试守护，不许腐烂）"),
         ("scripts/template_render.py", "scripts 侧的模板渲染器（{{key}} 占位；与 Plugins/ops/instrument 同语义）"),
