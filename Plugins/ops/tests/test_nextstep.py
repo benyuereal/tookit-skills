@@ -115,7 +115,19 @@ def rec(measure_mode="event_isolated", decision="CALIBRATION_ONLY"):
 
 
 def cand(cid, variant=None, status="pending", priority=1, **kw):
-    d = {"id": cid, "status": status, "priority": priority}
+    """一条**合规**的候选（带 `run` 的四项纪律字段）。
+
+    2026-12-04：`next` 与 `run` 现在共用同一套纪律门。夹具不带这四项时，
+    `next` 对每条夹具都判 `fix`，测不到本文件真正要测的分支。
+    要测「缺字段」请显式覆盖（如 `cost_account=None`）。
+    """
+    d = {"id": cid, "status": status, "priority": priority,
+         "cost_account": {"saves": "夹具：省一次访存", "adds": "夹具：无",
+                          "fits": "夹具：放得下", "verdict": "net_positive",
+                          "basis": "夹具构造，非实测"},
+         "change_scope": "夹具：只改 %s 一处" % (variant or cid),
+         "expected_evidence": "runs/loop 里该 tag 的 cand_ms 低于 base",
+         "precise_target_evidence": "runs/loop/*.jsonl tag=%s 的 cand_ms 字段" % cid}
     if variant:
         d["variant"] = variant
     d.update(kw)

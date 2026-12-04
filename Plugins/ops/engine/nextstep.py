@@ -615,6 +615,7 @@ def preflight(card: Path, cand: dict, *, has_history: bool = False) -> dict:
             problems.append("adapter smoke 自身失败：%s: %s" % (type(e).__name__, e))
     try:
         loop = _load("loop")
+        sd = _load("selfdev")
         cands = _load("card").load_candidates(card)
         for fn, label in (("bottleneck_problems", "瓶颈归因"),
                           ("done_when_problems", "done_when"),
@@ -633,6 +634,30 @@ def preflight(card: Path, cand: dict, *, has_history: bool = False) -> dict:
                 problems.extend("%s：%s" % (label, p) for p in probs[:2])
             else:
                 checks.append("六道门·%s 通过" % label)
+        # ★ 2026-12-04：**纪律门也要自检**。
+        #
+        # 原来这里只查上面三道，而 `loop.py run` 还会拒：
+        #   缺 cost_account / change_scope / expected_evidence /
+        #   precise_target_evidence
+        # 于是 `next` 打「已自检 ✓ 直接执行不会失败」，`run` 立刻拒四条 ——
+        # **自检与门禁不是同一套判据**，这正是本仓反复在消灭的「两份口径」。
+        # 实测 op-silu-mul 的 vec4-single-pass：next 说可以，run 拒跑。
+        for fn, label in (("cost_account_problems", "成本账"),
+                          ("change_scope_problems", "改动范围"),
+                          ("field_problems", "预期证据")):
+            f = getattr(sd, fn, None) if sd is not None else None
+            if f is None:
+                continue
+            try:
+                probs = f(cands, {cand.get("id")})
+            except Exception:                                # noqa: BLE001
+                continue
+            if isinstance(probs, tuple):                     # cost_account 返回 (probs, refs)
+                probs = probs[0]
+            if probs:
+                problems.extend("%s：%s" % (label, p) for p in probs[:2])
+            else:
+                checks.append("纪律门·%s 通过" % label)
     except Exception as e:                       # noqa: BLE001
         problems.append("门禁自检跑不起来（%s: %s）—— 不能保证会跑通" % (type(e).__name__, e))
     return _finish(checks, problems, _key)
@@ -1017,6 +1042,28 @@ def _fix_steps(problems) -> list:
             steps.append("给已 adopted 的候选补 `done_when`（一条能裁决的命令）")
         elif "bottleneck" in t or "瓶颈" in t:
             steps.append("先补齐分析层的 bottleneck 记录（roofline.json 的 bound/evidence）")
+        # ★ 2026-12-04：`run` 的四项纪律字段。原来被拒时只打印「缺 X」，
+        # 不告诉人该怎么填 —— 实测每张新卡第一次 run 都卡在这里，
+        # 而这四个字段的形状在 `selfdev.derive_forge_disciplines()` 里有现成样例。
+        elif "cost_account" in t:
+            steps.append(
+                "在 `candidates.yaml` 该候选下补 `cost_account`（五个键，缺一不可）："
+                "`saves`（省了什么：字节/kernel 数）、`adds`（新增什么开销）、"
+                "`fits`（LDS/VGPR/驻留放不放得下）、"
+                "`verdict`（net_positive / neutral / net_negative / unknown）、"
+                "`basis`（**依据**，不能只写结论）。"
+                "判 neutral/net_negative 的候选会被直接判 refuted、不消耗实验轮次")
+        elif "change_scope" in t:
+            steps.append(
+                "补 `change_scope`：一句话说清**这一条改动的范围**（一次只改一处）。"
+                "同一条候选里合并了多个改动时，必须拆成多条候选，"
+                "否则 ablate 分不出是哪个改动带来的收益")
+        elif "expected_evidence" in t or "precise_target_evidence" in t:
+            steps.append(
+                "补 `expected_evidence` 与 `precise_target_evidence`："
+                "**预期看到什么证据**（精确到哪个指标、哪一行输出）。"
+                "写「预期快 10%」不算证据 —— 证据是 "
+                "`runs/loop/*.jsonl 里 tag=X 的 cand_ms 低于 base` 这种可核的句子")
     # 去重保序：两条问题常常落在同一个落点上（例如 direction 拼错会同时
     # 触发「不在 surfaces.yaml」和「不在 directions 段」），重复的行只会
     # 让 agent 以为要改两处。

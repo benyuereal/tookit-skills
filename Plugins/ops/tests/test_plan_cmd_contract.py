@@ -240,7 +240,21 @@ def set_candidates(card, cands, *, directions=True, defaults=None,
 
 
 def cand(cid, variant=None, status="pending", **kw):
-    d = {"id": cid, "status": status, "priority": 1, "direction": "occupancy"}
+    """一条**合规**的候选（带 `run` 的四项纪律字段）。
+
+    2026-12-04：`next` 与 `run` 现在共用同一套纪律门。夹具不带这四项时，
+    `plan_next` 对每条夹具都判 `fix`，本文件测的「12 类场景各自该判什么」
+    就全部退化成 fix。补齐是**如实模拟真实卡**
+    （`op_bootstrap.build_candidates_yaml` 已同步产出）。
+    要测「缺字段 → fix」请显式传 `cost_account=None` 覆盖。
+    """
+    d = {"id": cid, "status": status, "priority": 1, "direction": "occupancy",
+         "cost_account": {"saves": "夹具：省一次访存", "adds": "夹具：无",
+                          "fits": "夹具：放得下", "verdict": "net_positive",
+                          "basis": "夹具构造，非实测"},
+         "change_scope": "夹具：只改 %s 一处" % (variant or cid),
+         "expected_evidence": "runs/loop 里该 tag 的 cand_ms 低于 base",
+         "precise_target_evidence": "runs/loop/*.jsonl tag=%s 的 cand_ms 字段" % cid}
     if variant:
         d["variant"] = variant
     d.update(kw)

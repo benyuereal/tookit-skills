@@ -156,8 +156,23 @@ def make_card(tmp_path, *, name="op-t12", skeleton=True, definition=False,
 # 每个夹具 = 「该类的上游产物已就绪、下游产物缺失」。
 
 def _cand(cid="v-impl", variant="v-impl", **kw):
+    """一条**合规**的候选。
+
+    2026-12-04：`run` / `next` 现在共用同一套纪律门（cost_account /
+    change_scope / expected_evidence / precise_target_evidence）。夹具原来
+    不带这四项，于是 `next` 对每个夹具都判 `fix` —— 测的就不是原来那件事了。
+    真实的卡建出来就带这四项（`op_bootstrap.build_candidates_yaml` 已修），
+    所以这里补齐才是**如实模拟**；要测「缺字段」的场景请显式传
+    `cost_account=None` 之类覆盖掉。
+    """
     d = {"id": cid, "direction": "occupancy", "status": "pending", "priority": 1,
-         "variant": variant}
+         "variant": variant,
+         "cost_account": {"saves": "夹具：省一次访存", "adds": "夹具：无",
+                          "fits": "夹具：放得下", "verdict": "net_positive",
+                          "basis": "夹具构造，非实测"},
+         "change_scope": "夹具：只改 %s 一处" % variant,
+         "expected_evidence": "runs/loop 里该 tag 的 cand_ms 低于 base",
+         "precise_target_evidence": "runs/loop/*.jsonl tag=%s 的 cand_ms 字段" % cid}
     d.update(kw)
     return d
 

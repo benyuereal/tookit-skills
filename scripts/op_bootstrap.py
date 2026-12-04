@@ -809,6 +809,26 @@ def build_candidates_yaml(name, pattern, bytes_mb, shape_names=None):
             "expect_basis": "calibration-only：baseline 是 correctness_only 的参考实现，"
                             "loop.py 只接受它作校准（CALIBRATION_ONLY），不计收益；"
                             "未实测，给不出数值",
+            # ★ 2026-12-04：`run` 的四项纪律字段。bootstrap 一条都不给时，
+            # 每张新卡建完第一次 run 必被拒四次（实测 op-silu-mul）：
+            #   缺 cost_account / change_scope / expected_evidence /
+            #   precise_target_evidence
+            # 而候选是 bootstrap 自己生成的 —— 生成器产出不合规的队列，
+            # 是流程缺陷，不该让 agent 每张卡手填一遍。
+            #
+            # calibration 的语义决定了骨架内容：它**不比基线快**，只测一次
+            # 拿口径，所以成本账是「零收益、零新增开销」。
+            "cost_account": {
+                "saves": "校准用途：不声称任何收益",
+                "adds": "无（只跑既有参考实现，不引入新改动）",
+                "fits": "不适用（不改资源配比）",
+                "verdict": "neutral",
+                "basis": "bootstrap-calibration：这条候选的 purpose 就是取基线口径",
+            },
+            "change_scope": "不改代码：直接跑 _common.py 里已登记的 ref-heavy",
+            "expected_evidence": ("预期看到 ref-heavy 的 cand_ms 进入 runs/loop，"
+                                  "measure_mode=event_isolated"),
+            "precise_target_evidence": "runs/loop/*.jsonl 里出现 tag=ref-heavy 且 acc_ok=true 的一行",
         }],
         # `methods:` 是**消融的改动清单**，不是候选队列。缺它时
         # `ablate.preflight_ablate()` 判「方法数 < 2」→ 冠军链后半段全堵死

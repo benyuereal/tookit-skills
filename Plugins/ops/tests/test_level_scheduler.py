@@ -186,18 +186,36 @@ def _mkcard(tmp_path, cands, level=None):
     return card
 
 
+def _discipline(cid: str, scope: str) -> dict:
+    """`run` 的四项纪律字段（2026-12-04：next 与 run 共用同一套门）。
+
+    夹具原来是逐个手补 `change_scope`，现在四项都要带 —— 补齐才是**如实模拟
+    真实卡**（`op_bootstrap.build_candidates_yaml` 已同步产出这四项）。
+    要测「缺字段」请显式传 `cost_account=None` 覆盖。
+    """
+    return {
+        "cost_account": {"saves": "夹具：省一次访存", "adds": "夹具：无",
+                         "fits": "夹具：放得下", "verdict": "net_positive",
+                         "basis": "夹具构造，非实测"},
+        "change_scope": scope,
+        "expected_evidence": "runs/loop 里该 tag 的 cand_ms 低于 base",
+        "precise_target_evidence": "runs/loop/*.jsonl tag=%s 的 cand_ms 字段" % cid,
+    }
+
+
 def _p0_cand():
     return {"id": "p0-aiter", "level": "P0", "direction": "swap-library",
             "status": "pending", "priority": 9, "library": "aiter-ck-moe",
-            "change_scope": "换库：aiter", "means": "整层换 aiter",
-            "expect": "-3%",
-            "coverage": {"binding_hit": True, "hw_ok": True, "not_for_clear": True}}
+            "means": "整层换 aiter", "expect": "-3%",
+            "coverage": {"binding_hit": True, "hw_ok": True, "not_for_clear": True},
+            **_discipline("p0-aiter", "换库：aiter")}
 
 
 def _p2_cand():
     return {"id": "p2-tile", "level": "P2", "direction": "occupancy",
             "status": "pending", "priority": 1, "variant": "v1",
-            "change_scope": "occupancy", "means": "降 VGPR", "expect": "-3%"}
+            "means": "降 VGPR", "expect": "-3%",
+            **_discipline("p2-tile", "occupancy")}
 
 
 def test_p0_candidate_gets_library_recipe(tmp_path):
