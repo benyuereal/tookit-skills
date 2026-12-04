@@ -5271,8 +5271,11 @@ def cmd_run(a):
             print("要越界请先改 roofline.json 的 bound（需附新的推导），"
                   "或在候选里把 action_class 改成允许集合内的值。")
             return 2
+        # calibration 候选豁免 action_class：天花板约束是给**优化**候选的，
+        # calibration 只复测/取口径，不声称改动（与 baseline-ref 同口径）。
         undeclared = [t for t in a.tags
-                      if not (declared.get(t) or {}).get("action_class")]
+                      if not (declared.get(t) or {}).get("action_class")
+                      and (declared.get(t) or {}).get("purpose") != "calibration"]
         if undeclared:
             # **拦，不是警告**。不声明 action_class 就等于绕过了天花板约束，
             # 而"绕过"和"没约束"在结果上无法区分——那条约束就等于不存在。

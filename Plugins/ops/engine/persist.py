@@ -1103,11 +1103,15 @@ def _champion_pipeline(ctx: dict, tag: str, base_doc: dict) -> dict:
     # ③ `_common.py` 注册（只追加；失败也只 skipped）
     common = _register_champion_in_common(ctx, tag, impl_file, entry)
 
+    # ④ 候选条目（D25 第二半：不回写队列 → 引擎拒跑自己的冠军）
+    cand = _ensure_candidate_entry(ctx, tag, ms)
+
     if found["sha_matches_ledger"] is False:
         ctx["warnings"].append(
             "冠军源码 %s 的 sha256 与账本 five_tuple.impl_sha256 不一致"
             "（源码可能在测量后又改过）" % src)
-    if impl_written or variants_written or common.get("changes"):
+    if (impl_written or variants_written or common.get("changes")
+            or cand.get("written")):
         status = "would-write" if ctx["dry_run"] else "written"
     else:
         status = "no-op"
@@ -1121,10 +1125,135 @@ def _champion_pipeline(ctx: dict, tag: str, base_doc: dict) -> dict:
         "impl_written": impl_written,
         "variants_written": variants_written,
         "common": common,
+        "candidate_entry": cand,
         "how": found["how"],
         "sha_matches_ledger": found["sha_matches_ledger"],
         "source": _src_label(ctx, src),
     }
+
+
+def _ensure_candidate_entry(ctx: dict, tag: str, ms=None) -> dict:
+    """在 `<卡>/candidates.yaml` 补一条 calibration 候选（幂等、只追加）。
+
+    ## 为什么（D25 第二半，真臂 attempt-13 实测 2026-12-05）
+
+    persist 回写写了 `baselines/<tag>.py` + `variants/<tag>.json` +
+    `_common.py` 注册，但**没写候选条目** → 引擎拒跑自己的冠军：
+    「不在 candidates.yaml 的队列里」；agent 只能现场补 direction/expect/
+    action_class 才能测（实测约 2 分钟）。
+    `loop.py run` 现在有运行时兜底（自动合成 calibration 候选），
+    但**卡上的数据才是真状态** —— 回写时就该写全，不该靠下游兜。
+
+    语义边界：`purpose=calibration`、`counts_as_optimization=false`、
+    `source=persist:champion` —— 不声称优化收益、不消耗方向预算。
+    只追加（不重排、不改已有行、不 safe_dump 破坏注释）。
+    """
+    yaml_path = Path(ctx["card_dir"]) / "candidates.yaml"
+    if not yaml_path.is_file():
+        ctx["skipped"].append({"what": "candidate_entry",
+                               "reason": "卡内没有 candidates.yaml，无法补候选条目"})
+        return {"status": "absent", "path": str(yaml_path), "written": False}
+    text = _read_text(yaml_path, "仓库卡 candidates.yaml")
+    try:
+        import yaml
+        doc = yaml.safe_load(text) or {}
+    except Exception as e:                               # noqa: BLE001
+        ctx["warnings"].append("candidates.yaml 解析失败，跳过候选条目：%s" % e)
+        return {"status": "error", "reason": str(e), "written": False}
+    if not isinstance(doc, dict):
+        return {"status": "error", "reason": "candidates.yaml 不是 mapping",
+                "written": False}
+    for c in (doc.get("candidates") or []):
+        if isinstance(c, dict) and str(c.get("id")) == str(tag):
+            ctx["skipped"].append({
+                "what": "candidate_entry",
+                "reason": "候选 %r 已在队列里（幂等，不重复追加）" % tag})
+            return {"status": "no-op", "path": str(yaml_path), "written": False}
+    dirs = {str(x.get("id")) for x in (doc.get("directions") or [])
+            if isinstance(x, dict)}
+    direction = "baseline" if "baseline" in dirs else (
+        sorted(dirs)[0] if dirs else "baseline")
+    entry = {
+        "id": str(tag), "variant": str(tag), "status": "pending", "priority": 1,
+        "direction": direction, "purpose": "calibration",
+        "source": "persist:champion", "counts_as_optimization": False,
+        "expect": "certify：persist 回写的冠军变体（不声称新收益）",
+        "cost_account": {
+            "saves": "不声称收益（certify 用途）",
+            "adds": "无：直接跑已持久化变体，不改代码",
+            "fits": "不适用", "verdict": "neutral",
+            "basis": "persist 回写冠军变体时自动登记（D25 第二半）",
+        },
+        "change_scope": "不改代码：直接跑 _common.VARIANTS 里已登记的 %s" % tag,
+        "expected_evidence": "runs/loop 里出现 tag=%s 的同批 A/B 实测" % tag,
+        "precise_target_evidence": "runs/loop/*.jsonl 里 tag=%s 的 cand_ms/base_ms" % tag,
+        "_auto_synth": True,
+    }
+    # 文本插入：找 `candidates:` 顶层行，按首个子项缩进插入（不重排其它段）
+    lines = text.splitlines(True)
+    idx = None
+    for i, ln in enumerate(lines):
+        if ln.rstrip("\n") == "candidates:" or ln.startswith("candidates:") and \
+                ln.rstrip().endswith(":"):
+            idx = i
+            break
+    if idx is None:
+        ctx["warnings"].append("candidates.yaml 找不到 `candidates:` 段，跳过候选条目")
+        return {"status": "absent", "reason": "no candidates section",
+                "written": False}
+    indent = "  "
+    for ln in lines[idx + 1:]:
+        s2 = ln.strip()
+        if not s2:
+            continue
+        if s2.startswith("- "):
+            indent = ln[: len(ln) - len(ln.lstrip())]
+            break
+        if not s2.startswith("-"):
+            break                       # 到下一个顶层键了
+    import json as _json
+    body = [
+        '%s- id: %s\n' % (indent, _json.dumps(entry["id"], ensure_ascii=False)),
+        '%s  variant: %s\n' % (indent, _json.dumps(entry["variant"], ensure_ascii=False)),
+        '%s  status: pending\n' % indent,
+        '%s  priority: 1\n' % indent,
+        '%s  direction: %s\n' % (indent, _json.dumps(entry["direction"], ensure_ascii=False)),
+        '%s  purpose: calibration\n' % indent,
+        '%s  source: %s\n' % (indent, _json.dumps(entry["source"], ensure_ascii=False)),
+        '%s  counts_as_optimization: false\n' % indent,
+        '%s  expect: %s\n' % (indent, _json.dumps(entry["expect"], ensure_ascii=False)),
+        '%s  cost_account:\n' % indent,
+        '%s    saves: %s\n' % (indent, _json.dumps(entry["cost_account"]["saves"], ensure_ascii=False)),
+        '%s    adds: %s\n' % (indent, _json.dumps(entry["cost_account"]["adds"], ensure_ascii=False)),
+        '%s    fits: %s\n' % (indent, _json.dumps(entry["cost_account"]["fits"], ensure_ascii=False)),
+        '%s    verdict: neutral\n' % indent,
+        '%s    basis: %s\n' % (indent, _json.dumps(entry["cost_account"]["basis"], ensure_ascii=False)),
+        '%s  change_scope: %s\n' % (indent, _json.dumps(entry["change_scope"], ensure_ascii=False)),
+        '%s  expected_evidence: %s\n' % (indent, _json.dumps(entry["expected_evidence"], ensure_ascii=False)),
+        '%s  precise_target_evidence: %s\n' % (indent, _json.dumps(entry["precise_target_evidence"], ensure_ascii=False)),
+    ]
+    lines[idx + 1: idx + 1] = body
+    new_text = "".join(lines)
+    try:
+        import yaml as _y
+        back = _y.safe_load(new_text) or {}
+        ids = [str(c.get("id")) for c in (back.get("candidates") or [])
+               if isinstance(c, dict)]
+        if str(tag) not in ids:
+            raise ValueError("追加后校验找不到 id=%r" % tag)
+    except Exception as e:                               # noqa: BLE001
+        ctx["warnings"].append("候选条目追加后 YAML 校验失败（已放弃写入）：%s" % e)
+        return {"status": "error", "reason": str(e), "written": False}
+    if ctx.get("dry_run"):
+        return {"status": "would-write", "path": str(yaml_path), "written": True,
+                "id": str(tag)}
+    backup = yaml_path.with_name("%s.bak-persist-%s"
+                                 % (yaml_path.name, _safe_name(ctx["persist_ts"])))
+    if not backup.is_file():
+        _write_bytes(backup, _read_bytes(yaml_path, "仓库卡 candidates.yaml"))
+    _write_bytes(yaml_path, new_text.encode("utf-8"))
+    return {"status": "written", "path": str(yaml_path), "written": True,
+            "id": str(tag), "backup": str(backup)}
 
 
 def _persist_champion_variant(ctx: dict, base_doc: dict) -> dict:
