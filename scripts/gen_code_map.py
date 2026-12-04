@@ -27,6 +27,9 @@ REPO = Path("/workspace/tookit-skills")
 GROUPS = [
     ("① 驱动一次优化（入口）", [
         ("scripts/op_bootstrap.py", "从「一个算子题目」到「一张能跑的卡」：算分母、建 9 个文件、登记进仓库"),
+        ("scripts/roofline_inputs.py",
+         "推导/补齐 roofline_inputs.json —— 结构性字段从卡内登记算，"
+         "实测类写 null 并给测法；--from-ledger 取账本可 claim 的最小实测"),
         ("Plugins/ops/engine/loop.py", "队列 → 单实验 → 机器判定 → 落盘记账。**六道门都在这里**，也是唯一会跑 bench 的地方"),
         ("scripts/advance.py", "多轮编排：plan → gate → run → judge → record → replan，一轮没人值守也能走完"),
         ("scripts/acceptance_gate.py", "开 C 臂前的「模块化真卡验收闸」：M1 PMC / M2 流水线文档 / M3 ISA / M4 判定链，每模块 1 正 1 反，FAIL 或 SKIP 都不许开 C"),

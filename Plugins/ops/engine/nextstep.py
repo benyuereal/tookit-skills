@@ -1419,17 +1419,26 @@ def analyze_need(card, rs=None) -> list:
     """
     model = _derive_model(card)
     if _needs_missing_card_inputs(card, model):
+        # ★ 2026-12-04 修：不再只说「需要你提供 roofline_inputs.json」。
+        # 结构性字段卡里就有（由 scripts/roofline_inputs.py 推导），
+        # 实测类给**测法命令**。所以这里是「下一步怎么把它测出来」，不是
+        # 「拿不到、你先补」。`analyze_cmd` 会把推导与 derive 串成一条命令。
         return [
-            "%s/roofline_inputs.json —— derive 模型 %r 的**逐卡参数**"
-            "（不是通用 CLI；这个模型没有它就跑不了）"
-            % (Path(card).name, model),
-            "必填字段清单：Plugins/ops/skills/op-roofline/models/%s.py 的 "
-            "MODEL_SPEC['args']" % model.replace("-", "_"),
-            "能从卡里抄的：shapes.yaml 的 params、definition.json 的 axes；"
-            "实测类（measured_us / achievable_tf / route_counts）**没测就写 null**"
-            "（null = 未知，不是 0）",
-            "写完再跑：python3 -I <repo>/Plugins/ops/skills/op-roofline/derive.py %s "
-            "-C %s --shape <shapes.yaml 的档位名>" % (model, Path(card)),
+            "%s/roofline_inputs.json 还没生成 —— 先跑 "
+            "`python3 -I <repo>/scripts/roofline_inputs.py --card %s --write`"
+            "（E/H/I/M/TOPK/tile/cu_count 从卡内登记推导；实测类写 null=未知）"
+            % (Path(card).name, Path(card)),
+            "若它 rc=1 说「缺 tile」：从本卡 baselines 的 `g1=dict(BM=…,BN=…,BK=…,"
+            "num_warps=…,num_stages=…)` 抄真值填进 roofline_inputs.json 的 kwargs.tile"
+            "（tile 决定 LDS/驻留，不允许猜）",
+            "measured_us 测法：跑一次基线 `loop.py -C <卡> run <tag>`，再给 "
+            "roofline_inputs.py 加 `--from-ledger` 重生成（取可 claim 的最小实测）",
+            "achievable_tf 测法：`python3 -I Plugins/ops/skills/op-roofline/tools/"
+            "calibrate_bf16_peak.py`（同形状 dense 实测可达；标称峰值不许当分母）",
+            "route_counts 测法：跑一遍卡内 build_inputs + gate，对 expert id 做 bincount；"
+            "不给则模型按均匀路由假设并标注",
+            "生成后：`python3 -I <repo>/Plugins/ops/skills/op-roofline/derive.py %s "
+            "-C %s --shape %s`" % (model, Path(card), _first_shape(card) or "<档位>"),
         ]
     if rs is not None and rs.get("reason") not in (None, "ok", "missing_file"):
         # roofline.json 存在但层判不出来：缺的是**同形状实测**，不是算力模型。
@@ -2584,14 +2593,16 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
             # roofline_inputs.json」时**故意返回空串**（那种命令保证失败）。
             # 空 cmd 就必须给出 blocked_by + need，否则 agent 拿到空下一步。
             _acmd = analyze_cmd(card) if shapes_ok else ""
+            # ★ 2026-12-04：缺 `roofline_inputs.json` **不再给空 cmd**。
+            # `analyze_cmd` 现在返回「先推导/写 inputs，再跑 derive」的串联命令，
+            # 所以这里不再进 `not _acmd` 分支（那条分支只保留给「derive 命令
+            # 真做不出来」的将来情形）。仍把「结构性字段可推导、实测类要测」
+            # 写进 need —— 它是提示，不是阻塞。
             if shapes_ok and not _acmd:
                 _aneed = analyze_need(card, rs)
                 blocked = list(blocked) + [
-                    "缺 %s —— 这个卡用的 derive 模型要逐卡参数，没有它命令必然失败"
-                    % _rel(cid, "roofline_inputs.json")]
-                why = (why + "；并且缺 `roofline_inputs.json`（该 derive 模型"
-                              "必读的逐卡参数）—— **没有能直接跑通的 derive "
-                              "命令**，补齐这个文件再 next"
+                    "derive 命令做不出来（analyze_cmd 为空）—— 先看 need"]
+                why = (why + "；并且 derive 命令无法自动拼出来，见 need"
                        if why else why)
             elif shapes_ok:
                 # 产物有了但 layer 判不出（layer=measured）：命令能跑通，
