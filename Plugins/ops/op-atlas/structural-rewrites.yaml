@@ -1,0 +1,598 @@
+# structural-rewrites.yaml —— 结构级重写层（P4）的准入判据与已证否证据
+#
+# ## 这是什么
+#
+# P4 在仓库里已经有定义：docs/ladder/ESCALATION.md:49 与 docs/ladder/P4-ALGORITHMS.md:30
+# 写的是「P3 之后的第四层 = 创新性算法：重定义计算的物化边界」，候选目录在
+# Plugins/ops/skills/op-optimize/references/p4-algorithmic.yaml（14 个 pattern）。
+# 那份目录回答「P4 可以做什么」；**本文件回答「什么时候不许做、做过为什么没用、做完怎么验」**。
+#
+# 本文件把 MegaMoE / mHC 两个案例里的**设计思想**（不是产品条目）抽成 8 条结构级重写。
+# 每条都必须带三类东西，缺一条就不成立：
+#   1. hard_precondition —— 机器可检查的准入判据（`check` 是可直接跑的命令）
+#   2. refuted_evidence  —— 已有实测证据；**[] 表示未试过，不是"没证据所以可以试"**
+#   3. verification      —— 怎么验（分段计时 / 重叠度 / CTA 粒度 / 布局契约）
+#
+# ## 两条不许混的语义（业主纪律）
+#
+#   「做了也没用」（有实测，例如 shared-expert 0.0%）  ≠  「没做」（无实测/入口不存在）
+#   前者写 refuted_evidence，后者写 unavailable_evidence 或 status: unmeasured。
+#
+# ## 引用快照
+#
+# 行号基于 2026-12-04T16:42+08:00 工作树（HEAD b7496a9）。仓库当时有多个 agent 并发修改
+# registry.yaml / REPORT.md / docs/ladder/*；若行号漂移，以每条引用的**原文锚点**为准（都能 grep）。
+# 本文件不改任何既有文件、不跑基准、不提交 git。
+
+version: 1
+updated: '2026-12-04'
+owner: op-optimize
+name: structural-rewrites
+layer: P4
+priority_after: P3
+count: 8
+purpose: >-
+  P4 候选的准入层：从 MegaMoE / mHC 提炼的可执行结构重写思想，
+  每条带机器可检查的硬前提、已证否证据、验证协议。
+
+# 与仓库既有 P4 定义的接线（不是新造一层）
+p4_integration:
+  level_definition: docs/ladder/ESCALATION.md:49-63
+  level_order_single_source: Plugins/ops/engine/escalation.py:76
+  design_doc: docs/ladder/P4-ALGORITHMS.md:30-58
+  pattern_catalog: Plugins/ops/skills/op-optimize/references/p4-algorithmic.yaml
+  relation: >-
+    p4-algorithmic.yaml 是「P4 可做什么」（pattern 目录）；
+    本文件是「P4 候选的硬前提 / 否决证据 / 验证协议」（准入层）。
+    两者按 pattern id 挂钩，不重复定义 pattern。
+
+sources:
+  megamoe_case: Plugins/ops/skills/op-optimize/cases/002-moe-pipeline
+  megamoe_results: Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results
+  mhc_surface: Plugins/ops/skills/op-optimize/references/surfaces.yaml:46-51,129-131
+  mhc_ingest: Plugins/ops/ingest/mhc
+  moe_family: Plugins/ops/op-atlas/families/moe.md
+  sop_ladder: docs/workflow/OPTIMIZATION-SOP.md:109-119
+  overlap_admission: Plugins/ops/skills/op-optimize/references/overlap-admissibility.md:19-56
+  structural_transforms: Plugins/ops/op-atlas/optimization-rules.yaml:79-95
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 三条已证否的红线（花了真实测量才换来的；命中就别做，不是"再试一次看看"）
+# ─────────────────────────────────────────────────────────────────────────────
+red_lines:
+  - id: shared-expert-concurrency
+    rule: 同属算力引擎的两段（GEMM vs GEMM）禁止用「挪独立 stream」声称重叠收益
+    metric: 重叠度 0.0%
+    evidence:
+      - Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/README.md:292-320（0.0% 行 = :303，对照 100.0% = :304）
+      - Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage4-shared.json（shared_vs_routed.overlap_pct=0.0；并且 par 0.4674 ms > seq 0.4496 ms —— 并行更慢）
+      - Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage3-overlap.json（GEMM+GEMM 5.8%；D2D copy 11.9%）
+    status: 做了也没用（有实测）
+  - id: cta-granularity-compat
+    rule: 融合前两半的最优 CTA 粒度必须相容；不相容禁止融合
+    metric: mHC 融合实测慢 1.7×
+    evidence:
+      - Plugins/ops/skills/op-optimize/references/surfaces.yaml:129-131（post 最优点 1-token CTA，proj 半边 128-token CTA，融合后流碎裂，实测比不融合慢 1.7 倍）
+      - Plugins/ops/ingest/mhc/records.jsonl:17（RESULTS.md:154：mhc_pp2 v2 1.7x slower，falsified=true，has_control=true）；:16（RESULTS.md:153：v1 1.9x slower）；:48（RESULTS.md:432：Step-3 fusion measured 1.7x slower）
+      - Plugins/ops/ingest/mhc/verification.json:42-45（ingest 侧 step3_fusion = not_reverified；源树 /workspace/mhc_kernels 于 2026-12-01 不在本机 ⇒ 引用以 surfaces.yaml 为准，不当本轮新测数）
+    status: 做了也没用（有实测）
+  - id: raw-dependency-guard
+    rule: 有 RAW 依赖的两段，任何「重叠收益」不许作为结论
+    metric: mHC 跨层 post||pre 的 1.08–1.10x 是无效数
+    evidence:
+      - Plugins/ops/skills/op-optimize/references/surfaces.yaml:46-51（跨层 post||pre 实测 1.08-1.10x，但 pre(L+1) 读的正是 post(L) 写的（RAW 依赖）⇒ 无效数）
+      - Plugins/ops/skills/op-optimize/references/candidates.md:90-97（concurrency_real：双 stream 只测竞争倾向，不算证据）
+      - Plugins/ops/skills/op-optimize/references/overlap-admissibility.md:19-56（A1 窗口比 / A2 对照组 / A3 min 分母 / A4 三档判定）
+    status: 做了也没用（数是真的，但归因无效）
+
+# 已知死路（做了也没用，但只是"这条路在本卡"的死，不是通用红线）
+known_dead_routes:
+  - id: persistent-scheduler
+    metric: 本卡 MoE 实测 +18.6% 慢
+    evidence:
+      - Plugins/ops/references/method_catalog.md:98,158
+      - Plugins/ops/skills/op-optimize/references/implementations/registry.yaml:117,349-351（hbird bf16 的 persistent 记录）
+      - Plugins/ops/skills/op-moe-layer-l1/knowledge/refuted_methods.json:9,50-53（method_id=latency.persistent_scheduler，evidence="慢 18.6%"）
+
+# 待修文档冲突（本轮只登记，不改文件）
+doc_conflicts_todo:
+  - id: card-gate-share
+    conflict: >-
+      Plugins/ops/skills/op-moe-layer-l1/SKILL.md:48 写「gate 段约占 30%」；
+      但 updates/handoff/moe-layer-l1-opt-opt/REPORT.md:137-143 的 graph replay 分段是
+      gate 18.88 µs / 端到端 185.8 µs ≈ 10.2%。两者打架。
+    resolution: 按 REPORT.md:113-131 的口径纪律（分段必须 graph replay，不能用 event_isolated）以 REPORT 为准；SKILL.md 那条待修（todo）。
+  - id: registry-lds-stale
+    conflict: >-
+      Plugins/ops/skills/op-optimize/references/implementations/registry.yaml:168-170 仍写
+      「1 CTA/CU 是 LDS 结构限制（64 KB）」；但 Plugins/ops/skills/op-moe-layer-l1/roofline.json:10,127-137
+      的 PMC crosscheck 已改成「真因 VGPR：arch_vgpr=80 → residency_by_vgpr=1，LDS 实测 32768 B 本可驻 2（模型估 65536 高估 2×）」。
+    resolution: 以 PMC 为准（likely_limiter=vgpr）；registry 那条标 todo，本轮不擅自改（不是本任务的写范围）。
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 八条结构级重写
+# ─────────────────────────────────────────────────────────────────────────────
+entries:
+
+  # ═══════════════════════════════════════════════════════════════════
+  # 1. 整层融合（MegaMoE）
+  # ═══════════════════════════════════════════════════════════════════
+  - id: whole-layer-fusion
+    title: 整层一个 persistent kernel，消除 launch 与中间 HBM 落地
+    source_exemplar: MegaMoE
+    maps_to_p4: [algo.megamoe.persistent-wave]
+    boundary_layer: L2
+    priority_after: P3
+    status: unmeasured
+    verdict_class: 没做（融合侧无可用入口，不是证否）
+    thought: >-
+      把 dispatch → gate_up_gemm → swiglu → down_gemm → combine 收进一个 kernel /
+      一次 launch，消掉 4 次下发与中间态落盘。**收益上界是非 GEMM 段占比，不是整层时间**：
+      两个 GEMM 本身不会被"收进一个 kernel"这一点改变。
+    hard_precondition:
+      - id: HP-WLF-1
+        claim: 必须先有逐段计时（形状/口径/每段 median+MAD），否则不许谈整层融合
+        check: >-
+          python3 -I -c "import json;d=json.load(open('Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage0-4096.json'));s={x['stage'] for x in d['stages']};assert s=={'dispatch','gate_up_gemm','swiglu','down_gemm','combine'} and d['caliber']['timer']=='cuda_event' and d['caliber']['rounds']>=5"
+        snapshot_verdict: PASS（仅 002 的 M=4096 形状；本卡形状还没有自己的 stage0，对本卡仍是 FAIL）
+        fail_action: block
+      - id: HP-WLF-2
+        claim: 融合上限（非 GEMM 段耗时）必须超过 3×段计时噪声，否则收益不可分辨
+        check: >-
+          python3 -I -c "import json;d=json.load(open('Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage0-4096.json'));g=sum(x['median_ms'] for x in d['stages'] if x['stage'].endswith('gemm'));c=d['total_ms']-g;n=3*max(x['mad_ms'] for x in d['stages']);assert c>n,'融合上限 %.4f ms 未超过噪声 %.4f ms'%(c,n)"
+        snapshot_verdict: PASS（1.6155 ms > 0.036 ms；即非 GEMM 段 10.9% 是收益上界，见 README.md:41-61）
+        fail_action: block
+      - id: HP-WLF-3
+        claim: 融合侧必须存在可跑的整层入口（M* 可测）；没有入口时整层融合是"没做"，不许写成收益
+        check: >-
+          python3 -I -c "import json;d=json.load(open('Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage2-crossover.json'));assert d['crossover']['m_star'] is not None,'M* 未测定：融合侧无可用入口（asm 后端在 gfx938 被 dtype 拒绝）'"
+        snapshot_verdict: FAIL（crossover.m_star=null）→ 本卡整层融合被这条挡住
+        fail_action: block
+    refuted_evidence: []
+    unavailable_evidence:
+      - claim: aiter.asm_fmoe_stage1/2 在本卡（gfx938）对 bf16 与 fp8 都被拒（unsupport current input type）
+        evidence: Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/README.md:182-206；results/stage2-crossover.json（crossover.attempts）
+      - claim: lightop.fuse_groupgemm_permute_quant 只融 permute+quant 两段，不是五段合一
+        evidence: Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/README.md:188；results/stage2-crossover.json
+      - claim: 全融合 L2 级不可用（failure-modes hard），架构上不等于"慢"
+        evidence: Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/README.md:254-262
+    verification:
+      - protocol: 逐段计时（stage_timing.py 同口径：CUDA event、段间 synchronize、每段 warmup、median+MAD）
+        artifact: results/stage0-<M>.json
+        accept: 五段齐全且 timer=cuda_event、rounds>=5
+      - protocol: 同口径 A/B（拆分串行 vs 融合整层），报 kernel 数（GRBM_COUNT/launch 数）与中间张量 HBM 流量是否真的消失
+        artifact: 卡内 runs/loop 或 results/<tag>.json
+        accept: 融合版 < 拆分串行 且 Δ > 3×max(MAD)；正确性 cos ≥ 0.999 且 nonfinite==0
+      - protocol: 若 kernel 合成一个，逐段计时不可用 → 用「kernel 数下降 + 端到端 + trace 里中间张量读写消失」三条一起验，不许只报端到端
+        artifact: hipprof/trace + runs/loop
+        accept: 三条同向，否则判 INCONCLUSIVE
+    card_relation: >-
+      本卡 gemm1 95.8 µs（roofline.json:47），端到端 185.8–186.4 → 175.6 µs（REPORT.md:143）；
+      gemm1+gemm2 占 ~82.7%，gate+combine 只占 ~15.9% ⇒ 整层融合上限约 15–16%，且入口不存在，见 hb 说明。
+
+  # ═══════════════════════════════════════════════════════════════════
+  # 2. 融合边界（MegaMoE 融合边界）
+  # ═══════════════════════════════════════════════════════════════════
+  - id: fused-kernel-boundary
+    title: 判断「从哪一级开始融」——小 M 融得值，大 M 不如直接跑 GEMM
+    source_exemplar: MegaMoE 融合边界
+    maps_to_p4: [algo.less-materialization.fusion-boundary]
+    boundary_layer: L2
+    priority_after: P3
+    status: partially_measured
+    verdict_class: 部分已测（L0/L1 拐点有实测；L2 全融合未测定）
+    thought: >-
+      融合不是「融得越多越好」，而是按 token 数选级别：
+      L0 全拆分 / L1 部分融合（topk+permute+quant）/ L2 全融合。
+      机制：L1 省的是 permute 与 quant 的中间落盘，这部分开销在小 M 时占比高、大 M 时被 GEMM 摊薄。
+    hard_precondition:
+      - id: HP-FKB-1
+        claim: 目标 token 数必须落在已测区间内；区间外禁止外推（要么补测，要么不融）
+        check: >-
+          python3 -I -c "import json;d=json.load(open('Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage2b-ladder.json'));ms=[p['m_per_expert'] for p in d['points']];m=64;assert min(ms)<=m<=max(ms),'M/exp=%d 超出实测区间 [%d,%d]：禁止外推'%(m,min(ms),max(ms))"
+        snapshot_verdict: PASS（实测区间 M/exp∈[16,256]）
+        fail_action: block
+      - id: HP-FKB-2
+        claim: 候选融合级必须有可跑实现；L2 不可用，不许拿它当对照
+        check: >-
+          python3 -I -c "import json;d=json.load(open('Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage2b-ladder.json'));p=[x for x in d['points'] if x['m_per_expert']==64][0];assert p['l1_partial_ms'] is not None,'该 M 上没有可跑的 L1 融合入口'"
+        snapshot_verdict: PASS（L1 可跑；L2 = asm_fmoe_a8 不可用，README.md:254-262）
+        fail_action: block
+      - id: HP-FKB-3
+        claim: 宣布「大 M 不融」之前，大 M 侧的负收益必须已实测（不许拿小 M 的收益外推）
+        check: >-
+          python3 -I -c "import json;d=json.load(open('Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage2b-ladder.json'));bad=[p['m_per_expert'] for p in d['points'] if p['m_per_expert']>=64 and p['ratio_l1_over_l0']>1];assert bad,'大 M 融合负收益还没测出来，不许结论'"
+        snapshot_verdict: PASS（64/128/256 上 L1/L0 = 1.239/2.041/3.721）
+        fail_action: block
+    refuted_evidence:
+      - claim: 大 M 融合反而慢——L1 部分融合在 M/exp≥64 全面输给 L0 全拆分
+        evidence: >-
+          Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/README.md:264-280；
+          results/stage2b-ladder.json（points[].ratio_l1_over_l0 = 0.588/0.824/1.239/2.041/3.721；
+          crossover_ms_per_expert=[32,64]）
+
+    unavailable_evidence:
+      - claim: 二元"全融合 vs 全拆分"的 M* 测不出来（融合侧无入口）——这是「没做」，不是「做了没用」
+        evidence: Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/README.md:161-206,254-290；results/stage2-crossover.json
+    verification:
+      - protocol: 用 stage2b_ladder.py 同口径（pipeline / cuda_event / rounds=9）在目标 shape 上重测 L0 vs L1
+        artifact: results/stage2b-ladder.json（或卡内同名产物）
+        accept: 拐点落在两个相邻实测点之间且 ratio 差 > 3×MAD；区间内不写"应该"
+      - protocol: 大 M 侧必须有点 ≥2×拐点，否则不许写"大 M 不融"
+        artifact: 同上
+        accept: 至少 2 个 M/exp 点 ratio>1 且趋势单调
+    card_relation: >-
+      本卡 M_e=512（shapes.yaml pub-2048/4096 的 E=8/topk=2 下每专家约 512 行），
+      远大于 002 的实测区间 [16,256] 上界 ⇒ 按 HP-FKB-1，本卡直接套 002 的拐点属于外推，
+      必须先在本卡形状上补 L0/L1 对照（未做）。
+
+  # ═══════════════════════════════════════════════════════════════════
+  # 3. 共享专家并发（MegaMoE 短板）—— 已证否红线
+  # ═══════════════════════════════════════════════════════════════════
+  - id: shared-expert-concurrency
+    title: 共享专家与 routed 专家并发（独立 stream）
+    source_exemplar: MegaMoE 短板
+    maps_to_p4: [algo.megamoe.persistent-wave]
+    boundary_layer: L2
+    priority_after: P3
+    status: refuted
+    verdict_class: 做了也没用（有 0.0% 实测）
+    red_line: true
+    thought: >-
+      MegaMoE 自己承认共享专家在融合核外、要等 routed 算完才启动。
+      直觉解法是把共享专家挪到独立 stream 与 routed 并发。
+    mechanism: >-
+      只有**跨引擎**（算力 vs DMA）才可能真重叠。共享专家与 routed 都是 GEMM，同属算力引擎，
+      双流只是把两个 kernel 排到同一队列的不同流，硬件仍串行发射。
+    hard_precondition:
+      - id: HP-SEC-1
+        claim: 并发两侧必须不同引擎（至少一侧是真 DMA：pinned D2H/H2D），否则直接否决
+        check: >-
+          python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));ea=d['a']['engine'];eb=d['b']['engine'];assert {ea,eb}!={'compute'},'两侧都是算力引擎：按 shared-expert-concurrency 红线直接否决（本卡实测重叠 0.0%）'" -- <card>/runs/p4/overlap-<tag>.json
+        snapshot_verdict: FAIL（还没有任何候选产出引擎类型清单；历史反例已是 compute+compute）
+        fail_action: block
+      - id: HP-SEC-2
+        claim: 重叠度必须按 A1–A4 准入：窗口比 ≥0.2、min 分母、有真重叠对照组（≥50%）
+        check: >-
+          python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));t=[d['a']['ms'],d['b']['ms']];r=min(t)/max(t);assert r>=0.2,'窗口比 %.3f < 0.2：拒绝出结论'%r;assert d['denominator']=='min';assert d['control']['overlap_pct']>=50,'缺真重叠对照或对照未达标'" -- <card>/runs/p4/overlap-<tag>.json
+        snapshot_verdict: FAIL（无候选产物）；判据来源 overlap-admissibility.md:19-56
+        fail_action: block
+      - id: HP-SEC-3
+        claim: 同引擎历史对照已在账时，不许再花一轮重测同组合
+        check: >-
+          python3 -I -c "import json;d=json.load(open('Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage4-shared.json'));assert d['shared_vs_routed']['overlap_pct']==0.0"
+        snapshot_verdict: PASS（0.0% 在账）⇒ 同组合再测 = 重复劳动
+        fail_action: block
+    refuted_evidence:
+      - claim: shared(GEMM) + routed(GEMM) 双流重叠 0.0%，且并行 0.4674 ms > 串行 0.4496 ms（并发反而更慢）
+        evidence: >-
+          results/stage4-shared.json（shared_vs_routed.overlap_pct=0、seq_ms=0.4496、par_ms=0.4674）；
+          Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/README.md:292-320
+      - claim: 对照组 D2H(pinned) + routed 重叠 100.0% —— 证明测量方法有效，不是测不准
+        evidence: results/stage4-shared.json（control_d2h.overlap_pct=100.0）；README.md:304
+      - claim: 同引擎两段 GEMM 并发只有 5.8%；D2D copy + GEMM 11.9%
+        evidence: results/stage3-overlap.json；README.md:225-250
+    verification:
+      - protocol: 三量对照（单独 A / 单独 B / 串行 / 并行）+ min 分母重叠度 + 真 DMA 正对照 + 同引擎负对照
+        artifact: <card>/runs/p4/overlap-<tag>.json
+        accept: 候选重叠 ≥50%（A4 真重叠）且对照组 ≥50%；否则写"无/伪重叠"
+      - protocol: 报重叠度时必须同时给两侧耗时比（窗口纪律）
+        artifact: 同上
+        accept: 缺耗时比的重叠数不进结论
+
+  # ═══════════════════════════════════════════════════════════════════
+  # 4. CTA 粒度相容（mHC 反例）—— 已证否红线
+  # ═══════════════════════════════════════════════════════════════════
+  - id: cta-granularity-compat
+    title: 融合前先验证两半的最优 CTA 粒度是否相容
+    source_exemplar: mHC 反例
+    maps_to_p4: [algo.mhc.fused-post-pre, algo.hc.epilogue-fuse]
+    boundary_layer: L1
+    priority_after: P3
+    status: refuted
+    verdict_class: 做了也没用（有实测：慢 1.7×）
+    red_line: true
+    thought: >-
+      mHC 的 Step-3 融合把 post 与 proj 两半合进一个 kernel：post 半边最优点在 1-token CTA，
+      proj 半边最优点在 128-token CTA；融合后流碎裂，两半都跑在非最优粒度上。
+    mechanism: >-
+      融合后的 kernel 只能有一套 CTA 几何。若两半最优粒度不相容，融合要么把其中一半拖离最优点，
+      要么产生碎片化的 CTA 流；收益会被"两半都变慢"吃掉，净效果为负。
+    hard_precondition:
+      - id: HP-CTA-1
+        claim: 两半各自的最优 CTA 粒度必须**先实测**（每半 ≥3 档扫描 + MAD），不许用"默认值/别人配置"
+        check: >-
+          python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));assert all(len(h['sweep'])>=3 and h['best'] and 'bm' in h['best'] and 'warps' in h['best'] and 'lds_bytes' in h['best'] for h in d['halves']),'两半最优 CTA 粒度未实测（需每半 >=3 档 sweep）'" -- <card>/runs/p4/cta-granularity-<tag>.json
+        snapshot_verdict: FAIL（无产物）
+        fail_action: block
+      - id: HP-CTA-2
+        claim: 相容判据（机器算）：两半最优 BM 相等（或整除）且 warps 相等且融合后 LDS ≤ 64 KB；否则禁止融合
+        check: >-
+          python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));a=d['halves'][0]['best'];b=d['halves'][1]['best'];ok=(a['bm']==b['bm'] or max(a['bm'],b['bm'])%min(a['bm'],b['bm'])==0) and a['warps']==b['warps'] and a['lds_bytes']+b['lds_bytes']<=65536;assert ok,'CTA 粒度不相容：%s vs %s（与 mHC 1-token vs 128-token 同型）——禁止融合'%(a,b)" -- <card>/runs/p4/cta-granularity-<tag>.json
+        snapshot_verdict: FAIL（无产物）。已知反例：1-token vs 128-token = 128× 差距
+        fail_action: block
+      - id: HP-CTA-3
+        claim: 融合版必须显著快于拆分版才可采纳（否则就是 mHC 的 1.7× 反例）
+        check: >-
+          python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));assert d['fused_ms'] < d['split_ms'] - 3*d['mad_ms'],'融合版未显著快于拆分版：按 mHC 反例判死'" -- <card>/runs/p4/fused-<tag>.json
+        snapshot_verdict: FAIL（无产物）
+        fail_action: block
+    refuted_evidence:
+      - claim: mHC Step-3 融合：post 最优点 1-token CTA、proj 128-token CTA，融合后流碎裂，实测比不融合慢 1.7×
+        evidence: >-
+          Plugins/ops/skills/op-optimize/references/surfaces.yaml:129-131；
+          Plugins/ops/ingest/mhc/records.jsonl:17（RESULTS.md:154，1.7x slower，falsified=true，有对照）；
+          :16（v1 16 B chunks 4 thr/token 1.9x slower）；:48（RESULTS.md:432 Step-3 fusion measured 1.7x slower）
+      - claim: ingest 侧对 Step-3 没有复跑（not_reverified），源树已不在本机 ⇒ 引用以 surfaces.yaml 的复现记录为准，不冒充本轮新测
+        evidence: Plugins/ops/ingest/mhc/verification.json:42-45；records.jsonl:2（stale_reason）
+      - claim: 本族通用反例：pre_big_fuse 把独立 kernel 串成依赖链并多占 smem，实测慢 1.7x
+        evidence: Plugins/ops/skills/op-optimize/references/surfaces.yaml:124-128
+    verification:
+      - protocol: 两半各扫 ≥3 档 CTA 粒度（token/CTA 从 1 到 128 两端都要有），记每档 median+MAD；再用融合版同口径 A/B
+        artifact: <card>/runs/p4/cta-granularity-<tag>.json + fused-<tag>.json
+        accept: 两半最优 BM 相同/整除且 warps 相同，且融合后 LDS≤64KB，且 fused < split − 3×MAD；否则判死
+      - protocol: 融合后必须核 CTA 数与两半最优 CTA 数的关系（流碎裂证据）
+        artifact: PMC GRBM_COUNT / launch 几何
+        accept: 融合后 CTA 数不出现"整波数下降/尾波变长"的碎裂特征；出现即写进 refuted
+    card_relation: >-
+      本卡 gate 最优点 BM=32 / 2 warps（impl.py:32；REPORT.md:137 "64 CTA、2 warps"），
+      gemm1 最优点 BM=128 / 8 warps（impl.py:33）。两半最优粒度**不相等**（32 vs 128），
+      按 HP-CTA-2 的严格判据，「把 gate 融进 gemm1」属于 mHC 同型风险，必须先补相容性实测才许做。
+
+  # ═══════════════════════════════════════════════════════════════════
+  # 5. RAW 依赖守卫（mHC 反例）—— 已证否红线
+  # ═══════════════════════════════════════════════════════════════════
+  - id: raw-dependency-guard
+    title: 有 RAW 依赖的两段禁止声称重叠收益
+    source_exemplar: mHC 反例
+    maps_to_p4: [algo.overlap.async-double-buffer, algo.runtime.stream-alloc]
+    boundary_layer: L2
+    priority_after: P3
+    status: refuted
+    verdict_class: 做了也没用（数是真的，归因无效）
+    red_line: true
+    thought: >-
+      mHC 的跨层 post||pre 双流被实测出 1.08–1.10×，但 pre(L+1) 读的正是 post(L) 写的（RAW 依赖），
+      两段根本不能重叠 ⇒ 这个加速是无效数，不能作为任何结论。
+    mechanism: >-
+      重叠收益只能来自真并行。若后段读前段写的地址，硬件必须等前段写完，
+      测出来的"总时间下降"来自别的因素（调度、噪声、口径），不是重叠。
+    hard_precondition:
+      - id: HP-RAW-1
+        claim: 必须先产出段间读写集合，并机器判定相邻段 write(i) ∩ read(i+1) = ∅；不查依赖不许谈重叠
+        check: >-
+          python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));segs=d['segments'];bad=[(i,segs[i]['id'],segs[i+1]['id']) for i in range(len(segs)-1) if set(segs[i]['writes'])&set(segs[i+1]['reads'])];assert not bad,'存在 RAW 依赖 %s：禁止声称重叠收益（mHC 1.08-1.10x 就是这种无效数的原型）'%bad" -- <card>/runs/p4/raw-check-<tag>.json
+        snapshot_verdict: FAIL（无产物）
+        fail_action: block
+      - id: HP-RAW-2
+        claim: 重叠度必须按 A1–A4 准入（窗口比 ≥0.2、min 分母、真重叠对照 ≥50%）
+        check: >-
+          python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));t=[d['a']['ms'],d['b']['ms']];assert min(t)/max(t)>=0.2;assert d['denominator']=='min';assert d['control']['overlap_pct']>=50" -- <card>/runs/p4/overlap-<tag>.json
+        snapshot_verdict: FAIL（无产物）；判据见 overlap-admissibility.md:19-56
+        fail_action: block
+      - id: HP-RAW-3
+        claim: RAW 存在时只许报「串行 A/B」与「单段变快」，claim 的 attribution 不许写 overlap
+        check: >-
+          python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));raw=d['raw_present'];assert (not raw) or d['attribution']!='overlap','RAW 存在时 attribution=overlap 非法'" -- <card>/runs/p4/claim-<tag>.json
+        snapshot_verdict: FAIL（无产物）
+        fail_action: block
+    refuted_evidence:
+      - claim: mHC 跨层 post||pre 「1.08–1.10x」是无效数——两段有 RAW 依赖，不能重叠
+        evidence: Plugins/ops/skills/op-optimize/references/surfaces.yaml:46-51
+      - claim: 双 stream 测试只说明竞争倾向，不算并发证据
+        evidence: Plugins/ops/skills/op-optimize/references/candidates.md:90-97（concurrency_real 字段）
+      - claim: 重叠结论不许靠"总时间下降"判定，必须三量对照
+        evidence: Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/README.md:216-250（判别法）
+    verification:
+      - protocol: 段间读写集合表（每段 reads/writes）→ 依赖检查 → 若无 RAW 才做三量重叠测量
+        artifact: <card>/runs/p4/raw-check-<tag>.json
+        accept: 相邻段读写交集为空，且 A1–A4 全过
+      - protocol: 若 RAW 非空，只报串行 A/B 与单段耗时；归因写「串行变快/调度改善」
+        artifact: runs/loop 记录
+        accept: claim.attribution ≠ overlap
+    card_relation: >-
+      本卡四段是硬 RAW 链：gate 写 counts/sorted_tok → gemm1 读；gemm1 写 h → gemm2 读；
+      gemm2 写 c3 → combine 读（impl.py:95-119；kernels.py 的 buffer 传递）。按 HP-RAW-1，
+      任何"相邻段双流重叠"在补读写集合检查前一律 block；尤其不能拿 gate 的耗时去和 gemm1 重叠做文章。
+
+  # ═══════════════════════════════════════════════════════════════════
+  # 6. 打包布局契约（MegaMoE pack5）
+  # ═══════════════════════════════════════════════════════════════════
+  - id: packed-layout-contract
+    title: 权重/激活的打包布局契约（pre-shuffle / packb / route-major）
+    source_exemplar: MegaMoE pack5
+    maps_to_p4: [algo.overlap.async-double-buffer, algo.less-materialization.fusion-boundary]
+    boundary_layer: L2
+    priority_after: P3
+    status: unmeasured
+    verdict_class: 没做（DCU 上 6D packed 缺 pack 函数，未测定；不是"做了没用"）
+    thought: >-
+      融合 kernel 的输入布局是契约的一部分：pre-shuffle、packb、route-major 等打包布局
+      必须与 kernel 要求一致；布局不匹配不是"慢"，是静默算错或直接拒跑。
+    hard_precondition:
+      - id: HP-PLC-1
+        claim: 布局契约必须从源码/文档读到并记录（layout 名、维度、对齐、pack 函数、source_ref 文件:行号），否则不许调
+        check: >-
+          python3 -I -c "import yaml,sys;d=yaml.safe_load(open(sys.argv[1]));assert d.get('pack_fn') and d.get('source_ref') and d.get('dims') and d.get('alignment'),'布局契约缺 pack_fn/source_ref/dims/alignment：不许调'" -- <card>/layout-contract.yaml
+        snapshot_verdict: FAIL（无产物）
+        fail_action: block
+      - id: HP-PLC-2
+        claim: pack 函数必须存在且 smoke test 通过（rank/shape/alignment 断言）；缺 pack 函数 = 这条路没做，不许当已验
+        check: >-
+          python3 -I -c "import json;d=json.load(open('Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage1-gemm.json'));p=d['ll_path'];assert p['status']!='unmeasured','6D packed 布局缺 pack 函数：pack5 是「没做」，不是「做了没用」——不许假装能测'"
+        snapshot_verdict: FAIL（ll_path.status=unmeasured）→ 6D packed 路径整体被挡
+        fail_action: block
+      - id: HP-PLC-3
+        claim: 只能走 fallback 时，fallback 必须单独计时并标注，不许把 fallback 时间当 kernel 时间
+        check: >-
+          python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));assert ('fallback_ms' in d) or d.get('path')!='fallback','走了 fallback 但没有单独计时'" -- <card>/runs/p4/layout-<tag>.json
+        snapshot_verdict: FAIL（无产物）
+        fail_action: block
+    refuted_evidence: []
+    unavailable_evidence:
+      - claim: m_grouped_fp8_gemm_nt_masked_ll 要求 b 是 6D packed layout；deepgemm 没有公开的 6D pack 函数 → ll 路径拐点未测定
+        evidence: >-
+          Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/README.md:143-157；
+          results/stage1-gemm.json（ll_path.status=unmeasured；what_we_tried）
+      - claim: 真实形状 N=1408 被 masked 形态直接拒绝（N 必须被 256 整除）——布局/形状契约不匹配时是拒跑，不是慢
+        evidence: results/stage1-gemm.json（constraints_found）；README.md:134-141
+    supporting_evidence:
+      - claim: 不按打包布局走会显著变慢（A 行主序直读比打包慢 20.5–44.1%，hbird 上游口径）
+        evidence: Plugins/ops/skills/op-optimize/references/implementations/registry.yaml:327-328
+      - claim: pre-shuffle 是硬契约：ck_moe 要求权重先 shuffle 成 [e,nr,kr,w]，不是通用 (E,N,K)
+        evidence: registry.yaml:386-389
+      - claim: 布局选错导致"默认参数数值错"（max_abs 1.0/263）而不是慢
+        evidence: updates/handoff/moe-layer-l1-opt-opt/REPORT.md:158-165（§4 换库实验）
+    verification:
+      - protocol: 布局契约表（kernel × layout × dims × alignment × pack_fn × source_ref）→ pack smoke test（rank/shape/对齐断言）→ 同口径计时（预 pack 不计入 kernel 时间）
+        artifact: <card>/layout-contract.yaml + runs/p4/layout-<tag>.json
+        accept: pack 后的 tensor rank/dims/alignment 与契约一致，且计时口径把 pack 排除
+      - protocol: 若 kernel 拒绝运行，记 `refused`（hard 失败模式），不记 `slow`
+        artifact: 失败模式库
+        accept: 失败类型字段 = refused/hard，不是 perf
+    card_relation: >-
+      本卡 bf16 路径不涉及 deepgemm 6D packed layout（N=1024 被 256 整除刚好能走 masked），
+      所以 pack5 对本卡是 N/A；但"布局契约先钉死"这条通用前提仍然适用（本卡 gather 只值 0.9%，
+      见 roofline_inputs.json:26，说明布局不是本卡瓶颈）。
+
+  # ═══════════════════════════════════════════════════════════════════
+  # 7. 不丢 token 的块稀疏（MegaBlocks 式）
+  # ═══════════════════════════════════════════════════════════════════
+  - id: dropless-block-sparse
+    title: 不丢 token，只在非空块上算（block-sparse grouped GEMM）
+    source_exemplar: MegaBlocks 式
+    maps_to_p4: [algo.hetero.sparse-quant-codesign]
+    boundary_layer: L3
+    priority_after: P3
+    status: unmeasured
+    verdict_class: 没做（无实测）
+    thought: >-
+      路由天然稀疏：只有被选中的 (token, expert) 对需要算。两条极端是"丢掉溢出 token"（dropless 不允许）
+      和"把每个专家都当稠密算"（浪费算力）。中间路线 = 块稀疏：只在非空块上做 grouped GEMM，
+      不丢 token、不重复读权重。
+    hard_precondition:
+      - id: HP-DBS-1
+        claim: 路由分布必须先实测并落盘（per-expert counts 和= M*TOPK、候选 block 大小的非空块占比）
+        check: >-
+          python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));assert sum(d['counts'])==d['m']*d['topk'];assert 0<d['nonempty_block_ratio']<=1;assert d['block_size']>0" -- <card>/runs/p4/routing-stats-<shape>.json
+        snapshot_verdict: FAIL（无产物）
+        fail_action: block
+      - id: HP-DBS-2
+        claim: 收益前提是块稀疏度过实测盈亏平衡点；平衡点未测定时禁止声称收益
+        check: >-
+          python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));be=d.get('break_even_nonempty_ratio');assert be is not None,'盈亏平衡点未测定：只许登记为结构假设，不许声称收益';assert d['nonempty_block_ratio']<be" -- <card>/runs/p4/routing-stats-<shape>.json
+        snapshot_verdict: FAIL（无产物；break-even 未测定）→ 不允许声称收益
+        fail_action: block
+      - id: HP-DBS-3
+        claim: dropless 的正确性契约：每个 token 的每条路由都必须被算到（不许丢 token）；且 padding 浪费必须先量化
+        check: >-
+          python3 -I -c "import json;d=json.load(open('Plugins/ops/skills/op-moe-layer-l1/roofline.json'));assert d['padding_waste_block']>0 and d['padding_waste']>0;print('padding_waste(64row)=%.4f padding_waste(block)=%.4f'%(d['padding_waste_64row'],d['padding_waste_block']))"
+        snapshot_verdict: PASS（本卡 padding 浪费已建模：7.8% / 15.6%，是收益上界的机器可读锚点）
+        fail_action: block
+    refuted_evidence: []
+    related_refuted_evidence:
+      - claim: 「全专家都算（dense-8x）」已被算死，不是赢法——12.9 GF→51.5 GF，@232 TF 需 0.216 ms > 已知最好 0.182 ms
+        evidence: Plugins/ops/skills/op-moe-layer-l1/knowledge/best_known.json（refuted_directions 条目 dense-8x）
+    verification:
+      - protocol: 路由统计（counts/非空块占比/padding 浪费）→ 与 L0 拆分基线同口径 A/B → 正确性契约
+        artifact: <card>/runs/p4/routing-stats-<shape>.json + runs/loop 记录
+        accept: nonempty_block_ratio < 实测 break-even，且 cos ≥ 0.999、每 token 每条路由都被算
+      - protocol: 报"省了多少块"，不报"稀疏度多高"
+        artifact: 同上
+        accept: 收益能归因到非空块数下降，而不是走运
+    card_relation: >-
+      本卡 padding 浪费 7.8%（64-row 口径）/15.6%（BM 块口径）（roofline.json:14-16,159），
+      是块稀疏的收益上界锚点；但块稀疏的盈亏平衡点未测定，且 dense-8x 已被算死 ⇒ 本卡当前不动。
+
+  # ═══════════════════════════════════════════════════════════════════
+  # 8. 持久化调度器（MegaMoE / DeepGEMM）
+  # ═══════════════════════════════════════════════════════════════════
+  - id: persistent-scheduler
+    title: 单 kernel 内 work-queue 调度，避免多 kernel 间隙
+    source_exemplar: MegaMoE / DeepGEMM
+    maps_to_p4: [algo.megamoe.persistent-wave]
+    boundary_layer: L2
+    priority_after: P3
+    status: refuted
+    verdict_class: 做了也没用（本卡实测 +18.6% 慢；路线已删）
+    known_dead_route: true
+    thought: >-
+      把多次 kernel launch 的间隙消掉：一个 persistent kernel 内部用 work-queue 取 tile，
+      避免 wave 尾与 launch 气泡。
+    mechanism: >-
+      收益前提是 launch/间隙占比足够大、且单 CTA 工作量足够长；
+      否则 persistent 的重入与负载均衡开销大于省下的间隙。
+    hard_precondition:
+      - id: HP-PS-1
+        claim: launch/间隙占比必须 ≥30% 才值得做 persistent（否则不如优化 kernel 本身）
+        check: >-
+          python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));r=d['empty_graph_us']/d['total_us'];assert r>=0.30,'launch 间隙占比 %.3f < 0.30：persistent 不是杠杆'%r" -- <card>/runs/p4/launch-gap-<tag>.json
+        snapshot_verdict: FAIL（本卡实测 6.2/175.6≈3.5%，见 REPORT.md:142-143 ⇒ 按此判据应 block）
+        fail_action: block
+      - id: HP-PS-2
+        claim: 本卡已有 persistent 证否记录时不许重开（除非写清"这次和当时哪不同"）
+        check: >-
+          python3 -I -c "import json;d=json.load(open('Plugins/ops/skills/op-moe-layer-l1/knowledge/refuted_methods.json'));assert 'latency.persistent_scheduler' not in d['methods'],'本卡已证否 persistent（+18.6% 慢）：不许重开'"
+        snapshot_verdict: FAIL（refuted_methods.json:9 已登记）→ 本卡 persistent 被挡
+        fail_action: block
+      - id: HP-PS-3
+        claim: 单 CTA 时间必须显著大于重入/调度开销（至少 5×），否则 persistent 必输
+        check: >-
+          python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));assert d['t_per_cta_ms']>=5*d['reentry_overhead_ms'],'单 CTA 时间不足重入开销 5×：persistent 必输'" -- <card>/runs/p4/persistent-<tag>.json
+        snapshot_verdict: FAIL（无产物）；判据来源 optimization-rules.yaml:81（persistent invalid_when）
+        fail_action: block
+    refuted_evidence:
+      - claim: 本卡 MoE persistent kernel 实测 +18.6% 慢，路线已删
+        evidence: >-
+          Plugins/ops/references/method_catalog.md:98,158；
+          Plugins/ops/skills/op-optimize/references/implementations/registry.yaml:117,349-351；
+          Plugins/ops/skills/op-moe-layer-l1/knowledge/refuted_methods.json:9,50-53
+
+    supporting_evidence:
+      - claim: Triton 路径的 persistent 也明确报错（"For Triton 2.0, persistent kernel will lead to errors"）——别人试过并放弃的路线
+        evidence: registry.yaml:547-550（deepgemm-legacy-triton abandoned_routes）
+    verification:
+      - protocol: shipped vs persistent 同口径 A/B（base 每轮重测）+ 3×MAD + launch 间隙分解
+        artifact: <card>/runs/loop 记录 + runs/p4/launch-gap-<tag>.json
+        accept: persistent 严格快于 shipped 且 Δ>3×MAD；否则进 refuted，路线封
+      - protocol: 若坚持重开，必须写 retry_reason（这次与 2026-11 那次哪不同）
+        artifact: candidates.yaml retry 字段
+        accept: retry_reason 非空且指向新证据（不是"再试一次"）
+    card_relation: >-
+      本卡 graph 内只有 4 个 kernel，graph replay 固定开销 6.2 µs（REPORT.md:142）已把 launch 压到
+      端到端 3.5%；persistent 不但没有杠杆，且有 +18.6% 的历史证否 ⇒ P4 层不做。
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 未测定清单（区分「没做」与「做了没用」：这些全是「没做」）
+# ─────────────────────────────────────────────────────────────────────────────
+unmeasured:
+  - id: whole-layer-fusion
+    what: 整层融合的 M* 与收益
+    why: 融合侧无可用入口（asm_fmoe 在 gfx938 被 dtype 拒绝；lightop 只融两段）
+    status: 未测定（不是证否）
+    evidence: results/stage2-crossover.json；README.md:182-206
+  - id: packed-layout-contract
+    what: deepgemm ll 路径的 6D packed layout 拐点
+    why: 缺公开的 6D pack 函数（pack5 缺口在 DCU 的对应物）
+    status: 未测定（不许假装能测）
+    evidence: results/stage1-gemm.json（ll_path.status=unmeasured）；README.md:143-157
+  - id: dropless-block-sparse
+    what: 块稀疏的收益与盈亏平衡点
+    why: 无实测；只有 padding 上界（7.8%/15.6%）
+    status: 未测定
+    evidence: roofline.json:14-16,159；无 runs/loop 记录
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 怎么用（给下一个人 / 下一个 agent）
+# ─────────────────────────────────────────────────────────────────────────────
+usage:
+  - step: 1
+    action: P0–P3 照旧走（docs/workflow/OPTIMIZATION-SOP.md:109-119 的优先级阶梯不许跳级）
+  - step: 2
+    action: 候选一旦超出「单 kernel 调参 / 相邻算子融合 / 换库」范畴，进本表查 id
+  - step: 3
+    action: 跑该条 hard_precondition 的 check 命令；FAIL 就停，记录 blocked_by（不许"先做了再说"）
+  - step: 4
+    action: 过前提后按 verification 的协议测；结论写机制+条件（candidates.md 判死写法）
+  - step: 5
+    action: 命中三条红线之一 → 换方向；命中 known_dead_routes → 除非写 retry_reason，否则不重开
