@@ -88,6 +88,9 @@ def test_accepted_variant_persisted(tmp_path):
     assert (rc / "variants" / "impl-x.json").is_file()
     cand = (rc / "candidates.yaml").read_text(encoding="utf-8")
     assert "impl-x" in cand, cand
+    assert ('purpose: "performance"' in cand
+            or "purpose: performance" in cand), (
+        "ACCEPTED 实现回写后应可 claim（不是 calibration）：%r" % cand)
 
 
 # ── ② 幂等 ─────────────────────────────────────────────────────

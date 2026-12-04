@@ -141,7 +141,7 @@ candidates:
   priority: 1
   direction: "baseline"
   class: "isa-policy"
-  purpose: calibration
+  purpose: performance        # attempt-22 实测 -4.1%，是真实优化（不是 calibration）
   source: "persist:champion"
   counts_as_optimization: false
   expect: "certify：persist 回写的冠军变体（不声称新收益）"

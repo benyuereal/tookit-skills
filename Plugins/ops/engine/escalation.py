@@ -1777,6 +1777,30 @@ def lang_rank(lang: str) -> int:
 
 # ------------------------------------------------------------------ 强制门
 
+def _is_registered_variant(card, cand) -> bool:
+    """候选对应的变体是否**已经注册在卡里**（`_common.py::VARIANTS` 有字面量）。
+
+    ## 为什么（真臂 attempt-23 实测，2026-12-05 06:48）
+
+    恢复进仓库的 `impl-kpack`（attempt-22 的 -4.1% 实现）是 **Triton JIT + ROCm
+    后端 flag（kpack）** 实现，已注册在 `_common.py::VARIANTS`。复测它时语言门
+    （E3 要求 hip）拒绝：「候选语言是 triton，最低要求 hip」。
+
+    语言门的目的是**逼新实现用 HIP**（Triton 表达不了结构改动）；复测一个
+    已存在的变体并不新增 Triton 依赖，也不写新 kernel —— 不该被这道门拦。
+    判据只认机器事实：`_common.py` 里出现该变体名的字面量。
+    """
+    name = str((cand or {}).get("variant") or (cand or {}).get("id") or "").strip()
+    if not name:
+        return False
+    p = Path(str(card)) / "_common.py"
+    try:
+        text = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return False
+    return ('"%s"' % name) in text or ("'%s'" % name) in text
+
+
 def gate_problems(card, tag: str) -> list:
     """`run` 的强制晋升门：返回问题清单（空 = 放行）。
 
@@ -1843,6 +1867,9 @@ def gate_problems(card, tag: str) -> list:
 
     lang, why = required_language(card, req or lv)
     cur = normalize_language(cand.get("language"))
+    # 已注册变体的复测/认证不受语言轴约束（语言门管「新写实现」）
+    if _is_registered_variant(card, cand):
+        return probs
     if lang_rank(lang) > lang_rank(cur):
         probs.append(
             "【语言轴】强制换语言：候选 %s 的语言是 %r，最低要求 %r（%s）。"

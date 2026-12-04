@@ -139,3 +139,27 @@ def test_gate_allows_p0_blocks_p2_jump(tmp_path):
     assert p0 == [], p0
     p2 = esc.gate_problems(card, "p2-occupancy")
     assert any("跳级" in x or "最低未走完层" in x for x in p2), p2
+
+
+# ── ⑦ 已注册变体的复测不受语言轴约束 ─────────────────────────────
+def test_registered_variant_exempt_from_language_axis(tmp_path):
+    """`impl-kpack` 这类**已注册**的 Triton 变体，复测不该被「要求 hip」拦住。
+
+    真臂 attempt-23 实测：恢复过来的 impl-kpack（-4.1%）`run` 被语言门拒
+    「语言是 triton，最低要求 hip」—— 语言门的目的逼**新实现**用 HIP，
+    复测已存在变体不新增 Triton 依赖，也不写新 kernel。
+    """
+    recs = [_rec("auto-p2-occupancy", "REJECTED_NO_GAIN", "p2-occupancy")]
+    card = _card(tmp_path, CANDS, recs)
+    (card / "_common.py").write_text(
+        'VARIANTS = ("impl-kpack",)\n', encoding="utf-8")
+    doc = yaml.safe_load((card / "candidates.yaml").read_text())
+    doc["candidates"].append({
+        "id": "impl-kpack", "level": "P1", "direction": "layout-pack",
+        "status": "pending", "variant": "impl-kpack", "language": "triton",
+    })
+    (card / "candidates.yaml").write_text(
+        yaml.safe_dump(doc, allow_unicode=True), encoding="utf-8")
+    probs = esc.gate_problems(card, "impl-kpack")
+    lang = [p for p in probs if "语言轴" in str(p)]
+    assert lang == [], probs

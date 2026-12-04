@@ -1044,7 +1044,8 @@ def _register_champion_in_common(ctx: dict, tag: str, impl_file: str,
             "base_from": base_from, "backup": str(backup) if backup else None}
 
 
-def _champion_pipeline(ctx: dict, tag: str, base_doc: dict) -> dict:
+def _champion_pipeline(ctx: dict, tag: str, base_doc: dict,
+                       candidate_purpose: str = "calibration") -> dict:
     """B4 主体：定位源码 → 复制进卡 → 写注册文件 → 注册 `_common.py`。"""
     ms = base_doc.get("ms")
     base_ts = base_doc.get("ts")
@@ -1104,7 +1105,7 @@ def _champion_pipeline(ctx: dict, tag: str, base_doc: dict) -> dict:
     common = _register_champion_in_common(ctx, tag, impl_file, entry)
 
     # ④ 候选条目（D25 第二半：不回写队列 → 引擎拒跑自己的冠军）
-    cand = _ensure_candidate_entry(ctx, tag, ms)
+    cand = _ensure_candidate_entry(ctx, tag, ms, purpose=candidate_purpose)
 
     if found["sha_matches_ledger"] is False:
         ctx["warnings"].append(
@@ -1132,7 +1133,8 @@ def _champion_pipeline(ctx: dict, tag: str, base_doc: dict) -> dict:
     }
 
 
-def _ensure_candidate_entry(ctx: dict, tag: str, ms=None) -> dict:
+def _ensure_candidate_entry(ctx: dict, tag: str, ms=None,
+                            purpose: str = "calibration") -> dict:
     """在 `<卡>/candidates.yaml` 补一条 calibration 候选（幂等、只追加）。
 
     ## 为什么（D25 第二半，真臂 attempt-13 实测 2026-12-05）
@@ -1189,7 +1191,7 @@ def _ensure_candidate_entry(ctx: dict, tag: str, ms=None) -> dict:
         _cls = "residency"
     entry = {
         "id": str(tag), "variant": str(tag), "status": "pending", "priority": 1,
-        "direction": direction, "class": _cls, "purpose": "calibration",
+        "direction": direction, "class": _cls, "purpose": str(purpose),
         "source": "persist:champion", "counts_as_optimization": False,
         "expect": "certify：persist 回写的冠军变体（不声称新收益）",
         "cost_account": {
@@ -1237,7 +1239,7 @@ def _ensure_candidate_entry(ctx: dict, tag: str, ms=None) -> dict:
         '%s  priority: 1\n' % indent,
         '%s  direction: %s\n' % (indent, _json.dumps(entry["direction"], ensure_ascii=False)),
         '%s  class: %s\n' % (indent, _json.dumps(entry["class"], ensure_ascii=False)),
-        '%s  purpose: calibration\n' % indent,
+        '%s  purpose: %s\n' % (indent, _json.dumps(str(purpose), ensure_ascii=False)),
         '%s  source: %s\n' % (indent, _json.dumps(entry["source"], ensure_ascii=False)),
         '%s  counts_as_optimization: false\n' % indent,
         '%s  expect: %s\n' % (indent, _json.dumps(entry["expect"], ensure_ascii=False)),
@@ -1664,7 +1666,8 @@ def _step_accepted_variants(ctx: dict) -> dict:
         base_doc = {"base": tag, "ms": r.get("cand_ms"),
                     "ts": r.get("ts"), "source_tag": tag}
         try:
-            res = _champion_pipeline(ctx, tag, base_doc)
+            res = _champion_pipeline(ctx, tag, base_doc,
+                                     candidate_purpose="performance")
         except Exception as e:                            # noqa: BLE001
             ctx["warnings"].append(
                 "accepted_variants: %s 持久化失败（不影响整轮）：%s" % (tag, e))
