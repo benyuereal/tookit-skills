@@ -38,6 +38,8 @@ from _common import (  # noqa: E402
 )
 
 DEFAULT_BASE = "flash_mla"
+#: _measure 的附带信息（单轮内真实迭代次数）。交付物的 iters 下限门要它。
+_MEASURE_INFO = {}
 
 
 def _measure(run, q, kv, idx, rounds, warmup_ms, rep_ms, isolated=False):
@@ -52,6 +54,7 @@ def _measure(run, q, kv, idx, rounds, warmup_ms, rep_ms, isolated=False):
     event_isolated 口径。base 与 candidate 在同一模式下各测一遍，比值才成立。
     """
     meds = []
+    ipr = 0
     for _ in range(rounds):
         if isolated:
             for _w in range(max(1, int(warmup_ms))):
@@ -66,15 +69,18 @@ def _measure(run, q, kv, idx, rounds, warmup_ms, rep_ms, isolated=False):
                 ts.append(e0.elapsed_time(e1))
             ts.sort()
             meds.append(ts[len(ts) // 2])
+            ipr = max(ipr, len(ts))
             continue
         st = bench_fn(lambda: run(q, kv, idx), warmup_ms=warmup_ms,
                       rep_ms=rep_ms, repeats=3)
         meds.append(st["median_ms"])
+        ipr = max(ipr, int(st.get("iters_per_round") or 0))
     meds.sort()
     n = len(meds)
     med = meds[n // 2] if n % 2 else 0.5 * (meds[n // 2 - 1] + meds[n // 2])
     mad = sorted(abs(x - med) for x in meds)[n // 2]
-    return med, mad, meds
+    _MEASURE_INFO["iters"] = ipr
+    return med, mad, meds, ipr
 
 
 def main(argv=None):
@@ -145,9 +151,11 @@ def main(argv=None):
                                       d_v=d_v, sm_scale=scale)
         return runners[tag]
 
+    _iters_seen = 0
     out = {
         "caliber": {
             "what": "op_call",
+            "iters": _iters_seen,
             "alloc": True,          # bench_fn 的计时含 wrapper 分配（与 bench.py 同口径）
             "state": "hot",         # 每轮先 warmup
             "rounds": a.rounds,
@@ -175,9 +183,10 @@ def main(argv=None):
         row = {"skv": skv, "variants": []}
 
         try:
-            base_med, base_mad, _ = _measure(_runner(a.base), q, kv, idx,
-                                             a.rounds, a.warmup_ms, a.rep_ms,
-                                             isolated=iso)
+            base_med, base_mad, _, _ipr_b = _measure(
+                _runner(a.base), q, kv, idx,
+                a.rounds, a.warmup_ms, a.rep_ms, isolated=iso)
+            _iters_seen = max(_iters_seen, _ipr_b)
         except Exception as e:                     # noqa: BLE001
             print("base=%s 失败: %s: %s" % (a.base, type(e).__name__, e), file=sys.stderr)
             return 1
@@ -186,9 +195,10 @@ def main(argv=None):
 
         for tag in tags:
             try:
-                med, mad, _ = _measure(_runner(tag), q, kv, idx,
-                                       a.rounds, a.warmup_ms, a.rep_ms,
-                                       isolated=iso)
+                med, mad, _, _ipr = _measure(
+                    _runner(tag), q, kv, idx,
+                    a.rounds, a.warmup_ms, a.rep_ms, isolated=iso)
+                _iters_seen = max(_iters_seen, _ipr)
             except Exception as e:                 # noqa: BLE001
                 print("variant=%s 跳过: %s: %s" % (tag, type(e).__name__, e),
                       file=sys.stderr)
@@ -207,6 +217,8 @@ def main(argv=None):
               % (skv, base_med, a.base, len(row["variants"])))
 
     Path(a.json).parent.mkdir(parents=True, exist_ok=True)
+    # 单轮真实迭代数在跑完才知道 —— 必须在这里回填，不能在构造 out 时取（那时还是 0）。
+    out["caliber"]["iters"] = int(_iters_seen)
     Path(a.json).write_text(json.dumps(out, ensure_ascii=False, indent=2), encoding="utf-8")
     print("→ %s" % a.json)
     return 0

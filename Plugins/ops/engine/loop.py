@@ -5624,12 +5624,26 @@ def cmd_run(a):
     #
     # 为什么必须硬拦：真 arm 实测——引擎给 10 次 P0 指令，Claude 一次没做，
     # 自己在 P2 上调参。靠「建议」永远摸不到 P0/P4。
+    #
+    # ★ 2026-12-05：**只写交付物 / 只复测已 adopted 候选**不算新探索，不受层门约束。
+    #   实测死锁：flash-mla 的 maxn32 被 adopt 后 P2 池空、路由升到 P3，
+    #   于是连「带上 --bench-std 把五元组补进账本」这一步都被拒 ——
+    #   而没有交付物 ⇒ 五元组不完整 ⇒ can_promote 永远 False ⇒ 冠军链断死。
+    #   取交付物是**把已有实测记全**，不产生新结论，也不消耗任何方向预算。
     _esc = _engine("escalation")
+    _deliver_only = bool(getattr(a, "bench_std", None) or getattr(a, "deliver", None))
+    _adopted = {t for t in a.tags
+                if str((declared.get(t) or {}).get("status") or "") == "adopted"}
+    _esc_tags = (set(a.tags) - forced) - (_adopted if _deliver_only else set())
     if _esc is not None:
-        for _t in (set(a.tags) - forced):
+        for _t in _esc_tags:
             for _p in _esc.gate_problems(card, str(_t)):
                 print(_c("拒绝跑：" + _p, WARN))
                 return 2
+    if _deliver_only and _adopted:
+        print("[gate] %s 已是 adopted 且本次只取交付物（--bench-std/--deliver）"
+              "⇒ 不受层门约束：补账不产生新结论" % "、".join(sorted(_adopted)),
+              flush=True)
     for prob in budget_problems(cands, tags=set(a.tags) - forced):
         print(_c("拒绝跑：" + prob, WARN))
         return 2
@@ -6372,7 +6386,17 @@ def cmd_run(a):
         if _cm is not None:
             _cm.bump_iteration(a.card)
             _ph = _cm.derive_phase(a.card)
-            if _ph.get("phase") not in ("ABLATING", "DELIVER"):
+            # ★ 2026-12-05：**只有真的没达标才记失败**。
+            # 原实现无条件记「本轮未达标」—— 成功的 run（ACCEPTED_*）也被记成失败，
+            # 于是 status 报「EVALUATING 已失败 7 次（上限 3）」把一个已 adopted、
+            # 且已是 knowledge 当前最强的变体标成「别再试」（实测 flash-mla maxn32：
+            # 7 次里有 2 次 ACCEPTED_VS_TASK_BASELINE）。
+            # 判据用最终决策的 accepted 结果，而不是「跑过一次」这个事实。
+            _dec_all = [r.get("decision") for r in (_recs_by_tag or {}).values()
+                        if isinstance(r, dict)]
+            _ok_done = any(str(d or "").startswith(("ACCEPTED", "CALIBRATION_ONLY"))
+                           for d in _dec_all if isinstance(d, str))
+            if _ph.get("phase") not in ("ABLATING", "DELIVER") and not _ok_done:
                 _cm.record_failure(
                     a.card, phase="EVALUATING",
                     plan=str(getattr(a, "tags", None) and a.tags[0] or "run"),
@@ -6655,7 +6679,15 @@ def cmd_probe(a):
             tag = v.get("tag")
             if tag in variants and tag not in found and v.get("ms") is not None:
                 found[tag] = v
-    iters = int((raw.get("caliber") or {}).get("rounds") or a.rounds or 3)
+    # `iters` 必须是**单轮内的真实迭代次数**（bench_fn 的 iters_per_round），
+    # 不是 AB 的轮数。原实现取 `caliber.rounds`（默认 3）⇒ 交付物永远被判
+    # 「iters=3 < 下限 50」而写不出来 ⇒ 五元组不完整 ⇒ can_promote 永远 False
+    # （2026-12-05 实测 flash-mla：每次都说"用 --iters 50 重跑"，但 run 根本没有
+    #  --iters 这个参数 —— 提示与接口自相矛盾）。
+    _cal = raw.get("caliber") or {}
+    iters = int(_cal.get("iters_per_round")
+                or _cal.get("iters")
+                or _cal.get("rounds") or a.rounds or 3)
     measure_mode = (raw.get("measure_mode")
                     or ("event_isolated" if "event_isolated" in bench_args
                         else "back_to_back"))
@@ -6970,11 +7002,24 @@ def cmd_report(a):
         if _want_json(a):
             _json_line(json.dumps({"rows": [], "held": []}, ensure_ascii=False))
         return 1
+    # 每个 (skv, tag) 取**可 claim 的记录里最快的一条**；一条都不可 claim 时
+    # 才退回"最快的"（那是给 held 表展示原因用的）。
+    #
+    # ★ 2026-12-05：原实现只按 cand_ms 最小选，于是把一条**不可 claim** 的
+    # INCONCLUSIVE（0.1955 ms）选出来，而真正满足 claim_gate 的 ACCEPTED
+    # 记录（0.2262 ms）被盖住 ⇒ report 永远显示 accuracy_missing，
+    # 冠军链据此判"没有可 claim 的冠军"（实测 flash-mla maxn32）。
     best = {}
+    best_ok = {}
     for r in recs:
         key = (r["skv"], r["tag"])
         if key not in best or r["cand_ms"] < best[key]["cand_ms"]:
             best[key] = r
+        if claim_gate(r)[0] and (key not in best_ok
+                                 or r["cand_ms"] < best_ok[key]["cand_ms"]):
+            best_ok[key] = r
+    for key, r in best_ok.items():
+        best[key] = r                      # 可 claim 的优先，哪怕不是最快
     rows, held = [], []
     for (skv, tag), r in sorted(best.items()):
         ok, reasons = claim_gate(r)

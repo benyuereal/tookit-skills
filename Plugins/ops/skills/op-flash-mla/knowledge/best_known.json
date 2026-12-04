@@ -1,0 +1,68 @@
+{
+  "schema": 1,
+  "card": "op-flash-mla",
+  "updated": "2026-12-05T07:31:21",
+  "source": "card-authored",
+  "note": "从 runs/loop 蒸馏 + 人工校订；**不是本轮证据** —— loop-evidence 门 / claim / D4 轮次统计都不认它。",
+  "generated_by": "scripts/distill_knowledge.py（账本蒸馏；人工核定字段保留）",
+  "best": {
+    "decode-glm53": {
+      "ms": 0.22528,
+      "variant": "hip-glm-maxn32",
+      "sclk_mhz": 1200,
+      "contention": "clean",
+      "caliber_sha256": "2e13498d061f240ed148dfc2269068f14df946b0e22713aee9b90832c5482331",
+      "impl_sha256": "c64db2632acb55e6003e5b015546b5622544249c551c35a79bf2f91762f51cd5",
+      "iters": 100,
+      "provenance": {
+        "file": "runs/loop/20261205.jsonl",
+        "line": 15,
+        "ts": "2026-12-05T07:29:35",
+        "tag": "hip-glm-maxn32",
+        "field": "cand_ms",
+        "decision": "ACCEPTED_VS_TASK_BASELINE"
+      }
+    },
+    "decode-v41": {
+      "ms": null,
+      "variant": null,
+      "note": "未测（账本里没有该形状的可采纳记录）"
+    },
+    "decode-m1": {
+      "ms": null,
+      "variant": null,
+      "note": "未测（账本里没有该形状的可采纳记录）"
+    },
+    "decode-m32": {
+      "ms": null,
+      "variant": null,
+      "note": "未测（账本里没有该形状的可采纳记录）"
+    },
+    "decode-s128": {
+      "ms": null,
+      "variant": null,
+      "note": "未测（账本里没有该形状的可采纳记录）"
+    },
+    "prefill-320k": {
+      "ms": null,
+      "variant": null,
+      "note": "未测（账本里没有该形状的可采纳记录）"
+    },
+    "prefill-8k": {
+      "ms": null,
+      "variant": null,
+      "note": "未测（账本里没有该形状的可采纳记录）"
+    },
+    "prefill-glm53": {
+      "ms": null,
+      "variant": null,
+      "note": "未测（账本里没有该形状的可采纳记录）"
+    },
+    "prefill-glm53-8k": {
+      "ms": null,
+      "variant": null,
+      "note": "未测（账本里没有该形状的可采纳记录）"
+    }
+  },
+  "refuted_directions": []
+}
