@@ -135,6 +135,24 @@ directions:
   status: open
   refutes: 0
 candidates:
+- id: "impl-hip"
+  variant: "impl-hip"
+  status: pending
+  priority: 1
+  direction: "baseline"
+  purpose: calibration
+  source: "persist:champion"
+  counts_as_optimization: false
+  expect: "certify：persist 回写的冠军变体（不声称新收益）"
+  cost_account:
+    saves: "不声称收益（certify 用途）"
+    adds: "无：直接跑已持久化变体，不改代码"
+    fits: "不适用"
+    verdict: neutral
+    basis: "persist 回写冠军变体时自动登记（D25 第二半）"
+  change_scope: "不改代码：直接跑 _common.VARIANTS 里已登记的 impl-hip"
+  expected_evidence: "runs/loop 里出现 tag=impl-hip 的同批 A/B 实测"
+  precise_target_evidence: "runs/loop/*.jsonl 里 tag=impl-hip 的 cand_ms/base_ms"
 - id: baseline-ref
   direction: baseline
   status: pending

@@ -169,3 +169,46 @@ ceiling       = {kind: cta_per_cu_bound, max_tf_at_current_grid: 90.0}
 
 `nextstep` 侧：`perf_targets_state(card)`（只读评估）与
 `_perf_gate()` / `_perf_gate_plan()`（收工门与「继续优化」动作）。
+
+---
+
+## 7. 硬件上下文（2026-12-05 新增）
+
+目标的分母必须知道**时钟**。同一天曾出现三个 bf16 峰值：`279`（1.35 GHz 实测）、
+由 fp8 560÷2 推的 `280`（被标成 nominal）、业主口径「300 多」——
+根因是常数手抄且没记时钟档。
+
+`op-roofline/tools/hw_card.py` 从本机读出硬件卡（`hardware/<arch>-<did>.json`，
+**per-host 不入库**），由本机 sclk 换算：
+
+| 层 | 值 | 时钟 | 口径 |
+|---|---|---|---|
+| nominal（峰值档） | 330.3 TF | 1.6 GHz | derived（依赖 MFMA 标定） |
+| 当前 DPM 折算 | 247.7 TF | 1.2 GHz | derived |
+| 实测 achievable | 279 TF | 1.35 GHz | achievable（可复跑） |
+| 业主口径 | 300+ TF | — | unverified（下界） |
+
+交叉验证：330.3 × 1.35/1.6 = 278.7 ≈ 279（偏差 0.1%）⇒ 三个数自洽，
+**差别只在时钟档**。
+
+接线：
+- `derive.py` 生成 roofline 时写 `roofline.json.hardware`（v1 只记录）；
+- `perf_targets.hardware_context()` 读卡 → `next` 首屏多一行
+  「硬件上下文：nominal 330.3 TF@1.6 GHz（当前 DPM 1.2 GHz 折算 247.7 TF）；
+  实测 achievable 279 TF@1.35 GHz（达成率口径不变）」；
+- **达成率口径不变**：仍用 achievable（本卡 213.9）；nominal 只回答「离硬件上限多远」。
+
+## 8. 退出与验收（同一套判据）
+
+| 环节 | 判据 | 不通过时 |
+|---|---|---|
+| `claim` | `perf_targets.gate()` | `short` → **FAIL**（**没有 `--allow-short` 例外**，2026-12-05 删除） |
+| `next`/`Stop` 钩子 | 同上 + `required_actions` | `short` → **阻断收工**（最多 3 次防自锁），reason 带缺口 + 方向 |
+| harness 验收 | 同上（`enforce_perf_target`） | `short` → `status = "no_progress"`，note 写缺口 |
+
+三个环节读的是**同一个** `gate()`，不另写判据。
+
+`next` 给的结构化方向（`detail.required_actions`）：
+`implement{tag}` / `language{to}` / `evidence{tools}` / `structure{upgrade_path}` / `perf{why}`。
+其中 `structure` 在「已贴当前结构上限（achieved ≥ 95% × ceiling）」时出现，
+明确告诉 agent「再调参无效，要换结构（抬 grid/驻留/换语言）」。

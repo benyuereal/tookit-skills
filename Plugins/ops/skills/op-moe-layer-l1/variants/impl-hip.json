@@ -3,7 +3,7 @@
   "impl_path": "baselines/impl-hip.py",
   "entry": "moe_layer",
   "sha256": "a0d3ecb7ed3c30700e28f7c1488b2a81072735996e8de9bcd5a900fcd9512be9",
-  "ms": 0.16352000087499619,
+  "ms": 0.1627199947834015,
   "source": "persisted-by-persist",
-  "ts": "2026-12-04T12:42:19"
+  "ts": "2026-12-04T16:47:13"
 }

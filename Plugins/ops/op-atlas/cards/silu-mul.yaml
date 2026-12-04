@@ -64,6 +64,17 @@ last_verdict:
   ratio: null
   conclusion: bootstrap 新建，尚无实测
   verified_on: null
+  comparison:
+    baseline: torch-native
+    baseline_role: competitor
+    cand: vec0
+    cand_us: 221.3
+    base_us: 574.6
+    ratio: 0.3851
+    significant: true
+    measure_mode: event_isolated
+    verdict: ACCEPTED_VS_TASK_BASELINE
+    ts: '2026-12-05T01:03:34'
 baseline_ref:
   impl: null
   role: unverified

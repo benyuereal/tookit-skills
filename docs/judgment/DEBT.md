@@ -532,10 +532,27 @@ skipped 被静默吞掉」，需要查当轮 persist 的 `skipped` 原因。
 3. 加一条回归：`persist` 回写后立刻读回验证 —— `_common_registration_state(tag).normal`
    必须为 True，否则整轮判 `invalid:persist`（而不是 `skipped` 静默通过）。
 
-**当前防回退**：无机器判据（上面的查法只是脚本，还没进测试）。
+### 结案（2026-12-05）
+
+两半都已修，不再是「孤儿」：
+
+| 半 | 问题 | 修法 | commit |
+|---|---|---|---|
+| ① 实现注册 | `_common.py` 没有 `VARIANTS`/loader/分支 | 补 `impl-hip`/`impl-q` 注册（sha256 与 variants json 一致） | `f64d06e` / `c7d7eaf` |
+| ② 候选条目 | `candidates.yaml` 没有冠军条目 → `run` 拒跑自己的冠军 | ① `persist._ensure_candidate_entry`：回写时**只追加**一条 `purpose=calibration` 候选（注释保留、幂等、dry-run、备份、写后 YAML 校验）；② `loop._autosynth_known_variants`：老卡运行时也能自动合成；③ `run` 的 action_class 门豁免 calibration | `b3871f7` / `aa753e9` |
+
+**真臂验证**：attempt-13（修复前）agent 现场补 direction/expect/action_class
+约 2 分钟才测上冠军，且第二次撞「自己跟自己比 → INCONCLUSIVE」；
+修复后 `run impl-hip` 直接按 calibration 放行，自比自被 `_self_compare_problem` 提前拦下
+（attempt-14 验证）。
+
+**机器判据（已进测试）**：
+- `Plugins/ops/tests/test_persist_candidate.py`（6 条）：追加/注释保留/幂等/absent/dry-run/缩进
+- `Plugins/ops/tests/test_run_known_variant.py`（7 条）：已知变体识别、calibration 语义、
+  只补已知、幂等、自比自拦截、显式 base 放行、不同候选放行
 
 ---
 
 > **已结案的历史债（D13–D24，FlashMLA / HCU 调查）** 见
 > [../archive/DEBT-RESOLVED.md](../archive/DEBT-RESOLVED.md)。
-> 本文件只保留**未结**条目（D1–D12、D25），每条的机器判据仍要能查到。
+> 本文件只保留**未结**条目（D1–D12），每条的机器判据仍要能查到。

@@ -1,62 +1,57 @@
 {
-  "task": "op-moe-gating-curated",
+  "task": "op-silu-mul",
   "shapes": [
     {
-      "uuid": "pub-decode-128",
+      "uuid": "s0",
       "axes": {
-        "E": 64,
-        "TOPK": 8,
-        "M": 128
+        "M": 8192,
+        "H": 4096
       },
-      "median_ms": 0.035919999703764915,
-      "min_ms": 0.035919999703764915,
-      "iters": 50,
-      "warmup": 10,
-      "l2_flush_bytes": 33554432
-    },
-    {
-      "uuid": "pub-prefill-8192",
-      "axes": {
-        "E": 64,
-        "TOPK": 8,
-        "M": 8192
-      },
-      "median_ms": 0.03359999880194664,
-      "min_ms": 0.03359999880194664,
-      "iters": 50,
+      "median_ms": 0.21912000328302383,
+      "min_ms": 0.21912000328302383,
+      "iters": 56,
       "warmup": 10,
       "l2_flush_bytes": 33554432
     }
   ],
-  "impl": "op-moe-gating-curated/bench/ab.py:_measure  —  变体 triton-fused（由 loop.py run 调起，同一进程内 event 计时）",
+  "impl": "Plugins/ops/skills/op-silu-mul/_variants.py:run  —  变体 vec0（由 loop.py run 调起，同一进程内 event 计时）（由变体 runner 反解）",
+  "impl_verified": {
+    "path": "Plugins/ops/skills/op-silu-mul/_variants.py",
+    "entry": "run",
+    "sha256": "227dcad1c56492db13f5f9998d66eff7d35853d631bb38000ff1ec38584b4e1d",
+    "resolved": "/workspace/tookit-skills/Plugins/ops/skills/op-silu-mul/_variants.py"
+  },
   "detail": {
     "generated_by": "Plugins/ops/engine/loop.py::write_bench_std",
-    "card": "op-moe-gating-curated",
-    "measure_mode": "event_batched",
+    "card": "op-silu-mul",
+    "measure_mode": "event_isolated",
     "min_ms_source": "ab.py 未单独采集 min，此处与 median 相同",
-    "note": "本文件的数字来自 loop.py run 调起的 bench/ab.py（GPU event，口径见 detail.measure_mode）。**由引擎生成** —— 手写的同形状文件不满足这条链路的可复现契约。本次 measure_mode=event_batched。",
+    "note": "本文件的数字来自 loop.py run 调起的 bench/ab.py（GPU event，口径见 detail.measure_mode）。**由引擎生成** —— 手写的同形状文件不满足这条链路的可复现契约。本次 measure_mode=event_isolated。",
     "caliber": {
       "deprecated": "见顶层 caliber（结构化五元组）"
     }
   },
   "caliber": {
-    "mode": "event_batched",
-    "iters": 50,
+    "mode": "event_isolated",
+    "iters": 56,
     "warmup": 10,
     "flush": "outside_event_pair",
     "sync": "end_only",
-    "wrapper": "prebound",
+    "wrapper": "as-is",
     "time_source": "cuda_event",
-    "sha256": "966ab290685671097bb1710e0a652b83d811378cb0a5abe8d1ebfac367eae9a1"
+    "sha256": "5c5c9e87d914e0fcf4a2e5ecf465836868b1f8873fd4e1c19cfdb7039006b37f"
   },
   "code": {
-    "impl_file": "impl_gating_topk_softmax.py",
-    "impl_sha256": "a07b2566cd383d9da6bb40d32efb504d3d75d98eb76aa725f97c5da894393765",
-    "bench_sha256": "16f8be1f17f275788375a79936d05e2a8c061684bb0969b9b8af49ae2d2c08ca"
+    "impl_file": "_common.py",
+    "impl_sha256": "94ed52adb2fecd15c4991ce8996bfd6ac2af4de6dfa4b3586a619e60c9cfd219",
+    "bench_sha256": "77e39b3203948dd9d865aa605a92a0a80702392bc493b7bd23b9db6585b8fed9",
+    "artifact_file": null,
+    "artifact_sha256": null,
+    "isa_evidence": null
   },
   "env": {
     "host": "node3",
-    "device": "3",
+    "device": "0",
     "sclk_mhz": 1200,
     "sclk_source": "hy-smi",
     "hcu_samples": [
@@ -70,15 +65,15 @@
     "hip": null
   },
   "window": {
-    "start": "2026-12-01T15:27:26.240504+08:00",
-    "end": "2026-12-01T15:28:11.373400+08:00",
-    "duration_s": 45,
+    "start": "2026-12-05T01:07:40.032597+08:00",
+    "end": "2026-12-05T01:08:19.800020+08:00",
+    "duration_s": 39,
     "contention": "clean",
     "reason": "采样 5 次，最大 HCU=0%"
   },
   "denominator": {
-    "variant": "skillhub-gating",
-    "value_us": 28.79999950528145,
+    "variant": "torch-native",
+    "value_us": 573.7599730491638,
     "stamp_sha256": null
   }
 }
