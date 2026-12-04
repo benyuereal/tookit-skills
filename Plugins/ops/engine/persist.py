@@ -1311,6 +1311,119 @@ def _load_brief_script(repo: Path):
         return None
 
 
+def _set_refutes_text(text: str, direction: str, target_n: int,
+                      sealed: bool) -> tuple:
+    """把文本里 direction 的 refutes 设为 target_n（内联/块式两种写法）。
+
+    与 `loop._bump_direction_in_text` 同一格式口径（改动格式时两处同步）；
+    这里只做「设值」，幂等。返回 `(new_text, ok)`。
+    """
+    import re as _re
+    pat = _re.compile(
+        r"(\{[^}\n]*?\bid:\s*[\"']?%s[\"']?[^}\n]*?\brefutes:\s*)(\d+)"
+        % _re.escape(direction))
+    m = pat.search(text)
+    if m:
+        text = text[:m.start(2)] + str(target_n) + text[m.end(2):]
+        if sealed:
+            end = text.find("}", m.start())
+            seg = text[m.start(): end if end != -1 else len(text)]
+            seg2 = _re.sub(r"(\bstatus:\s*[\"']?)open", r"\1exhausted", seg, count=1)
+            text = text[:m.start()] + seg2 + text[(end if end != -1 else len(text)):]
+        return text, True
+    lines = text.splitlines(keepends=True)
+    start = None
+    for i, ln in enumerate(lines):
+        if _re.match(r"^\s*-\s*id:\s*[\"']?%s[\"']?\s*$" % _re.escape(direction), ln):
+            start = i
+            break
+    if start is None:
+        return text, False
+    end = len(lines)
+    for j in range(start + 1, len(lines)):
+        if _re.match(r"^\s*-\s", lines[j]) or (lines[j] and not lines[j][0].isspace()):
+            end = j
+            break
+    block = lines[start:end]
+    ok = False
+    for k, ln in enumerate(block):
+        m2 = _re.search(r"(\brefutes:\s*)(\d+)", ln)
+        if m2:
+            block[k] = ln[:m2.start(2)] + str(target_n) + ln[m2.end(2):]
+            ok = True
+            break
+    if not ok:
+        return text, False
+    if sealed:
+        for k, ln in enumerate(block):
+            if _re.search(r"\bstatus:\s*[\"']?open", ln):
+                block[k] = _re.sub(r"(\bstatus:\s*[\"']?)open", r"\1exhausted",
+                                   ln, count=1)
+                break
+    lines[start:end] = block
+    return "".join(lines), True
+
+
+def _step_direction_counts(ctx: dict) -> dict:
+    """把 attempt 卡的 `direction.refutes/status` 合并回**仓库卡**（只增不减）。
+
+    ## 为什么（2026-12-05 真臂实证）
+
+    方向证伪回写发生在 attempt 卡；不写回仓库卡的话每轮 persist 后计数归零
+    → 「P0–P4 覆盖 / 方向预算」下一轮全丢（P2 被证伪 9 次仍显示 refutes=0）。
+
+    语义：按 direction id 取 `refutes = max(attempt, repo)`；任一 exhausted 或
+    refutes ≥ 2 → exhausted。**不动**候选列表/其它段/注释（文本级设值 + YAML 校验）。
+    """
+    import yaml as _yaml
+    src = Path(ctx["attempt_card"]) / "candidates.yaml"
+    dst = Path(ctx["card_dir"]) / "candidates.yaml"
+    if not src.is_file() or not dst.is_file():
+        return {"status": "absent"}
+    try:
+        sdoc = _yaml.safe_load(_read_text(src, "attempt candidates.yaml")) or {}
+        ddoc = _yaml.safe_load(_read_text(dst, "仓库卡 candidates.yaml")) or {}
+    except Exception as e:                               # noqa: BLE001
+        ctx["warnings"].append("direction_counts: YAML 解析失败：%s" % e)
+        return {"status": "error", "reason": str(e)}
+    sdirs = {str(x.get("id")): x for x in (sdoc.get("directions") or [])
+             if isinstance(x, dict)}
+    ddirs = {str(x.get("id")): x for x in (ddoc.get("directions") or [])
+             if isinstance(x, dict)}
+    text = _read_text(dst, "仓库卡 candidates.yaml")
+    merged = {}
+    max_refutes = 2                    # 与 loop.MAX_DIRECTION_REFUTES 同值
+    for did, src_d in sdirs.items():
+        d = ddirs.get(did) or {}
+        s_n = int(src_d.get("refutes") or 0)
+        d_n = int(d.get("refutes") or 0)
+        s_sealed = str(src_d.get("status") or "") == "exhausted"
+        d_sealed = str(d.get("status") or "") == "exhausted"
+        target = max(s_n, d_n)
+        sealed = s_sealed or d_sealed or target >= max_refutes
+        changed = target > d_n or (sealed and not d_sealed)
+        if not changed:
+            continue
+        if ctx.get("dry_run"):
+            merged[did] = {"refutes": target, "sealed": sealed, "dry_run": True}
+            continue
+        new_text, ok = _set_refutes_text(text, did, target, sealed)
+        if ok:
+            text = new_text
+            merged[did] = {"refutes": target, "sealed": sealed}
+    if merged and not ctx.get("dry_run"):
+        try:
+            _yaml.safe_load(text)
+        except Exception as e:                           # noqa: BLE001
+            ctx["warnings"].append("direction_counts 写回前校验失败：%s" % e)
+            return {"status": "error", "reason": str(e)}
+        _write_bytes(dst, text.encode("utf-8"))
+    if not merged:
+        return {"status": "no-op", "merged": {}}
+    return {"status": str("would-write" if ctx.get("dry_run") else "written"),
+            "merged": merged}
+
+
 def _step_brief(ctx: dict) -> dict:
     """brief：用**卡里已有的数据**重新派生 `knowledge/brief.md` 的 auto 区。
 
@@ -1913,7 +2026,9 @@ def persist_attempt(attempt_dir, card_name, *, dry_run=False, repo_root=None) ->
 
     # ── ③ 五类产物逐个写回（每步失败显式记错，不静默跳过）
     for name, fn in (("ledger", _step_ledger),
-                     ("receipts", _step_receipts),
+                     # 方向计数（证伪回写）在账本之后：它是账本决策的派生物。
+                    ("direction_counts", _step_direction_counts),
+                    ("receipts", _step_receipts),
                      ("knowledge", _step_knowledge),
                      ("base", _step_base),
                      ("overlay", _step_overlay),
