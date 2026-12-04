@@ -39,7 +39,7 @@
 direction）—— 因为 `plan_next()` 从不建议 card/analyze/ablate/isa/paired/promote/
 sediment，agent 自然不会做。
 
-现在照 `docs/ARCH-COORDINATOR.md` §3 的 12 类 task_type 重写判定顺序，
+现在照 `docs/architecture/ARCH-COORDINATOR.md` §3 的 12 类 task_type 重写判定顺序，
 每个分支都返回 `task_type` + `upstream` + `downstream` + `blocked_by`
 （老字段 `action`/`why`/`cmd` 保留，`action` = task_type 的兼容别名）。
 判据一律是**产物存在性**（roofline 的 layer / candidates 状态 / runs/loop 的
@@ -645,7 +645,7 @@ def preflight(card: Path, cand: dict, *, has_history: bool = False) -> dict:
 # sediment 8 类 —— C 臂真实会话只走到 5/12 分支的根因就在这里：nextstep 不会
 # 建议 analyze/ablate/claim，agent 自然不会做。
 #
-# 扩法照 docs/ARCH-COORDINATOR.md §3：**每个 task_type 声明三件事**
+# 扩法照 docs/architecture/ARCH-COORDINATOR.md §3：**每个 task_type 声明三件事**
 # （消费哪个产物 / 命令 / 产出哪个产物），判定规则只有两条：
 #   ① 上游产物不存在 → 该 task 不可达（blocked_by 非空，不许跳步）
 #   ② 下游产物已存在且有效 → 该 task 已完成（不重复做）
@@ -656,7 +656,7 @@ def preflight(card: Path, cand: dict, *, has_history: bool = False) -> dict:
 #   ③ direction ④ implement ⑤ ab_test ⑥ ablate/isa ⑦ paired ⑧ claim
 #   ⑨ promote ⑩ deliver ⑪ sediment ⑫ 都齐了 → 回到 ①
 
-#: 12 类 task_type 的规范名（顺序 = docs/ARCH-COORDINATOR.md §3 表顺序）。
+#: 12 类 task_type 的规范名（顺序 = docs/architecture/ARCH-COORDINATOR.md §3 表顺序）。
 TASK_TYPES = ("card", "analyze", "direction", "implement", "ab_test", "ablate",
               "isa", "paired", "claim", "promote", "deliver", "sediment")
 
@@ -1942,7 +1942,7 @@ def ablate_state(card, tag) -> dict:
     # 第二个条件的本意是「老记录格式没写 champion，也算跑过归因」。但实测它把
     #     {"measurable_n": 0}
     # 判成 done=True —— **明明一项都没测到**，却因为"没有 champion 字段"被当成完成。
-    # 这正是 `docs/JUDGMENT-TABLE.md` 行 11 明令禁止的「把没做归因当做完了」。
+    # 这正是 `docs/judgment/JUDGMENT-TABLE.md` 行 11 明令禁止的「把没做归因当做完了」。
     #
     # 为什么可以直接删（不是收紧）：`loop.py ablate` 写的记录**一律带 champion**
     # （全仓 `runs/ablate/` 0 个 jsonl，但代码路径上 `_ablate_record` 必写该字段）；

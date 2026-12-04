@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>文档站 · 全局索引</title>
+<style>
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:#FCFCFC;}
+  body{background:#FCFCFC;color:#111;font-family:"DejaVu Sans", Verdana, "Helvetica Neue", Arial, sans-serif;font-size:15px;line-height:1.55;}
+  .wrap{max-width:1140px;margin:0 auto;padding:26px 22px 70px;}
+  h1{font-size:25px;line-height:1.25;margin:0 0 8px;}
+  .lead{font-size:14.5px;margin:0 0 20px;max-width:88ch;}
+  nav.crumbs{border:2px solid #53524E;border-radius:7px;background:#F2F1EC;
+             padding:9px 14px;margin:0 0 22px;font-size:13.5px;color:#3C3B38;}
+  nav.crumbs a{color:#3C3B38;text-decoration:none;border-bottom:2px solid #53524E;}
+  nav.crumbs .sep{margin:0 8px;color:#8A8983;}
+  .grid{display:flex;flex-wrap:wrap;gap:16px;align-items:stretch;}
+  .card{border:2px solid;border-radius:7px;padding:13px 16px 14px;
+        display:flex;flex-direction:column;flex:1 1 330px;min-width:300px;}
+  .card.wide{flex:1 1 100%;}
+  .card h2{font-size:16.5px;line-height:1.28;margin:0 0 7px;}
+  .card h2 .n{font-weight:normal;font-size:12.5px;opacity:.75;margin-right:7px;}
+  .card p{margin:0 0 9px;font-size:13.5px;line-height:1.5;}
+  .card ul{margin:0 0 12px;padding-left:17px;font-size:12.8px;line-height:1.62;}
+  .card li{margin:1px 0;}
+  .card .foot{margin-top:auto;display:flex;justify-content:space-between;
+              align-items:center;gap:10px;font-size:12.5px;}
+  .pill{display:inline-block;border:2px solid;border-radius:7px;padding:2px 11px;
+        text-decoration:none;font-weight:bold;font-size:12.5px;white-space:nowrap;}
+  .tags{font-size:12.5px;opacity:.78;}
+  .sec{margin:32px 0 12px;font-size:16.5px;font-weight:bold;padding-left:12px;
+       border-left:7px solid;line-height:1.4;}
+  .tablewrap{border:2px solid;border-radius:7px;overflow:hidden;margin:0 0 22px;}
+  table{border-collapse:collapse;width:100%;font-size:13.5px;}
+  th,td{text-align:left;padding:8px 12px;border-bottom:1px solid;}
+  th{font-weight:bold;border-bottom:2px solid;}
+  tr:last-child td{border-bottom:none;}
+  td.d{white-space:nowrap;font-variant-numeric:tabular-nums;}
+  .tablewrap a{text-decoration:none;border-bottom:2px solid currentColor;}
+  details{border:2px solid;border-radius:7px;padding:10px 16px;margin:0 0 18px;}
+  summary{cursor:pointer;font-weight:bold;font-size:14px;}
+  details .inner{margin-top:10px;font-size:13px;line-height:1.95;
+                 max-height:520px;overflow:auto;}
+  details .inner a{text-decoration:none;border-bottom:1px solid currentColor;}
+  details .inner .m{font-weight:bold;margin:10px 0 2px;}
+  footer{margin-top:36px;padding-top:14px;border-top:2px solid #53524E;
+         font-size:12.5px;color:#5A5955;}
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav class="crumbs"><span>文档站首页</span></nav>
+<h1>文档站 · 全局索引</h1>
+<p class="lead">按「我要干什么」分六个区。每个区都有 Markdown 版 README 与 HTML 版 index —— 两个入口内容等价，选顺手的那个。</p>
+<h2 class="sec" style="border-left-color:#130A81;color:#130A81">按「我要干什么」进区</h2>
+<div class="grid">
+<div class="card" style="background:#F2F1EC;border-color:#53524E">
+  <h2 style="color:#53524E">架构与实现（architecture/）</h2>
+  <p style="color:#53524E">系统长什么样：三层结构、组件与数据流、模块边界、上游流水线解剖。改代码前先读这一区。</p>
+  <ul style="color:#53524E"><li><a style="color:#53524E" href="architecture/ARCHITECTURE.md">ARCHITECTURE.md</a> — 唯一架构入口：三层分离 / 组件图 / 数据流 / 约束，只写在仓库里核实过的事实</li><li><a style="color:#53524E" href="architecture/ARCHITECTURE-APPENDIX.md">ARCHITECTURE-APPENDIX.md</a> — ARCHITECTURE 的附录：24 个引擎模块全清单等长表，从主体拆出来控长度</li><li><a style="color:#53524E" href="architecture/ENGINE.md">ENGINE.md</a> — 边界规则：哪些代码属于引擎、谁能依赖谁、为什么「引擎不含算子知识」</li><li><a style="color:#53524E" href="architecture/ARCH-COORDINATOR.md">ARCH-COORDINATOR.md</a> — 12 类 task_type 的主干与上下游产物契约（判定表与引擎的规格来源）</li><li><a style="color:#53524E" href="architecture/FLOW.md">FLOW.md</a> — 一个需求进来怎么运转：需求 → 交付 12 步、12 类 task_type、产物链</li><li><a style="color:#53524E" href="architecture/SKILL-DESIGN.md">SKILL-DESIGN.md</a> — Skill 三层分离设计：frontmatter 硬要求、与 70 脚本 / 24 引擎模块的关系</li><li><a style="color:#53524E" href="architecture/HBIRD-GEMM-PIPELINE.md">HBIRD-GEMM-PIPELINE.md</a> — 上游 hbird-gemm 四层流水解剖，以及对本仓 MoE gemm1 的启示</li></ul>
+  <div class="foot" style="color:#53524E"><span class="tags"></span><a class="pill" style="color:#53524E" href="architecture/index.html">进入本区 →</a></div>
+</div>
+<div class="card" style="background:#E3EFFD;border-color:#15308B">
+  <h2 style="color:#15308B">流程与标准作业（workflow/）</h2>
+  <p style="color:#15308B">怎么把活干完：从需求到交付的标准动作、每步的规格与证据要求、预算不够时分段跑。</p>
+  <ul style="color:#15308B"><li><a style="color:#15308B" href="workflow/OPTIMIZATION-SOP.md">OPTIMIZATION-SOP.md</a> — 8 步闭环：先定位、再换库、后改码；每步留证据，没证据的数不进结论</li><li><a style="color:#15308B" href="workflow/WORKFLOW.md">WORKFLOW.md</a> — 14 步工作流图 + 7 类语义配色规范（颜色取自参考图像素采样）</li><li><a style="color:#15308B" href="workflow/STAGED-ATTEMPT.md">STAGED-ATTEMPT.md</a> — 900s 单轮跑不完全流程 → 三段接力 attempt 的设计规格</li><li><a style="color:#15308B" href="workflow/BRIEF.md">BRIEF.md</a> — 卡的 knowledge/brief.md 规格：人工区写死、机器区每次重算、同状态逐字节相同</li></ul>
+  <div class="foot" style="color:#15308B"><span class="tags"></span><a class="pill" style="color:#15308B" href="workflow/index.html">进入本区 →</a></div>
+</div>
+<div class="card" style="background:#EDEAFD;border-color:#1F187F">
+  <h2 style="color:#1F187F">优化手段阶梯（ladder/）</h2>
+  <p style="color:#1F187F">还能往哪压：方法轴 P0–P4 × 语言轴 triton/tilelang/hip/asm，两条独立轴，互不消耗。</p>
+  <ul style="color:#1F187F"><li><a style="color:#1F187F" href="ladder/README.md">README.md</a> — 阶梯总纲：两条独立轴、三份规格分流、三条硬纪律（打满即停 / 触顶不晋级 / 缺数据不猜）</li><li><a style="color:#1F187F" href="ladder/TRADITIONAL-MATRIX.md">TRADITIONAL-MATRIX.md</a> — P0–P3 传统手段矩阵：每个动作带止损条件，带宽上限按 M 分档</li><li><a style="color:#1F187F" href="ladder/ESCALATION.md">ESCALATION.md</a> — 7 条硬标准（E1–E7）+ 3 道强制门：什么时候必须升层或换语言</li><li><a style="color:#1F187F" href="ladder/P4-ALGORITHMS.md">P4-ALGORITHMS.md</a> — P4 创新算法：重定义物化边界、五层边界 L1–L5、推导四角色</li></ul>
+  <div class="foot" style="color:#1F187F"><span class="tags"></span><a class="pill" style="color:#1F187F" href="ladder/index.html">进入本区 →</a></div>
+</div>
+<div class="card" style="background:#FFEDEB;border-color:#8F0F0E">
+  <h2 style="color:#8F0F0E">判据与规范（judgment/）</h2>
+  <p style="color:#8F0F0E">什么算过：状态 → action 的判定表、数据契约、测试与评测分层、开发规范、技术债登记。</p>
+  <ul style="color:#8F0F0E"><li><a style="color:#8F0F0E" href="judgment/JUDGMENT-TABLE.md">JUDGMENT-TABLE.md</a> — 状态 → action 的 17 行目标契约；plan_next 必须按这个顺序判定</li><li><a style="color:#8F0F0E" href="judgment/DATA-CONTRACT-AUDIT.md">DATA-CONTRACT-AUDIT.md</a> — 数据契约审计：7 处打架 / 6 处缺失 / 5 处结构化不良 + 10 条可执行判据</li><li><a style="color:#8F0F0E" href="judgment/TESTING.md">TESTING.md</a> — 四层测试体系 L0–L3：唯一分层判据是「要不要花 token 让模型回答」</li><li><a style="color:#8F0F0E" href="judgment/EVALS.md">EVALS.md</a> — Skill 评测：静态门 run_evals 与动态门 skill_eval 的分工、读法与修法</li><li><a style="color:#8F0F0E" href="judgment/STANDARDS.md">STANDARDS.md</a> — Skills 开发规范：命名、结构、分类、脱敏红线</li><li><a style="color:#8F0F0E" href="judgment/DEBT.md">DEBT.md</a> — 技术债登记册 D1 起：每条都必须有一条命令或一个测试能查出来</li></ul>
+  <div class="foot" style="color:#8F0F0E"><span class="tags"></span><a class="pill" style="color:#8F0F0E" href="judgment/index.html">进入本区 →</a></div>
+</div>
+<div class="card" style="background:#DFF4ED;border-color:#0D3C2C">
+  <h2 style="color:#0D3C2C">使用与运维（operations/）</h2>
+  <p style="color:#0D3C2C">怎么跑起来：从零上手、交给评测方、临时文件落点、发版前的人工清单。</p>
+  <ul style="color:#0D3C2C"><li><a style="color:#0D3C2C" href="operations/HOW-TO-USE.md">HOW-TO-USE.md</a> — 从零用起来：三种驱动方式、六个常见坑、什么时候该找别的 skill</li><li><a style="color:#0D3C2C" href="operations/OPBENCH-USAGE.md">OPBENCH-USAGE.md</a> — 交给评测方：三臂对照怎么跑、怎么打分才反映真实能力</li><li><a style="color:#0D3C2C" href="operations/TMP-DIRS.md">TMP-DIRS.md</a> — 临时文件放哪（必读）：一次写满根盘让 5 个子 agent 全部失败的事故复盘</li><li><a style="color:#0D3C2C" href="operations/RELEASE-CHECKLIST.md">RELEASE-CHECKLIST.md</a> — 发版前人工清单：框架不背、但必须人做一遍的事</li></ul>
+  <div class="foot" style="color:#0D3C2C"><span class="tags"></span><a class="pill" style="color:#0D3C2C" href="operations/index.html">进入本区 →</a></div>
+</div>
+<div class="card" style="background:#FEEEDE;border-color:#925330">
+  <h2 style="color:#925330">历史留档（updates/）</h2>
+  <p style="color:#925330">交接记录与工程迭代复盘：是审计轨迹，不是指导性文档；按时间倒序排列。</p>
+  <ul style="color:#925330"><li><a style="color:#925330" href="../updates/INDEX.html">updates/INDEX.html</a> — updates/ 总览（HTML）</li><li><a style="color:#925330" href="../updates/handoff/index.html">handoff/</a> — 交接记录：最近 10 份在顶层，更早按月归档</li><li><a style="color:#925330" href="../updates/engineering-iteration/index.html">engineering-iteration/</a> — 工程迭代复盘与路线图历史</li></ul>
+  <div class="foot" style="color:#925330"><span class="tags"></span><a class="pill" style="color:#925330" href="../updates/INDEX.html">进入本区 →</a></div>
+</div>
+</div>
+<h2 class="sec" style="border-left-color:#130A81;color:#130A81">查表 · 图 · 附录</h2>
+<div class="tablewrap" style="border-color:#130A81;background:#F0EDFE">
+<table><thead><tr style="color:#130A81"><th style="color:#130A81;border-color:#130A81">入口</th><th style="color:#130A81;border-color:#130A81">说明</th></tr></thead>
+<tbody><tr style="color:#925330"><td class="d"><a style="color:#925330" href="arch-html/index.html">arch-html/index.html</a></td><td style="color:#925330">14 步工作流架构图（单文件 HTML，与 workflow/WORKFLOW.md 对应）</td></tr>
+<tr style="color:#925330"><td class="d"><a style="color:#925330" href="arch-html/escalation.html">arch-html/escalation.html</a></td><td style="color:#925330">两条晋升轴（P 层 / 语言）的决策子流程图</td></tr>
+<tr style="color:#925330"><td class="d"><a style="color:#925330" href="arch-html/architecture.html">arch-html/architecture.html</a></td><td style="color:#925330">系统静态结构图（ARCHITECTURE.md 的可视化版本）</td></tr>
+<tr style="color:#925330"><td class="d"><a style="color:#925330" href="assets/WORKFLOW.png">assets/WORKFLOW.png</a></td><td style="color:#925330">工作流大图（PNG，被 workflow/WORKFLOW.md 与 OPTIMIZATION-SOP 引用）</td></tr>
+<tr style="color:#925330"><td class="d"><a style="color:#925330" href="archive/">archive/</a></td><td style="color:#925330">已冻结的旧文档：不再维护，只留追溯（含 ops-design.html 设计演示页）</td></tr>
+<tr style="color:#925330"><td class="d"><a style="color:#925330" href="CODE_MAP.md">CODE_MAP.md</a></td><td style="color:#925330">代码地图：按「我要干什么」找文件，自动生成、由测试守住不腐烂</td></tr>
+<tr style="color:#925330"><td class="d"><a style="color:#925330" href="STATE.md">STATE.md</a></td><td style="color:#925330">阶段分布看板，自动生成（scripts/state.py --write）</td></tr>
+</tbody></table>
+</div>
+<h2 class="sec" style="border-left-color:%s;color:%s">这份索引怎么用</h2>
+<div class="grid">
+<div class="card" style="background:#F2F1EC;border-color:#53524E"><h2 style="color:#53524E">三条读法</h2><ul style="color:#53524E"><li><b>要动手</b>：先 OPTIMIZATION-SOP，再按阶梯选手段，判据查判定表。</li><li><b>要改代码</b>：先架构区（ENGINE / ARCHITECTURE），再 CODE_MAP 找文件。</li><li><b>要验收</b>：判据区四件套 —— 判定表 / 测试 / 评测 / 发版清单。</li></ul></div><div class="card" style="background:#F0EDFE;border-color:#130A81"><h2 style="color:#130A81">维护规矩</h2><ul style="color:#130A81"><li>一个概念只留一份，发现重复就合并。</li><li>一次性报告进 updates/，不进 docs/。</li><li>单篇 ≤ 400 行（DEBT 登记册与图片另计）。</li><li>命名 <b>UPPER-KEBAB.md</b>；HTML 用小写 index.html。</li></ul></div></div>
+<footer>
+本页是静态索引：零外链、无 CDN / 外部字体 / 外部脚本，双击即可离线打开。
+正文仍是仓库里的 Markdown（审计轨迹），HTML 只负责导航与检索。
+</footer>
+</div>
+</body>
+</html>

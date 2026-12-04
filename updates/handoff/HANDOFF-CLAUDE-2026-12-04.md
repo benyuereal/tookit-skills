@@ -4,6 +4,19 @@
 > 交接时间：2026-12-04
 > 工作目录：`/workspace/tookit-skills`（容器 `qwen38-yuebin-dflash2`，宿主机 `10.20.100.15`）
 
+**目录**
+
+- [0. 三十秒背景](#0-三十秒背景)
+- [1. 怎么跑 / 怎么验](#1-怎么跑--怎么验)
+- [2. 当前状态（关键数字）](#2-当前状态关键数字)
+- [3. 已经完成的工作（不要重做）](#3-已经完成的工作不要重做)
+- [4. 四个核心问题（为什么"跑通"不等于"产出可信"）](#4-四个核心问题为什么跑通不等于产出可信)
+- [5. 待办任务（按顺序，别跳）](#5-待办任务按顺序别跳)
+- [6. 硬约束（违反即失败）](#6-硬约束违反即失败)
+- [7. 必读文档（按顺序）](#7-必读文档按顺序)
+- [8. 常见踩坑（都是实测过的）](#8-常见踩坑都是实测过的)
+- [9. 一个提醒](#9-一个提醒)
+
 ---
 
 ## 0. 三十秒背景
@@ -219,7 +232,7 @@ baseline 候选只允许作为 calibration，不计入"优化"统计
 
 **现状**：8 张卡只有 1 张（`op-moe-layer-l1`）有 `binding`，其余是手写旧格式。
 
-**要做什么**：按 `docs/FLOW.md` §6 的命令逐卡跑
+**要做什么**：按 `docs/architecture/FLOW.md` §6 的命令逐卡跑
 ```bash
 python3 -I Plugins/ops/skills/op-roofline/derive.py <op> -C Plugins/ops/skills/<卡> --shape <形状>
 ```
@@ -231,7 +244,7 @@ python3 -I Plugins/ops/skills/op-roofline/derive.py <op> -C Plugins/ops/skills/<
 
 ### 任务 S · 分段 Attempt（依赖 A2 + B2）
 
-**文档**：`docs/STAGED-ATTEMPT.md`（已写，106 行，照它实现）
+**文档**：`docs/workflow/STAGED-ATTEMPT.md`（已写，106 行，照它实现）
 
 **核心**：
 ```
@@ -284,7 +297,7 @@ _budget_critical = _budget_low and _left < 180
 4. 不许改题面（改了要重记哈希，三臂不可比）
 5. 门不过就是不过，fail_stage 如实记，不许"基本完成"这类措辞
 6. 每项单独 commit，message 写清：改了什么 / 为什么 / 判据数据
-7. 判定逻辑要改，先改 docs/JUDGMENT-TABLE.md，再改代码
+7. 判定逻辑要改，先改 docs/judgment/JUDGMENT-TABLE.md，再改代码
 ```
 
 ---
@@ -292,10 +305,10 @@ _budget_critical = _budget_low and _left < 180
 ## 7. 必读文档（按顺序）
 
 ```
-1. docs/FLOW.md                 12 步流程设计（引擎与 agent 的分工铁律）
-2. docs/JUDGMENT-TABLE.md       17 行「状态→action」判定表（改判定逻辑的依据）
-3. docs/DATA-CONTRACT-AUDIT.md  7 处打架 / 6 处缺失 / 5 处结构化不良
-4. docs/STAGED-ATTEMPT.md       分段 Attempt 设计（要实现的）
+1. docs/architecture/FLOW.md                 12 步流程设计（引擎与 agent 的分工铁律）
+2. docs/judgment/JUDGMENT-TABLE.md       17 行「状态→action」判定表（改判定逻辑的依据）
+3. docs/judgment/DATA-CONTRACT-AUDIT.md  7 处打架 / 6 处缺失 / 5 处结构化不良
+4. docs/workflow/STAGED-ATTEMPT.md       分段 Attempt 设计（要实现的）
 5. REVIEW-2026-12-04.md         完整问题清单与优先级（工作区根目录）
 ```
 

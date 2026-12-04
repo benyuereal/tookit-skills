@@ -54,7 +54,7 @@ python3 Plugins/ops/hooks/ops_session_start.py </dev/null | python3 -m json.tool
 | `status --json` | `{card, next:{action,why,cmd}, candidates, records, directions, best}` | 人/CI；`next` 与 `nextstep.plan_next` 同源 |
 | `claim --json`（已有） | `{tag,found,verdict,checks[],reasons[]}` | `_claim_for`（S1，已合入 10b0ba7） |
 
-文档：`docs/ENGINE.md` 新增「十一、机器可读契约与模板位置」。
+文档：`docs/architecture/ENGINE.md` 新增「十一、机器可读契约与模板位置」。
 
 ## 四、HEALTHCHECK P1-4：同一候选不再连派
 

@@ -18,7 +18,7 @@ task:
     - "执行修复动作，记录每一步改动（命令/配置 diff/补丁内容）。"
     - "按原故障现场复测：原报错不再出现，最小功能请求通过。"
     - "确认无次生问题（新报错/性能回退/相邻卡异常），写入结果。"
-    - "沉淀：修复通过后，按 `data/issue-kb/README.md`（只读模板）把本次故障记入用户知识库 `~/.config/dcu-toolkit/kb/issue/`（遵循 `docs/STANDARDS.md` 脱敏红线）。"
+    - "沉淀：修复通过后，按 `data/issue-kb/README.md`（只读模板）把本次故障记入用户知识库 `~/.config/dcu-toolkit/kb/issue/`（遵循 `docs/judgment/STANDARDS.md` 脱敏红线）。"
 
   # 产物契约：path + fingerprint[]
   evidence:

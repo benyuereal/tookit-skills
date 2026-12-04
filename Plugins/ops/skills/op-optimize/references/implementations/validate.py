@@ -66,7 +66,7 @@ ENTRY_KEYS = {
     "hardware_scope", "measurement", "study_status", "priority",
     "structure", "not_for", "abandoned_routes", "evidence", "study_note",
     # 深读文档指针：该实现有没有一份人类可读的整篇分析（不是逐行注释）。
-    # 例：hbird 的四层流水手册 docs/HBIRD-GEMM-PIPELINE.md。
+    # 例：hbird 的四层流水手册 docs/architecture/HBIRD-GEMM-PIPELINE.md。
     # 为什么要这个字段：`structure` 六字段只是骨架，流水线/约束链/代价账本
     # 讲不清；没有指针的话每次都要重读 6000 行 DESIGN.md。
     "pipeline_doc",

@@ -5,13 +5,23 @@
 > **依据**：外部方法论参考（GPU/Ascend 优化架构）+ 本项目 7 轮真 Claude 实测数据
 > **一句话**：**先定位、再换库、后改码；每一步都留证据，没证据的数不进结论。**
 
-![算子优化标准工作流 · 我们的实现版（14 步 · 配色取自参考图）](assets/WORKFLOW-V2.png)
+![算子优化标准工作流 · 我们的实现版（14 步 · 配色取自参考图）](../assets/WORKFLOW.png)
 
-> 配色规范与每步归类见 [`WORKFLOW-STANDARD.md`](WORKFLOW-STANDARD.md)；
-> 实现状态（绿/黄/红）见 [`assets/workflow-status-2026-12-04.webp`](assets/workflow-status-2026-12-04.webp)。
+> 配色规范与每步归类见 [`WORKFLOW.md`](WORKFLOW.md)；
+> 实现状态（绿/黄/红）见 [../assets/workflow-status-2026-12-04.webp](../assets/workflow-status-2026-12-04.webp)。
 
 > 图例：**绿**=已有且真臂验证 ｜ **黄**=有机制但未接线／需手动 ｜ **红**=缺失。
-> 原图：`docs/assets/optimization-workflow-v2style.png`（v2 风格：浅底 + 强描边 + 彩色标题；渲染脚本 `deliverables/render_workflow_v2style.py`）。
+> 图：`docs/assets/WORKFLOW.png`（矢量交互版 `docs/arch-html/index.html`）。
+
+**目录**
+
+- [0. 三条铁律](#0-三条铁律)
+- [1. 八步闭环总图](#1-八步闭环总图)
+- [2. 每步规格](#2-每步规格)
+- [3. 常见误区（照抄外部参考 + 本项目实测）](#3-常见误区照抄外部参考--本项目实测)
+- [4. 我们的实现状态（差距表）](#4-我们的实现状态差距表)
+- [5. 快速检查清单（每次优化过一遍）](#5-快速检查清单每次优化过一遍)
+- [6. 与外部参考的对应](#6-与外部参考的对应)
 
 ---
 
@@ -195,7 +205,7 @@ status = ok           ⇒ 进 ⑦
 
 ## 4. 我们的实现状态（差距表）
 
-![算子优化标准工作流 · 我们的实现版（2026-12-04 状态审计）](assets/workflow-status-2026-12-04.webp)
+![算子优化标准工作流 · 我们的实现版（2026-12-04 状态审计）](../assets/workflow-status-2026-12-04.webp)
 
 > 上图：**14 节点逐节点着色**（绿 = 已有且真臂验证 / 黄 = 有机制但未接线或需手动 / 红 = 缺失）。
 > 原图 `docs/assets/workflow-status-2026-12-04.webp`（业主提供，sha256 `ec9d06be…`）。
@@ -297,7 +307,7 @@ agent 读完这一屏就放弃引擎循环，自己手搓。
 证据：`updates/handoff/REAL-ARM-P-LEVEL-2026-12-04.md`。
 
 **晋升机制的完整规范**（7 条硬标准 / 3 道强制门 / 换语言配方）：
-[`docs/ladder/ESCALATION.md`](ladder/ESCALATION.md)。**这张图里「P0 换库」那一格已经补上了**，
+[`docs/ladder/ESCALATION.md`](../ladder/ESCALATION.md)。**这张图里「P0 换库」那一格已经补上了**，
 并且从「建议」变成了硬门 —— 靠提示词说服不了 agent，只能靠 `run` 拒绝。
 
 ---

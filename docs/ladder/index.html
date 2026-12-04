@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>优化手段阶梯</title>
+<style>
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:#FCFCFC;}
+  body{background:#FCFCFC;color:#111;font-family:"DejaVu Sans", Verdana, "Helvetica Neue", Arial, sans-serif;font-size:15px;line-height:1.55;}
+  .wrap{max-width:1140px;margin:0 auto;padding:26px 22px 70px;}
+  h1{font-size:25px;line-height:1.25;margin:0 0 8px;}
+  .lead{font-size:14.5px;margin:0 0 20px;max-width:88ch;}
+  nav.crumbs{border:2px solid #53524E;border-radius:7px;background:#F2F1EC;
+             padding:9px 14px;margin:0 0 22px;font-size:13.5px;color:#3C3B38;}
+  nav.crumbs a{color:#3C3B38;text-decoration:none;border-bottom:2px solid #53524E;}
+  nav.crumbs .sep{margin:0 8px;color:#8A8983;}
+  .grid{display:flex;flex-wrap:wrap;gap:16px;align-items:stretch;}
+  .card{border:2px solid;border-radius:7px;padding:13px 16px 14px;
+        display:flex;flex-direction:column;flex:1 1 330px;min-width:300px;}
+  .card.wide{flex:1 1 100%;}
+  .card h2{font-size:16.5px;line-height:1.28;margin:0 0 7px;}
+  .card h2 .n{font-weight:normal;font-size:12.5px;opacity:.75;margin-right:7px;}
+  .card p{margin:0 0 9px;font-size:13.5px;line-height:1.5;}
+  .card ul{margin:0 0 12px;padding-left:17px;font-size:12.8px;line-height:1.62;}
+  .card li{margin:1px 0;}
+  .card .foot{margin-top:auto;display:flex;justify-content:space-between;
+              align-items:center;gap:10px;font-size:12.5px;}
+  .pill{display:inline-block;border:2px solid;border-radius:7px;padding:2px 11px;
+        text-decoration:none;font-weight:bold;font-size:12.5px;white-space:nowrap;}
+  .tags{font-size:12.5px;opacity:.78;}
+  .sec{margin:32px 0 12px;font-size:16.5px;font-weight:bold;padding-left:12px;
+       border-left:7px solid;line-height:1.4;}
+  .tablewrap{border:2px solid;border-radius:7px;overflow:hidden;margin:0 0 22px;}
+  table{border-collapse:collapse;width:100%;font-size:13.5px;}
+  th,td{text-align:left;padding:8px 12px;border-bottom:1px solid;}
+  th{font-weight:bold;border-bottom:2px solid;}
+  tr:last-child td{border-bottom:none;}
+  td.d{white-space:nowrap;font-variant-numeric:tabular-nums;}
+  .tablewrap a{text-decoration:none;border-bottom:2px solid currentColor;}
+  details{border:2px solid;border-radius:7px;padding:10px 16px;margin:0 0 18px;}
+  summary{cursor:pointer;font-weight:bold;font-size:14px;}
+  details .inner{margin-top:10px;font-size:13px;line-height:1.95;
+                 max-height:520px;overflow:auto;}
+  details .inner a{text-decoration:none;border-bottom:1px solid currentColor;}
+  details .inner .m{font-weight:bold;margin:10px 0 2px;}
+  footer{margin-top:36px;padding-top:14px;border-top:2px solid #53524E;
+         font-size:12.5px;color:#5A5955;}
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav class="crumbs"><a href="../INDEX.html">文档站首页</a><span class="sep">/</span><span>优化手段阶梯</span></nav>
+<h1>优化手段阶梯</h1>
+<p class="lead">还能往哪压：方法轴 P0–P4 × 语言轴 triton/tilelang/hip/asm，两条独立轴，互不消耗。</p>
+<p class="lead" style="color:#1F187F">本区 4 篇。点卡片右下角「打开 .md」看正文。</p>
+<div class="grid">
+<div class="card " style="background:#EDEAFD;border-color:#1F187F">
+  <h2 style="color:#1F187F"><span class="n">README.md</span></h2>
+  <p style="color:#1F187F">阶梯总纲：两条独立轴、三份规格分流、三条硬纪律（打满即停 / 触顶不晋级 / 缺数据不猜）</p>
+  <ul><li>一张图（两条独立轴）</li><li>三份规格（对应三个模块）</li><li>三条硬纪律（跨三份规格）</li><li>历史</li></ul>
+  <div class="foot" style="color:#1F187F"><span class="tags">63 行 · 4 节</span><a class="pill" style="color:#1F187F" href="README.md">打开 .md</a></div>
+</div>
+<div class="card " style="background:#EDEAFD;border-color:#1F187F">
+  <h2 style="color:#1F187F"><span class="n">TRADITIONAL-MATRIX.md</span></h2>
+  <p style="color:#1F187F">P0–P3 传统手段矩阵：每个动作带止损条件，带宽上限按 M 分档</p>
+  <ul><li>0. 三份文件的覆盖关系（这是「手段阶梯覆盖 P0–P4」的全貌）</li><li>1. 🟦 P0：宏观决策与降维打击（不写或写最少代码）</li><li>2. 🟩 P1：数据流与融合级（主攻 Memory Bound）</li><li>3. 🟨 P2：访存与并行度微调（主攻 Latency Bound）</li></ul>
+  <div class="foot" style="color:#1F187F"><span class="tags">168 行 · 8 节</span><a class="pill" style="color:#1F187F" href="TRADITIONAL-MATRIX.md">打开 .md</a></div>
+</div>
+<div class="card " style="background:#EDEAFD;border-color:#1F187F">
+  <h2 style="color:#1F187F"><span class="n">ESCALATION.md</span></h2>
+  <p style="color:#1F187F">7 条硬标准（E1–E7）+ 3 道强制门：什么时候必须升层或换语言</p>
+  <ul><li>0. 为什么必须有它（实测，不是推演）</li><li>1. 优化层级（低位先做，不可跳级）</li><li>2. 七条晋升硬标准</li><li>3. 层晋升语义（required_level）</li></ul>
+  <div class="foot" style="color:#1F187F"><span class="tags">303 行 · 9 节</span><a class="pill" style="color:#1F187F" href="ESCALATION.md">打开 .md</a></div>
+</div>
+<div class="card " style="background:#EDEAFD;border-color:#1F187F">
+  <h2 style="color:#1F187F"><span class="n">P4-ALGORITHMS.md</span></h2>
+  <p style="color:#1F187F">P4 创新算法：重定义物化边界、五层边界 L1–L5、推导四角色</p>
+  <ul><li>0. 一句话</li><li>1. 统一逻辑：物化边界（materialization boundary）</li><li>2. 五层物化边界（优化对象逐级上移）</li><li>3. 公式推导的四种角色（关键区分，别混）</li></ul>
+  <div class="foot" style="color:#1F187F"><span class="tags">234 行 · 11 节</span><a class="pill" style="color:#1F187F" href="P4-ALGORITHMS.md">打开 .md</a></div>
+</div>
+</div>
+<footer>
+本页是静态索引：零外链、无 CDN / 外部字体 / 外部脚本，双击即可离线打开。
+正文仍是仓库里的 Markdown（审计轨迹），HTML 只负责导航与检索。
+</footer>
+</div>
+</body>
+</html>

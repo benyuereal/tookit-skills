@@ -14,4 +14,4 @@
 
 > 说明：原仓库曾内嵌的 `sglang-review-corpus.jsonl.gz`（GitHub 用户 PR 评论语料）已从本包移除；`model-pr-optimization-history` 各模型族数据为 BBuf/AI-Infra-Auto-Driven-SKILLS（MIT）上游的公开 GitHub PR 历史文档，经内容扫描（无内部标识）后按需恢复被引用部分（2026-10-22 重新评估）。
 >
-> 海光 RCCL fork（custom-rccl）与海光 SGLang fork（sglang_dcu_ref）的完整源码树**不随本包分发**（见 `docs/STANDARDS.md` 上游代码合规红线）；需要原文时请自行从对应 DTK 包/镜像提取。
+> 海光 RCCL fork（custom-rccl）与海光 SGLang fork（sglang_dcu_ref）的完整源码树**不随本包分发**（见 `docs/judgment/STANDARDS.md` 上游代码合规红线）；需要原文时请自行从对应 DTK 包/镜像提取。

@@ -26,7 +26,7 @@ version: 1
 #
 # engine_ref：指向 engine 层的结论卡。**不是所有场景都有**——只有涉及
 # pipeline 级决策（多段下发、融合边界）的场景才填。它的作用是把
-# docs/ENGINE.md 的结论接到场景表上，让「场景驱动」真的闭环，
+# docs/architecture/ENGINE.md 的结论接到场景表上，让「场景驱动」真的闭环，
 # 而不是让人自己去翻文档。
 #
 # 注意：engine_ref 指向的卡是 layer: engine，其 ratio 带 scope 标明是

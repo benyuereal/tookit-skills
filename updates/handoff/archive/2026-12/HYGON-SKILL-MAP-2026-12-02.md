@@ -2,7 +2,7 @@
 
 > 2026-12-02。来源：`yuguo-Jack/cuda-optimized-skill` @ `5e4d1a78`。
 > 数据来自逐文件读源码/文档（`skills/hygon-hip-kernel-optimizer/`，41 文件）。
-> 用途：对照我们自己的架构（见 `docs/ARCHITECTURE.md` 附录 A）。
+> 用途：对照我们自己的架构（见 `docs/architecture/ARCHITECTURE.md` 附录 A）。
 
 ---
 

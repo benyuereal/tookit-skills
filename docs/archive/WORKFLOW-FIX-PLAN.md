@@ -1,6 +1,6 @@
 # 工作流修复方案（A/B/C 三层，2026-12-03）
 
-> 依据：`docs/OPTIMIZATION-SOP.md` §4 差距表 + `wf2`/`tool-research` 真臂审计
+> 依据：`docs/workflow/OPTIMIZATION-SOP.md` §4 差距表 + `wf2`/`tool-research` 真臂审计
 > 目标：让「优化闭环」从「有节点没接电」变成「能自动走完一轮并留下证据」
 
 ---

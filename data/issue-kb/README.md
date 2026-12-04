@@ -7,7 +7,7 @@
 
 故障排查类任务收尾时，由 agent 按 `dcu-orchestrator` 的 `fault-triage` 工作流沉淀：
 `fault-fix` 通过后，把本次故障按下方模板写入用户知识库 `~/.config/dcu-toolkit/kb/`（按下方模板）（文件名见命名规范），
-内容遵循 `docs/STANDARDS.md` 脱敏红线（零内网地址、零真实凭证、设备号占位化）。
+内容遵循 `docs/judgment/STANDARDS.md` 脱敏红线（零内网地址、零真实凭证、设备号占位化）。
 
 ## 文件命名规范
 

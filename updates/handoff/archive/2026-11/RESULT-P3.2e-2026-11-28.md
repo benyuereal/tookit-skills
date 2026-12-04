@@ -45,6 +45,6 @@
 
 ## 四、仍未做
 
-- S2 `run --json`、S3 `status --json`、S5 `docs/ENGINE.md` 契约表
+- S2 `run --json`、S3 `status --json`、S5 `docs/architecture/ENGINE.md` 契约表
 - `except Exception` 的"静默降级"清单（只加 lint，不改行为）
 - 消融流水线接线（`--task-kind ablate`、spec 落盘、调用 `scripts/ablate.py`）

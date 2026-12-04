@@ -94,7 +94,7 @@ grep -rn '结论：\*\*PASS\*\*\|没有 tag=\|startswith("✗")' --include='*.py
 | **S2** | `run` 无 `--json` | driver 靠 glob 账本目录再取 `recs[-1]`（能跑，但绕） | `run --json` 输出 record 本体 + decision + 落盘路径 |
 | **S3** | `status` / `queue` / `report` / `enumerate` / `verify` 无 `--json` | 只有人类表格 | 至少 `status --json`（driver 用它做 quota 判断） |
 | **S4** | 正则解析 `_common.py` 的 `VARIANTS` | `re.search(r"^VARIANTS\s*=\s*\(([^)]*)\)")` —— **已经被单行 dict 坑过一次**（HIP_VARIANTS） | 改用 `ast.parse` + 找 `Assign`；或在卡里提供 `variants()` 函数 |
-| **S5** | 没有"命令 → 机器输出"的契约表 | 谁知道哪个命令能喂给机器？ | 在 `docs/ENGINE.md` 加一张表：命令 / `--json` / 消费者 |
+| **S5** | 没有"命令 → 机器输出"的契约表 | 谁知道哪个命令能喂给机器？ | 在 `docs/architecture/ENGINE.md` 加一张表：命令 / `--json` / 消费者 |
 
 **已有 `--json` 的**（做对了）：`resume --json`、`next --json`、`cli explore/floor --json`、`judge --json`（隐式）、`ablate --json`。
 
@@ -124,7 +124,7 @@ S1  claim --json              ← 最高价值，替掉两处中文解析（~20 
 S2  run --json                ← driver 不再 glob 账本（~15 行）
 S3  status --json             ← quota/next 判断（~10 行）
 S4  VARIANTS 用 AST 解析       ← 替掉正则（~15 行）
-S5  docs/ENGINE.md 加契约表    ← 文档（~20 行）
+S5  docs/architecture/ENGINE.md 加契约表    ← 文档（~20 行）
 ```
 
 **S1+S2 做完，结构化程度 6.2 → 8.0；S4 补上 → 8.5。**

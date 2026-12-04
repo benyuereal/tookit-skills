@@ -40,4 +40,4 @@ dense/paged → `libraries.md §7`（flash-attn 系）
 | `FlashMLA` | kernel | MLA 的 prefill/decode，含稀疏 MLA | 非 MLA 变体；`mutates_inputs`（原地规范化 indices） | `libraries.md §7` |
 | `TileLang` | kernel | 稀疏 MLA，形状可表达 | 要逼近手写极限（先付 3-4× 搬运指令税）；bf16 + MLS | `libraries.md §8` |
 | `BoltOPs` | kernel | decode 形状的 attention 成品，自带 autotune | 大 M prefill（Triton 路线固有税） | `libraries.md §10` |
-| `MegaMoE 式引擎并行` | **engine** | 整模型部署的并行策略 | **不属算子层，结论不进卡片** | 方法见 `docs/ENGINE.md` |
+| `MegaMoE 式引擎并行` | **engine** | 整模型部署的并行策略 | **不属算子层，结论不进卡片** | 方法见 `docs/architecture/ENGINE.md` |

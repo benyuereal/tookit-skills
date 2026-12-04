@@ -5,7 +5,7 @@
 >
 > - 盘点对象：`/workspace/tookit-skills`
 > - 盘点快照：**HEAD `59cd968`**（2026-12-02 17:29:16，`fix(skills): SKILL.md 的 name 必须与目录名一致`）。任务下发的基线是 `923688b`，盘点期间其他 agent 提交了 `dd2d7fa`、`59cd968` 两个 commit，本清单数字以 `59cd968` 为准。
-> - 本文件实际写入时 HEAD 已到 **`3d2677b`**（17:42，`test(flow): 产物链流程测试 —— 7 条…`；期间还落了 `3eb4ec3` 的 `docs/SKILL-DESIGN.md`）。这些并发提交不涉及本盘点的对象，本清单数字仍以 `59cd968` 实测为准；并发副作用见 §5.1「并发现场」。
+> - 本文件实际写入时 HEAD 已到 **`3d2677b`**（17:42，`test(flow): 产物链流程测试 —— 7 条…`；期间还落了 `3eb4ec3` 的 `docs/architecture/SKILL-DESIGN.md`）。这些并发提交不涉及本盘点的对象，本清单数字仍以 `59cd968` 实测为准；并发副作用见 §5.1「并发现场」。
 > - 对照仓库：`/workspace/toolkit-opbench` HEAD `5c7a8a8`（未变）。
 > - 只读自证：本次**没有**执行任何 `rm` / `git rm` / `mv` / 对既有文件的写入；唯一新增文件是本文件（文末 `git status` 自证）。
 > - 方法：静态引用分析（`grep -rn` + Python `ast` 全仓标识符计数）为主；**不基于印象**。凡「无人调用」均贴命令与输出。
@@ -24,7 +24,7 @@
 3. **A 类不是「删不删」问题，是「接不接」问题**（见 §6）：
    - `advance.py`（879 行）已具备多轮编排全部能力 → **该接成 `loop.py advance` 子命令**，不是删。
    - `self_evolve.py`（564 行）的「世代封存 + MANIFEST/sha256」是 `loop.py promote` 缺的那一半 → 该接进 promote 尾步。
-   - `coordinate.py`（462 行）的设计已被 `docs/ARCH-COORDINATOR.md` 判定**不新建文件**（协调者 = 扩 `nextstep.py` 到 12 类）→ 标 `deprecated`，不删。
+   - `coordinate.py`（462 行）的设计已被 `docs/architecture/ARCH-COORDINATOR.md` 判定**不新建文件**（协调者 = 扩 `nextstep.py` 到 12 类）→ 标 `deprecated`，不删。
 4. **测试覆盖远比任务里说的好**：`advance` 42 用例 / `self_evolve` 16 用例 / `driver` 26 用例；`iterate`、`orchestrator` 各被 6 个测试文件引用。**只有 `coordinate.py` 真 0 测试**。
 5. **`zz-*` 没有污染 repo**（任务背景里的担心不成立）：0 个被 git 跟踪、git 历史里也 0 个；只有 4 个 `.artifacts/local/` 下的被忽略残留目录。
 6. **`DESIGN-OPTIMIZE-II-*.md` 已经不存在**：`updates/handoff/` 里只有 `DESIGN-OPTIMIZE-III`（242 行）和 `DESIGN-OPTIMIZE-IV`（212 行，定稿）。III 全仓 0 引用（连 IV 都不点名它），是被 IV 事实取代的。
@@ -90,9 +90,9 @@ $ grep -rn "import advance\|from advance import" --include=*.py .
 真正与它相关的外部引用只有：
 - `scripts/op_bootstrap.py:7`、`scripts/doc_cmd_check.py:13`、`scripts/forge_step.py:247` —— 全部是注释/docstring；
 - `Plugins/ops/tests/test_advance.py`（726 行，42 用例，专测「advance 只许编排、不许自己跑 bench」）；
-- `docs/HOW-TO-USE.md`（10 处）、`docs/FLOW.md`、`docs/OPBENCH-USAGE.md` 把它写成多轮入口。
+- `docs/operations/HOW-TO-USE.md`（10 处）、`docs/architecture/FLOW.md`、`docs/operations/OPBENCH-USAGE.md` 把它写成多轮入口。
 
-**性质：未接入口（设计好且能用，缺代码级入口）。** 与 `docs/ARCHITECTURE.md` A-1、`updates/handoff/PLAN-CONSOLIDATE-2026-12-02.md` 阶段 3 一致。
+**性质：未接入口（设计好且能用，缺代码级入口）。** 与 `docs/architecture/ARCHITECTURE.md` A-1、`updates/handoff/PLAN-CONSOLIDATE-2026-12-02.md` 阶段 3 一致。
 
 #### ② `scripts/coordinate.py`（462 行）—— 真无人调用
 
@@ -111,11 +111,11 @@ $ grep -n "_engine(\"coordinate\")\|import coordinate" -r --include=*.py .
 （0 条）
 ```
 
-唯一引用它的是文档：`docs/ARCHITECTURE.md`（A-2/A.5）、`docs/ARCH-COORDINATOR.md`、`docs/CODE_MAP.md`、`scripts/gen_code_map.py`（注册表）、以及 5 篇 `updates/handoff/*`。
+唯一引用它的是文档：`docs/architecture/ARCHITECTURE.md`（A-2/A.5）、`docs/architecture/ARCH-COORDINATOR.md`、`docs/CODE_MAP.md`、`scripts/gen_code_map.py`（注册表）、以及 5 篇 `updates/handoff/*`。
 
 > ⚠️ 任务描述里「`coordinate.py` 它 `import advance`」**不成立**：`grep -n "advance" scripts/coordinate.py` 只有第 25/27 行 docstring 的「与 advance.py 的分工」。它没有 import，也没有 subprocess 调 advance。
 
-**性质：未接入口 + 设计已被替代方案吸收。** `docs/ARCH-COORDINATOR.md`（2026-12-02）结论：「要不要 coordinator？**要**。但不是新建文件——它就是 `nextstep.py` 的扩展（现在只判 7 类，要扩到 12 类）」。coordinate.py 想解决的「agent 自己当协调者」问题，官方路线是 `nextstep.py` 12 类状态机，而不是再造一个 462 行 CLI。
+**性质：未接入口 + 设计已被替代方案吸收。** `docs/architecture/ARCH-COORDINATOR.md`（2026-12-02）结论：「要不要 coordinator？**要**。但不是新建文件——它就是 `nextstep.py` 的扩展（现在只判 7 类，要扩到 12 类）」。coordinate.py 想解决的「agent 自己当协调者」问题，官方路线是 `nextstep.py` 12 类状态机，而不是再造一个 462 行 CLI。
 
 #### ③ `scripts/self_evolve.py`（564 行）—— 无运行链路，但有测试与设计价值
 
@@ -128,7 +128,7 @@ Plugins/ops/tests/test_self_evolve.py:25:SCRIPT = REPO / "scripts" / "self_evolv
 $ python3 -I scripts/self_evolve.py --help   # CLI 面：--seal / --plan / --verify / --selftest
 ```
 
-文档提及：`docs/DEBT.md:451`（D12 教训「`self_evolve.py --seal` 应该在封存前检查卡的状态」）、`docs/FORGEKERNEL-ABSORB.md`、`docs/FORGEKERNEL-VS-US.md`、`docs/ARCHITECTURE.md`、`updates/engineering-iteration/roadmap-history/*`（历史命令示例）。
+文档提及：`docs/judgment/DEBT.md:451`（D12 教训「`self_evolve.py --seal` 应该在封存前检查卡的状态」）、`docs/FORGEKERNEL-ABSORB.md`、`docs/FORGEKERNEL-VS-US.md`、`docs/architecture/ARCHITECTURE.md`、`updates/engineering-iteration/roadmap-history/*`（历史命令示例）。
 
 **性质：未接入口。** 它实现的是「gen N 赢家 → 封存 reference/sealed/genN/（MANIFEST + sha256 + 编译参数 + 口径 + 实测）→ 变成 gen N+1 基线」。这正是 `loop.py promote`（只写 `base.json` + `baseline_history.yaml`）缺的「可复现封存」那一半，也是 D4 指标（代际提升）唯一可能的来源。
 
@@ -145,7 +145,7 @@ test_driver_fake.py / test_iterate_fixes.py / test_verdict_and_report.py /
 test_verdict_semantics.py / test_closed_loop.py / test_ledger_rounds.py / test_code_map.py
 ```
 
-**性质：在用 + 重复控制流。** 它与 `orchestrator.py` 是同一件事（多轮控制流）的两套实现：`iterate.py` 是「agent 只交实现」的工作流反转入口，`orchestrator.py` 是「Backend 抽象 + fake 可单测」的重写版（`driver.py` 变成转发 shim）。两套并存就是 `docs/ARCHITECTURE.md` C-1「6 个编排器并存，连引擎自己都没定谁说了算」的直接体现。**不建议现在删**——`smoke_e2e` 与 `check_closed_loop` 读它的 `iterate-*.jsonl` 记录格式。
+**性质：在用 + 重复控制流。** 它与 `orchestrator.py` 是同一件事（多轮控制流）的两套实现：`iterate.py` 是「agent 只交实现」的工作流反转入口，`orchestrator.py` 是「Backend 抽象 + fake 可单测」的重写版（`driver.py` 变成转发 shim）。两套并存就是 `docs/architecture/ARCHITECTURE.md` C-1「6 个编排器并存，连引擎自己都没定谁说了算」的直接体现。**不建议现在删**——`smoke_e2e` 与 `check_closed_loop` 读它的 `iterate-*.jsonl` 记录格式。
 
 #### ⑤ `Plugins/ops/engine/orchestrator.py`（385 行）—— 实现本体，只被 shim 转出
 
@@ -179,7 +179,7 @@ $ grep -rn "_driver_test" Plugins/ops/tests/test_driver_fake.py
 | 文件 | 性质 | 依据 |
 |---|---|---|
 | `advance.py` | **设计好没接入口** | 能力完整（批跑 top-K / forge / 门 / replan / 停）+ 42 用例，但只靠 `status` 打印命令暴露 |
-| `coordinate.py` | **设计被新方案吸收**（nextstep 12 类），未接入口 | `docs/ARCH-COORDINATOR.md` §5：「不是新建文件，是 nextstep.py 扩展」 |
+| `coordinate.py` | **设计被新方案吸收**（nextstep 12 类），未接入口 | `docs/architecture/ARCH-COORDINATOR.md` §5：「不是新建文件，是 nextstep.py 扩展」 |
 | `self_evolve.py` | **设计好没接入口** | 世代封存契约（MANIFEST/sha256）是 `loop.py promote` 缺的一半；D4 唯一机制 |
 | `iterate.py` | **在用（CI 冒烟）+ 新旧两套控制流重复** | smoke_e2e 调用；与 orchestrator 职责重叠 |
 | `orchestrator.py` | **当前实现本体**（被旧名 shim 包着） | driver.py 的实现已迁到这里；有 fake 单测 |
@@ -228,9 +228,9 @@ $ grep -rn "_driver_test" Plugins/ops/tests/test_driver_fake.py
 
 | 路径 | 行数 | 最后修改 | 过期点（证据） | 建议处置 | 该怎么改（改动 <20 行） |
 |---|---|---|---|---|---|
-| `docs/map.md` | 288 | 2026-11-27 | 第 7 行自称「2026-11-23 实测快照：159 个 SKILL.md / 46 张 atlas 卡 / … / 70 个 scripts」，当前实测 **169 / 58 / 83** | `标记 deprecated`（顶部加「历史快照，当前状态看 `docs/CODE_MAP.md` + `docs/ARCHITECTURE.md`」） | 3 行横幅；或整体归档（见 §3.4） |
-| `docs/ARCHITECTURE.md` | 490 | 2026-12-02 15:53 | A-1 写「`status`/`next` **0 处提及** `advance.py`」——但 `loop.py` 在 16:31 的提交 `4bde7ac` 已加 `status`/`next` 打印 advance 命令（`loop.py:1987`、`2064-2070`）；A.2 写「70 个脚本」，实际 83 | `保留`（修 3 处） | ① A-1 改为「已暴露（文案层），代码级入口未接」；② A-2 补 coordinate 判定；③ 70→83。**不要整体重写**，它是当前架构主文档 |
-| `docs/DEBT.md` | 1,195 | 2026-11-27 | ① D1 写「`ab.py` 有 7 份且没有两份相同」——实测 **16 份**，其中 4 份 + 2 份字节相同（见 §4.3）；② 章节号重复：`D14`×2、`D15`×2、`D24`×5；③ 最高到 D24，但 `CLAUDE.md:37` 写「技术债 D1–D11」 | `保留`（修） | ① D1 数字更新为 16（并注明已出现字节相同的副本，D1 的护栏快被突破）；② D14/D15/D24 加 `-1/-2/更新/收尾` 后缀去重；③ `CLAUDE.md` 的 D1–D11 → 「D1–D24（见 DEBT.md）」 |
+| `docs/map.md` | 288 | 2026-11-27 | 第 7 行自称「2026-11-23 实测快照：159 个 SKILL.md / 46 张 atlas 卡 / … / 70 个 scripts」，当前实测 **169 / 58 / 83** | `标记 deprecated`（顶部加「历史快照，当前状态看 `docs/CODE_MAP.md` + `docs/architecture/ARCHITECTURE.md`」） | 3 行横幅；或整体归档（见 §3.4） |
+| `docs/architecture/ARCHITECTURE.md` | 490 | 2026-12-02 15:53 | A-1 写「`status`/`next` **0 处提及** `advance.py`」——但 `loop.py` 在 16:31 的提交 `4bde7ac` 已加 `status`/`next` 打印 advance 命令（`loop.py:1987`、`2064-2070`）；A.2 写「70 个脚本」，实际 83 | `保留`（修 3 处） | ① A-1 改为「已暴露（文案层），代码级入口未接」；② A-2 补 coordinate 判定；③ 70→83。**不要整体重写**，它是当前架构主文档 |
+| `docs/judgment/DEBT.md` | 1,195 | 2026-11-27 | ① D1 写「`ab.py` 有 7 份且没有两份相同」——实测 **16 份**，其中 4 份 + 2 份字节相同（见 §4.3）；② 章节号重复：`D14`×2、`D15`×2、`D24`×5；③ 最高到 D24，但 `CLAUDE.md:37` 写「技术债 D1–D11」 | `保留`（修） | ① D1 数字更新为 16（并注明已出现字节相同的副本，D1 的护栏快被突破）；② D14/D15/D24 加 `-1/-2/更新/收尾` 后缀去重；③ `CLAUDE.md` 的 D1–D11 → 「D1–D24（见 DEBT.md）」 |
 | `CLAUDE.md` | 49 | 2026-12-02 | 第 37 行「技术债 D1–D11」落后于 DEBT.md 实际 D1–D24 | `保留`（改 1 行） | 同上 |
 | `updates/README.md` | 34 | 2026-11-27 | 「索引」只列 `HANDOFF-2026-11-25` 一篇 handoff，目录下现 132 篇；未提 `handoff/` 里 SUPERSEDED/PARTIAL 约定、也未提归档规则 | `保留`（改） | 把「索引」段改成「目录约定 + 归档规则 + 从哪里开始读（STATUS/HANDOFF 最新）」；不要再维护全量索引 |
 
@@ -249,9 +249,9 @@ $ grep -rn "_driver_test" Plugins/ops/tests/test_driver_fake.py
 | `docs/WEEKLY-2026-11-13.md` | 112 | 2026-11-27 | 0 | 过期周报 | `归档` |
 | `docs/SKILL-COMPARISON-SCORE.md` | 186 | 2026-11-27 | 0 | 一次性对比评分 | `归档` |
 | `docs/MHC-CORPUS-ASSESS.md` | 107 | 2026-11-27 | 0 | 一次性语料评估 | `归档` |
-| `docs/BASELINE-AND-CEILING.md` | 178 | 2026-11-27 | 0 | 已被 `docs/ENGINE.md` + `DEBT.md` + roofline 卡取代 | `归档` |
+| `docs/BASELINE-AND-CEILING.md` | 178 | 2026-11-27 | 0 | 已被 `docs/architecture/ENGINE.md` + `DEBT.md` + roofline 卡取代 | `归档` |
 | `docs/scorecard-stalls.md` | 13 | 2026-11-29 | 0 | 一次性小笔记 | `归档` |
-| `docs/ops-design.html` | 64K | 2026-11-27 | 0 | 设计演示页，无任何入口链接（`architecture.html` 才是被 `ARCHITECTURE.md` 链接的那个） | `归档` |
+| `docs/archive/ops-design.html` | 64K | 2026-11-27 | 0 | 设计演示页，无任何入口链接（`architecture.html` 才是被 `ARCHITECTURE.md` 链接的那个） | `归档` |
 | `docs/map.md` | 288 | 2026-11-27 | 0 | 见 §3.3（如不修则归档） | `归档`（或按 §3.3 标记 deprecated） |
 
 > 小计：14 个文件 / 1,761 行 + 1 个 64K html（若 `map.md` 一起归档则 15 个 / 2,049 行）。
@@ -263,7 +263,7 @@ $ grep -rn "_driver_test" Plugins/ops/tests/test_driver_fake.py
 | `updates/engineering-iteration/roadmap-history/` | 12 文件 / 4,928 行 | 该目录 `README.md` 明写「设计演进的历史留存，记录每一步为什么这么设计，包括被推翻的想法」→ **保留** |
 | `updates/handoff/HANDOFF-2026-11-25/26.md` | 2 文件 / 430 行 | `updates/README.md` 约定「handoff 是快照，旧的保留（带日期）」→ **保留** |
 | `updates/handoff/RESULT-P3.0~P3.3-2026-11-28.md`（4 个）+ `P3-CONTRACT.md` | 462 行 | P3 阶段的交付证据（driver 实现史）；虽然实现已搬到 orchestrator，但它们是「当时怎么验收的」记录 → **保留** |
-| `docs/architecture.html` | 51K | 被 `docs/ARCHITECTURE.md:3` 链接（「配套的可视化版本」）→ **保留**，但需随 ARCHITECTURE 一起更新 |
+| `docs/arch-html/architecture.html` | 51K | 被 `docs/architecture/ARCHITECTURE.md:3` 链接（「配套的可视化版本」）→ **保留**，但需随 ARCHITECTURE 一起更新 |
 
 ---
 
@@ -302,7 +302,7 @@ $ grep -rn "_driver_test" Plugins/ops/tests/test_driver_fake.py
 
 | 对象 | 现状 | 证据 | 建议处置 | 风险/说明 |
 |---|---|---|---|---|
-| `Plugins/ops/skills/*/bench/ab.py` | **16 份 / 3,009 行**，其中 4 份字节完全相同、2 份字节完全相同 | `sha256sum` 分组：4× `087fc50…`（gemm-bf16 / fused-add-rmsnorm / fusion-rmsnorm-rope / fusion-add-rmsnorm-quant，各 232 行）；2× `743d8ab…`（gated-add / silu-mul，各 167 行） | `保留`（业主 2026-11-24 裁决「不许再新建第 9 份」；本清单不改代码） | **`docs/DEBT.md` D1 已过期**（写「7 份且没有两份相同」）。实际 16 份且已出现字节相同副本 → D1 的护栏事实上被突破。建议把 D1 数字与实际清单更新，并把「6 份可归并」记为待决 |
+| `Plugins/ops/skills/*/bench/ab.py` | **16 份 / 3,009 行**，其中 4 份字节完全相同、2 份字节完全相同 | `sha256sum` 分组：4× `087fc50…`（gemm-bf16 / fused-add-rmsnorm / fusion-rmsnorm-rope / fusion-add-rmsnorm-quant，各 232 行）；2× `743d8ab…`（gated-add / silu-mul，各 167 行） | `保留`（业主 2026-11-24 裁决「不许再新建第 9 份」；本清单不改代码） | **`docs/judgment/DEBT.md` D1 已过期**（写「7 份且没有两份相同」）。实际 16 份且已出现字节相同副本 → D1 的护栏事实上被突破。建议把 D1 数字与实际清单更新，并把「6 份可归并」记为待决 |
 | `updates/handoff/moe-layer-l1-opt-opt/kernels.py` | 215 行，与 `Plugins/ops/skills/op-moe-layer-l1/baselines/kernels.py` **字节相同** | `sha256sum` 两者均 `5d27146…` | `保留`（它是 12-02 opt 跑批的交付证据副本） | 只是重复一份实现；若清理 docs，需保留 REPORT.md 的引用完整性 |
 | `Plugins/ops/skills/op-optimize/loop.py` | 30 行 shim（`[deprecated] 已迁到 engine/loop.py`） | 与 `engine/loop.py` diff 不同（首选即 shim）；`test_loop_uniqueness.py` 守它 | `保留`（有意保留 3 个迁移周期，且被测试锁住） | 删了 `test_loop_uniqueness` 红；且外部旧命令失效 |
 | `scripts/` 中「同名能力重复」 | `advance.py` / `coordinate.py` / `self_evolve.py` 三个编排器并存；`iterate.py` / `orchestrator.py` 两套控制流 | 见 §2 | 见 §6（接入口/标记，不是删） | 架构歧义 C-1，删除风险高 |
@@ -485,13 +485,13 @@ $ grep -oE '"card": "[^"]*"' memory/ledger.jsonl | sort | uniq -c | sort -rn
 ### 6.2 `scripts/self_evolve.py` → 接进 `loop.py promote` 的封存尾步
 
 - **接进哪里**：`engine/ledger.py::promote`（`loop.py promote` 的实现）在写 `base.json` + `baseline_history.yaml` 之后，追加 `seal`（复用 `self_evolve.py` 的 `--seal` 三段：MANIFEST + sha256 + 编译参数 + 口径 + 实测），落 `reference/sealed/genN/`。
-- **为什么该接**：`docs/DEBT.md` D12 已记录「`self_evolve.py --seal` 应该在封存前检查卡的状态」→ 说明作者仍认为它在链路里；而 D4（代际提升）是计分器唯一缺失的维度，封存是它唯一来源。
+- **为什么该接**：`docs/judgment/DEBT.md` D12 已记录「`self_evolve.py --seal` 应该在封存前检查卡的状态」→ 说明作者仍认为它在链路里；而 D4（代际提升）是计分器唯一缺失的维度，封存是它唯一来源。
 - **最小接入**：把 `self_evolve.py` 的 seal/plan/verify 三个纯逻辑函数抽到 `engine/seal.py`（或直接按路径加载），`loop.py promote --seal` 调用；**不必**把 564 行整体搬进 loop.py。
 
 ### 6.3 `scripts/coordinate.py` → **不接独立 CLI**（官方路线是 nextstep 扩 12 类）
 
-- **接进哪里**：不接。`docs/ARCH-COORDINATOR.md`（12-02）明确：「要不要 coordinator？要。但**不是新建文件**——它就是 `nextstep.py` 的扩展（现在只判 7 类，要扩到 12 类）」。coordinate.py 的 `Implementer` 接缝（把「实现变体」变成一次可调用步骤）可并入 `nextstep.py` 的 `implement` 分支。
-- **处置**：`标记 deprecated`（顶部加「由 `nextstep.py` 12 类方案取代，仅作历史设计参考」）。**不删**（`docs/ARCHITECTURE.md` A-2 的原话是「要么暴露，要么删」，既然确定了「不暴露独立 CLI」，下一步才是归档）。
+- **接进哪里**：不接。`docs/architecture/ARCH-COORDINATOR.md`（12-02）明确：「要不要 coordinator？要。但**不是新建文件**——它就是 `nextstep.py` 的扩展（现在只判 7 类，要扩到 12 类）」。coordinate.py 的 `Implementer` 接缝（把「实现变体」变成一次可调用步骤）可并入 `nextstep.py` 的 `implement` 分支。
+- **处置**：`标记 deprecated`（顶部加「由 `nextstep.py` 12 类方案取代，仅作历史设计参考」）。**不删**（`docs/architecture/ARCHITECTURE.md` A-2 的原话是「要么暴露，要么删」，既然确定了「不暴露独立 CLI」，下一步才是归档）。
 - **若业主坚持保留命令面**：落地形态是 `loop.py do`（ARCH-COORDINATOR §5 第 3 步：判定 + 执行一步），而不是 `coordinate.py`。
 
 ### 6.4 `scripts/efficiency.py::decide_metric` → 要么接进 bound 判定，要么删
@@ -515,7 +515,7 @@ $ grep -oE '"card": "[^"]*"' memory/ledger.jsonl | sort | uniq -c | sort -rn
 | 类别 | 内容 | 数量 |
 |---|---|---|
 | A 类 | `advance.py`、`self_evolve.py`、`iterate.py`、`orchestrator.py`（其中 3 个建议接入口/标记状态） | 4 |
-| B 类 | 10 个 SUPERSEDED/PARTIAL 结账凭证；`HANDOFF-11-25/26`；`roadmap-history/`；P3 系列；`architecture.html`；`docs/ARCHITECTURE.md`、`DEBT.md`、`CLAUDE.md`、`updates/README.md`（保留但需修） | 10 + 2 + 12 + 5 + 1 + 4 |
+| B 类 | 10 个 SUPERSEDED/PARTIAL 结账凭证；`HANDOFF-11-25/26`；`roadmap-history/`；P3 系列；`architecture.html`；`docs/architecture/ARCHITECTURE.md`、`DEBT.md`、`CLAUDE.md`、`updates/README.md`（保留但需修） | 10 + 2 + 12 + 5 + 1 + 4 |
 | C 类 | 16 份 `bench/ab.py`；handoff kernels 副本；`op-optimize/loop.py` shim | 3 组 |
 | D 类 | `roofline*.json`（9）；`.artifacts/driver/records`；`.artifacts/local`；`.artifacts/arm-C`、`cron`；`results/`、`scorecard-history.jsonl`、CI 基线 | 9 + 5 组 |
 
@@ -524,9 +524,9 @@ $ grep -oE '"card": "[^"]*"' memory/ledger.jsonl | sort | uniq -c | sort -rn
 | 路径 | 标记文案（建议） | 行数 |
 |---|---|---|
 | `Plugins/ops/engine/driver.py` | 「兼容 shim，新代码 import `orchestrator`；保留至旧测试迁移完成」 | 21 |
-| `scripts/coordinate.py` | 「设计已由 `nextstep.py` 12 类方案取代（见 `docs/ARCH-COORDINATOR.md`），仅作历史参考」 | 462 |
+| `scripts/coordinate.py` | 「设计已由 `nextstep.py` 12 类方案取代（见 `docs/architecture/ARCH-COORDINATOR.md`），仅作历史参考」 | 462 |
 | `updates/handoff/PLAN-OPTIMIZE-2026-12-01.md` | 「优先级排序已被 `ROADMAP-CLOSE-THE-LOOP-2026-12-01.md` 取代」 | 279 |
-| `docs/map.md` | 「2026-11-23 历史快照；当前看 `docs/CODE_MAP.md` / `docs/ARCHITECTURE.md`」 | 288 |
+| `docs/map.md` | 「2026-11-23 历史快照；当前看 `docs/CODE_MAP.md` / `docs/architecture/ARCHITECTURE.md`」 | 288 |
 | 合计 | | 1,050 |
 
 ### 7.3 `归档`（移动到 `updates/handoff/archive/` 或 `roadmap-history/`，**不是删除**）
@@ -537,7 +537,7 @@ $ grep -oE '"card": "[^"]*"' memory/ledger.jsonl | sort | uniq -c | sort -rn
 | 被 ROADMAP 取代的 `DISPATCH 3/6/7/9/15/25` | 6 | 1,008 |
 | `INSPECT-*` 值班快照 | 7 | 744 |
 | `docs/` 一次性产物（`map.md` 若归档、`WEEKLY-11-13`、`SKILL-COMPARISON-SCORE`、`MHC-CORPUS-ASSESS`、`baseline-and-ceiling`、`scorecard-stalls`） | 6 | 884 |
-| `docs/ops-design.html` | 1 | 64K |
+| `docs/archive/ops-design.html` | 1 | 64K |
 | **合计** | **21 个 .md + 1 html** | **3,018 行 + 64K** |
 
 ### 7.4 `可删（需业主确认）`
@@ -627,11 +627,11 @@ grep -rn "scripts/[a-z_]+\.py" /workspace/toolkit-opbench/harness/arms/c.py
 | `updates/handoff/PLAN-CONSOLIDATE-2026-12-02.md` §1 | 「advance.py 被 coordinate.py、check_means.py 调用」「CI=1」 | ❌ 两处都不成立（仅 docstring；CI 只有注释） |
 | 同上 | 「iterate.py 无人调用」 | ❌ 不成立（smoke_e2e.py 调用，进 CI smoke job） |
 | 同上 | 「coordinate + self_evolve + iterate + orchestrator 约 2300 行无调用者」 | ⚠️ 数字接近（462+564+385=1411 无调用者；iterate 903 有 CI 调用） |
-| `docs/ARCHITECTURE.md` A-1 | 「status/next 0 处提及 advance」 | ❌ 已过期（12-02 16:31 的 `4bde7ac` 加了打印） |
-| `docs/ARCHITECTURE.md` A-3 | 「17 门禁 + 12 测量 + 8 评分器 0 处提及」 | ⚠️ 部分已修（`engine/toolbox.py` 已按 stage 暴露 3-5 条） |
-| `docs/ARCHITECTURE.md` A.9 | 「24 模块 + 70 脚本，说明书只给 2.9%」 | ⚠️ 数字需更新：24 模块 / **83** 脚本 / 暴露 2/83 = **2.4%**（`harness/arms/c.py` 仍只提 `advance.py` 与 `op_bootstrap.py` 两个） |
-| `docs/ARCH-COORDINATOR.md` §5 | 「coordinator 不新建文件，是 nextstep 扩 12 类」 | ✅（这是 coordinate.py 的处置依据） |
-| `docs/DEBT.md` D1 | 「ab.py 有 7 份且无两份相同」 | ❌ 已过期（16 份，含 4 份+2 份字节相同） |
+| `docs/architecture/ARCHITECTURE.md` A-1 | 「status/next 0 处提及 advance」 | ❌ 已过期（12-02 16:31 的 `4bde7ac` 加了打印） |
+| `docs/architecture/ARCHITECTURE.md` A-3 | 「17 门禁 + 12 测量 + 8 评分器 0 处提及」 | ⚠️ 部分已修（`engine/toolbox.py` 已按 stage 暴露 3-5 条） |
+| `docs/architecture/ARCHITECTURE.md` A.9 | 「24 模块 + 70 脚本，说明书只给 2.9%」 | ⚠️ 数字需更新：24 模块 / **83** 脚本 / 暴露 2/83 = **2.4%**（`harness/arms/c.py` 仍只提 `advance.py` 与 `op_bootstrap.py` 两个） |
+| `docs/architecture/ARCH-COORDINATOR.md` §5 | 「coordinator 不新建文件，是 nextstep 扩 12 类」 | ✅（这是 coordinate.py 的处置依据） |
+| `docs/judgment/DEBT.md` D1 | 「ab.py 有 7 份且无两份相同」 | ❌ 已过期（16 份，含 4 份+2 份字节相同） |
 
 ---
 

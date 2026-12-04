@@ -17,7 +17,7 @@
 
 抖动：单次判分是概率事件。`--repeat N` 同一用例跑 N 次，报「k/N」——全过 PASS、
 部分过 FLAKY、全败 FAIL；失败再归类成 **未拉起**（模型没加载任何 skill）/ **拉错**
-（邻居抢走）/ **误拉**（false 用例被误触发），三类的修法不同（见 docs/EVALS.md §四）。
+（邻居抢走）/ **误拉**（false 用例被误触发），三类的修法不同（见 docs/judgment/EVALS.md §四）。
 
 隔离：每个用例在独立临时目录里跑；`claude -p` 挂**仓内全部**插件（路由本来就发生在
 全库之间，只挂被测域测不出「被邻居抢走」），并给本次会话一个空的 `CLAUDE_CONFIG_DIR`，
@@ -32,7 +32,7 @@
     python3 scripts/skill_eval.py --skill op-bench --judge   # 连内容一起判
     python3 scripts/skill_eval.py --domain ops --json /tmp/eval.json
 退出码：0 全过；1 有失败；2 参数/环境问题（找不到 claude、没登录）。
-完整工作流（用例怎么写、失败怎么修、CI 策略）见 docs/EVALS.md。
+完整工作流（用例怎么写、失败怎么修、CI 策略）见 docs/judgment/EVALS.md。
 """
 import argparse
 import json

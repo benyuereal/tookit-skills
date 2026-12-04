@@ -12,7 +12,7 @@
 | **D1** | `iterate --max-rounds` **默认 8**（不 required）；`0` = 跑到自然停（plateau/NO_WORK/impl_fails），硬上限 100 | `grep default=8` ✓ |
 | **D2** | `engine/task_split.py`（`next_task` → `{kind,prompt_block,success_check}`）+ `instrument/prompts/task.md`；`prompt.render_student_prompt(task_block=...)`；orchestrator 每轮注入、失败不拖垮整轮 | 6 条测试；op-silu-mul → `kind=register`，**14 行**任务块 |
 | **L3** | `enumerate/record` 新增 `--json`；6 个写命令末行 `{ok,action,tag,why}`；`status/run/queue/report/resume` 的 JSON 前缀日志改走 stderr；`run` 的子进程 stdout 也重定向；`next/resume` 单行 JSON | 10 条测试；4 命令 `tail -1` 均可 `json.tool` |
-| **文档** | `CLAUDE.md` 106→**49**、`op-optimize/SKILL.md` 239→**198**、`op-bench/SKILL.md` 174→**136**；原文逐字搬进 `docs/HOW-TO-USE.md §八`、`references/loop.md`、`references/judgments.md`（**只搬不删**） | 22 passed（entry_contract+code_map） |
+| **文档** | `CLAUDE.md` 106→**49**、`op-optimize/SKILL.md` 239→**198**、`op-bench/SKILL.md` 174→**136**；原文逐字搬进 `docs/operations/HOW-TO-USE.md §八`、`references/loop.md`、`references/judgments.md`（**只搬不删**） | 22 passed（entry_contract+code_map） |
 | 附带修复 | `artifact_dir` 对仓外卡返回 `card` 而不是 `card/"runs"`（此前账本落在 `<卡>/runs/runs/loop`，被 `record --json` 的 path 暴露） | 123 passed |
 
 ## 二、T1–T7 现状

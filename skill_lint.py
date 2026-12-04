@@ -34,7 +34,7 @@ CONVENTION_FILES = {
 }
 PREFIX_ALLOW = ('dcu-', 'op-')
 # 通用工程能力，换成非 DCU 平台同样成立，因此不加 dcu- 前缀。
-# 与 docs/STANDARDS.md 的「前缀例外清单」必须同步；判据：
+# 与 docs/judgment/STANDARDS.md 的「前缀例外清单」必须同步；判据：
 # 「这个技能换成非 DCU 平台是否同样成立？成立就不加 dcu-」。
 PREFIX_EXEMPT = {
     # 工程规范与重构

@@ -186,7 +186,7 @@ cd /tmp && python3 -m pytest /workspace/tookit-skills/Plugins/ops -q
 ### 纠正 3：承诺 `memory/ledger.jsonl` 的**不是 CLAUDE.md**
 
 `harness/arms/c.py` 的 CLAUDE.md 里 **grep `memory/ledger` = 0 命中**。
-承诺在：`memory/README.md:3`、`docs/ENGINE.md:58/66-67`、`docs/ARCHITECTURE.md:232/271`。
+承诺在：`memory/README.md:3`、`docs/architecture/ENGINE.md:58/66-67`、`docs/architecture/ARCHITECTURE.md:232/271`。
 
 ---
 

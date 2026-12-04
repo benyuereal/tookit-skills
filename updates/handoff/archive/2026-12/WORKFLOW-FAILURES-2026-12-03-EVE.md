@@ -350,7 +350,6 @@ report.md:        「口径：event_batched（**不可 claim**）」
 真正用于「读实现 + 写优化」的只有 2 次。
 
 
-
 ### 9.1 attempt-10：`card_for_task` 的连锁代价（新增实证）
 
 attempt-10 的完整路径，直接量化了 §1.1（评测层）那个 bug 的代价：

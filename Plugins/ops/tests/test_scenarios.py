@@ -112,7 +112,7 @@ class TestScenarios(unittest.TestCase):
     def test_engine_ref_points_to_a_real_engine_card(self):
         """engine_ref 必须指向真实存在的 layer: engine 卡。
 
-        为什么守这条：engine_ref 是把 docs/ENGINE.md 的结论接进场景表的桥。
+        为什么守这条：engine_ref 是把 docs/architecture/ENGINE.md 的结论接进场景表的桥。
         指向一个不存在的卡，场景表就会给出一条无法追溯的「决策」——
         比没有更糟，因为读者会以为背后有实测支撑。
         """

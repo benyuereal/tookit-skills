@@ -17,8 +17,8 @@
 
 ### 配套文档（先读这两份，别从代码猜）
 
-- [`docs/EVALS.md`](docs/EVALS.md)：用例怎么写、怎么跑、结果怎么读、隔离坑、CI 策略、能力四级阶梯。
-- [`docs/RELEASE-CHECKLIST.md`](docs/RELEASE-CHECKLIST.md)：发版前的人工步骤（含上机验证）。
+- [`docs/judgment/EVALS.md`](docs/judgment/EVALS.md)：用例怎么写、怎么跑、结果怎么读、隔离坑、CI 策略、能力四级阶梯。
+- [`docs/operations/RELEASE-CHECKLIST.md`](docs/operations/RELEASE-CHECKLIST.md)：发版前的人工步骤（含上机验证）。
 
 ### 评测实测结论（2026-10-30）
 
@@ -29,8 +29,8 @@
 
 ### 明确没做的（别再重新讨论）
 
-- **L2（产物判定）暂缓**：全仓只有 `op-contract` 有现成判定器。重新评估的条件写在 `docs/EVALS.md` §六点五。
-- **L3（上机）不进框架**：归 `docs/RELEASE-CHECKLIST.md`，人工跑。
+- **L2（产物判定）暂缓**：全仓只有 `op-contract` 有现成判定器。重新评估的条件写在 `docs/judgment/EVALS.md` §六点五。
+- **L3（上机）不进框架**：归 `docs/operations/RELEASE-CHECKLIST.md`，人工跑。
 - `--strict-description` 未开：等 124 个缺语义面的描述补齐再开。
 
 ## 二、跑评测的常用命令
@@ -44,7 +44,7 @@ python3 scripts/skill_eval.py --case <id> --repeat 3 --jobs 3   # 只复跑失�
 ```
 
 结果读法：`PASS/FLAKY/FAIL k/N`。**`FLAKY` 不算过**；失败归类 `未拉起`（内容）/ `拉错`（描述）/
-`误拉`（描述过宽）/ `说错`（`forbid` 命中）。细节见 `docs/EVALS.md` §四。
+`误拉`（描述过宽）/ `说错`（`forbid` 命中）。细节见 `docs/judgment/EVALS.md` §四。
 
 ## 三、下一步：fp8-gemm
 
@@ -94,7 +94,7 @@ bash scripts/install_sync_selftest.sh
 python3 scripts/skill_eval.py --skill op-gemm-fp8 --repeat 3 --jobs 3    # 3/3 才算稳
 ```
 
-上机部分按 `docs/RELEASE-CHECKLIST.md` §三跑 `opcheck.py` 与 bench。
+上机部分按 `docs/operations/RELEASE-CHECKLIST.md` §三跑 `opcheck.py` 与 bench。
 
 ### 记录纪律（最容易违规的三条）
 

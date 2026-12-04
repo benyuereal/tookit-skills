@@ -1,12 +1,24 @@
 # ARCHITECTURE —— 算子优化引擎的实际形状
 
-> 文档索引见 [`README.md`](README.md)。本文是**唯一架构入口**：静态结构、组件、数据流、约束。
+> 文档索引见 [`README.md`](../README.md)。本文是**唯一架构入口**：静态结构、组件、数据流、约束。
 
-> 配套的可视化版本：[`architecture.html`](./architecture.html)（单文件、内联 SVG）。
+> 配套的可视化版本：[`architecture.html`](../arch-html/architecture.html)（单文件、内联 SVG）。
 >
 > 本文只写**在仓库里核实过**的事实：文件存在、函数存在、调用关系存在。
-> 架构边界与禁令的完整论证见 [`ENGINE.md`](./ENGINE.md)；按任务找文件的清单见
-> [`CODE_MAP.md`](./CODE_MAP.md)；给人用的操作说明见 [`HOW-TO-USE.md`](./HOW-TO-USE.md)。
+> 架构边界与禁令的完整论证见 [`ENGINE.md`](ENGINE.md)；按任务找文件的清单见
+> [`CODE_MAP.md`](../CODE_MAP.md)；给人用的操作说明见 [`HOW-TO-USE.md`](../operations/HOW-TO-USE.md)。
+
+**目录**
+
+- [〇、三层分离：本文的骨架](#〇三层分离本文的骨架)
+- [一、一句话定位](#一一句话定位)
+- [二、三个使用入口](#二三个使用入口)
+- [三、组件图](#三组件图)
+- [四、一轮迭代的时序](#四一轮迭代的时序)
+- [五、数据流：一张卡的产物怎么走](#五数据流一张卡的产物怎么走)
+- [六、目录树](#六目录树)
+- [七、关键约束清单](#七关键约束清单)
+- [八、扩展阅读](#八扩展阅读)
 
 ---
 
@@ -198,7 +210,7 @@ sequenceDiagram
 - 判定分层：`measure_mode` 是独立前置门，不能折进显著性；
   精度主口径是硬门，压力档只报警（`engine/loop.py::decide`）。
 - `iterate.py` 只从 `loop.py` 的 `--json` 末行读机器契约，不解析中文文案
-  （`docs/ENGINE.md` §十一）。
+  （`docs/architecture/ENGINE.md` §十一）。
 
 ---
 
@@ -230,7 +242,7 @@ flowchart LR
 关键点：
 
 - `runs/loop/*.jsonl` 是**单卡权威流水**，跟着卡走；`memory/ledger.jsonl` 只是
-  同一动作顺手写的**跨卡索引**（`docs/ENGINE.md` §二）。
+  同一动作顺手写的**跨卡索引**（`docs/architecture/ENGINE.md` §二）。
 - `results/bench_std.json` 由 `loop.py::write_bench_std` 生成，不是 Agent 拼的；
   顶层五元组是 `caliber/code/env/window/denominator`。
 - `compare_bench.py` 只认五元组：口径指纹、代码 md5、sclk（≤5%）、干净窗口、
@@ -264,19 +276,19 @@ tookit-skills/
 
 | # | 约束 | 机器怎么保证 | 出处 |
 |---|---|---|---|
-| 1 | 实验只经 `loop.py run`，不直接调 `bench/ab.py` | `engine/guard.py::guard_no_bench` 拦截；`loop.py` 是唯一跑 bench 的地方 | `CLAUDE.md`；`docs/HOW-TO-USE.md` §8.3 |
+| 1 | 实验只经 `loop.py run`，不直接调 `bench/ab.py` | `engine/guard.py::guard_no_bench` 拦截；`loop.py` 是唯一跑 bench 的地方 | `CLAUDE.md`；`docs/operations/HOW-TO-USE.md` §8.3 |
 | 2 | 任何「快了多少」必须同批 base + 可 claim 的 `measure_mode`（`CLAUDE.md` 默认写 `event_isolated`；代码另接受与 opbench 同协议的 `event_batched`） | `caliber.py` 记 mode；`measure_mode.claimable` 拒绝 `back_to_back` | `CLAUDE.md`；`scripts/measure_mode.py` |
 | 3 | 新卡登记用 `scripts/card_sync.py`，不许手工补 5 处 | `--check` + CI；5 处 = 卡片 / registry.json / INDEX.md / ops/SKILL.md / gaps.md | `CLAUDE.md`；`scripts/card_sync.py` 文件头 |
-| 4 | 「做出东西」需三条同时成立：显著 + 口径 + 精度；相对基线 `ratio < 0.95` | `loop.py` 记录 `significant/measure_mode/acc_ok`；卡片 `last_verdict.comparison.ratio` | `CLAUDE.md` 判定表；`docs/OPBENCH-USAGE.md` §三 |
-| 5 | `runs/loop/*.jsonl` 权威，`memory/ledger.jsonl` 只是索引 | `loop.py::append_record` 写流水，顺手镜像一条索引 | `docs/ENGINE.md` §二 |
-| 6 | 引擎不含算子知识；`data/` 不含代码；`skill/` 不 import engine | 契约测试 + 目录规则 | `docs/ENGINE.md` §一 |
+| 4 | 「做出东西」需三条同时成立：显著 + 口径 + 精度；相对基线 `ratio < 0.95` | `loop.py` 记录 `significant/measure_mode/acc_ok`；卡片 `last_verdict.comparison.ratio` | `CLAUDE.md` 判定表；`docs/operations/OPBENCH-USAGE.md` §三 |
+| 5 | `runs/loop/*.jsonl` 权威，`memory/ledger.jsonl` 只是索引 | `loop.py::append_record` 写流水，顺手镜像一条索引 | `docs/architecture/ENGINE.md` §二 |
+| 6 | 引擎不含算子知识；`data/` 不含代码；`skill/` 不 import engine | 契约测试 + 目录规则 | `docs/architecture/ENGINE.md` §一 |
 | 7 | `measure_mode` 是独立前置门，不能折进显著性检验 | `judge()` 只判噪声（MAD），判不了偏差；`measure_mode` 单独拦 | `scripts/measure_mode.py` 文件头 |
 | 8 | 缺五元组 = 不可比较 = 拒收 | `caliber.py` 只认指纹；`compare_bench.py` 非零退出 | `engine/caliber.py`；`scripts/compare_bench.py` |
 | 9 | `claim` 五项：口径可 claim / 可复现 / 实现可定位 / 环境已冻结 / 有精度证据 | `loop.py::CLAIM_CHECKS`，任一项 FAIL 即 FAIL | `engine/loop.py` §claim |
 | 10 | 完成判定由外部命令裁决，不由模型口述 | `done_when` 返回 0 才允许 `adopted`；否则 rc=2 | `Plugins/ops/skills/op-optimize/SKILL.md` §七；`loop.py::cmd_verify` |
 | 11 | judge 生成/校准失败必须 fail-closed | `judge.py` 生成不出 → `rc=2`，且不写 `tolerance.json` | `engine/judge.py` 文件头；`engine/JUDGE-CONTRACT.md` |
 | 12 | `run` 永不拒绝，`claim` 才拦 | 约束面是断言面：探索实验可跑，但没过的记录不能升级成结论 | `loop.py::claim_gate` 注释 |
-| 13 | 索引必须与真相源一致 | `op-atlas/validate.py` E1–E8；CI 里 `sync_index.py --check` + `gen_gaps.py --check` | `docs/ENGINE.md`；`.github/workflows/ci.yml` |
+| 13 | 索引必须与真相源一致 | `op-atlas/validate.py` E1–E8；CI 里 `sync_index.py --check` + `gen_gaps.py --check` | `docs/architecture/ENGINE.md`；`.github/workflows/ci.yml` |
 | 14 | 端到端链路必须串跑，不能只验单层 | `scripts/smoke_e2e.py` 六步：候选 → 出数 → 主仓 ledger → 证据 → claim → 计分器；CI 的 DCU runner 跑它 | `scripts/smoke_e2e.py` 文件头；`.github/workflows/ci.yml` |
 
 ---
@@ -285,11 +297,11 @@ tookit-skills/
 
 | 想知道 | 去哪 |
 |---|---|
-| 哪些代码属于引擎、谁可以依赖谁 | `docs/ENGINE.md` |
+| 哪些代码属于引擎、谁可以依赖谁 | `docs/architecture/ENGINE.md` |
 | 按「我要干什么」找文件 | `docs/CODE_MAP.md` |
-| 完整用法、三种驱动方式、常见坑 | `docs/HOW-TO-USE.md` |
-| 交给评测方怎么测 | `docs/OPBENCH-USAGE.md` |
-| 技术债 D1–D11 | `docs/DEBT.md` |
+| 完整用法、三种驱动方式、常见坑 | `docs/operations/HOW-TO-USE.md` |
+| 交给评测方怎么测 | `docs/operations/OPBENCH-USAGE.md` |
+| 技术债 D1–D11 | `docs/judgment/DEBT.md` |
 | 历史决策 | `updates/engineering-iteration/roadmap-history/` |
 
 

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """`engine/nextstep.py` 12 类 task_type 判定器的产物链用例。
 
-规格 = `docs/ARCH-COORDINATOR.md` §3。每个 task_type 声明三件事：
+规格 = `docs/architecture/ARCH-COORDINATOR.md` §3。每个 task_type 声明三件事：
 **消费哪个产物 / 跑什么命令 / 产出哪个产物**；判定规则只有两条：
 
   ① 上游产物不存在 → 该 task 不可达（`blocked_by` 非空，不许跳步）

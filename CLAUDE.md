@@ -2,7 +2,7 @@
 
 ## 第一件事：做算子优化，从这里进
 
-**唯一入口：`Plugins/ops/skills/op-optimize`**（子工具速查、六步建卡、`dcu-orchestrator` 的区别见 `docs/HOW-TO-USE.md` §八）。
+**唯一入口：`Plugins/ops/skills/op-optimize`**（子工具速查、六步建卡、`dcu-orchestrator` 的区别见 `docs/operations/HOW-TO-USE.md` §八）。
 
 ---
 
@@ -12,7 +12,7 @@
 2. **任何「快了多少」必须同批 base 测量 + `measure_mode=event_isolated`**——孤立单跑的数字会混进机器漂移。
 3. **新卡登记用 `scripts/card_sync.py`**，别手工补 5 个位置。
 
-> 三条的「为什么」与实测（六道门清单、24%→1.7%、5 个位置）见 `docs/HOW-TO-USE.md` §八。
+> 三条的「为什么」与实测（六道门清单、24%→1.7%、5 个位置）见 `docs/operations/HOW-TO-USE.md` §八。
 
 ---
 
@@ -34,7 +34,7 @@
 
 ## 目录导航
 
-本文件 + `Plugins/ops/skills/op-optimize/SKILL.md` 起步；完整用法 `docs/HOW-TO-USE.md`，架构边界 `docs/ENGINE.md`，技术债 D1–D24 `docs/DEBT.md`，历史决策 `updates/engineering-iteration/roadmap-history/`，交给评测方 `docs/OPBENCH-USAGE.md`，其他 DCU 域 `AGENTS.md`。
+本文件 + `Plugins/ops/skills/op-optimize/SKILL.md` 起步；完整用法 `docs/operations/HOW-TO-USE.md`，架构边界 `docs/architecture/ENGINE.md`，技术债 D1–D24 `docs/judgment/DEBT.md`，历史决策 `updates/engineering-iteration/roadmap-history/`，交给评测方 `docs/operations/OPBENCH-USAGE.md`，其他 DCU 域 `AGENTS.md`。
 
 ---
 
@@ -46,4 +46,4 @@ python3 -I Plugins/ops/op-atlas/validate.py --atlas Plugins/ops/op-atlas   # 卡
 python3 -I scripts/card_sync.py --check             # 5 个登记位置一致性
 ```
 
-**改 schema 前先跑** `python3 -I scripts/check_schema_fields.py <文件> --field <新字段名>`（同一个错犯过三次，见 `docs/HOW-TO-USE.md` §八）。
+**改 schema 前先跑** `python3 -I scripts/check_schema_fields.py <文件> --field <新字段名>`（同一个错犯过三次，见 `docs/operations/HOW-TO-USE.md` §八）。

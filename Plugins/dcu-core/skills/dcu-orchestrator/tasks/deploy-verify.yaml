@@ -17,7 +17,7 @@ task:
     - "逐条对比输出（token 级 / 数值容差），记录不一致样本。"
     - "存在不一致时按 dcu-vllm-precision 收敛定位（逐层 cos 对比 → 层内钻取），把结论写入结果。"
     - "把对比结论写入 runs/model-deploy/verify/result.json。"
-    - "沉淀：验证通过后，按 `data/product-matrix/README.md`（只读模板）把「模型×框架×卡型」方案卡片记入用户知识库 `~/.config/dcu-toolkit/kb/solution/`（遵循 `docs/STANDARDS.md` 脱敏红线，性能数据用相对倍数/百分比，不留内部实测绝对值）。"
+    - "沉淀：验证通过后，按 `data/product-matrix/README.md`（只读模板）把「模型×框架×卡型」方案卡片记入用户知识库 `~/.config/dcu-toolkit/kb/solution/`（遵循 `docs/judgment/STANDARDS.md` 脱敏红线，性能数据用相对倍数/百分比，不留内部实测绝对值）。"
 
   # 产物契约：path + fingerprint[]
   evidence:

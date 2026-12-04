@@ -3,6 +3,19 @@
 > 写给**用的人**（不是改代码的人）。改代码看 `updates/handoff/HANDOFF-2026-11-25.md`。
 > 本文回答三件事：从哪进、怎么驱动、什么时候该找别的东西。
 
+**目录**
+
+- [零、一句话记住这个](#零一句话记住这个)
+- [一、从哪进 —— 唯一入口是 `Plugins/ops/skills/op-optimize`](#一从哪进--唯一入口是-pluginsopsskillsop-optimize)
+- [二、怎么驱动 —— 三种用法，按 token 成本排](#二怎么驱动--三种用法按-token-成本排)
+- [三、一个算子从零到有结论 —— 六步](#三一个算子从零到有结论--六步)
+- [四、什么时候该找别的东西](#四什么时候该找别的东西)
+- [五、三个最容易踩的坑（用的时候会碰到）](#五三个最容易踩的坑用的时候会碰到)
+- [六、怎么判断「这套东西是好的」](#六怎么判断这套东西是好的)
+- [六点五、如果是要交给评测方测](#六点五如果是要交给评测方测)
+- [七、速查表](#七速查表)
+- [八、展开说明（从 `CLAUDE.md` 搬出的原文）](#八展开说明从-claudemd-搬出的原文)
+
 ---
 
 ## 零、一句话记住这个
@@ -21,7 +34,7 @@
 
 例外只有两种：
 - 你要**自己跑脚本** → §二 用法 C
-- 你要**测这套东西** → `docs/OPBENCH-USAGE.md`
+- 你要**测这套东西** → `docs/operations/OPBENCH-USAGE.md`
 
 ---
 
@@ -212,8 +225,8 @@ python3 -I scripts/card_sync.py --check           # 只查（CI 用）
 | 看语言该怎么选 | `scripts/lang_select.py --card <卡>` |
 | 建新卡 | `scripts/op_bootstrap.py --name ...` |
 | 登记/同步 5 个位置 | `scripts/card_sync.py --card <卡>` |
-| 查技术债 | `docs/DEBT.md`（D1–D11） |
-| 查架构边界 | `docs/ENGINE.md` |
+| 查技术债 | `docs/judgment/DEBT.md`（D1–D11） |
+| 查架构边界 | `docs/architecture/ENGINE.md` |
 | 查历史决策 | `updates/engineering-iteration/roadmap-history/` |
 
 ---
@@ -296,9 +309,9 @@ python3 -I scripts/check_schema_fields.py <文件> --field <新字段名>
 | 我要… | 去哪 |
 |---|---|
 | 用这套东西做优化 | **本文件 + `Plugins/ops/skills/op-optimize/SKILL.md`** |
-| 完整用法（三种驱动方式、常见坑） | `docs/HOW-TO-USE.md` |
-| 架构边界（哪些代码属于引擎） | `docs/ENGINE.md` |
-| 技术债（D1–D11，每条都有机器判据） | `docs/DEBT.md` |
+| 完整用法（三种驱动方式、常见坑） | `docs/operations/HOW-TO-USE.md` |
+| 架构边界（哪些代码属于引擎） | `docs/architecture/ENGINE.md` |
+| 技术债（D1–D11，每条都有机器判据） | `docs/judgment/DEBT.md` |
 | 历史决策为什么那么定 | `updates/engineering-iteration/roadmap-history/` |
-| 交给评测方测 | `docs/OPBENCH-USAGE.md` |
+| 交给评测方测 | `docs/operations/OPBENCH-USAGE.md` |
 | 其他 DCU 域（环境/推理/故障排查） | `AGENTS.md` |

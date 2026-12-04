@@ -12,7 +12,7 @@
   G · 测量只能走 engine/loop.py：绕过它直接跑 `bench/ab.py` / `acc_probe.py` ⇒ 拦
   H · 优化类实验前必须有已归类的 `roofline.json`；`direction=baseline` 首轮豁免
 
-分层（见 docs/TESTING.md）：
+分层（见 docs/judgment/TESTING.md）：
   L0（本文件）问「规矩判得对不对」——直接调检查函数；
   L1（test_hook_protocol.py）问「按 Claude Code 的 stdin/退出码协议接得对不对」；
   L2（test_hook_assembly.py）问「装配到臂里是不是真的挂上了、真的能拦」。

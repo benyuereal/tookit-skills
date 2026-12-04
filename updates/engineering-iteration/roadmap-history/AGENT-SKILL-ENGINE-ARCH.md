@@ -40,7 +40,7 @@ memory/                              ← 数据，不是服务
 
 也就是说：物理位置对了，职责还没拆。现在的 engine/loop.py 里其实还是那 1955 行的大文件，state、judge、measure_mode 都裹在里面。
 
-边界规则（写在 docs/ENGINE.md 里）
+边界规则（写在 docs/architecture/ENGINE.md 里）
 engine  →  可 import data、可调 skill/bench、可读写 memory
 data    →  纯 YAML，不许 import 任何代码
 skill   →  不许 import engine（skill 不知道谁在调度它）

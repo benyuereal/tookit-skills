@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>流程与标准作业</title>
+<style>
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;background:#FCFCFC;}
+  body{background:#FCFCFC;color:#111;font-family:"DejaVu Sans", Verdana, "Helvetica Neue", Arial, sans-serif;font-size:15px;line-height:1.55;}
+  .wrap{max-width:1140px;margin:0 auto;padding:26px 22px 70px;}
+  h1{font-size:25px;line-height:1.25;margin:0 0 8px;}
+  .lead{font-size:14.5px;margin:0 0 20px;max-width:88ch;}
+  nav.crumbs{border:2px solid #53524E;border-radius:7px;background:#F2F1EC;
+             padding:9px 14px;margin:0 0 22px;font-size:13.5px;color:#3C3B38;}
+  nav.crumbs a{color:#3C3B38;text-decoration:none;border-bottom:2px solid #53524E;}
+  nav.crumbs .sep{margin:0 8px;color:#8A8983;}
+  .grid{display:flex;flex-wrap:wrap;gap:16px;align-items:stretch;}
+  .card{border:2px solid;border-radius:7px;padding:13px 16px 14px;
+        display:flex;flex-direction:column;flex:1 1 330px;min-width:300px;}
+  .card.wide{flex:1 1 100%;}
+  .card h2{font-size:16.5px;line-height:1.28;margin:0 0 7px;}
+  .card h2 .n{font-weight:normal;font-size:12.5px;opacity:.75;margin-right:7px;}
+  .card p{margin:0 0 9px;font-size:13.5px;line-height:1.5;}
+  .card ul{margin:0 0 12px;padding-left:17px;font-size:12.8px;line-height:1.62;}
+  .card li{margin:1px 0;}
+  .card .foot{margin-top:auto;display:flex;justify-content:space-between;
+              align-items:center;gap:10px;font-size:12.5px;}
+  .pill{display:inline-block;border:2px solid;border-radius:7px;padding:2px 11px;
+        text-decoration:none;font-weight:bold;font-size:12.5px;white-space:nowrap;}
+  .tags{font-size:12.5px;opacity:.78;}
+  .sec{margin:32px 0 12px;font-size:16.5px;font-weight:bold;padding-left:12px;
+       border-left:7px solid;line-height:1.4;}
+  .tablewrap{border:2px solid;border-radius:7px;overflow:hidden;margin:0 0 22px;}
+  table{border-collapse:collapse;width:100%;font-size:13.5px;}
+  th,td{text-align:left;padding:8px 12px;border-bottom:1px solid;}
+  th{font-weight:bold;border-bottom:2px solid;}
+  tr:last-child td{border-bottom:none;}
+  td.d{white-space:nowrap;font-variant-numeric:tabular-nums;}
+  .tablewrap a{text-decoration:none;border-bottom:2px solid currentColor;}
+  details{border:2px solid;border-radius:7px;padding:10px 16px;margin:0 0 18px;}
+  summary{cursor:pointer;font-weight:bold;font-size:14px;}
+  details .inner{margin-top:10px;font-size:13px;line-height:1.95;
+                 max-height:520px;overflow:auto;}
+  details .inner a{text-decoration:none;border-bottom:1px solid currentColor;}
+  details .inner .m{font-weight:bold;margin:10px 0 2px;}
+  footer{margin-top:36px;padding-top:14px;border-top:2px solid #53524E;
+         font-size:12.5px;color:#5A5955;}
+</style>
+</head>
+<body>
+<div class="wrap">
+<nav class="crumbs"><a href="../INDEX.html">文档站首页</a><span class="sep">/</span><span>流程与标准作业</span></nav>
+<h1>流程与标准作业</h1>
+<p class="lead">怎么把活干完：从需求到交付的标准动作、每步的规格与证据要求、预算不够时分段跑。</p>
+<p class="lead" style="color:#15308B">本区 4 篇。点卡片右下角「打开 .md」看正文。</p>
+<div class="grid">
+<div class="card " style="background:#E3EFFD;border-color:#15308B">
+  <h2 style="color:#15308B"><span class="n">OPTIMIZATION-SOP.md</span></h2>
+  <p style="color:#15308B">8 步闭环：先定位、再换库、后改码；每步留证据，没证据的数不进结论</p>
+  <ul><li>0. 三条铁律</li><li>1. 八步闭环总图</li><li>2. 每步规格</li><li>3. 常见误区（照抄外部参考 + 本项目实测）</li></ul>
+  <div class="foot" style="color:#15308B"><span class="tags">347 行 · 7 节</span><a class="pill" style="color:#15308B" href="OPTIMIZATION-SOP.md">打开 .md</a></div>
+</div>
+<div class="card " style="background:#E3EFFD;border-color:#15308B">
+  <h2 style="color:#15308B"><span class="n">WORKFLOW.md</span></h2>
+  <p style="color:#15308B">14 步工作流图 + 7 类语义配色规范（颜色取自参考图像素采样）</p>
+  <ul><li>一、为什么要重做这张图</li><li>二、参考图配色（像素采样值，不许改）</li><li>三、两条晋升阶梯（业主指定必须画出来）</li><li>四、我们的 14 步 → 颜色归类</li></ul>
+  <div class="foot" style="color:#15308B"><span class="tags">199 行 · 7 节</span><a class="pill" style="color:#15308B" href="WORKFLOW.md">打开 .md</a></div>
+</div>
+<div class="card " style="background:#E3EFFD;border-color:#15308B">
+  <h2 style="color:#15308B"><span class="n">STAGED-ATTEMPT.md</span></h2>
+  <p style="color:#15308B">900s 单轮跑不完全流程 → 三段接力 attempt 的设计规格</p>
+  <ul><li>1. 三段定义</li><li>2. S0 自检（进 S1 之前，120s）</li><li>3. 状态传递（段间靠这四样）</li><li>4. 账本必须新增三个字段</li></ul>
+  <div class="foot" style="color:#15308B"><span class="tags">117 行 · 7 节</span><a class="pill" style="color:#15308B" href="STAGED-ATTEMPT.md">打开 .md</a></div>
+</div>
+<div class="card " style="background:#E3EFFD;border-color:#15308B">
+  <h2 style="color:#15308B"><span class="n">BRIEF.md</span></h2>
+  <p style="color:#15308B">卡的 knowledge/brief.md 规格：人工区写死、机器区每次重算、同状态逐字节相同</p>
+  <ul><li>1. 为什么需要它（实测数据）</li><li>2. 分区契约（唯一契约，改这里之前先读）</li><li>3. 四个 auto 区各写什么</li><li>4. 幂等（为什么同状态两次逐字节相同）</li></ul>
+  <div class="foot" style="color:#15308B"><span class="tags">283 行 · 10 节</span><a class="pill" style="color:#15308B" href="BRIEF.md">打开 .md</a></div>
+</div>
+</div>
+<footer>
+本页是静态索引：零外链、无 CDN / 外部字体 / 外部脚本，双击即可离线打开。
+正文仍是仓库里的 Markdown（审计轨迹），HTML 只负责导航与检索。
+</footer>
+</div>
+</body>
+</html>

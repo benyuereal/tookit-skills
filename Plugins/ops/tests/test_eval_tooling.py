@@ -8,7 +8,7 @@
   ③ 可发现性：带 evals 的 skill 必须能向上找到插件根（缺 `.claude-plugin/plugin.json`
      时 `claude -p --plugin-dir` 根本挂不上，动态评测会静默变「0 命中」）；
   ④ description 静态门：有 evals 的 skill 必须同时写「触发条件」与「不适用反例」
-     （docs/STANDARDS.md），否则模型只能靠猜决定拉不拉。
+     （docs/judgment/STANDARDS.md），否则模型只能靠猜决定拉不拉。
 """
 import json
 import sys

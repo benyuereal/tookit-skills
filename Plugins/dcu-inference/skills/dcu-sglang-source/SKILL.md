@@ -145,7 +145,7 @@ python3 -m sglang.launch_server --model <model> --attention-backend dcu_mla --tp
 
 ## 离线参考代码（DTK 镜像内，未随本包分发）
 
-海光 SGLang 0.5.12(+g9a3a3e5f9) 海光 fork 的 DCU 专属适配源码位于 DTK26.04 镜像（`dsv4-flash-<ver>` 系列）容器内 `/usr/local/lib/python3.10/dist-packages/sglang`，**未随本包分发**（上游代码合规红线见 `../_dcu-toolkit-shared/docs/STANDARDS.md`）。需要查看原文时自行 `docker cp <容器>:/usr/local/lib/python3.10/dist-packages/sglang <目标目录>` 抽取，保持源码原样。
+海光 SGLang 0.5.12(+g9a3a3e5f9) 海光 fork 的 DCU 专属适配源码位于 DTK26.04 镜像（`dsv4-flash-<ver>` 系列）容器内 `/usr/local/lib/python3.10/dist-packages/sglang`，**未随本包分发**（上游代码合规红线见 `../_dcu-toolkit-shared/docs/judgment/STANDARDS.md`）。需要查看原文时自行 `docker cp <容器>:/usr/local/lib/python3.10/dist-packages/sglang <目标目录>` 抽取，保持源码原样。
 
 > 本节只记录源码位置与结构，不内联长代码、不存性能基线/逐行日志。
 

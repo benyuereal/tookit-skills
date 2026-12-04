@@ -165,5 +165,5 @@ CLAUDE.md 写反了         → agent 有 skill 也不想加载（关键约束�
 | `eee1256`（opbench）| **CLAUDE.md 重写：第 0 步加载 skill** |
 | `4792e4e` | `hooks/gate_check.py` |
 | `59cd968` | 4 个 SKILL.md name 修复 + `check_skill_names.py` |
-| `dd2d7fa` | L0/L1/L2 分层测试 100 用例 + `docs/TESTING.md` |
-| `3eb4ec3` | `docs/SKILL-DESIGN.md` |
+| `dd2d7fa` | L0/L1/L2 分层测试 100 用例 + `docs/judgment/TESTING.md` |
+| `3eb4ec3` | `docs/architecture/SKILL-DESIGN.md` |

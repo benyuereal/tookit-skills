@@ -3,6 +3,15 @@
 > **这一层是「怎么把算子压到硬件顶」的完整手段集合。**
 > 入口只有这一个文件 —— 想知道某个阶段做什么、什么条件必须停，看这里分流。
 
+← [文档站首页](../README.md) · 浏览器版：[index.html](index.html) · 全局索引：[../INDEX.html](../INDEX.html)
+
+**目录**
+
+- [一张图（两条独立轴）](#一张图两条独立轴)
+- [三份规格（对应三个模块）](#三份规格对应三个模块)
+- [三条硬纪律（跨三份规格）](#三条硬纪律跨三份规格)
+- [历史](#历史)
+
 ## 一张图（两条独立轴）
 
 ```
@@ -38,8 +47,8 @@ P4 创新算法（重定义物化边界）
 
 | 文档 | 关系 |
 |---|---|
-| [`../OPTIMIZATION-SOP.md`](../OPTIMIZATION-SOP.md) | **流程** SOP（8 步闭环）；阶梯是「每一步里面能用的手段」|
-| [`../JUDGMENT-TABLE.md`](../JUDGMENT-TABLE.md) | 状态 → action 的 17 行判定表 |
+| [../workflow/OPTIMIZATION-SOP.md](../workflow/OPTIMIZATION-SOP.md) | **流程** SOP（8 步闭环）；阶梯是「每一步里面能用的手段」|
+| [../judgment/JUDGMENT-TABLE.md](../judgment/JUDGMENT-TABLE.md) | 状态 → action 的 17 行判定表 |
 | [`../../Plugins/ops/skills/op-hip-compile/references/build-recipes.md`](../../Plugins/ops/skills/op-hip-compile/references/build-recipes.md) | HIP/CUDA 编译配方（含 hbird-gemm 的 aicc 调优 flag）|
 
 ## 三条硬纪律（跨三份规格）

@@ -51,7 +51,7 @@ kind: knowledge
 | `dcu-skill-router` | DCU 全部 skills 总入口路由 | 先查路由表再进具体 skill |
 | `dcu-skill-on-device-verification` | 技能库真机验证 / 哪些技能能在设备上实跑 / 技能内容准确性核对（分层 A-E + 验证循环 + 双版本对照定性；包根平铺，跨域方法论） | ✅ |
 | `inference/dcu-inference-infra` | 推理 infra 子域路由器 | 总入口，按场景分发 |
-| `inference/dcu-inference-infra-skill-builder` | 推理 infra 子域 skill 构建器（版本拆分/新增维护/包根一致性自检） | 新增/维护 infra 子域 skill（**未随本包分发**；包内替代：按 `../_dcu-toolkit-shared/docs/STANDARDS.md` + `inference/dcu-inference-infra` 约定直接新增） |
+| `inference/dcu-inference-infra-skill-builder` | 推理 infra 子域 skill 构建器（版本拆分/新增维护/包根一致性自检） | 新增/维护 infra 子域 skill（**未随本包分发**；包内替代：按 `../_dcu-toolkit-shared/docs/judgment/STANDARDS.md` + `inference/dcu-inference-infra` 约定直接新增） |
 | `perf/dcu-inference-optimization` | 通用推理优化方法论 | CNN/Transformer/LSTM 推理提速 |
 | `inference/dcu-vllm-source` | vLLM 各版本源码适配索引（合并 0.15/0.18/0.21/0.23/0.26） | 按目标版本查结构 |
 | `inference/dcu-vllm-hcu-source` | vllm-hcu 插件 patch 层源码（105 patch + HCUPlatform + 模块交换，0.21+ 时代独立包） | 查 0.21+ vLLM DCU 适配落点 / patch 机制 |

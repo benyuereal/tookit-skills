@@ -25,7 +25,7 @@
  M Plugins/ops/hooks/test_hook_protocol.py
  M Plugins/ops/tests/test_nextstep.py
  M Plugins/ops/tests/test_ops_gate.py
- M docs/ARCH-COORDINATOR.md
+ M docs/architecture/ARCH-COORDINATOR.md
  M scripts/opgate_checks.py
 ?? Plugins/ops/hooks/test_ops_gate_rules.py
 ?? Plugins/ops/tests/test_nextstep_12.py
@@ -370,7 +370,7 @@ rc=1
 - `Plugins/ops/tests/test_doc_links.py`：**8 passed**（文档链接一致性测试本身通过）。
 - `python3 -I scripts/card_sync.py --check`：`✓ 5 个位置一致`（CLAUDE.md 说的「新卡登记 5 个位置」一致性检查通过）。
 
-> 说明：本审计自己的启发式扫描还发现 36 处「根文档提到但脚本不存在」、86 处「插件 skill 文档相对路径」；逐条核对后绝大多数是 (a) `updates/handoff` 历史记录里**正在描述**某个死链（如 `docs/DEBT.md:10` 明写「`scripts/ab.py` 不存在」）、或 (b) skill 包内相对路径／上游仓库脚本。以仓库自己的 `doc_cmd_check` 基线为准更准确，故主结论采用它。
+> 说明：本审计自己的启发式扫描还发现 36 处「根文档提到但脚本不存在」、86 处「插件 skill 文档相对路径」；逐条核对后绝大多数是 (a) `updates/handoff` 历史记录里**正在描述**某个死链（如 `docs/judgment/DEBT.md:10` 明写「`scripts/ab.py` 不存在」）、或 (b) skill 包内相对路径／上游仓库脚本。以仓库自己的 `doc_cmd_check` 基线为准更准确，故主结论采用它。
 
 ---
 

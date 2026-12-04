@@ -85,7 +85,7 @@ for M in (8, 16, 24, 32):
 - 不是 `Traits_Block_M_64`（该模板未被使用）
 - 不是设备绑定方式（用 `HIP_VISIBLE_DEVICES` 重映射仍崩）
 
-未查方向见 `docs/DEBT.md` 的 D22。
+未查方向见 `docs/judgment/DEBT.md` 的 D22。
 
 **注意**：GLM-5.3 线上配置就是 `num_attention_heads=64`，
 所以这条路径是**生产主路径**，不是测试形状。

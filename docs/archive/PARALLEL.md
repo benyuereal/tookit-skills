@@ -15,7 +15,7 @@
 | agent-1 GEMM 卡重写 | `Plugins/ops/op-atlas/cards/gemm-bf16.yaml` · `gemm-fp8.yaml` · `gemm-int8.yaml` · `perf/gemm-*.json` | 15:45 | 待启动 |
 | agent-2 融合算子 I1-I4 | `Plugins/ops/op-atlas/cards/fusion-*.yaml`（新建 4 张）· `perf/fusion-*.json` | 15:45 | 待启动 |
 | agent-3 三个真缺 + FP8 链 | `cards/batched-gemm.yaml` · `dequant-fp8-w4.yaml` · `gemm-swiglu-epilogue.yaml` · `cards/quant-per-token.yaml` | 15:45 | 待启动 |
-| agent-4 constants + 调优规则 | `Plugins/ops/skills/op-roofline/constants.yaml` · `docs/STANDARDS.md` | 15:45 | 进行中 |
+| agent-4 constants + 调优规则 | `Plugins/ops/skills/op-roofline/constants.yaml` · `docs/judgment/STANDARDS.md` | 15:45 | 进行中 |
 
 ## 第 2 批（16:20 起）—— 代码质量，与第 1 批**路径不重叠**
 
@@ -24,7 +24,7 @@
 | **主线程 P0-1** | `Plugins/ops/skills/op-rmsnorm-fused/tests/test_adapter.py` · `Plugins/ops/hooks/ops_gate.py` · `Plugins/ops/skills/op-optimize/loop.py` | 16:20 | 进行中 |
 | agent-Q2 except 分类 | `scripts/rank_impls.py` · `scripts/opcheck.py` · `Plugins/ops/op-atlas/validate.py` | 16:20 | 待启动 |
 
-**第 2 批不许碰**（第 1 批在改）：`cards/*.yaml` · `perf/*.json` · `constants.yaml` · `docs/STANDARDS.md`
+**第 2 批不许碰**（第 1 批在改）：`cards/*.yaml` · `perf/*.json` · `constants.yaml` · `docs/judgment/STANDARDS.md`
 
 ---
 

@@ -4,6 +4,19 @@
 > 但**不是照抄**：我们已经有 70 个脚本 + 24 个引擎模块 + 176 个测试文件，
 > 所以这份文档的重点是"我们的东西怎么按三层分离重组"，而不是"从零建一个 skill"。
 
+**目录**
+
+- [一、设计理念：三层分离](#一设计理念三层分离)
+- [二、目录结构（对照）](#二目录结构对照)
+- [三、Skill 本体：编号工作流 + 产物链](#三skill-本体编号工作流--产物链)
+- [四、脚本清单（对照业主方案）](#四脚本清单对照业主方案)
+- [五、Hook 配置（已落地）](#五hook-配置已落地)
+- [六、references 组织](#六references-组织)
+- [七、⚠️ 当前最大问题：CLAUDE.md 写反了](#七-当前最大问题claudemd-写反了)
+- [八、测试验证方案（L0–L3）](#八测试验证方案l0l3)
+- [九、落地路线（下一步）](#九落地路线下一步)
+- [十、一句话](#十一句话)
+
 ---
 
 ## 一、设计理念：三层分离
@@ -55,7 +68,7 @@ Plugins/ops/
 ├── references/                   按 skill 分（每个 skill 自带 references/）
 │   ├── implementations/          ✅ 参照实现 registry（今天新建，11 条）
 │   └── …
-└── tests/                        L0/L2 混合（见 docs/TESTING.md）
+└── tests/                        L0/L2 混合（见 docs/judgment/TESTING.md）
 ```
 
 **关键差异**：
@@ -92,7 +105,7 @@ Claude Code 会**静默丢弃** `name` 与目录名不一致的 skill：不报�
 
 ### 3.2 正文：12 类 task_type + 产物链
 
-我们的编号工作流不是 Step 1→8，而是**12 类 task_type**（见 `docs/ARCH-COORDINATOR.md`）：
+我们的编号工作流不是 Step 1→8，而是**12 类 task_type**（见 `docs/architecture/ARCH-COORDINATOR.md`）：
 
 | # | task_type | 上游产物（消费）| 命令 | 下游产物（产出）|
 |---|---|---|---|---|
@@ -249,7 +262,7 @@ CLAUDE.md 必须改成：
 
 ## 八、测试验证方案（L0–L3）
 
-**详细版在 `docs/TESTING.md`**（今天新建，`dd2d7fa`）。这里只列摘要：
+**详细版在 `docs/judgment/TESTING.md`**（今天新建，`dd2d7fa`）。这里只列摘要：
 
 | 层 | 测什么 | 调模型 | 成本 | 我们的覆盖 |
 |---|---|---|---|---|

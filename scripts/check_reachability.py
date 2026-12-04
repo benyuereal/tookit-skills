@@ -263,7 +263,7 @@ def build_cases(tmp: Path):
     cases.append(("fix", d, "唯一候选缺字段，应给修复路径", None))
 
     # ══════════════════════════════════════════════════════════════════
-    # 判定表逐行用例（docs/JUDGMENT-TABLE.md 行 0–16）
+    # 判定表逐行用例（docs/judgment/JUDGMENT-TABLE.md 行 0–16）
     #
     # 用例名自带行号：`行0·地板贴底`。跑 `--rows` 只跑这一组。
     # 每条都用 `_mini` 的最小构造 —— 只放该行判定要读的产物，避免

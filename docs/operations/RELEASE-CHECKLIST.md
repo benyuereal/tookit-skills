@@ -1,7 +1,15 @@
 # 发版检查清单
 
-> 评测框架能自动证明的只有「路由」和「要点/错话」（`docs/EVALS.md`）。
+> 评测框架能自动证明的只有「路由」和「要点/错话」（`docs/judgment/EVALS.md`）。
 > 本清单收的是**框架不背、但发版前必须人做一遍**的事。逐条勾，结果记进 `CHANGELOG.md` 或 KB 台账。
+
+**目录**
+
+- [一、静态门（必须全绿，跑一遍约 10 秒）](#一静态门必须全绿跑一遍约-10-秒)
+- [二、动态路由抽检（改动过的 skill，`--repeat 3`）](#二动态路由抽检改动过的-skill--repeat-3)
+- [三、上机验证（L3，需要空闲 DCU）](#三上机验证l3需要空闲-dcu)
+- [四、版本与留痕](#四版本与留痕)
+- [五、发布后](#五发布后)
 
 ## 一、静态门（必须全绿，跑一遍约 10 秒）
 
@@ -18,7 +26,7 @@ bash scripts/install_sync_selftest.sh           # 安装清单式增量同步
 python3 scripts/skill_eval.py --skill <改过的 skill> --repeat 3 --jobs 3
 ```
 
-- 3/3 才算稳；`FLAKY` 不算过，`未拉起` 属内容问题（见 `docs/EVALS.md` §四）。
+- 3/3 才算稳；`FLAKY` 不算过，`未拉起` 属内容问题（见 `docs/judgment/EVALS.md` §四）。
 - 通过率与红项写进 `CHANGELOG.md`，别只留在终端里。
 
 ## 三、上机验证（L3，需要空闲 DCU）

@@ -72,8 +72,8 @@ op-optimize（入口：定口径 → 复现基线 → 定位瓶颈 → 列候选
 2. 任何「快了多少」必须同批 base 测量 + `measure_mode=event_isolated`
 3. 新卡登记用 `scripts/card_sync.py`，别手工补 5 个位置
 
-**给人看的完整用法**：`docs/HOW-TO-USE.md`
-**给评测方看的**：`docs/OPBENCH-USAGE.md`
+**给人看的完整用法**：`docs/operations/HOW-TO-USE.md`
+**给评测方看的**：`docs/operations/OPBENCH-USAGE.md`
 
 > 完整路由表见仓库根 `SKILL.md`（包级总入口）与 `dcu-skill-router`。
 

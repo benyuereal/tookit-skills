@@ -30,13 +30,13 @@
 - **`dcu-op-optimization` 顶部加「定位声明」**：明确它是方法学导读、不定义判定标准；判定/口径/天花板
   分别归 `op-gate` / `op-bench` / `op-roofline`；文末 `candidates.jsonl` 标为历史遗留，现行格式是
   `op-optimize` 的 `candidates.yaml`。原有内容（微基准 roofline 五步、踩坑、配方）保留不动。
-- 规模数字更正：`SKILL.md`、`README.md`、`docs/EVALS.md`、`HANDOFF.md` 的 144 → **146**（141 顶层 + 5 嵌套）。
-- **`scripts/skill_eval.py`（evals 动态执行器）+ `docs/EVALS.md`**：把 `evals/evals.json` 真的跑起来——
+- 规模数字更正：`SKILL.md`、`README.md`、`docs/judgment/EVALS.md`、`HANDOFF.md` 的 144 → **146**（141 顶层 + 5 嵌套）。
+- **`scripts/skill_eval.py`（evals 动态执行器）+ `docs/judgment/EVALS.md`**：把 `evals/evals.json` 真的跑起来——
   每条用例在独立临时 cwd 起 `claude -p`，**挂仓内全部插件**（路由本来就发生在全库之间），并隔离
   `CLAUDE_CONFIG_DIR` 让 `~/.claude/skills` 里的已安装旧副本不参与竞争（不隔离时测的是上次 install 的描述，
   改工作区 `SKILL.md` 对结果没有影响）；`--judge` 可再加一层内容评分，`--no-isolate` 用于复现用户现场。
   默认只判路由（最客观、最便宜），`--list` / `--skill` / `--case`（只重跑失败项）/ `--domain` / `--jobs` / `--json` / `--dry-run` 覆盖日常用法。
-  不进 CI（烧 token），命令、读法与失败修法见 `docs/EVALS.md`。
+  不进 CI（烧 token），命令、读法与失败修法见 `docs/judgment/EVALS.md`。
 - **ops 五个方法论 skill 补 evals（各 3 true + 2 false）**：`op-contract` / `op-bench` / `op-gate` /
   `op-optimize` / `op-profiling`。这五个边界最近（「怎么量」「怎么判」「怎么持续优化」互相抢活），
   false 用例取同域最近邻，正好压测路由。
@@ -71,9 +71,9 @@
   静态门校验：只能出现在 true 用例、`re:` 需可编译、纯文本条目 ≥4 字（写错话不写关键词）。
   已配两处真实禁令：`dcu-ssh-t1`（`sshpass -p <pw>`）、`op-profiling-t2`（`TA_* 取平均` /
   首次 launch 数据直接用）。上机验证过不误报：真实回答写的是「绝不能出现在 `sshpass -p` 里」「不是取平均」。
-- **`docs/RELEASE-CHECKLIST.md`**：评测框架不背的那部分——静态门、`--repeat 3` 动态抽检、上机跑
+- **`docs/operations/RELEASE-CHECKLIST.md`**：评测框架不背的那部分——静态门、`--repeat 3` 动态抽检、上机跑
   `opverify` / `opcheck` / `bench`、版本与留痕、装后抽检，逐条可勾。
-- **`docs/EVALS.md` §六点五「能力四级阶梯」**：L0 路由 → L1 要点/错话 → L2 产物判定 → L3 上机。
+- **`docs/judgment/EVALS.md` §六点五「能力四级阶梯」**：L0 路由 → L1 要点/错话 → L2 产物判定 → L3 上机。
   **L2 明确暂缓**，并写明重新评估的触发条件（第 3 个有可判定产物的 skill，或一次「产出物不能用」的事故）；
   L3 不进框架，归发版清单。
 
@@ -83,17 +83,17 @@
   **拉错**（邻居抢走——描述问题）/ **误拉**（false 用例被触发——描述过宽），三类修法不同。
   `--json` 里每例保留 `runs[]` 原始尝试。首个用它下的结论：`op-optimize-t2` 连跑 3 次 **1/3**
   （两次 `未拉起`），确认是「模型认为通用知识够答」，不是描述没写清——留作内容侧待办。
-- **路由评测第二轮：按实测结果修描述与用例**（把 `docs/EVALS.md` 的「抓手」规则真正落进用例）。
+- **路由评测第二轮：按实测结果修描述与用例**（把 `docs/judgment/EVALS.md` 的「抓手」规则真正落进用例）。
   描述侧：`humanize-rlcr` 1.0.1（不适用：单算子 loop 走 op-optimize）、`dcu-op-optimization` 1.2.3
   （方法学总纲；单算子循环→op-optimize、四闸判定→op-gate）、`dcu-hipprof` 1.0.1（只负责采集，读 PMC 归因→op-profiling）、
   `op-profiling` 1.0.3（首句改为「PMC 采回来怎么读」，采/算/判三分）、`dcu-ssh` 1.1.6（首句限定宿主机）。
   用例侧：true 用例的抓手从抽象问法换成 **skill 独有工具的字段名**——`pmc.py` 的 `bound[]/ratios[]/facts[]`、
   `opverify.py` 的 `gates`、`runs/loop/<日期>.jsonl`、`loop.py status`、`四闸`；`dcu-ssh-f1` 的靶子换成不含名字词的
-  容器挂载题（`dcu-ssh` 是横切型 skill，见 `docs/EVALS.md` §二）。
+  容器挂载题（`dcu-ssh` 是横切型 skill，见 `docs/judgment/EVALS.md` §二）。
   实测（2026-10-30，整批 `--jobs 5`）：`dcu-ssh` 5/5、ops 21/25；整批里 4 条飘的用例逐条复跑后有 3 条转绿
   （`op-gate-t2` / `op-optimize-t1` / `op-profiling-t2`），`op-optimize-t2`（靠 `loop.py status` 续跑）连续 3 次
   未拉起任何 skill——模型直接凭通用知识作答，留作待办（`--repeat 3` 复测见上一条）。
-- **`scripts/run_evals.py` 增加 description 硬门**：按 `docs/STANDARDS.md` 校验「触发条件 + 不适用反例」，
+- **`scripts/run_evals.py` 增加 description 硬门**：按 `docs/judgment/STANDARDS.md` 校验「触发条件 + 不适用反例」，
   带 evals 的 skill 缺任一面即 FAIL（这些描述正是被动态评测判分的那段话）；无 evals 的只统计，
   `--strict-description` 可全库阻塞，作为逐步收敛的开关。
 - **9 个 skill 的 description 按规范重写**（补触发场景 + 「不适用：…走 `<兄弟 skill>`」边界，各自 bump 版本）：
@@ -123,7 +123,7 @@
 ### Fixed
 - **`run_evals.py` / `skill_eval.py` 把包根与插件根的 `SKILL.md` 当成 skill**：`iter_skill_dirs` 现在只认
   `<...>/skills/<name>/SKILL.md`，规模统计从 153 修正为 144（139 顶层 + 5 嵌套子 skill）；
-  `README.md` 与包根 `SKILL.md` 里的「140 个 skill」同步更正（`docs/EVALS.md` 同）。
+  `README.md` 与包根 `SKILL.md` 里的「140 个 skill」同步更正（`docs/judgment/EVALS.md` 同）。
 - **`Plugins/ops` 缺 `.claude-plugin/plugin.json`**：`.claude-plugin/marketplace.json` 早已声明 `ops` 插件，
   但目录里没有 plugin.json，`claude --plugin-dir Plugins/ops` 根本挂不上（动态评测表现为「所有用例 0 命中」）。
   补齐元数据，并在 `test_eval_tooling.py` 里加「带 evals 的 skill 必须能找到插件根」防回归。
@@ -218,7 +218,7 @@
 ### Removed
 - `dcu-rccl-source/source-tree/`（DTK 26.04.2 custom-rccl 完整源码树，650 文件）与
   `dcu-sglang-source/scripts/sglang_dcu_ref/`（海光 SGLang fork DCU 适配源码，30 文件）：
-  按 `docs/STANDARDS.md` 上游代码合规红线（不内嵌第三方源码树）移除；两 skill 文字改为
+  按 `docs/judgment/STANDARDS.md` 上游代码合规红线（不内嵌第三方源码树）移除；两 skill 文字改为
   「源码未随本包分发，自行从 DTK 包/镜像获取」；`scripts/dspark_upstream/`（SGLang 上游快照）
   保留并补 Apache-2.0 LICENSE/NOTICE。
 - `dcu-skill-router/references/sourcefind-zfile-push.md`：含内部分发站 / token push 流程 /
@@ -317,7 +317,7 @@
   本地未改过」的文件；用户自己新增的文件永不删除；本地改过的厂商文件被覆盖前先备份 `<file>.local.bak`。
   这修掉了旧「整体 rm -rf + cp -a」在重装/升级时抹掉用户沉淀与本地修改的问题，也修掉了带尾斜杠的源路径
   导致「一个文件都不拷、只留空目录」的裁剪缺陷（现改为硬报错中止，不再静默跳过）。
-- 沉淀口径改指用户知识库（原约定写在 skill 树里，重装即失效）：`docs/STANDARDS.md`、`data/issue-kb/`、
+- 沉淀口径改指用户知识库（原约定写在 skill 树里，重装即失效）：`docs/judgment/STANDARDS.md`、`data/issue-kb/`、
   `data/product-matrix/` 改为只读模板 + 指向 `kb/`；`dcu-op-optimization` 增「第 6 步·沉淀（gate）」；
   `dcu-kernelwiki` 增安装态只读红线与晋升路径（候选事实先入 kb，经审核才并入 wiki）；orchestrator
   SKILL/README 同步链路与脚本清单。

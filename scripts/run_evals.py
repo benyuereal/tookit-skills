@@ -8,7 +8,7 @@
   3. id 形如 <skill>-t1/-f1 且编号从 1 连续；true 案例必须带非空 expect（可选 forbid：
      路由对之后判回答里的禁用说法，`re:` 前缀按正则校验），false 案例不得带 expect/forbid；
   4. id 全库唯一（防止跨文件撞车导致评测报告无法定位）；
-  5. description 合规（docs/STANDARDS.md：触发条件 + 不适用反例）。有 evals 的 skill
+  5. description 合规（docs/judgment/STANDARDS.md：触发条件 + 不适用反例）。有 evals 的 skill
      必须合规（这些描述正是被动态评测判分的那段话）；没有 evals 的只统计不阻塞，
      `--strict-description` 可把全库都变成阻塞（用于逐步收敛）。
 
@@ -26,7 +26,7 @@ import sys
 SKIP_DIR_NAMES = (".git", "__pycache__", "node_modules", ".venv", "vendor_dcuprofiletools")
 ID_RE = re.compile(r"^(?P<skill>.+)-(?P<kind>[tf])(?P<num>\d+)$")
 
-# description 的两个必备面（docs/STANDARDS.md：「触发条件 + 不适用反例」）。
+# description 的两个必备面（docs/judgment/STANDARDS.md：「触发条件 + 不适用反例」）。
 # 标的是**语义标记**，不是措辞：agent 靠这两句决定「该不该拉起本 skill」。
 TRIGGER_MARKERS = ("触发", "何时用", "适用场景", "加载时机", "when to use", "use when")
 BOUNDARY_MARKERS = ("不适用", "不要用", "别用", "不属于", "not for", "don't use")
@@ -181,7 +181,7 @@ def main():
             n_desc_ok += 1
         elif has_evals or args.strict_description:
             problems.append((skill, "description",
-                             "缺 %s（docs/STANDARDS.md：触发条件 + 不适用反例）" % " / ".join(gaps)))
+                             "缺 %s（docs/judgment/STANDARDS.md：触发条件 + 不适用反例）" % " / ".join(gaps)))
         else:
             n_desc_report += 1
 

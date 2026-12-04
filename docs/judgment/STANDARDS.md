@@ -2,6 +2,17 @@
 
 > 命名、结构、分类、脱敏红线。贡献新 skill 前必读。
 
+**目录**
+
+- [命名](#命名)
+- [结构](#结构)
+- [五分类](#五分类)
+- [信息来源红线（开源版强制）](#信息来源红线开源版强制)
+- [测量口径一致性](#测量口径一致性)
+- [【GEMM 对标】必须用 swept hipBLASLt 当对手](#gemm-对标必须用-swept-hipblaslt-当对手)
+- [版本与文档一致性](#版本与文档一致性)
+- [评测（改 description / 加 skill 必看）](#评测改-description--加-skill-必看)
+
 ## 命名
 
 - Skill 目录用 `{domain}-{name}` kebab-case（如 `dcu-vllm-deploy`）
@@ -161,7 +172,7 @@ $BENCH <同上> --algo_method index --solution_index <N> --iters 100
 ## 评测（改 description / 加 skill 必看）
 
 - 用例放 `<skill>/evals/evals.json`：3 条 true（带 `expect` 要点）+ 2 条 false（形似、应路由他处）。
-  完整用法、判分口径与失败修法见 [`docs/EVALS.md`](EVALS.md)。
+  完整用法、判分口径与失败修法见 [`docs/judgment/EVALS.md`](EVALS.md)。
 - `description` 的「触发条件 + 不适用反例」不再只靠人审：`scripts/run_evals.py` 会逐条校验，
   **带 evals 的 skill 缺任一面直接 FAIL**；无 evals 的只统计，`--strict-description` 可全库阻塞。
 - 路由问题优先改 `description`（触发词 + 边界），内容问题才改 `SKILL.md` 正文；两条评测线别混。

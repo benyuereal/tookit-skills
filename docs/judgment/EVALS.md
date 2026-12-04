@@ -3,6 +3,18 @@
 > 一句话：`run_evals.py` 管「用例写得对不对」，`skill_eval.py` 管「这条 prompt 到底会不会拉起它」。
 > 前者零成本、进 CI；后者烧 token、按需跑。两者共用同一份 `<skill>/evals/evals.json`。
 
+**目录**
+
+- [一、两层分工](#一两层分工)
+- [二、用例怎么写（`<skill>/evals/evals.json`）](#二用例怎么写skillevalsevalsjson)
+- [三、怎么跑](#三怎么跑)
+- [四、怎么读结果](#四怎么读结果)
+- [五、隔离与坑](#五隔离与坑)
+- [六、CI 策略](#六ci-策略)
+- [六点五、能力评测的四级阶梯，以及为什么只做到 L1](#六点五能力评测的四级阶梯以及为什么只做到-l1)
+- [七、覆盖面与扩面顺序](#七覆盖面与扩面顺序)
+- [八、和「skill 质量」的边界](#八和skill-质量的边界)
+
 ## 一、两层分工
 
 | | `scripts/run_evals.py`（静态） | `scripts/skill_eval.py`（动态） |
@@ -141,7 +153,7 @@ python3 scripts/skill_eval.py --domain ops --dry-run
 | L0 | 会不会被拉起 | 首个 `Skill` 调用（`--repeat` 采样） | passed 已有 |
 | L1 | 拉起来后说得对不对 | `expect` 要点 + `forbid` 错话 | passed 已有（`--judge` 为可选加强） |
 | L2 | 能不能产出合格工件 | 产物过程序判定（`opverify.py` 等） | ⏸ 暂缓 |
-| L3 | 端到端真任务 | 上机跑 `opcheck.py` / bench | 人工，见 `docs/RELEASE-CHECKLIST.md` |
+| L3 | 端到端真任务 | 上机跑 `opcheck.py` / bench | 人工，见 `docs/operations/RELEASE-CHECKLIST.md` |
 
 **L2 暂缓的理由**：它要「模型写文件 → 程序判产物」，全仓目前只有 `op-contract` 一张卡有现成的
 程序判定器（`opverify.py`），其余 skill 的产物是建议和排查步骤，没有机器可判的形式。为一张卡搭

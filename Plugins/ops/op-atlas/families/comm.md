@@ -21,7 +21,7 @@
 | 关注点 | 去哪 |
 |---|---|
 | RCCL 配置、拓扑检查、通道调优 | `dcu-env` 的 `dcu-rccl-test` |
-| 通信与计算的重叠编排、并行策略选型 | `docs/ENGINE.md` 的 L1 选型 / L2 闭环 |
+| 通信与计算的重叠编排、并行策略选型 | `docs/architecture/ENGINE.md` 的 L1 选型 / L2 闭环 |
 | 通信是否已重叠好的判据 | `pipeline.md` 的 **Q6 重叠判据** |
 | all2all 与 MoE dispatch 的关系 | MoE 家族的 `moe-dispatch` 条目（若建卡） |
 

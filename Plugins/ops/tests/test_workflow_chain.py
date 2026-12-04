@@ -61,7 +61,7 @@ SKILLS = REPO / "Plugins" / "ops" / "skills"
 REAL_CARD = SKILLS / "op-moe-layer-l1"
 DERIVE = SKILLS / "op-roofline" / "derive.py"
 LOOP_PY = ENGINE / "loop.py"
-ARCH_DOC = REPO / "docs" / "ARCH-COORDINATOR.md"
+ARCH_DOC = REPO / "docs" / "architecture" / "ARCH-COORDINATOR.md"
 
 # `engine/` 的兄弟模块靠 sys.path 互相 import（-I 模式下脚本目录不在 sys.path）。
 sys.path.insert(0, str(ENGINE))
@@ -539,7 +539,7 @@ def test_knowledge_not_evidence(tmp_path, monkeypatch):
 # 7. 12 类 task_type 的产物链顺序：上游不存在 → 判定为 blocked
 # =====================================================================
 
-#: 12 类 task_type 的 upstream 产物（对应 docs/ARCH-COORDINATOR.md §3 表）。
+#: 12 类 task_type 的 upstream 产物（对应 docs/architecture/ARCH-COORDINATOR.md §3 表）。
 #: 这里的 `upstream` 写的是**引擎实际读的文件**（比文档的概念名更精确）；
 #: 文档表本身由 `_doc_task_types()` 解析并断言一致，防两处漂移。
 _CHAIN = [
@@ -561,7 +561,7 @@ _CHAIN = [
 
 
 def _doc_task_types():
-    """从 docs/ARCH-COORDINATOR.md 解析 12 类 task_type（唯一真源是文档）。"""
+    """从 docs/architecture/ARCH-COORDINATOR.md 解析 12 类 task_type（唯一真源是文档）。"""
     text = ARCH_DOC.read_text(encoding="utf-8")
     rows, in_table = [], False
     for line in text.splitlines():

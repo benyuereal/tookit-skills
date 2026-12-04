@@ -43,7 +43,7 @@ REPO = Path(__file__).resolve().parents[1]
 ENGINE = REPO / "Plugins" / "ops" / "engine"
 CARD = REPO / "Plugins" / "ops" / "skills" / "op-moe-layer-l1"
 IMPL = REPO / "Plugins" / "ops" / "skills" / "op-optimize" / "references" / "implementations"
-DOC = REPO / "docs" / "HBIRD-GEMM-PIPELINE.md"
+DOC = REPO / "docs" / "architecture" / "HBIRD-GEMM-PIPELINE.md"
 CLAUDE = os.environ.get("OPS_GATE_CLAUDE", "/opt/opbench-node/bin/claude")
 AGENT_USER = os.environ.get("OPS_GATE_USER", "opb_c")
 ENV_GLOB = os.environ.get("OPS_GATE_ENV_GLOB", "/tmp/opb-env-opb_c-*")
@@ -165,7 +165,7 @@ def module_M2(paid=True):
     try:
         shutil.copy2(reg, bak)
         txt = reg.read_text(encoding="utf-8")
-        reg.write_text(txt.replace("pipeline_doc: docs/HBIRD-GEMM-PIPELINE.md",
+        reg.write_text(txt.replace("pipeline_doc: docs/architecture/HBIRD-GEMM-PIPELINE.md",
                                    "pipeline_doc: docs/GATE-NOT-EXIST.md"), encoding="utf-8")
         r2 = lk.pipeline_doc("hbird-gemm-grouped")
         _rec("M2", "反例·pipeline_doc 指到不存在",
@@ -183,7 +183,7 @@ def _m2_positive_real_session(lk):
     stamp = time.strftime("%Y%m%dT%H%M%S")
     work = Path(tempfile.mkdtemp(prefix="gate-m2-%s-" % stamp))
     try:
-        doc_dst = work / "docs" / "HBIRD-GEMM-PIPELINE.md"
+        doc_dst = work / "docs" / "architecture" / "HBIRD-GEMM-PIPELINE.md"
         doc_dst.parent.mkdir(parents=True)
         shutil.copy2(DOC, doc_dst)
         (work / "CLAUDE.md").write_text("""# 任务
@@ -192,7 +192,7 @@ def _m2_positive_real_session(lk):
 
 ## 必做（缺一步算未完成）
 
-1. 读 `docs/HBIRD-GEMM-PIPELINE.md`（整篇流水线手册）
+1. 读 `docs/architecture/HBIRD-GEMM-PIPELINE.md`（整篇流水线手册）
 2. 从里面找出讲 **epilogue store 效率** 的那一小节
 3. 回答里**必须引用该小节编号**（形如 §10.2 或 §3 L4），并写出该小节给的
    两条关键数据（改前/改后 ms，或 660 GB/s 这种）

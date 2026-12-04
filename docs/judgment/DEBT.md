@@ -3,10 +3,24 @@
 > 规则：**登记在这里的债，必须有一条命令能查出来，或一个测试能守住。**
 > 只写"以后要改"不算登记——那是许愿。
 
-> **行数例外**：本文件约 470 行，略超 400 行上限 —— 每条债都带**机器判据**，
+> **行数例外**：本文件约 490 行，略超 400 行上限 —— 每条债都带**机器判据**，
 > 压缩会丢失「怎么查出来」，等于把债变成许愿。若只想速览，看每条的 `## Dn ·` 标题行。
-> 已结案条目（D13–D24）在 [`archive/DEBT-RESOLVED.md`](archive/DEBT-RESOLVED.md)。
+> 已结案条目（D13–D24）在 [../archive/DEBT-RESOLVED.md](../archive/DEBT-RESOLVED.md)。
 
+**目录**
+
+- [D1 · `ab.py` 有 **16 份**，且**已出现字节相同的副本**](#d1--abpy-有-16-份且已出现字节相同的副本)
+- [D2 · `validate()` 545 行（目标 ≤200）](#d2--validate-545-行目标-200)
+- [D3 · 17 个 E25 警告中的 6 张无任何可补证据](#d3--17-个-e25-警告中的-6-张无任何可补证据)
+- [D4 · `SQ_LDS_BANK_CONFLICT` 在本机采不到真实值](#d4--sq_lds_bank_conflict-在本机采不到真实值)
+- [D5 · `mlp-gelu-geglu` 的语义自相矛盾](#d5--mlp-gelu-geglu-的语义自相矛盾)
+- [D6 · 前置推理闸门若强制，会 100% 拒跑](#d6--前置推理闸门若强制会-100-拒跑)
+- [D7 · `ablate.py::_case` 返回值类型混合](#d7--ablatepy_case-返回值类型混合)
+- [D8 · `mhc-fused.yaml` 卡与源文件语义不符](#d8--mhc-fusedyaml-卡与源文件语义不符)
+- [D9 · `ablate.py` 分不清「冠军的消融」与「基准的另一条实验线」](#d9--ablatepy-分不清冠军的消融与基准的另一条实验线)
+- [D10 · `moe-align-permute` 卡与 lightop 的算子不是同一个](#d10--moe-align-permute-卡与-lightop-的算子不是同一个)
+- [D11 · 单位换算算错过三次](#d11--单位换算算错过三次)
+- [D12 · 共享卡被占满，gen2 迭代做不出可信判定](#d12--共享卡被占满gen2-迭代做不出可信判定)
 ---
 
 ## D1 · `ab.py` 有 **16 份**，且**已出现字节相同的副本**
@@ -471,5 +485,5 @@ CLAUDE.md 的硬约束写明「每卡 used 需 < 30 GB」，实际 139 GB。
 ---
 
 > **已结案的历史债（D13–D24，FlashMLA / HCU 调查）** 见
-> [`archive/DEBT-RESOLVED.md`](archive/DEBT-RESOLVED.md)。
+> [../archive/DEBT-RESOLVED.md](../archive/DEBT-RESOLVED.md)。
 > 本文件只保留**未结**条目（D1–D12），每条的机器判据仍要能查到。

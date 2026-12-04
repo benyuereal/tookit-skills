@@ -80,4 +80,4 @@ op-moe-topk-gating   → None
   `engine/**` + `tests/**`；改测试只会变成 hide。
 - 一个观察（报告，不猜）：`next_candidate` 对「没有 variant 的候选」是**跳过**而不是
   「派给 agent 让它自己定名」。这可能是卡写得太粗，也可能是引擎想强制"先想清楚变体名"。
-  两者都合理，但需要你定口径：要不要在 `docs/ENGINE.md` 写明「候选必须有 variant 才可派」。
+  两者都合理，但需要你定口径：要不要在 `docs/architecture/ENGINE.md` 写明「候选必须有 variant 才可派」。

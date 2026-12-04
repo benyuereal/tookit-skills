@@ -15,7 +15,7 @@
 ### 1.1 先过 gate，再谈候选
 
 创新算法是**最后手段**，不是「第一反应」。本仓实测过最常见的失败形态：
-跳过 profiler 直接改代码（`docs/OPTIMIZATION-SOP.md` 铁律 1）。
+跳过 profiler 直接改代码（`docs/workflow/OPTIMIZATION-SOP.md` 铁律 1）。
 算法级重写比调参贵一个数量级，用错方向的代价也大一个数量级。
 
 允许进入本模块，必须**每一级**都有证据否掉（不是直觉）：
@@ -45,7 +45,7 @@
    再提「io-aware 重写」只是重写参考（`flash-attention-fwd.yaml` 的
    `baseline_ref.impl` 就是它）；
 5. **P0 的 roofline 自相矛盾** —— 先修定位（本仓实测：照错误叙述压 tile 慢
-   63.7% / 87.8%，见 `docs/OPTIMIZATION-SOP.md` §4.1）。
+   63.7% / 87.8%，见 `docs/workflow/OPTIMIZATION-SOP.md` §4.1）。
 
 ### 1.3 和「深度优化」的边界
 
@@ -383,7 +383,7 @@ roofline(binding) → method_options(31 方法，P1–P3)
 - 不能替代 `loop.py run` 的 **must_beat 收益门**与 **accuracy 门**；
 - 不能替代 `candidates.yaml` 的候选登记（`change_scope` / `cost_account` /
   `expected_evidence`）；
-- 不能绕过 `docs/OPTIMIZATION-SOP.md` 的八步闭环——本模块只在 ④「生成候选」
+- 不能绕过 `docs/workflow/OPTIMIZATION-SOP.md` 的八步闭环——本模块只在 ④「生成候选」
   那一步提供一个**新的候选来源**，其他步骤照走。
 
 ---
@@ -439,4 +439,4 @@ roofline(binding) → method_options(31 方法，P1–P3)
 - 库画像与边界：`Plugins/ops/skills/op-stack-design/references/libraries.md` §7 /
   `Plugins/ops/skills/op-optimize/references/libraries-bounds.md`
 - 候选纪律：`Plugins/ops/skills/op-optimize/references/candidates.md`
-- 工作流标准：`docs/OPTIMIZATION-SOP.md`
+- 工作流标准：`docs/workflow/OPTIMIZATION-SOP.md`

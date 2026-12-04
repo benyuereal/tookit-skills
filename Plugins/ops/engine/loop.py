@@ -399,7 +399,7 @@ def _bound_map():
     global BOUND_TO_CLASS
     if BOUND_TO_CLASS is not None:
         return BOUND_TO_CLASS
-    # references/ 是**知识**，留在 skills/op-optimize/ 下（见 docs/ENGINE.md 模块表）；
+    # references/ 是**知识**，留在 skills/op-optimize/ 下（见 docs/architecture/ENGINE.md 模块表）；
     # engine 只读它。原先写 Path(__file__).parent 是因为实现和知识同目录，
     # 迁移后 engine 在 Plugins/ops/engine/，必须显式跨目录。
     p = Path(__file__).resolve().parents[1] / "skills" / "op-optimize" / "references" / "bound-to-class.yaml"
@@ -2007,7 +2007,7 @@ def _significant(base, cand, k=3.0):
 
 # ---------------------------------------------------------------- 子命令
 
-# references/ 是**知识**，留在 skills/op-optimize/ 下（见 docs/ENGINE.md 模块表）。
+# references/ 是**知识**，留在 skills/op-optimize/ 下（见 docs/architecture/ENGINE.md 模块表）。
 # 实现迁到 engine/ 后，这里必须显式跨目录 —— 原先是同目录，迁移时漏了这一处。
 _REFS = Path(__file__).resolve().parents[1] / "skills" / "op-optimize" / "references"
 SURFACES_PATH = _REFS / "surfaces.yaml"

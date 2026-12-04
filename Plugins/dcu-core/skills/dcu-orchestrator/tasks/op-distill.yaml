@@ -19,7 +19,7 @@ task:
     - "台账按五段骨架写：结论 / 前提 / 已证伪 / 复现命令 / 口径；生成方推不出的段留明确占位，不得编造。写完后跑 scripts/kbq.py index 自查，缺段必须在提交前补齐。"
     - "从本次改动中挑出「跨项目可复用的事实」（手法 / 坑 / 架构约束），逐条标注 scope（gfx 号 / 卡型）与 status（verified | unverified）。"
     - "生成晋升提案：写明拟并入的 skill 文件路径（如 dcu-kernelwiki/wiki/<topic>.md）与明确不并入项（环境专属、一次性参数、未验证结论）。"
-    - "按 docs/STANDARDS.md 脱敏红线自查：性能数字标 [历史数据，随硬件/DTK/版本变化]，优先相对倍数/百分比，无内网地址与凭证。"
+    - "按 docs/judgment/STANDARDS.md 脱敏红线自查：性能数字标 [历史数据，随硬件/DTK/版本变化]，优先相对倍数/百分比，无内网地址与凭证。"
 
   # 产物契约：path + fingerprint[]
   # 说明：.json 是机器可读证据（供 verify_evidence.py 校验），同名 .md 是人工可读台账

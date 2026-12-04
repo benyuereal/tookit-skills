@@ -10,6 +10,17 @@
 > **M 分档数据**：`Plugins/ops/skills/op-optimize/references/ceiling-by-m.yaml`
 > **测试**：`Plugins/ops/tests/test_opt_matrix.py`
 
+**目录**
+
+- [0. 三份文件的覆盖关系（这是「手段阶梯覆盖 P0–P4」的全貌）](#0-三份文件的覆盖关系这是手段阶梯覆盖-p0p4的全貌)
+- [1. 🟦 P0：宏观决策与降维打击（不写或写最少代码）](#1--p0宏观决策与降维打击不写或写最少代码)
+- [2. 🟩 P1：数据流与融合级（主攻 Memory Bound）](#2--p1数据流与融合级主攻-memory-bound)
+- [3. 🟨 P2：访存与并行度微调（主攻 Latency Bound）](#3--p2访存与并行度微调主攻-latency-bound)
+- [4. 🟥 P3：指令与架构级榨取（主攻 Compute Bound）](#4--p3指令与架构级榨取主攻-compute-bound)
+- [5. ⚠️ 带宽上限**按 M 分档**（不是常数）](#5--带宽上限按-m-分档不是常数)
+- [6. Agent 的纯传统自动化流程（落地版）](#6-agent-的纯传统自动化流程落地版)
+- [7. 与 `escalation` / `nextstep` 的接线](#7-与-escalation--nextstep-的接线)
+
 ---
 
 ## 0. 三份文件的覆盖关系（这是「手段阶梯覆盖 P0–P4」的全貌）

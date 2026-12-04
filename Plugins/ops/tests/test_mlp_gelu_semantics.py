@@ -145,7 +145,7 @@ class TestCardSemanticsConsistency(unittest.TestCase):
     def _register_or_pass(self):
         if self.found:
             self.skipTest(
-                "%s 已知问题（待业主裁决，见 docs/DEBT.md）：\n  - %s"
+                "%s 已知问题（待业主裁决，见 docs/judgment/DEBT.md）：\n  - %s"
                 % (DEBT_ID, "\n  - ".join(self.found)))
 
     def test_math_and_conclusion_name_the_same_operator(self):

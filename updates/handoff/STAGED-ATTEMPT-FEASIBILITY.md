@@ -1,9 +1,21 @@
 # 分段 Attempt（STAGED-ATTEMPT）可行性评估
 
-> 评估对象：`docs/STAGED-ATTEMPT.md`（2026-12-04 08:49，WB 起草）
+> 评估对象：`docs/workflow/STAGED-ATTEMPT.md`（2026-12-04 08:49，WB 起草）
 > 评估时间：2026-12-04 09:3x–10:0x
 > 结论：**现在不该实现 S（三段编排）。只交了这份评估，没写代码。**
 > 两个决策点需业主拍板（见 §5）。
+
+**目录**
+
+- [0. 一句话结论](#0-一句话结论)
+- [1. 问题一：谁来跑这三段](#1-问题一谁来跑这三段)
+- [2. 问题二：能不能改 `/workspace/toolkit-opbench`](#2-问题二能不能改-workspacetoolkit-opbench)
+- [3. 问题三：「出口门不过则停」的语义](#3-问题三出口门不过则停的语义)
+- [4. S0 的实现边界（业主点名的第二个决策点）](#4-s0-的实现边界业主点名的第二个决策点)
+- [5. 需要业主拍板的两个决策点](#5-需要业主拍板的两个决策点)
+- [6. 顺带的评估：`impl` 字段问题对 S3 的影响](#6-顺带的评估impl-字段问题对-s3-的影响)
+- [7. 我做了什么 / 没做什么](#7-我做了什么--没做什么)
+- [8. 建议的推进顺序（供业主参考，不是我的决定）](#8-建议的推进顺序供业主参考不是我的决定)
 
 ---
 
@@ -37,7 +49,7 @@ plan → gate(precondition) → loop.py run → judge → replan → stop
 
 也就是说：要 advance 跑 S3，必须新增 claim/promote/deliver 三类子命令调用，
 等于把「六道门 + 五项审计 + 晋升硬门」的执行权从 `loop.py` 拆到编排层。
-这与 `docs/ENGINE.md` 的分层约定（判定只有一处实现）直接冲突 —— 正是仓库反复在修的那类倒退。
+这与 `docs/architecture/ENGINE.md` 的分层约定（判定只有一处实现）直接冲突 —— 正是仓库反复在修的那类倒退。
 
 ### 1.2 harness 起三个进程 —— 可行，但要改另一个仓库
 
@@ -64,7 +76,7 @@ plan → gate(precondition) → loop.py run → judge → replan → stop
 现有 harness 的成功判据是「有交付物（`results/*.json` 或 `report.md`）+ 精度对」
 （`_has_deliverable()`，2549-2562），`_execute()` 会一直 resume 到交付物出现为止。
 **没有任何东西能让 agent 在段边界停下。** 分段靠提示 = 靠自觉，
-而 900s 单轮的实测问题恰恰就是「agent 不自觉」（`docs/BRIEF.md` §1：67% 预算花在读文件）。
+而 900s 单轮的实测问题恰恰就是「agent 不自觉」（`docs/workflow/BRIEF.md` §1：67% 预算花在读文件）。
 
 ### 1.4 结论
 
@@ -254,7 +266,7 @@ claim_gate PASS: 85 / 293 (29.0%)
 
 **做了：**
 
-- 读 `docs/STAGED-ATTEMPT.md` 全文、`scripts/advance.py` 全文、`engine/loop.py` 的
+- 读 `docs/workflow/STAGED-ATTEMPT.md` 全文、`scripts/advance.py` 全文、`engine/loop.py` 的
   `next`/`run`/`claim`/`promote` 路径、`engine/ctx.py`、`engine/nextstep.py`（只读）、
   `engine/ledger.py`、`engine/stage_prompt.py`、opbench 的 `harness/launch.py` 与 `arms/c.py`；
 - 复核 293 条账本的 `impl` / `claim_gate` / `evidence_kind` 分布（§6 的数字）；

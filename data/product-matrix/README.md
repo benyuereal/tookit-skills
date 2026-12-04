@@ -7,7 +7,7 @@
 
 部署验证类任务收尾时，由 agent 按 `dcu-orchestrator` 的 `model-deploy` 工作流沉淀：
 `deploy-verify` 通过后，把本次验证过的「模型×框架×卡型」方案按下方模板写入用户知识库 `~/.config/dcu-toolkit/kb/`，
-内容遵循 `docs/STANDARDS.md` 脱敏红线（零内网地址、零真实凭证、设备号占位化）。
+内容遵循 `docs/judgment/STANDARDS.md` 脱敏红线（零内网地址、零真实凭证、设备号占位化）。
 
 ## 文件命名规范
 

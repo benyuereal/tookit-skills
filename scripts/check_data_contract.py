@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""数据契约验收（WB，2026-12-04）——`docs/DATA-CONTRACT-AUDIT.md` §五 的可执行版。
+"""数据契约验收（WB，2026-12-04）——`docs/judgment/DATA-CONTRACT-AUDIT.md` §五 的可执行版。
 
 ## 这个脚本回答什么问题
 
@@ -849,7 +849,7 @@ CHECKS = [
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
-        description="docs/DATA-CONTRACT-AUDIT.md §五 的 10 条验收判据")
+        description="docs/judgment/DATA-CONTRACT-AUDIT.md §五 的 10 条验收判据")
     ap.add_argument("--only", nargs="+", default=None, metavar="判据",
                     help="只跑指定判据，如 --only 打架⑦ 缺失5")
     ap.add_argument("--explain", action="store_true",

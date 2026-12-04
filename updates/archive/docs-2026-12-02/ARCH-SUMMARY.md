@@ -147,7 +147,7 @@ stage_files(tmpdir) 生成 settings，hooks 段正确、路径存在 ✓
 - `hooks/test_hook_protocol.py`（L1）
 - `hooks/test_hook_assembly.py`（L2）
 - `tests/test_workflow_chain.py`（**流程测试**：产物链顺序）
-- `docs/TESTING.md`（四层说明 + CI 顺序）
+- `docs/judgment/TESTING.md`（四层说明 + CI 顺序）
 
 ---
 
@@ -176,14 +176,14 @@ stage_files(tmpdir) 生成 settings，hooks 段正确、路径存在 ✓
 | `Skill` 加进 `ALLOWED_TOOLS` | `5c7a8a8` | 源码确认 |
 | `hooks/gate_check.py` | `4792e4e` | 三种事件冒烟通 |
 | `settings.local.json` 挂 PreToolUse | `5c7a8a8` | `stage_files` 生成验证 |
-| 架构图 `docs/ARCHITECTURE.md`（490 行）| `af8bd67` | — |
-| 流程图 `docs/FLOW.md`（4 张）| `fd11966` | — |
-| coordinator 设计 `docs/ARCH-COORDINATOR.md` | `4f32c56` | — |
+| 架构图 `docs/architecture/ARCHITECTURE.md`（490 行）| `af8bd67` | — |
+| 流程图 `docs/architecture/FLOW.md`（4 张）| `fd11966` | — |
+| coordinator 设计 `docs/architecture/ARCH-COORDINATOR.md` | `4f32c56` | — |
 | agent 驱动分析 `ANALYSIS-AGENT-DRIVER` | `5d65a0c` | — |
 
 ### 🟡 进行中（两个子 agent）
 
-- L0/L1/L2 测试 + `docs/TESTING.md`
+- L0/L1/L2 测试 + `docs/judgment/TESTING.md`
 - 流程测试 `test_workflow_chain.py`
 
 ### ⏸ 待定（需拍板）

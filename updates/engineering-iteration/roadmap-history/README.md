@@ -1,7 +1,7 @@
 # 路线图历史（v5.1 → v7.2）
 
 > 这是**设计演进的历史留存**，不是当前规范。
-> 当前有效的架构边界看 `docs/ENGINE.md`，当前技术债看 `docs/DEBT.md`。
+> 当前有效的架构边界看 `docs/architecture/ENGINE.md`，当前技术债看 `docs/judgment/DEBT.md`。
 >
 > 保留它们是为什么：这些文档记录了**每一步为什么这么设计**，
 > 包括那些后来被推翻的想法。接手的人看一遍，能少走很多回头路。
@@ -15,7 +15,7 @@
 | 1 | `AGENT-SKILL-ROADMAP.md` | v5.1 早期稿 | 与 `-v5.1.md` 不同：多了「v5.1 是停止评审去执行版」这句约束，少了一批实测数字 |
 | 2 | `AGENT-SKILL-ROADMAP-v5.1.md` | **v5.1 先让数字可信，再谈能力** | 全文数字都实跑过。确立了「分母必须带来源」 |
 | 3 | `AGENT-SKILL-ROADMAP-v5.3.md` | v5.3 补上「改」的能力 | 从「自主诊断」往「自主研发」转 |
-| 4 | `AGENT-SKILL-ENGINE-ARCH.md` | 引擎架构拆分方案 | 后被 `docs/ENGINE.md` 取代（拆分已执行） |
+| 4 | `AGENT-SKILL-ENGINE-ARCH.md` | 引擎架构拆分方案 | 后被 `docs/architecture/ENGINE.md` 取代（拆分已执行） |
 | 5 | `AGENT-SKILL-ROADMAP-v6.md` | v6 补上「改」的能力（正式版） | C1–C6 六组件，本轮的主体 |
 | 6 | `AGENT-SKILL-ROADMAP-v7.md` | v7 从「相关」到「因果」 | 开始要求归因，不只看快慢 |
 | 7 | `AGENT-SKILL-ROADMAP-v7.1.md` | **第一个真加速出来了，但三关没过** | 定了「最小化借鉴外部」的原则（只借三件） |
@@ -58,7 +58,7 @@
 
 | 历史上的 | 现在在哪 |
 |---|---|
-| 引擎架构拆分方案 | `docs/ENGINE.md`（已执行，规则更完整） |
+| 引擎架构拆分方案 | `docs/architecture/ENGINE.md`（已执行，规则更完整） |
 | 各版本的四件/六件事 | 已落地为 `scripts/` 下的具体工具 |
-| 待办与债 | `docs/DEBT.md`（D1–D11，每条都有机器判据） |
+| 待办与债 | `docs/judgment/DEBT.md`（D1–D11，每条都有机器判据） |
 | 本轮复盘 | `../2026-11-24-25-engine-sprint.md` |
