@@ -1691,7 +1691,21 @@ def _record_certifiable(rec: dict) -> tuple:
     两者混用会让单点 -4% 的改进永远晋升不了（真臂 attempt-24 实测：
     impl-kpack 记录级五项全过，但交付门 short → promote_base 不写 base.json）。
     """
-    cal = rec.get("caliber") if isinstance(rec.get("caliber"), dict) else {}
+    # 与 `loop._record_caliber` 同口径归一：adapter 写法不统一（有的把设备放
+    # caliber.device，多数放 env_fingerprint），不归一会把合规记录误杀 ——
+    # 实测 attempt-24 的 impl-kpack 记录 caliber.device=unstated 但 env.gfx 有值。
+    cal = dict(rec.get("caliber") or {})
+    env = rec.get("env") or {}
+    if cal.get("device") in (None, "", "unstated"):
+        dev = env.get("gfx") or env.get("device")
+        if dev and dev != "cpu":
+            cal["device"] = dev
+    if cal.get("shape") in (None, "", "unstated"):
+        sh = rec.get("shape")
+        if isinstance(sh, dict) and sh:
+            cal["shape"] = ",".join("%s=%s" % (k, sh[k]) for k in sorted(sh))
+        elif sh:
+            cal["shape"] = str(sh)
     keys = ("what", "alloc", "state", "shape", "device")
     if any(cal.get(k) in (None, "", "unstated") for k in keys):
         return False, "caliber_incomplete"

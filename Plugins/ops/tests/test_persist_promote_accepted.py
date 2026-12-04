@@ -127,3 +127,18 @@ def test_idempotent(tmp_path):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ── ④ caliber 归一：device 在 env 里也算口径齐全 ─────────────────
+def test_caliber_device_from_env_promotes(tmp_path):
+    """真臂实测：impl-kpack 记录 caliber.device=unstated 但 env.gfx 有值。
+
+    与 `loop._record_caliber` 同口径归一，否则合规记录被误杀、改进晋升不了。
+    """
+    rec = _rec(0.15744)
+    rec["caliber"] = {"what": "op_call", "alloc": False, "state": "hot",
+                      "shape": "pub-2048", "device": "unstated"}
+    rec["env"] = {"gfx": "gfx938", "device": "gpu0"}
+    ctx, rc = _mk(tmp_path, [rec])
+    r = P._step_promote_accepted(ctx)
+    assert r["status"] == "written", r
