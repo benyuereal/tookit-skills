@@ -1,0 +1,9 @@
+{
+  "tag": "impl-kpack",
+  "impl_path": "baselines/impl-kpack.py",
+  "entry": "moe_layer",
+  "sha256": "eae89a9970ab341b59da607e270088ed34087b27436c624afd91e77879093b7f",
+  "ms": 0.1571200042963028,
+  "source": "persisted-by-persist",
+  "ts": "2026-12-05T06:19:08"
+}

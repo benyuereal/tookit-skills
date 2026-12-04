@@ -4,7 +4,7 @@
 - **当前最强（event_batched 口径）**：pub-2048 **0.1598 ms**（`impl-fastmath`，比 base 快 13.2%）— runs/loop/20261204.jsonl:58
 - 参考（旧口径 event_isolated，**不可混比**）：0.1824 ms（impl-a）— knowledge/best_known.json:10
 - pub-4096 未测（账本里没有 pub-4096 的可采纳记录）
-- 账本 273 条 / 59 轮（重跑 214）· 最近 2026-12-05T05:21:51 p1-layout-pack IMPL_BROKEN — runs/loop/20261205.jsonl:5
+- 账本 277 条 / 61 轮（重跑 216）· 最近 2026-12-05T05:21:51 p1-layout-pack IMPL_BROKEN — runs/loop/20261205.jsonl:5
 - 分析层记录 binding=occupancy bound=mixed layer=implementation；实测 95.80 µs vs 地板 95.44 µs（**分析输出，非定论**）— roofline.json:7,47,46
 - ⚠️ **分析数据可能不准（自己核对，别直接采信）**：① `layer_why`/`task.md` 的 LDS 叙述与 `roofline.json` 的 `pmc_crosscheck` **不一致**（模型 64 KB vs PMC 实测 32 KB）；② 里面还有 `residency_by_lds` / `residency_by_vgpr` / `likely_limiter` 几个实测数。**先把两边对一遍再定方向** — roofline.json:pmc_crosscheck
 - 候选 30 条 / 默认 base lightop-1000-128 / 口径 event_batched — candidates.yaml:9,137
@@ -52,7 +52,7 @@ MoE 整层前向（E=8, topk=2, H=1024, I=512）：`x[M,1024] / gate_w[8,1024] /
 <!-- auto:end tried -->
 
 <!-- auto:begin rounds -->
-- 2026-12-05T04:28:51 `impl-fastmath` pub-4096 → **INCONCLUSIVE**，cand 0.2603 ms，-0.9% vs base 0.2627 ms（event_batched）— runs/loop/20261205.jsonl:3
+- 2026-12-05T04:18:24 `p0-swap-aiter-ck-moe` ? → **IMPL_BROKEN**，cand - ms（口径未记）— runs/loop/20261205.jsonl:1
 - 2026-12-05T05:18:07 `p4-precision-drop` ? → **DIRECTION_REFUTED**，cand - ms（口径未记）— runs/loop/20261205.jsonl:4
 - 2026-12-05T05:21:51 `p1-layout-pack` ? → **IMPL_BROKEN**，cand - ms（口径未记）— runs/loop/20261205.jsonl:5
 <!-- auto:end rounds -->

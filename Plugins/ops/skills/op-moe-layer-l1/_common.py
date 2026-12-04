@@ -36,6 +36,7 @@ INPUT_NAMES = ("x", "gate_w", "w1", "w3", "w2")
 TOP_K = 2
 
 VARIANTS = (
+    "impl-kpack",
     "impl-hip",
     "impl-fastmath",
     "impl-q",
@@ -215,6 +216,8 @@ def get_runner(name, **kwargs):
     if name not in VARIANTS:
         raise ValueError("未知变体 %r（可选 %s）" % (name, " / ".join(VARIANTS)))
     p = dict(kwargs or {})
+    if name == "impl-kpack":
+        return _load_impl_kpack()
     if name == "impl-hip":
         return _load_impl_hip()
     if name == "impl-fastmath":
@@ -346,5 +349,21 @@ def _load_impl_q():
     spec = _ilu.spec_from_file_location("_impl_q", base / "impl-q.py")
     m = _ilu.module_from_spec(spec)
     _s.modules["_impl_q"] = m
+    spec.loader.exec_module(m)
+    return lambda *a, **kw: m.moe_layer(*a)
+
+
+def _load_impl_kpack():
+    """冠军变体 impl-kpack：由 persist 从 attempt 源码持久化（baselines/impl-kpack.py）。"""
+    import importlib.util as _ilu
+    import sys as _s
+    from pathlib import Path as _P
+
+    base = _P(__file__).resolve().parent / "baselines"
+    if str(base) not in _s.path:
+        _s.path.insert(0, str(base))      # 实现可能依赖同目录的 kernels.py
+    spec = _ilu.spec_from_file_location("_impl_kpack", base / "impl-kpack.py")
+    m = _ilu.module_from_spec(spec)
+    _s.modules["_impl_kpack"] = m
     spec.loader.exec_module(m)
     return lambda *a, **kw: m.moe_layer(*a)

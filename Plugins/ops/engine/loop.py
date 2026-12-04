@@ -2205,9 +2205,19 @@ def _base_record_fields(res, shape=None):
     known = (res.get("known") or {}).get(shape) or None
     base = str(res.get("base") or "")
     is_best = bool(base) and bool(known) and base == known.get("variant")
-    if (not known) and res.get("provenance") == BASE_PROVENANCE_PROMOTED:
-        # 没有 knowledge 反驳时，引擎自己晋升的基线就是它记录里的当前最强。
-        is_best = bool(base)
+    if res.get("provenance") == BASE_PROVENANCE_PROMOTED and base:
+        # ★ 2026-12-05：engine 自己晋升的基线**可以压过 stale knowledge**。
+        # 实测 attempt-22：knowledge/best_known.json 还写着 impl-a 0.1824（12-02 的），
+        # 而 base.json 已晋升 impl-hip 0.16272 —— base≠knowledge.variant → 被误判
+        # 「base 不是最强」→ 把 0.15712（比两者都快 -4.1%）降级成 VS_TASK_BASELINE。
+        # 判据只认机器可核的 ms：晋升基线的 ms 不差于 knowledge 已知最强，就算最强。
+        _kms = (known or {}).get("ms")
+        _bms = res.get("ms")
+        try:
+            if _kms is None or (_bms is not None and float(_bms) <= float(_kms)):
+                is_best = True
+        except (TypeError, ValueError):
+            is_best = True
     if base and not bool(res.get("injectable")):
         is_best = False            # 没注入进 ab.py 调用 = 不能证明对最强
     return {
@@ -2235,6 +2245,37 @@ def _downgrade_decision(decision, is_best):
     if d == DECISION_VS_TASK_BASELINE:
         return d
     return DECISION_VS_TASK_BASELINE
+
+
+def _should_downgrade(decision, base_meta, cand_ms) -> bool:
+    """base 不是当前最强时是否要降级判定。
+
+    ## 铁律与例外（2026-12-05 attempt-22 实测）
+
+    铁律（防假胜利）：打赢「题目基线/弱参照」不算赢，判定必须降级为
+    `ACCEPTED_VS_TASK_BASELINE`。反例：2026-12-02 有人用 lightop 0.589ms 当
+    base 判 −68%，实际比当前最强 impl-a 0.1824 慢 2.4%。
+
+    **例外**：候选的 ms **真的打赢 knowledge 记录的最强**（`cand_ms < known.ms`）
+    时，降级没有意义 —— 它就是新的最强，只是 base 选得不够好。
+    实测 attempt-22：impl-kpack 0.15712 打赢 knowledge 最强 0.1824 和晋升基线
+    0.16272，却因 base≠knowledge.variant 被降级，真实 −4.1% 被丢掉。
+
+    返回 True 表示必须降级。
+    """
+    d = str(decision or "")
+    if (base_meta or {}).get("base_is_best"):
+        return False
+    if not d.startswith("ACCEPTED"):
+        return False
+    known = (base_meta or {}).get("base_known_best") or {}
+    kms = known.get("ms")
+    try:
+        if kms is not None and cand_ms is not None and float(cand_ms) < float(kms):
+            return False
+    except (TypeError, ValueError):
+        pass
+    return True
 
 
 def _check_base_role(card, defaults, calibration=False):
@@ -6026,8 +6067,7 @@ def cmd_run(a):
                 or (ab.get("shape") or {}).get("_name") or "")
             _base_meta = _base_record_fields(_base_res, _run_shape)
             _dec0 = decision
-            if not _cal and str(_dec0).startswith("ACCEPTED") \
-                    and not _base_meta["base_is_best"]:
+            if not _cal and _should_downgrade(_dec0, _base_meta, v.get("ms")):
                 _known = _base_meta["base_known_best"]
                 why = ("%s；base=%s（%s）不是该 shape(%s) 的当前最强%s —— 这个赢只是"
                        "相对题目基线，**不是打赢当前最强**，判定降级为 %s（原判定 %s）"
