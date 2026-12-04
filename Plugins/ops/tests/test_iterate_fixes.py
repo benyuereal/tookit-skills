@@ -66,10 +66,26 @@ def test_agent_timeout_kills_whole_process_group(tmp_path):
     assert not os.path.exists("/proc/%d" % pid), "孙进程 %d 还活着" % pid
 
 
-def test_next_pending_rotates_three_candidates():
-    """未给 --tag 时逐轮换候选：三条新候选必须依次派到（2026-11-30 r2 空转的根因）。"""
-    from pathlib import Path as _P
-    card = _P(REPO / "Plugins/ops/skills/op-silu-mul")
+def test_next_pending_rotates_three_candidates(tmp_path):
+    """未给 --tag 时逐轮换候选（2026-11-30 r2 空转的根因）。
+
+    ★ 2026-12-05：原用例硬编码真实卡 op-silu-mul 的三条候选 id
+    （vec4-single-pass / lds-tile / approx-exp）。那三条已在当轮被
+    `direction-refuted` 合法移进 refuted 段（向量宽度已到硬件上限、
+    逐元素无复用不值得走 LDS、带宽受限下计算近似无收益），于是
+    `next_pending` 正确地返回空 —— 用例断言的是**已过时的卡内容**，
+    不是机制。改为用夹具验证「轮换机制」本身：三条 pending 必须
+    依次派到且不重复。
+    """
+    card = tmp_path / "card"
+    (card / "bench").mkdir(parents=True)
+    (card / "_common.py").write_text('VARIANTS = ("v0",)\n', encoding="utf-8")
+    (card / "candidates.yaml").write_text(
+        "candidates:\n"
+        "- id: c1\n  variant: u1\n  status: pending\n"
+        "- id: c2\n  variant: u2\n  status: pending\n"
+        "- id: c3\n  variant: u3\n  status: pending\n",
+        encoding="utf-8")
     cands = M.load_candidates(card)
     got, used = [], set()
     for _ in range(5):
@@ -78,7 +94,7 @@ def test_next_pending_rotates_three_candidates():
             break
         got.append(c["id"])
         used.add(c["id"])
-    assert got[:3] == ["vec4-single-pass", "lds-tile", "approx-exp"], got
+    assert got == ["c1", "c2", "c3"], got
 
 
 def test_next_pending_stops_when_queue_empty(tmp_path):

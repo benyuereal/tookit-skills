@@ -92,3 +92,33 @@ persistent kernel、split-K、combine 融进 gemm2、A 侧 gather 压缩 ⇒ **�
 
 ⇒ **本卡还有约 3 倍空间**（71.8 → 213.9 achievable），不是「已贴上限」。
 下一步该重测 2 CTA/CU 档的锚点，而不是继续按 90 TF 判收工。
+
+## 2026-12-05 PMC 实测（卡 0）：真实驻留 2 CTA/CU，等 LDS 是 4.63 周期/指令
+
+证据 `runs/pmc/20261205T074846.json`（gemm1 稳态，iters=8）。
+
+| 量 | 值 | 读法 |
+|---|---|---|
+| arch_vgpr / lds | 80 / 32768 B | 768-VGPR 模式允许 4 CTA/CU，LDS 只允许 2 |
+| **真实驻留** | **2 CTA/CU** | 约束 = **LDS**，不是 VGPR |
+| `SQ_INSTS_LDS` | 632,832 | LDS 指令数 |
+| `SQ_WAIT_INST_LDS` | 2,927,997 | **每条 LDS 平均等 4.63 周期** |
+| `SQ_LDS_BANK_CONFLICT` | 75,776 | 占 LDS 的 12% —— 解释不了 4.63x |
+| VMEM 读/写 | 158,848 / 4,736 | 33.5:1，不是带宽受限 |
+
+**结论**：gemm1 只有 achievable 的 42%，直接症状是 LDS 延迟暴露（不是 bank 冲突、
+不是带宽、不是 VGPR 占用）。「降 VGPR 提驻留」这条路不存在（80 远低于上限）。
+
+**已实测否掉的替代路径**（本轮）：把 LDS 压到能到 3 CTA/CU 需要 ≤21845 B，
+对应 BK 128→32 或 16：
+
+    BK=64  95.6 us  （基线）
+    BK=32  96.8 us  +1.2%
+    BK=16 123.7 us +29.3%
+
+⇒ **降 LDS 换驻留在本 tile 上不划算**（tile 效率损失盖过占用收益）。
+账本 `compute.register_pressure_control` 记的"BK=32 慢 2.2%"这个结论是对的，
+但当时它的 binding 标注（occupancy=1 CTA/CU）是错档推的 —— 结论对、理由错。
+
+下一步要做的是**减少 LDS 延迟暴露**（双缓冲/预取深度/把 LDS 读挪到 MMA 前更早），
+而不是继续压 LDS 容量。

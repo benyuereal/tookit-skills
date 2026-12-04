@@ -148,7 +148,29 @@
   "vgpr_budget_pmc_vs_model": "★ 2026-12-05 修正：residency_by_vgpr=1 是**错的**。它按 vgpr_per_cu=65536（非 768-VGPR 模式）算：65536/(80*512)=1。但 Triton 的 hcu 后端对 gfx938 **默认**加 -mllvm=-support-768-vgprs=true（triton/backends/hcu/compiler.py:485-488），寄存器堆是 196608 ⇒ 196608/(80*512)=4 CTA/CU。与 LDS 的 65536/32768=2 取小 ⇒ **真实驻留 2 CTA/CU**。",
   "residency_by_vgpr_wrong_old_value": 1,
   "real_resident_cta_per_cu": 2,
-  "real_binding": "lds"
+  "real_binding": "lds",
+  "pmc_2026_12_05_card0": {
+   "evidence": "runs/pmc/20261205T074846.json",
+   "arch_vgpr": 80,
+   "lds": 32768,
+   "wave_size": 64,
+   "residency_by_vgpr_768": 4,
+   "residency_by_lds": 2,
+   "real_resident_cta_per_cu": 2,
+   "GRBM_COUNT": 144565.0,
+   "SQ_INSTS_VALU": 2512064.0,
+   "SQ_INSTS_LDS": 632832.0,
+   "SQ_WAIT_INST_LDS": 2927997.0,
+   "SQ_LDS_BANK_CONFLICT": 75776.0,
+   "SQ_INSTS_VMEM_RD": 158848.0,
+   "SQ_INSTS_VMEM_WR": 4736.0,
+   "derived": {
+    "wait_per_lds_inst": 4.63,
+    "bank_conflict_pct": 12.0,
+    "vmem_read_write_ratio": 33.5
+   },
+   "reading": "★ 真实驻留 2 CTA/CU，约束是 LDS 不是 VGPR（VGPR 768 模式允许 4）。每条 LDS 指令平均等 4.63 个周期 —— 这是 gemm1 只有 42% achievable 的直接症状。bank 冲突只占 12%，解释不了 4.63x，所以等待主要来自**延迟暴露**而非冲突。写读比 33.5:1，说明它不是访存带宽受限（与 29% 峰值利用率自洽）。"
+  }
  },
  "measured_source": null,
  "achievable_source": null,
@@ -189,5 +211,6 @@
   "warnings": [],
   "model_limit": "只建模 行 padding + occupancy（1 CTA/CU 占空锚点）+ 真实 launch grid + 同形状可达算力地板；LDS bank conflict、非 MMA 指令发射/等待、DRAM 延迟与流水线填充、epilogue、sclk 档位、L2 复用均未建模（not_accounted，非 0）。口径：ctas/ctas_block_dim 是 M-block 维（=cdiv(nslot,BM)+E），真实 launch 是ctas_block_dim×n_n_tiles；padding_waste_64row(0.078) 是登记口径，padding_waste_block(0.156) 是 BM 块级真浪费（binding 用后者）。**占空锚点只有两个已知点**：1 CTA/CU → ~90 TF（opt 反推 + 实测验证）；2 CTA/CU → **unknown**（本形状无实测，不线性外推、不写「看起来 2 倍」）。反证：BK32/LDS32KB 变体（按 LDS 模型可驻 2）实测反而慢 2.2% ⇒ 只降 LDS 不够，occupancy 上限不能当精确预测。layer 的「tile 全平」若无 tile_sweep 实测则是结构性推断。不做绝对耗时预测；换形状/精度/卡/时钟必须重标 achievable_tf 与锚点。三轴 gaps 只用于排序（advisory），不是 bound 判据、不构成 early-stop；是否到顶由 op-gate 的两级天花板门另判（四个分母齐全才允许说）。"
  },
- "binding_evidence_corrected": "resident=2 CTA/CU（LDS 决定），不是 1。原 layer_why 的「真因是 VGPR 占用 / 降 VGPR 抬驻留」**不成立**：80 VGPR 在 768 模式下允许 4 CTA/CU，离上限很远；要抬到 3 需要 LDS <= 21845，而 32768 是 QK/PV 的 K 切分结构决定的（见 memory 里 sparse-mla 的同类结论）。实测 89.67 TF 已贴该档 90 TF 上限 ⇒ 剩下的差距不在驻留，在依赖链/发射。"
+ "binding_evidence_corrected": "resident=2 CTA/CU（LDS 决定），不是 1。原 layer_why 的「真因是 VGPR 占用 / 降 VGPR 抬驻留」**不成立**：80 VGPR 在 768 模式下允许 4 CTA/CU，离上限很远；要抬到 3 需要 LDS <= 21845，而 32768 是 QK/PV 的 K 切分结构决定的（见 memory 里 sparse-mla 的同类结论）。实测 89.67 TF 已贴该档 90 TF 上限 ⇒ 剩下的差距不在驻留，在依赖链/发射。",
+ "achieved_scope_note": "achieved_tf=89.67 是**gemm1 单段**（8.59 GF / 95.8us）；整层是 71.8 TF（12.88 GF / 179.4us，2026-12-05 实测）。与 achievable_tf=213.9 同口径比较时用 gemm1 那个：89.67/213.9 = 42%。"
 }

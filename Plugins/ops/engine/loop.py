@@ -7277,14 +7277,21 @@ def _drop_item(text, section, tag):
     return text[:blk[0]] + text[blk[1]:]
 
 
-def _add_direction(text, dir_id):
-    """direction-refuted --direction X 遇到未声明的方向：建条目（证伪事件本身就是事实）。"""
+def _add_direction(text, dir_id, statement=""):
+    """direction-refuted --direction X 遇到未声明的方向：建条目（证伪事件本身就是事实）。
+
+    ★ 2026-12-05：**必须带 statement**。原实现写 `statement: ''`，于是
+    `test_directions_have_statement` 会红 —— 那不是测试挑剔，是真的缺：
+    一个没有任何说明的方向条目，下一个读卡的人不知道它指什么。
+    调用方应把证伪理由的前段传进来。
+    """
     # 缩进按该段现有条目的实际写法推（顶格 `- id:` / 两格 `  - id:`），
     # 写死两格在顶格卡上会生成坏 YAML（实测 flash-mla 的 grid-tail 证伪）。
     _di = _section_item_indent(text, "directions")
     _dp, _dq = " " * _di, " " * (_di + 2)
-    entry = ("%s- id: %s\n%sstatement: ''\n%sstatus: open\n%srefutes: 0\n"
-             % (_dp, _scalar(dir_id), _dq, _dq, _dq))
+    _st = " ".join(str(statement or "").split())[:160] or ("待补：由 %s 的证伪理由反推" % dir_id)
+    entry = ("%s- id: %s\n%sstatement: %s\n%sstatus: open\n%srefutes: 0\n"
+             % (_dp, _scalar(dir_id), _dq, _yaml_scalar(_st), _dq, _dq))
     sp = _section_span(text, "directions")
     if sp is not None:
         m = re.search(r"(?m)^directions:[ \t]*$", text)
@@ -7370,7 +7377,7 @@ def cmd_direction_refuted(a):
     text = p.read_text()
     info = table.get(str(dir_id))
     if info is None:
-        text = _add_direction(text, dir_id)
+        text = _add_direction(text, dir_id, statement=a.reason)
         refutes, status = 0, "open"
         print("directions 段里没有 %s，已建条目（statement 待补）" % dir_id)
     else:
