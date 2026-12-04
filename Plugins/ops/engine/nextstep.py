@@ -1451,6 +1451,40 @@ def _derive_model(card) -> str:
 #: matmul / reduce_lastdim / sparse_mla 能用通用 CLI + shapes.yaml 算，不需要它。
 _NEEDS_CARD_INPUTS = frozenset({"grouped-gemm"})
 
+#: 模型名 → 是否必读 `<卡>/roofline_inputs.json`。
+#:
+#: **这条不该是手写清单**：2026-12-04 把 `DERIVE_MODEL` 扩到 57 条后，
+#: `op-moe-w8a8` 从「查不到模型」变成「查到 grouped_gemm」，但本表没同步，
+#: 于是 `analyze_cmd` 吐出 `derive.py grouped_gemm -C <卡>` —— 那条命令
+#: 必读 roofline_inputs.json，**保证失败**（实测 rc=1）。
+#: 判据本来就写在模型自己身上：`MODEL_SPEC['fn'] != "analyze"` 的模型
+#: 不走通用 CLI 分发，只能靠逐卡参数。所以从模型文件读，不另立清单。
+_MODEL_NEEDS_INPUTS_CACHE = {}
+
+
+def _model_needs_card_inputs(model: str) -> bool:
+    """这个模型是不是必读逐卡 `roofline_inputs.json`（读模型自己的 MODEL_SPEC）。"""
+    if not model:
+        return False
+    if model in _MODEL_NEEDS_INPUTS_CACHE:
+        return _MODEL_NEEDS_INPUTS_CACHE[model]
+    need = model in _NEEDS_CARD_INPUTS          # 保守兜底：查不到文件时仍挡住已知的
+    try:
+        import importlib.util
+        path = _REPO / "Plugins/ops/skills/op-roofline/models" / (
+            str(model).replace("-", "_") + ".py")
+        if path.is_file():
+            spec = importlib.util.spec_from_file_location(
+                "_probe_model_%s" % str(model).replace("-", "_"), str(path))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            ms = getattr(mod, "MODEL_SPEC", {}) or {}
+            need = str(ms.get("fn") or "") not in ("", "analyze")
+    except Exception:                                        # noqa: BLE001
+        pass
+    _MODEL_NEEDS_INPUTS_CACHE[model] = need
+    return need
+
 
 def _card_roofline_inputs(card) -> dict:
     """`<卡>/roofline_inputs.json` 读得出 dict 就返回；没有/读不出返回空 dict。"""
@@ -1475,7 +1509,7 @@ def _needs_missing_card_inputs(card, model=None) -> bool:
     """
     if model is None:
         model = _derive_model(card)
-    if model not in _NEEDS_CARD_INPUTS:
+    if not _model_needs_card_inputs(model):
         return False
     try:
         contract = _load("card").load_contract(card) or {}

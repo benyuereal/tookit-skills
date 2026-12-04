@@ -178,6 +178,8 @@ def derive_layer(roof: dict) -> tuple:
       1. measured ≤ compute_floor×1.3          → necessary_work（贴着算力地板）
       2. launch_ctas < cu_count                → interface_split（launch 真的没填满机器）
       3. resident_cta_per_cu < 2 且 waves ≥ 2  → implementation（驻留受限，延迟掩盖不足）
+      3b. binding=memory 且 launch 已填满机器   → implementation（纯访存算子的
+          固定开销/访存效率问题；前三档是 GEMM 口径，对它永远不成立）
       4. 其它                                   → measured（不归类，先补证据）
     **不读 `ctas`（block 维）判 grid**。
     """
@@ -214,6 +216,34 @@ def derive_layer(roof: dict) -> tuple:
                     % (g.get("launch_ctas"), cu, g.get("waves"), res))
         except (TypeError, ValueError):
             pass
+    # 4. **纯访存算子**：上面三条是 GEMM 口径（resident<2 = LDS 卡住驻留）。
+    #    elementwise/norm 每 CTA 只有几百线程，resident 常有 8-32，那三条永远
+    #    不成立 → 落 measured → analyze 永远做不完 → 整条流程断在第二环。
+    #    2026-12-04 实测：silu-mul 的 launch_ctas=16384、resident=8、waves=256，
+    #    三条全 False，但 binding=memory 已经明确算出来了。
+    #    所以补一条：binding 是访存、且机器已填满 ⇒ 问题在**实现**的访存效率
+    #    （合并/向量宽度/固定开销），不是拆分、也不是算法必要工作量。
+    binding = str(roof.get("binding") or roof.get("bound")
+                  or roof.get("cost_bound") or "").strip().lower()
+    filled = (g.get("launch_ctas") is not None and cu
+              and int(g["launch_ctas"]) >= int(cu))
+    if binding == "memory" and filled:
+        util = roof.get("util") or (roof.get("result") or {}).get("util")
+        fixed_share = (roof.get("fixed_share")
+                       or (roof.get("result") or {}).get("fixed_share"))
+        detail = "binding=memory"
+        if util is not None:
+            detail += "、util=%.1f%%" % (float(util) * 100)
+        if fixed_share is not None:
+            detail += "、固定开销 %.0f%%" % (float(fixed_share) * 100)
+        if fixed_share is not None and float(fixed_share) >= 0.25:
+            return "implementation", (
+                "%s，launch 已填满机器（%s CTA / %s CU）⇒ 时间被**固定开销**"
+                "（发射/斜坡）主导，是当前实现的成本结构问题"
+                % (detail, g.get("launch_ctas"), cu))
+        return "implementation", (
+            "%s，launch 已填满机器（%s CTA / %s CU）⇒ 实现层的访存效率问题"
+            "（合并/向量宽度/缓存策略）" % (detail, g.get("launch_ctas"), cu))
     return "measured", "没有可判定的 launch 几何（launch_ctas/resident/waves 缺失或矛盾）"
 
 

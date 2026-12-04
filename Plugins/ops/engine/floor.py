@@ -102,29 +102,83 @@ COMPUTE_PEAK = {
 
 # contract.yaml 的 op 名 → derive.py 的模型名。**没登记的算子就直接说没有模型，
 # 不许拿一个"差不多的"模型凑数**（用 matmul 的模型去算 attention，地板能差 10 倍）。
+#: op 名 → derive 模型。**按算子类归类，不是一卡一行**。
+#:
+#: 2026-12-04：原来只有 11 个 op 名登记，其余卡一律
+#: 「没有登记到 derive 模型（不猜）」→ explore 出不了题 → 断流。
+#: 而 `templates.py` 早就按**访问模式**给了 10 个模板（elementwise-binary
+#: 覆盖 silu-mul / gated-add / …）。所以这里也按类登记：同一访问模式的算子
+#: 共用一个模型，加新卡（只要形态一样）不用动这张表。
+#:
+#: 归类依据 = `op-roofline/templates.py` 每个模板声明的覆盖算子 + 形态判断，
+#: 逐条写在 `docs/judgment/ABLATION-BY-STAGE.md` §2 与
+#: `Plugins/ops/skills/op-roofline/references/op-classes.yaml`。
 DERIVE_MODEL = {
+    # ---- attention-decode ----
     "flash-mla": "sparse_mla",
     "sparse-mla": "sparse_mla",
+    "mla-full": "attention_decode",
+    "mla-absorb": "attention_decode",
+    "mla-kv-cache": "attention_decode",
+    "mla-kv-cache-layout": "attention_decode",
+    "paged-attention-decode": "attention_decode",
+    "topk-block-index": "mqa_logits",
+    # ---- topk / gating ----
     "mqa-logits": "mqa_logits",
+    "moe-topk-gating": "mqa_logits",
+    "moe-gating-curated": "mqa_logits",
+    "sampling-topk-topp": "mqa_logits",
+    "verify-accept": "mqa_logits",
+    # ---- matmul / batched-matmul ----
     "gemm-bf16": "matmul",
     "gemm-fp8": "matmul",
-    # ★ 2026-12-04 补：MoE 整层（含 grouped MoE GEMM）。
-    #
-    # 缺它时 `explore` 直接出不了题，报
-    #   「contract.yaml 的 op='moe-layer-l1' 没有登记到 derive 模型（不猜）」
-    # → 方向生成环节结构性不可达（实测真臂 attempt-9）。
-    #
-    # `derive.py --list` 里**已经有** `grouped_gemm` 模型（读
-    # `<卡>/roofline_inputs.json` 的逐卡参数），只是这张映射表没登记 ——
-    # 即「能力存在但没接线」，不是「没有这个模型」。
-    # 所以这是补登记，不是编一个差不多对的模型。
+    "gemm-int8": "matmul",
+    "gemm-swiglu-epilogue": "matmul",
+    "moe-shared-expert": "matmul",
+    "bmm": "matmul",
+    "batched-gemm": "grouped_gemm",
+    "weight-prepack": "matmul",
+    # ---- matvec ----
+    "lm-head": "matmul",
+    "lm-head-with-sampling": "matmul",
+    "mtp-draft": "matmul",
+    # ---- MoE 整层 ----
     "moe-layer-l1": "grouped_gemm",
     "moe-layer-l1-opt": "grouped_gemm",
     "moe-layer-l1-opt-nofeed": "grouped_gemm",
+    "moe-pipeline-fusion": "grouped_gemm",
     "moe": "grouped_gemm",
     "grouped-gemm": "grouped_gemm",
     "moe-grouped-gemm": "grouped_gemm",
     "moe-grouped-gemm-bf16": "grouped_gemm",
+    "moe-w8a8": "grouped_gemm",
+    "moe-w4a16": "grouped_gemm",
+    # ---- reduce-lastdim ----
+    "rmsnorm-fused": "reduce_lastdim",
+    "layernorm": "reduce_lastdim",
+    "qk-norm": "reduce_lastdim",
+    "fused-add-rmsnorm": "reduce_lastdim",
+    "fusion-add-rmsnorm-quant": "reduce_lastdim",
+    "fusion-rmsnorm-rope": "reduce_lastdim",
+    "norm-act-swiglu": "reduce_lastdim",
+    "moe-combine-reduce": "reduce_lastdim",
+    # ---- elementwise ----
+    "silu-mul": "elementwise",
+    "gated-add": "elementwise",
+    "mlp-swiglu": "elementwise",
+    "moe-swiglu-fused": "elementwise",
+    "fusion-silu-mul-quant": "elementwise",
+    "rope": "elementwise",
+    "rope-mla": "elementwise",
+    "quant-per-token": "elementwise",
+    "dequant-fp8-w4": "elementwise",
+    "mlp-gelu-geglu": "elementwise",
+    "fusion-rope-kv-write": "elementwise",
+    # ---- gather / scatter ----
+    "moe-align-permute": "elementwise",
+    "moe-dispatch-combine": "elementwise",
+    "embedding-lookup": "elementwise",
+    "kv-cache-paged-write": "elementwise",
 }
 
 # 语义化名字 → derive.py 的 --xxx 参数。derive.py 的参数名是算子特定的，

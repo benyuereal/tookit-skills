@@ -418,6 +418,29 @@ def _coerce_scalar(v):
     return t
 
 
+def _shape_args(model):
+    """模型声明「这些参数来自卡片的形状，不是调优旋钮」。"""
+    spec = getattr(model, "MODEL_SPEC", {}) or {}
+    return set(spec.get("shape_args") or ())
+
+
+def _cli_explicit(a, attr):
+    """这个 CLI 属性的值是不是用户**真的在命令行写了**。
+
+    argparse 没有「是否显式给了」的公开 API，所以按 argv 原文对一遍：
+    找 `--<attr>` 或 `--<attr>=`。短横线/下划线都认（--model-args 这种）。
+    """
+    import sys as _sys
+    flag = "--" + str(attr).replace("_", "-")
+    flat = "--" + str(attr)
+    for tok in _sys.argv[1:]:
+        if tok == flag or tok == flat:
+            return True
+        if tok.startswith(flag + "=") or tok.startswith(flat + "="):
+            return True
+    return False
+
+
 def _norm_param_name(n):
     """参数名归一：小写、去掉尾部 `_`（`split_k` → `splitk`）。"""
     return str(n).strip().lower().rstrip("_")
@@ -464,10 +487,23 @@ def _call_generic(a, model, spec_, *, clock=None, bw=None):
         if sig_name is None:
             continue                   # 模型声明了但签名不收（别名/元数据）
         got = None
+        shape_key = _norm_param_name(name) in by_norm_shape
         for attr in _CLI_ARGVALUE.get(name, _CLI_ARGVALUE.get(sig_name, ())):
-            if hasattr(a, attr):
+            if not hasattr(a, attr):
+                continue
+            # **形状参数**（MODEL_SPEC['shape_args'] 声明的，或 shapes.yaml 里
+            # 真有的键）只能用「用户真的在命令行写了」的 CLI 值。
+            # argparse 的 default=（如 --h 的 64）不是「显式传参」：把它当优先级①
+            # 会让 shapes.yaml 的 params 永远被盖掉（2026-12-04 实测 elementwise
+            # 模型拿到 H=64 而不是卡里的 4096，分母因此算错）。
+            # 非形状参数（d/bm/thr/bi/split 这类调优旋钮）保持原行为：
+            # 卡的形状不描述它们，argparse 默认值就是模型的正常默认。
+            if shape_key or name in _shape_args(model):
+                if _cli_explicit(a, attr):
+                    got = getattr(a, attr)
+            else:
                 got = getattr(a, attr)
-                break
+            break
         if got is None:
             got = by_norm_shape.get(_norm_param_name(name),
                                     by_norm_shape.get(_norm_param_name(sig_name)))
