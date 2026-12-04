@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Escalation Sub-flow · P-Level and Language</title>
+<style>
+  html,body{margin:0;padding:0;background:#fff;}
+  #canvas{position:relative;width:1051px;height:840px;background:#FCFCFC;
+          margin:0 auto;overflow:hidden;
+          font-family:"DejaVu Sans",Verdana,"Helvetica Neue",Arial,sans-serif;}
+  .rule{border-style:dashed !important;}
+  .box,.term,.rule{position:absolute;box-sizing:border-box;border:2px solid;border-radius:7px;
+       display:flex;flex-direction:column;align-items:center;justify-content:center;
+       text-align:center;padding:2px 8px;}
+  .box .title,.term .title,.rule .title{font-weight:bold;font-size:17px;line-height:1.15;white-space:nowrap;}
+  .box .sub,.term .sub,.rule .sub{font-weight:normal;font-size:13.5px;line-height:1.2;
+                        white-space:nowrap;margin-top:3px;}
+  svg.wires{position:absolute;left:0;top:0;width:1051px;height:840px;pointer-events:none;}
+</style>
+</head>
+<body>
+<div id="canvas">
+  <svg class="wires">
+    <defs>
+      <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7"
+              orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#111"/></marker>
+    </defs>
+    <line x1="284" y1="90" x2="284" y2="114" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <line x1="284" y1="180" x2="284" y2="204" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <polygon points="284,204 456,247 284,290 112,247" fill="#fff" stroke="#000" stroke-width="2"/>
+    <text x="284" y="252" text-anchor="middle" font-size="14.5" font-weight="bold" fill="#000" font-family="DejaVu Sans,Verdana,Arial">candidate.level &lt; required ?</text>
+    <line x1="284" y1="290" x2="284" y2="314" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <text x="292" y="306" font-size="13" fill="#111" font-family="DejaVu Sans,Verdana,Arial">yes</text>
+    <path d="M 284 290 L 284 300 L 42 300 L 42 392 L 284 392" fill="none" stroke="#777" stroke-width="2" stroke-dasharray="7,6"/>
+    <line x1="284" y1="392" x2="284" y2="404" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <text x="54" y="347" text-anchor="end" font-size="13" fill="#555" font-family="DejaVu Sans,Verdana,Arial" transform="rotate(0) "54 347)">no</text>
+    <line x1="284" y1="470" x2="284" y2="494" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <line x1="284" y1="560" x2="284" y2="584" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <line x1="781" y1="90" x2="781" y2="114" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <line x1="781" y1="180" x2="781" y2="204" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <line x1="781" y1="270" x2="781" y2="294" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <line x1="781" y1="360" x2="781" y2="384" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <polygon points="781,384 953,427 781,470 609,427" fill="#fff" stroke="#000" stroke-width="2"/>
+    <text x="781" y="432" text-anchor="middle" font-size="14.5" font-weight="bold" fill="#000" font-family="DejaVu Sans,Verdana,Arial">candidate.language &lt; required ?</text>
+    <line x1="781" y1="470" x2="781" y2="494" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <text x="789" y="486" font-size="13" fill="#111" font-family="DejaVu Sans,Verdana,Arial">yes</text>
+    <path d="M 781 470 L 781 480 L 539 480 L 539 572 L 781 572" fill="none" stroke="#777" stroke-width="2" stroke-dasharray="7,6"/>
+    <line x1="781" y1="572" x2="781" y2="584" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <text x="527" y="527" text-anchor="start" font-size="13" fill="#555" font-family="DejaVu Sans,Verdana,Arial" transform="rotate(0) "527 527)">no</text>
+  </svg>
+  <div class="box" style="left:64px;top:24px;width:440px;height:66px;background:#F2F1EC;border-color:#53524E"><div class="title" style="color:#3C3B38">P0 → P4  Escalation</div><div class="sub" style="color:#3C3B38">library · fuse · exec config · ISA · algorithm</div></div>
+  <div class="box" style="left:64px;top:114px;width:440px;height:66px;background:#DFF4ED;border-color:#0D3C2C"><div class="title" style="color:#0D3C2C">required_level(card)</div><div class="sub" style="color:#0D3C2C">first level with candidates and not exhausted</div></div>
+  <div class="term" style="left:64px;top:314px;width:440px;height:66px;background:#FEECEA;border-color:#9C0A0A"><div class="title" style="color:#9C0A0A">REJECTED · P gate</div><div class="sub" style="color:#9C0A0A">lower levels stay closed once exhausted</div></div>
+  <div class="rule" style="left:64px;top:404px;width:440px;height:66px;background:#FFEDEB;border-color:#8F0F0E"><div class="title" style="color:#8F0F0E">level is exhausted when</div><div class="sub" style="color:#8F0F0E">2× NO_GAIN · or 3 variants below 0.5%</div></div>
+  <div class="box" style="left:64px;top:494px;width:440px;height:66px;background:#EDEAFD;border-color:#1F187F"><div class="title" style="color:#1F187F">required_level moves up</div><div class="sub" style="color:#1F187F">P0 closed → P1 opens · never back down</div></div>
+  <div class="box" style="left:64px;top:584px;width:440px;height:66px;background:#E6EFFE;border-color:#122986"><div class="title" style="color:#122986">P4 reached</div><div class="sub" style="color:#122986">no higher method level → switch axis</div></div>
+  <div class="box" style="left:561px;top:24px;width:440px;height:66px;background:#F2F1EC;border-color:#53524E"><div class="title" style="color:#3C3B38">triton → tilelang → hip → asm</div><div class="sub" style="color:#3C3B38">non-serial · hip terminal · asm only if forced</div></div>
+  <div class="box" style="left:561px;top:114px;width:440px;height:66px;background:#DFF4ED;border-color:#0D3C2C"><div class="title" style="color:#0D3C2C">required_language(card)</div><div class="sub" style="color:#0D3C2C">derived from the surface class being attacked</div></div>
+  <div class="rule" style="left:561px;top:204px;width:440px;height:66px;background:#EDEAFD;border-color:#1F187F"><div class="title" style="color:#1F187F">GEMM / MoE-with-GEMM</div><div class="sub" style="color:#1F187F">start at hip, skip the DSL rungs</div></div>
+  <div class="box" style="left:561px;top:294px;width:440px;height:66px;background:#DFF4ED;border-color:#0D3C2C"><div class="title" style="color:#0D3C2C">probe installed runtimes</div><div class="sub" style="color:#0D3C2C">an unavailable rung is never demanded</div></div>
+  <div class="term" style="left:561px;top:494px;width:440px;height:66px;background:#FEECEA;border-color:#9C0A0A"><div class="title" style="color:#9C0A0A">REJECTED · language gate</div><div class="sub" style="color:#9C0A0A">jumping up is always allowed</div></div>
+  <div class="box" style="left:561px;top:584px;width:440px;height:66px;background:#E6EFFE;border-color:#122986"><div class="title" style="color:#122986">compile &amp; run</div><div class="sub" style="color:#122986">same 5-tuple measurement as every other candidate</div></div>
+  <div class="box" style="left:64px;top:726px;width:937px;height:92px;background:#F0EDFE;border-color:#130A81"><div class="title" style="color:#130A81">Two axes · no consumption</div><div class="sub" style="color:#130A81">P4 + triton is legal　·　P2 + hip is legal　·　ascending one axis never spends the other</div></div>
+</div>
+<script>
+document.querySelectorAll('.box .title,.box .sub,.term .title,.term .sub,.rule .title,.rule .sub').forEach(function (el) {
+  var p = el.parentElement, maxW = p.clientWidth - 14, fs = parseFloat(getComputedStyle(el).fontSize), g = 0;
+  while (el.scrollWidth > maxW && fs > 9 && g++ < 40) { fs -= 0.5; el.style.fontSize = fs + 'px'; }
+});
+</script>
+</body>
+</html>
