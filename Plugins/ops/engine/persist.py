@@ -1206,11 +1206,15 @@ def _ensure_candidate_entry(ctx: dict, tag: str, ms=None) -> dict:
     # 文本插入：找 `candidates:` 顶层行，按首个子项缩进插入（不重排其它段）
     lines = text.splitlines(True)
     idx = None
+    import re as _re2
     for i, ln in enumerate(lines):
-        if ln.rstrip("\n") == "candidates:" or ln.startswith("candidates:") and \
-                ln.rstrip().endswith(":"):
+        # 支持块式 `candidates:` 与内联空表 `candidates: []`
+        if _re2.match(r"^\s*candidates:\s*(\[\s*\])?\s*$", ln.rstrip("\n")):
             idx = i
             break
+    # 内联空表补成块式头，后续插列表项才不会写出 `candidates: []- id: ...`
+    if idx is not None and lines[idx].strip() != "candidates:":
+        lines[idx] = "candidates:\n"
     if idx is None:
         ctx["warnings"].append("candidates.yaml 找不到 `candidates:` 段，跳过候选条目")
         return {"status": "absent", "reason": "no candidates section",
@@ -1573,6 +1577,105 @@ def _step_base(ctx: dict) -> dict:
             "history_added": appended,
             "history_total": len(hist_entries) + appended,
             "champion": champion}
+
+
+def _attempt_ledger_records(ctx: dict) -> list:
+    """读 attempt 的账本记录（`.artifacts/*/<卡>_*/runs/loop` + 卡内镜像），去重。"""
+    out, seen = [], set()
+    sources = []
+    for d in ctx.get("artifact_dirs") or []:
+        try:
+            sources.extend(sorted(p for p in (d / LOOP_REL).glob("*.jsonl") if p.is_file()))
+        except OSError:
+            continue
+    mirror = ctx["attempt_card"] / LOOP_REL
+    if mirror.is_dir():
+        try:
+            sources.extend(sorted(p for p in mirror.glob("*.jsonl") if p.is_file()))
+        except OSError:
+            pass
+    for f in sources:
+        try:
+            text = _read_text(f, "attempt 账本")
+        except (OSError, PersistError):
+            continue
+        for raw in text.splitlines():
+            raw = raw.strip()
+            if not raw.startswith("{"):
+                continue
+            try:
+                rec = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(rec, dict):
+                continue
+            key = (str(rec.get("tag")), str(rec.get("ts")), rec.get("cand_ms"))
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(rec)
+    return out
+
+
+def _card_has_variant(ctx: dict, tag: str) -> bool:
+    """仓库卡 `_common.py` 里是否已经注册了这个变体（幂等快判，读文本不执行）。"""
+    p = ctx["card_dir"] / COMMON_NAME
+    try:
+        return p.is_file() and ('"%s"' % tag) in p.read_text(encoding="utf-8")
+    except OSError:
+        return False
+
+
+def _step_accepted_variants(ctx: dict) -> dict:
+    """把**非冠军但已被判 ACCEPTED** 的实现也持久化（源码 + 注册 + 候选条目）。
+
+    ## 为什么（真臂 attempt-22 实测，2026-12-05）
+
+    `impl-kpack` 实测 pub-2048 **0.15712 ms（-4.1%）**、精度 OK、`significant=true`。
+    它当时被判 `ACCEPTED_VS_TASK_BASELINE`（后又因降级 bug 被降级），
+    **既没当上 base、也没被 persist 记住** —— 实现只留在 attempt 卡里，
+    下一轮 persist 后丢失，只能重写（实测下一轮确实重写了）。
+    冠军管线只处理 base；这里把「测出来确实快、但没当上 base」的实现也保住，
+    让证据与代码都不随 attempt 目录消失。
+
+    选材：本轮账本里 decision 以 `ACCEPTED` 开头、且仓库卡尚未注册的变体；
+    每个变体取**最新一条**记录的 ms/ts；最多 5 个（避免一次写回爆炸）。
+    """
+    recs = _attempt_ledger_records(ctx)
+    newest = {}
+    for r in recs:
+        dec = str(r.get("decision") or "")
+        tag = str(r.get("tag") or "").strip()
+        if not dec.startswith("ACCEPTED") or not tag:
+            continue
+        ms = r.get("cand_ms")
+        if not isinstance(ms, (int, float)):
+            continue
+        prev = newest.get(tag)
+        if prev is None or str(r.get("ts") or "") > str(prev.get("ts") or ""):
+            newest[tag] = r
+    if not newest:
+        return {"status": "no-op", "variants": {}}
+    todo = [(tag, r) for tag, r in newest.items()
+            if not _card_has_variant(ctx, tag)]
+    todo.sort(key=lambda x: str(x[1].get("ts") or ""), reverse=True)
+    done = {}
+    for tag, r in todo[:5]:
+        base_doc = {"base": tag, "ms": r.get("cand_ms"),
+                    "ts": r.get("ts"), "source_tag": tag}
+        try:
+            res = _champion_pipeline(ctx, tag, base_doc)
+        except Exception as e:                            # noqa: BLE001
+            ctx["warnings"].append(
+                "accepted_variants: %s 持久化失败（不影响整轮）：%s" % (tag, e))
+            done[tag] = {"status": "error", "reason": str(e)}
+            continue
+        done[tag] = {"status": res.get("status"), "ms": res.get("ms"),
+                     "impl_path": res.get("impl_path"),
+                     "how": res.get("how")}
+    wrote = any(v.get("status") in ("written", "would-write")
+                for v in done.values())
+    return {"status": "written" if wrote else "no-op", "variants": done}
 
 
 def _step_overlay(ctx: dict) -> dict:
@@ -2031,6 +2134,9 @@ def persist_attempt(attempt_dir, card_name, *, dry_run=False, repo_root=None) ->
                     ("receipts", _step_receipts),
                      ("knowledge", _step_knowledge),
                      ("base", _step_base),
+                     # ★ ACCEPTED（非冠军）实现也要记住：冠军管线只管 base，
+                     #   实测 attempt-22 的 impl-kpack（-4.1%）就是这样丢的。
+                     ("accepted_variants", _step_accepted_variants),
                      ("overlay", _step_overlay),
                      # brief 放最后：它派生自上面几步刚写回的账本/知识，
                      # 放在前面会拿到上一轮的旧数据。
