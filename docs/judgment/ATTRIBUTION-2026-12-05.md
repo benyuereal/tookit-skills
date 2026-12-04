@@ -119,3 +119,42 @@ K 维：gemm1 K=1024/BK=64 → 16 次迭代；gemm2 K=512 → 8 次。
 **结论**：0.16304 ms 是「当前 Triton 结构 + 1 CTA/CU」的上限（90 TF 的 99.6%），
 **不是硬件瓶颈**；真正空间在结构调整（驻留/融合/换库/算法），而 P0/P3/P4 零覆盖
 是流程缺陷（本轮已修：动态选层 + 覆盖表 + P0 语言豁免）。
+
+## 8. 真臂验证（2026-12-05 04:17–05:33，attempt-18/19/20）
+
+| 轮 | HEAD | 结果 | 关键发现 |
+|---|---|---|---|
+| attempt-18 | `3238075` | no_progress，1363s，4 recs，stop=3 | **P0 首次被执行**（`aiter-ck-grouped-gemm-moe` 2 条 REJECTED_NO_GAIN）—— 动态选层把 agent 推到 P0 成功；但 `action_class: route-eval` 被天花板门拒，agent 手改候选才跑通 |
+| attempt-19 | `9da7278` | **ok**（异常），864s，2 recs，stop=1 | 引擎 `next` 判「**已达传统物理极限：算力利用率 99.6% > 75%**」→ agent 按指令停止 → 只交冠军 calibration。根因：derive 新 schema 把 `achievable_tf` 写成**同结构**上限 90，另给 `achievable_tf_dense_reference`=213.9；旧消费者拿 90 当分母 |
+| attempt-20 | `a75fa20` | no_progress，1011s，4 recs，stop=3 | **方向证伪回写在真实臂生效**：`[direction]` 打印 2 次；persist `direction_counts=written`；**仓库卡 `precision-drop` refutes 0→1**；agent 同时跑了 `impl-int8`（P4 精度路径，REJECTED_ACCURACY） |
+
+### 覆盖变化（仓库卡账本 270 条，按记录 level 归属）
+
+| 层 | 修复前 | 现在 |
+|---|---|---|
+| P0 换库 | 0 | **2** |
+| P1 结构 | 18 | 18 |
+| P2 配置 | 24 | 24 |
+| P3 ISA | 0 | **3** |
+| P4 创新算法 | 0 | **2** |
+
+（旧记录 `unknown` 214 条是 schema 加 level 字段之前的，不回填。）
+
+### 为让这条路走通修的 4 个 workflow bug
+
+1. **P0 天花板动作类豁免**（`6f19ea1`）：P0 是换实现栈，动作类模型不适用；
+   否则动态选层给的 P0 路被 `run` 堵死。
+2. **roofline schema 兼容**（`a75fa20`）：达成率/compute_util 分母优先
+   `achievable_tf_dense_reference`；`achievable_tf`（结构上限）只用于
+   ceiling/「structure」动作。修 attempt-19 的误判触顶。
+3. **动态选层只在有账本时启用**（`a30d9b9`）：无数据保持旧的瓶颈相邻性回退。
+4. **方向回写 tag/变体名双索引**（`9da7278`）：`run` 的 tag 是候选 id、
+   记录按变体名索引，单遍历匹配不到 → 回写永远为空（attempt-18 实证）。
+
+### 下一步（按数据）
+
+- **P0 尚未成功**：aiter-ck 的调用方式产出 2.57ms（远慢于 0.163ms），是**用法/布局问题**而非库不行；
+  下一个 P0 候选：`p0-swap-hipblaslt`（hipBLASLt grouped GEMM 直接映射）
+- **P3 ISA** 已试 3 条（vmem-vector-width 等），暂无采纳
+- **P4** 已试 int8 精度路径（accuracy 失败）
+- 结构主攻仍是 **P1 融合（gemm2+combine）/ 抬驻留（HIP 重写）**，预期 -10%~-19%
