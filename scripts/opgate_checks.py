@@ -375,7 +375,8 @@ class Checks:
 
     def check_budget(self, card_list):
         probs = []
-        loop = self.skills / "auto-iteration" / "loop.py"
+        # 2026-12-05：auto-iteration 已搬出 skills/ 直属 ops（不是算子卡）
+        loop = self.skills.parent / "auto-iteration" / "loop.py"
         for card in card_list:
             if not (card / "candidates.yaml").exists():
                 continue

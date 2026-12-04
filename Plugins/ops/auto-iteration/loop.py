@@ -13,10 +13,7 @@ import runpy
 import sys
 
 _HERE = pathlib.Path(__file__).resolve()
-_TARGET = _HERE.parents[1] / "engine" / "loop.py"      # parents[1] = Plugins/ops
-# ↑ 2026-12-05：本目录从 `Plugins/ops/skills/op-optimize/` 搬成
-#   `Plugins/ops/auto-iteration/`（直属 ops，不再是 skill），比原来**浅一层**，
-#   所以 parents[2] → parents[1]。搬目录时最容易被漏掉的正是这种层级假设。
+_TARGET = _HERE.parents[1] / "engine" / "loop.py"   # parents[1]=Plugins/ops（搬出 skills/ 后比原来浅一层）
 
 if not _TARGET.is_file():
     sys.exit("ERROR: 找不到 %s —— ENGINE 迁移未完成" % _TARGET)
