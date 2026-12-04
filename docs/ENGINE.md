@@ -190,7 +190,7 @@ roofline.json（数字）
    ↓
 lang_select.route_scenario（4 个数 → 语言优先级）
    ↓
-advance.run_advance 的 build_plan **之前**
+`advance()` 的 build_plan **之前**
    ↓
 候选的 action_class 必须与路线一致
 ```

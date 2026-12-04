@@ -32,3 +32,18 @@
 - **iteration 是按时间段的复盘**：一个 sprint 一篇
 - 两者都不重复 `docs/ENGINE.md`（架构边界）和 `docs/DEBT.md`（技术债）的内容
 - 数字必须带口径（`event_isolated` / `back_to_back`）和来源（results/*.json）
+
+## 目录结构（2026-12-04 整理）
+
+```
+updates/
+  README.md                 ← 本文件
+  handoff/                  ← 交接文档：**只放最近 10 份**（顶层）
+    archive/                ← 按月归档（2026-11 / 2026-12），不维护、只追溯
+  engineering-iteration/    ← 工程迭代记录
+  archive/                  ← 更早的整体归档（2026-12-02 之前）
+```
+
+**规则**：新的交接文档写进 `handoff/` 顶层；超过 10 份时把最老的
+`git mv` 到 `handoff/archive/<YYYY-MM>/`。**不要删** —— 那是审计轨迹。
+

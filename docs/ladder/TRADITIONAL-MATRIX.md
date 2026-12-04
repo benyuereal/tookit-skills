@@ -20,7 +20,7 @@
 | **P1** | 数据流与融合（主攻 Memory Bound）| 本文档 §2 |
 | **P2** | 访存与并行度微调（主攻 Latency Bound）| 本文档 §3 |
 | **P3** | 指令与架构级榨取（主攻 Compute Bound）| 本文档 §4 |
-| **P4** | 创新性算法（数据加载重叠/等价变换/减少中间落地）| `docs/P4-INNOVATIVE-ALGORITHMS.md` |
+| **P4** | 创新性算法（数据加载重叠/等价变换/减少中间落地）| `docs/p4-algorithms.md` |
 
 **分工**：
 

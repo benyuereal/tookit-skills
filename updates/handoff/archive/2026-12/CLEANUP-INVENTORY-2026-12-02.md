@@ -249,7 +249,7 @@ $ grep -rn "_driver_test" Plugins/ops/tests/test_driver_fake.py
 | `docs/WEEKLY-2026-11-13.md` | 112 | 2026-11-27 | 0 | 过期周报 | `归档` |
 | `docs/SKILL-COMPARISON-SCORE.md` | 186 | 2026-11-27 | 0 | 一次性对比评分 | `归档` |
 | `docs/MHC-CORPUS-ASSESS.md` | 107 | 2026-11-27 | 0 | 一次性语料评估 | `归档` |
-| `docs/baseline-and-ceiling.md` | 178 | 2026-11-27 | 0 | 已被 `docs/ENGINE.md` + `DEBT.md` + roofline 卡取代 | `归档` |
+| `docs/BASELINE-AND-CEILING.md` | 178 | 2026-11-27 | 0 | 已被 `docs/ENGINE.md` + `DEBT.md` + roofline 卡取代 | `归档` |
 | `docs/scorecard-stalls.md` | 13 | 2026-11-29 | 0 | 一次性小笔记 | `归档` |
 | `docs/ops-design.html` | 64K | 2026-11-27 | 0 | 设计演示页，无任何入口链接（`architecture.html` 才是被 `ARCHITECTURE.md` 链接的那个） | `归档` |
 | `docs/map.md` | 288 | 2026-11-27 | 0 | 见 §3.3（如不修则归档） | `归档`（或按 §3.3 标记 deprecated） |
