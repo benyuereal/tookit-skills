@@ -2559,6 +2559,82 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
         c_ms = float(champ.get("cand_ms"))
         _head = ("冠军 %r 已定（%.4f ms，%s）" % (tag, c_ms, champ.get("decision")))
         last_round = {"tag": tag, "cand_ms": c_ms}
+
+        # ⑤'' **A1 前置：端到端未测 → 先给 e2e 命令**（2026-12-04）
+        #
+        # 为什么放在**整条冠军链的最前面**（ablate 之前）：
+        # 判定链是一长串 `return`（ablate → isa → paired → claim → promote →
+        # deliver），插在 promote 分支里会被前面的 ablate/claim **永久短路**——
+        # 实测：route_eval 门 return 在 2557、ablate 在 2522，我原来把门放在
+        # 2724，一进真卡就被前面两道 return 挡掉，永远到不了。
+        #
+        # 语义上也该最先判：「端到端没测」意味着**这个冠军还不成立**，
+        # 后续所有动作（归因/ISA/配对/审计/晋升）都建立在它之上，前提不成立
+        # 就不该往下走。交接文档 A1 的判据是「PENDING_E2E 在该轮内归零」。
+        #
+        # 为什么不推裸 `run <tag>`：`run` 只重测微基准，`decide()` 仍返回
+        # `ACCEPTED_NUMERICS` → 又被无条件降级成 PENDING_E2E，判定不变 → 死循环。
+        #
+        # **转正唯一入口是 `run ... --e2e <cmd>`**（loop.run_e2e_gate）：
+        #   rc=0 → ACCEPTED；rc≠0 → REJECTED_ACCURACY；不传 --e2e 绝不转正。
+        # 命令来自卡的声明（`card.e2e_cmd()`：contract.yaml 的 `e2e:` 或
+        # candidates.yaml 的 defaults.e2e）—— **引擎不编造端到端判据**，
+        # 因为「端到端」逐卡语义不同，造一条通用命令等于造一个假门。
+        #
+        # 本卡没声明时给 fix（去声明），不给一条注定失败的命令。
+        _dec = _decisions()
+        if (_dec is not None and tag
+                and _dec.is_pending_e2e(champ.get("decision"))):
+            _cardio = _load("card")
+            _e2e = ""
+            try:
+                if _cardio is not None and hasattr(_cardio, "e2e_cmd"):
+                    _e2e = str(_cardio.e2e_cmd(card) or "").strip()
+            except Exception:                             # noqa: BLE001
+                _e2e = ""
+            _tgt = deliver_target(card)
+            _dv = deliverable_state(card)
+            _args = ["run", _q(tag), "--report", _q(_tgt / "report.md")]
+            if not _dv.get("bench_std"):
+                _args += ["--deliver", _q(_tgt / "results" / "bench_std.json")]
+            if _e2e:
+                _args += ["--e2e", _q(_e2e)]
+                return mk("deliver",
+                          _head + "，但判定是 %s（**数对了、端到端未测**）—— "
+                          "未转正不许进入归因/审计/晋升链。跑下面这条**带 --e2e 的**"
+                          "交付命令：端到端门 rc=0 才转正为 ACCEPTED，"
+                          "rc≠0 判 REJECTED_ACCURACY"
+                          % champ.get("decision"),
+                          _loop_cmd(card, *_args),
+                          upstream=[_rel(cid, "runs/loop/*.jsonl")],
+                          downstream=[_rel(cid, "results/bench_std.json"),
+                                      _rel(cid, "report.md")],
+                          tag=tag, pending_e2e=True, e2e_cmd=_e2e,
+                          champion_decision=champ.get("decision"))
+            # 没声明 e2e → 给 fix（声明它是**可执行动作**，不是散文要求）
+            return mk("fix",
+                      _head + "，判定是 %s，但**本卡没有声明端到端质量门命令** —— "
+                      "没有可执行的裁决命令就没法转正（模型口述「端到端没问题」"
+                      "不算证据），而 A2 的 promote 门会一直拒它。先声明这个门"
+                      % champ.get("decision"),
+                      "",
+                      upstream=[_rel(cid, "contract.yaml")],
+                      downstream=[_rel(cid, "contract.yaml")],
+                      tag=tag, pending_e2e=True,
+                      champion_decision=champ.get("decision"),
+                      need=_need(
+                          "contract.yaml 里的 `e2e:` 一行（端到端质量门命令）",
+                          "没有它 PENDING_E2E 永远转不了正，promote 会一直拒绝"),
+                      manual_steps=_manual(
+                          "在 %s 里加一行（与 gates 同一份契约）："
+                          % _rel(cid, "contract.yaml"),
+                          "  e2e: python3 -I scripts/opcheck.py robustness --contract "
+                          "\"$OPS_CARD/contract.yaml\" --variants <变体> --shape <档位>",
+                          "执行约定：cwd=仓库根；环境变量 OPS_CARD / OPS_REPO_ROOT / "
+                          "OPS_VARIANT 可用；rc=0 才算通过，超时按失败算",
+                          "声明后重跑 next —— 会给 `run ... --e2e \"<命令>\"`；"
+                          "跑完 PENDING_E2E 转成 ACCEPTED"))
+
         _ablate_blocked = []          # ★ 死锁1：methods 不足时记这里，不堵链
 
         # ⑥ ablate：有冠军但缺归因（runs/ablate 空/没有该冠军的记录）

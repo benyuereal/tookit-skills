@@ -179,6 +179,7 @@ GROUPS = [
         ("scripts/gen_p0_candidates.py", "从 registry 生成 P0 换库候选（三级覆盖判据）"),
         ("scripts/layered_report.py", "分层报表 + 跳级检测（P0-P4 五层）"),
         ("scripts/surface_levels.py", "surfaces.yaml 的 level 分布统计（判据脚本）"),
+        ("scripts/check_data_contract.py", "数据契约验收：docs/DATA-CONTRACT-AUDIT.md §五 10 条判据的可执行版"),
     ]),
 ]
 

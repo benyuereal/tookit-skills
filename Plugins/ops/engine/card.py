@@ -231,6 +231,48 @@ def contract_tol(contract, default=2e-3):
     return default
 
 
+def e2e_cmd(card) -> str:
+    """卡的**端到端质量门命令**（声明式）。没声明返回 ""。
+
+    ## 为什么要有这个读取器
+    `ACCEPTED_NUMERICS_PENDING_E2E` 的含义是「微基准数对了、端到端没测」。
+    要让它能转正，必须有一个**可执行的外部命令**来裁决端到端 —— 而不是让
+    模型口述「我觉得端到端没问题」（那正是本仓反复在消灭的假结论）。
+
+    命令由**卡声明**，引擎只负责跑和记账。两处来源，先命中先用：
+
+      ① `<卡>/contract.yaml` 的 `e2e:` 字段（推荐 —— 与 gates 同一份契约）
+         写法：
+             e2e: python3 -I scripts/opcheck.py robustness --contract "$OPS_CARD/contract.yaml" ...
+      ② `<卡>/candidates.yaml` 的 `defaults.e2e`（临时覆盖/逐轮微调）
+
+    ## 执行约定（与 `done_when` 同一套，见 `loop.run_e2e_gate`）
+    cwd = 仓库根；环境变量 `OPS_CARD` / `OPS_REPO_ROOT` / `OPS_VARIANT` 可用；
+    rc=0 才算过；超时（124）按失败算。
+
+    ## 为什么不在这里给默认命令
+    「端到端」的语义逐卡不同（MoE 层是整层前向；GEMM 是端到端模型的某一段）。
+    给一个通用默认命令等于**编造一个假门**——那比没有门更糟。
+    """
+    # ① contract.yaml::e2e
+    try:
+        c = load_contract(card)
+        v = str((c or {}).get("e2e") or "").strip()
+        if v:
+            return v
+    except Exception:                                     # noqa: BLE001
+        pass
+    # ② candidates.yaml::defaults.e2e
+    try:
+        d = load_candidates(card) or {}
+        v = str(((d.get("defaults") or {}).get("e2e")) or "").strip()
+        if v:
+            return v
+    except Exception:                                     # noqa: BLE001
+        pass
+    return ""
+
+
 def load_contract_tol(card, default=2e-3):
     """`load_contract` + `contract_tol` 的合并入口（卡片不存在也返回 default）。"""
     try:

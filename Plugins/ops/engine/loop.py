@@ -3429,6 +3429,74 @@ def _impl_from_variant_runner(card, variants):
     return None, None
 
 
+#: `action` 字段的取值词表 —— 与 `JUDGMENT-TABLE.md` 的 action 名一致。
+#: 只登记**账本会写到的**（不是全部 12 类）：`run` 写 ab_test，其余子命令
+#: 各写自己的名字。新增子命令时只改这里一处。
+_ACTION_OF_CMD = {
+    "run": "ab_test",
+    "claim": "claim",
+    "promote": "promote",
+    "report": "deliver",
+    "record": "ab_test",
+    "ablate": "ablate",
+    "paired": "paired",
+    "verify": "claim",
+}
+
+#: 变体名/实现路径 → 技术栈。**按前缀匹配，判不出就是 unknown**。
+#: 为什么不从源码 import 判断：那要跑代码（有毒风险）；名字前缀是本仓的约定。
+_BACKEND_RULES = (
+    ("lightop", "vendor-lib:lightop"),
+    ("aiter", "vendor-lib:aiter"),
+    ("hipblaslt", "vendor-lib:hipblaslt"),
+    ("hip-", "hip"),
+    ("triton", "triton"),
+    ("tilelang", "tilelang"),
+    ("torch", "torch"),
+    ("ref-", "reference"),
+)
+
+
+def _cand_level(declared, tag):
+    """候选的 `level`（P0–P4）。**候选没写就 "unknown"**，不猜层。
+
+    为什么允许 unknown：交接文档 §6 硬约束 1「不许用推断代替记录」。
+    给没标层的候选编一个 P2，会让五层统计从第一天起就是假的。
+    """
+    c = (declared or {}).get(str(tag)) or {}
+    lv = str(c.get("level") or "").strip()
+    return lv if lv in ("P0", "P1", "P2", "P3", "P4") else "unknown"
+
+
+def _variant_backend(card, tag):
+    """变体的技术栈（triton / hip / vendor-lib:<name> / unknown）。
+
+    判据顺序（**不 import、不跑代码**）：
+      ① 变体名按 `_BACKEND_RULES` 前缀匹配
+      ② 反解到的实现文件路径里含关键字
+      ③ 都判不出 → "unknown"（**不猜**，交接文档 §6 硬约束 1）
+    """
+    t = str(tag or "").lower()
+    for prefix, name in _BACKEND_RULES:
+        if t.startswith(prefix):
+            return name
+    for kw, name in (("lightop", "vendor-lib:lightop"), ("triton", "triton"),
+                     ("hip", "hip"), ("tilelang", "tilelang")):
+        if kw in t:
+            return name
+    try:
+        _p, _n = _impl_from_variant_runner(Path(str(card)), [tag])
+    except Exception:                                  # noqa: BLE001
+        _p = None
+    if _p is not None:
+        low = str(_p).lower()
+        for kw, name in (("lightop", "vendor-lib:lightop"), ("triton", "triton"),
+                         ("hip", "hip")):
+            if kw in low:
+                return name
+    return "unknown"
+
+
 def _ledger_impl_text(card, tag):
     """账本记录的 `impl` 字段：变体跑的是**哪个文件:入口**。
 
@@ -4564,6 +4632,18 @@ def can_promote(card, tag):
     five, miss = _five_tuple_of(card, rec)
     if miss:
         return False, "缺五元组 %s，不可信" % ",".join(miss), {}
+    # ②' 端到端必须转正（交接文档 A1，2026-12-04）
+    #
+    # 为什么：`ACCEPTED_NUMERICS_PENDING_E2E` 的语义是「数对了、端到端还没测」。
+    # 实测漏洞：冠军是这个判定 + claim PASS 时 `plan_next` 直接推 promote，
+    # 而 promote 会把一个**端到端没测**的实现写成新基线 —— 与「未转换不许进
+    # promote」的纪律相反。这里堵在 promote 这一道，与 nextstep 的 A1 分支
+    # 双保险（那边给 e2e 命令，这边拒绝越级）。
+    _dm = _engine("decisions")
+    if _dm is not None and _dm.is_pending_e2e(rec.get("decision")):
+        return False, ("记录判定 %s（数对了但端到端未测）—— 先跑 e2e 验证并"
+                       "转正为 ACCEPTED / REJECTED_ACCURACY，再晋升"
+                       % rec.get("decision")), {}
     # ③ 必须比当前基线快（3×MAD）
     old_ms = rec.get("base_ms")
     new_ms = rec.get("cand_ms")
@@ -5235,6 +5315,9 @@ def cmd_run(a):
     order = ["ERROR", "REJECTED_ACCURACY", "REJECTED_NO_GAIN", "INCONCLUSIVE",
              DECISION_VS_TASK_BASELINE,
              "ACCEPTED_NO_NUMERICS", "ACCEPTED_NUMERICS_PENDING_E2E",
+             # A1（2026-12-04）：端到端已验证 —— 比 PENDING_E2E 强、比 BITEXACT 弱。
+             # 必须进 order：下面 `order.index(decision)` 遇到表外值会 ValueError。
+             "ACCEPTED",
              "ACCEPTED_BITEXACT"]
 
     print("\n%-14s %-9s %-8s %s" % ("tag", "skv", "Δ%", "判定"))
@@ -5285,6 +5368,26 @@ def cmd_run(a):
                            if _known else "（knowledge 无该 shape 的已知最强）"),
                           DECISION_VS_TASK_BASELINE, _dec0))
                 decision = _downgrade_decision(_dec0, False)
+            # ── A1：端到端转正（2026-12-04）──
+            #
+            # 位置刻意选在**降级之后、worst 之前**：
+            #   · 降级之后 —— 若 base 不是当前最强，判定已变 VS_TASK_BASELINE，
+            #     不该再转正（那不是真胜利，跑 e2e 也没意义）；
+            #   · worst 之前 —— worst 与 _best_tag 都必须看到**最终**判定，
+            #     否则「e2e 过了」的变体仍被当成 PENDING_E2E 排除出冠军候选。
+            #
+            # 触发条件严格三条，缺一不转：
+            #   ① 判定正是 PENDING_E2E（别的判定不需要 e2e）
+            #   ② 命令行给了 --e2e（没给就保持原判，绝不自动转正）
+            #   ③ 命令真的跑完且 rc=0
+            _decision, _e2e_info, _e2e_suffix = apply_e2e_decision(
+                decision, getattr(a, "e2e", None), card, variant=v["tag"])
+            if _e2e_info is not None:
+                decision = _decision
+                why = why + _e2e_suffix
+                if _e2e_info.get("tail"):
+                    print(_c("  [e2e] rc=%s 尾部：\n%s"
+                             % (_e2e_info.get("rc"), _e2e_info["tail"]), WARN))
             if not _cal and (worst is None or order.index(decision) < order.index(worst)):
                 worst = decision
             # 记录本轮最好的可接受实现，跑完后晋升为下一轮基线。
@@ -5337,6 +5440,9 @@ def cmd_run(a):
                 "evidence_kind_frozen": True,
                 "tolerance_sha256": _tol_meta.get("sha256"),
                 "decision": decision, "why": why,
+                # A1：端到端质量门的完整证据（命令原文 + rc + 耗时 + 输出尾部）。
+                # None = 本轮没跑 e2e（不是「跑过且通过」）—— 消费方据此区分。
+                "e2e": _e2e_info,
                 # 降级前的原判定（有 ACCEPTED_* 被降级时留痕；没降级为 None）。
                 "decision_original": (_dec0 if _dec0 != decision else None),
                 # ---- 漏洞1 的账本留痕：这一轮到底跟谁比、为什么算/不算「当前最强」----
@@ -5394,6 +5500,25 @@ def cmd_run(a):
                 "significant": bool(sig),
                 # --no-acc 时 acc_ok 恒为 False：比较可以跑，主张不许下
                 "acc_ok": bool(acc.get(v["tag"])) and not a.no_acc,
+                # ---- B2（2026-12-04）：三个**统计维度**字段 ----
+                #
+                # 为什么（交接文档 §5 B2 + DATA-CONTRACT-AUDIT §二 缺失 1-2）：
+                # 293 条记录里 level/backend/action 全空，于是
+                #   · P0–P4 五层覆盖统计不出来（只能事后按关键词猜）
+                #   · 语言选择（triton / hip / vendor-lib）无法审计
+                #   · 分段 attempt 无法按 action 统计覆盖率
+                # 判据原文：新记录 100% 含这三个字段。
+                #
+                # 取值来源（**不猜**）：
+                #   level    ← 候选的 `level`（generator 写的 P0–P4）；
+                #             候选没写 → "unknown"（不是编一个 P2）
+                #   action   ← 本次调用的**动作**：`run` 是 ab_test，
+                #             其它子命令各自对应（见 _ACTION_OF_CMD）
+                #   backend  ← 变体实现的技术栈；从 impl 路径/变体名判，
+                #             判不出 → "unknown"
+                "level": _cand_level(declared, v["tag"]),
+                "action": "ab_test",
+                "backend": _variant_backend(card, v["tag"]),
                 # ---- 五项审计需要的三个字段（claim 会用）----
                 # 实测 2026-11-28：`claim` 一上来就判引擎自己的记录 FAIL ——
                 # 缺复跑命令 / 实现定位 / 环境指纹。我们要求 agent 留痕，
@@ -5899,6 +6024,12 @@ def cmd_record(a):
         "measure_mode": a.mode,
         "impl": a.impl,
         "command": a.command,
+        # ---- B2（2026-12-04）：与 cmd_run 同三个字段 ----
+        # backend 从 impl 路径/变体名判；level 由 record 不产候选，
+        # 只能 unknown（不猜层）；action 明确是 ab_test（record 就是补记一次测量）。
+        "level": "unknown",
+        "action": "ab_test",
+        "backend": _variant_backend(card, a.tag),
         "env": _env_fingerprint(),
         "acc_ok": bool(a.max_ulp is not None and a.max_ulp <= (a.tol_ulp or 2)),
         "acc": ({"1": {"tag": a.tag, "max_ulp": a.max_ulp,
@@ -6476,6 +6607,86 @@ def run_done_when(cmd, card):
     return cp.returncode, (cp.stdout or "") + (cp.stderr or "")
 
 
+#: e2e 失败时回显的尾部行数（与 done_when 的 VERIFY_TAIL_LINES 同量级）
+E2E_TAIL_LINES = 20
+
+
+def run_e2e_gate(card, cmd, variant=""):
+    """执行**端到端质量门**命令。返回 (ok, info)。
+
+    ## 它解决什么问题（A1）
+
+    `ACCEPTED_NUMERICS_PENDING_E2E` = 「微基准数对了、端到端还没测」。
+    这类记录永远停在「疑似赢了」：没有下一步、也没有任何证据能把它变成可晋升的
+    判定。实测真卡冠军 impl-b 就是 PENDING_E2E，且 `plan_next` 反复推 `deliver`
+    却永远转不了正（deliver 只是重跑微基准，`decide()` 仍返回 PENDING_E2E）。
+
+    本函数是**唯一的转正执行器**：跑卡声明的 e2e 命令，rc=0 才算过。
+
+    ## 执行口径（刻意与 `run_done_when` 完全一致，避免第二套）
+    · cwd = 仓库根（共享脚本按仓库根相对路径写才对）
+    · `OPS_CARD` / `OPS_REPO_ROOT` / `OPS_VARIANT` 三个环境变量给命令用
+    · 超时按失败算（rc=124）—— 「跑不完」不能读成「通过」
+    · 返回的 tail 只留最后 E2E_TAIL_LINES 行（账本不该塞整份日志）
+
+    ## 为什么 info 里要记 cmd 全文
+    转正结论必须可复核：看到 `decision=ACCEPTED` 的人要能知道「它凭什么过的」。
+    所以账本里存的是**命令原文 + rc + 耗时 + 输出尾部**，不是一句「已通过」。
+    """
+    env = dict(os.environ)
+    env["OPS_CARD"] = str(card)
+    env["OPS_REPO_ROOT"] = str(REPO_ROOT)
+    if variant:
+        env["OPS_VARIANT"] = str(variant)
+    t0 = time.time()
+    try:
+        cp = subprocess.run(cmd, shell=True, cwd=str(REPO_ROOT), env=env,
+                            capture_output=True, text=True, timeout=VERIFY_TIMEOUT_S)
+        rc = cp.returncode
+        out = (cp.stdout or "") + (cp.stderr or "")
+    except subprocess.TimeoutExpired as e:
+        def _s(x):
+            return x.decode("utf-8", "replace") if isinstance(x, bytes) else (x or "")
+        rc = 124
+        out = "e2e 超过 %ss 未结束：%s\n%s" % (VERIFY_TIMEOUT_S, cmd,
+                                            _s(e.stdout) + _s(e.stderr))
+    except OSError as e:                                  # noqa: BLE001
+        rc = 127
+        out = "e2e 命令起不来：%s: %s" % (type(e).__name__, e)
+    tail = "\n".join(str(out).splitlines()[-E2E_TAIL_LINES:])
+    return rc == 0, {
+        "cmd": cmd, "rc": rc, "ok": rc == 0,
+        "duration_s": round(time.time() - t0, 1),
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "tail": tail,
+    }
+
+
+def apply_e2e_decision(decision, e2e_cmd, card, variant=""):
+    """把 `ACCEPTED_NUMERICS_PENDING_E2E` 按端到端门结果转正。
+
+    返回 `(new_decision, e2e_info, why_suffix)`：
+      · 不是 PENDING_E2E、或没给命令 → 原样返回，info=None，suffix=""
+        （**绝不自动转正** —— 不许把「没测」读成「过了」）
+      · e2e rc=0 → ("ACCEPTED", info, "；端到端质量门通过…")
+      · e2e rc≠0 → ("REJECTED_ACCURACY", info, "；端到端质量门失败…")
+
+    抽成纯函数是为了可单测：`run_e2e_gate` 会起子进程，但**判定规则**本身
+    不依赖 GPU/bench，喂 `true` / `false` 就能验证三种分支。
+    """
+    d = str(decision or "")
+    cmd = str(e2e_cmd or "").strip()
+    if d != "ACCEPTED_NUMERICS_PENDING_E2E" or not cmd:
+        return d, None, ""
+    ok, info = run_e2e_gate(card, cmd, variant=variant)
+    if ok:
+        return ("ACCEPTED", info,
+                "；端到端质量门通过（e2e rc=0，%.1fs）—— 已转正"
+                % (info.get("duration_s") or 0))
+    return ("REJECTED_ACCURACY", info,
+            "；**端到端质量门失败**（e2e rc=%s）—— 转正被拒" % (info.get("rc"),))
+
+
 def cmd_verify(a):
     """完成判定：**只有 done_when 返回 0 才允许 adopted**。
 
@@ -6699,6 +6910,11 @@ def main():
                         "knowledge/best_known.json 的当前最强；显式覆盖会在记录里标 "
                         "`base_provenance=agent-override`，且 base≠当前最强时 "
                         "ACCEPTED 降级为 ACCEPTED_VS_TASK_BASELINE")
+    r.add_argument("--e2e", default=None, metavar="CMD",
+                   help="端到端质量门命令（A1）。微基准判定为 "
+                        "ACCEPTED_NUMERICS_PENDING_E2E 时执行它：rc=0 → 转正为 "
+                        "ACCEPTED；rc≠0 → REJECTED_ACCURACY。不传则不转正"
+                        "（不会把「没测」读成「过了」）")
     r.add_argument("--impl-str", default=None, metavar="TEXT",
                    help="写进 bench_std 的 impl 字段（agent 指定自己的入口；"
                         "默认写成卡的 ab.py）")

@@ -101,8 +101,46 @@ def is_accepted_or_calibration(decision) -> bool:
     return is_accepted(decision) or str(decision or "") == "CALIBRATION_ONLY"
 
 
+#: 「数对了，但端到端还没测」——晋升前必须先转正。
+#: 交接文档 A1：`ACCEPTED_NUMERICS_PENDING_E2E` 没有下一步（没有 e2e 命令，
+#: 没有状态机推进）→ 永远停在「疑似赢了」。实测漏洞：冠军是这个判定 +
+#: claim PASS 时，`plan_next` 直接返回 `promote`，而 promote 会把一个
+#: 「端到端没测」的实现写成新基线。
+PENDING_E2E = "ACCEPTED_NUMERICS_PENDING_E2E"
+
+
+def is_pending_e2e(decision) -> bool:
+    """这条记录是不是「等端到端验证」。晋升前必须为 False。"""
+    return str(decision or "") == PENDING_E2E
+
+
+#: 「数对了 + 端到端已验证」—— A1 的转正产物。
+#:
+#: ## 它和另外两个 ACCEPTED 的区别
+#:   · `ACCEPTED_NUMERICS_PENDING_E2E`：微基准数对了，端到端**还没测** → 不许晋升
+#:   · `ACCEPTED`（本常量）       ：微基准数对了 **且** 端到端质量门 rc=0 → 可晋升
+#:   · `ACCEPTED_BITEXACT`        ：还额外逐位一致（比本常量更强）
+#:
+#: 为什么不用 `ACCEPTED_BITEXACT` 冒充：MoE 三 kernel + fp32 参考的实现几乎不可能
+#: 逐位一致，要求 bitexact 等于让 e2e 通道永远走不通（实测 293/293 条记录
+#: 无一条 bitexact）。
+#:
+#: ## 转正路径（唯一一条）
+#: `loop.py run <tag> --e2e <cmd>`：微基准跑完后执行端到端命令
+#:   · rc=0 → `ACCEPTED_NUMERICS_PENDING_E2E` 转成本常量
+#:   · rc≠0 → 转成 `REJECTED_ACCURACY`
+#: 没有 `--e2e` 时**绝不自动转正**（不许把「没测」读成「过了」）。
+E2E_VERIFIED = "ACCEPTED"
+
+
+def is_e2e_verified(decision) -> bool:
+    """这条记录是不是「端到端已验证」的正式接受（可晋升）。"""
+    return str(decision or "") == E2E_VERIFIED
+
+
 __all__ = [
     "ACCEPTED_PREFIX", "WEAK_BASELINE_DECISION", "NOT_REALLY_ACCEPTED",
-    "FIRST_CHAMPION_DECISIONS", "is_weak_baseline", "is_accepted",
+    "FIRST_CHAMPION_DECISIONS", "PENDING_E2E", "E2E_VERIFIED",
+    "is_weak_baseline", "is_accepted", "is_pending_e2e", "is_e2e_verified",
     "is_accepted_or_calibration", "is_first_champion_decision",
 ]
