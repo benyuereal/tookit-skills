@@ -1215,6 +1215,123 @@ def _route_why(kind: str, bn: dict, preferred: str, level: str) -> str:
     return why
 
 
+def _rec_level(r, doc) -> str:
+    """记录归属层：`record.level` 缺失/unknown 时，经 candidate/variant/direction 反查。
+
+    ## 为什么（2026-12-05 真臂 attempt-16/17 实证）
+
+    forge 生成的 `auto-p2-*` 变体不在 `candidates.yaml` 里，记录 `level` 全写成
+    `unknown` → `level_spent`/`nogain_streak` 按层统计恒为 0 → **P2 永远判不走完**
+    → 路由永远停在 P2，P0/P1/P3/P4 永远排不到队（实测 9 条 NO_GAIN 全落在 P2，
+    却一直重试同一方向）。
+    """
+    lv = str((r or {}).get("level") or "").strip().upper()
+    if lv in LEVEL_ORDER:
+        return lv
+    cid = str((r or {}).get("candidate") or (r or {}).get("tag") or "")
+    if not cid:
+        return ""
+    cands = [c for c in (doc.get("candidates") or []) if isinstance(c, dict)]
+    for c in cands:
+        if cid in (str(c.get("id") or ""), str(c.get("variant") or "")):
+            return level_of(c)
+    if cid.startswith("auto-"):
+        d = cid[len("auto-"):]
+        for c in cands:
+            if str(c.get("direction") or "") == d:
+                return level_of(c)
+    return ""
+
+
+def level_stats(doc, recs) -> dict:
+    """每层**数据画像** —— 动态选层的数据源（不读散文，只读账本+候选）。
+
+    字段：`total/alive/attempted/attempts/nogain/accepted/best_delta/no_progress`。
+    `attempted` = 该层候选中有记录的数量（按 id 或 variant 匹配）。
+    """
+    doc = doc if isinstance(doc, dict) else {"candidates": doc}
+    recs = [r for r in (recs or []) if isinstance(r, dict)]
+    out = {}
+    for lv in LEVEL_ORDER:
+        dead, alive = level_pool(doc, lv)
+        ids, variants = set(), set()
+        for c, _w in list(dead) + list(alive):
+            ids.add(str(c.get("id") or ""))
+            variants.add(str(c.get("variant") or ""))
+        st = {"total": len(dead) + len(alive), "alive": len(alive),
+              "attempted": 0, "attempts": 0, "nogain": 0, "accepted": 0,
+              "best_delta": None}
+        touched = set()
+        for r in recs:
+            if _rec_level(r, doc) != lv:
+                continue
+            st["attempts"] += 1
+            cid = str(r.get("candidate") or r.get("tag") or "?")
+            touched.add(cid)
+            dec = str(r.get("decision") or "")
+            if dec == "REJECTED_NO_GAIN":
+                st["nogain"] += 1
+            elif dec.startswith("ACCEPTED"):
+                st["accepted"] += 1
+            d = r.get("delta_pct")
+            if isinstance(d, (int, float)):
+                st["best_delta"] = d if st["best_delta"] is None else min(st["best_delta"], d)
+        st["attempted"] = len({x for x in touched if x in ids or x in variants})
+        if st["attempted"] == 0 and touched:
+            st["attempted"] = len(touched)          # auto-* 变体名对不上也算碰过
+        # 展示上限：attempted 不可能超过该层候选总数（对不上的 auto-* 会让它虚高）
+        st["attempted"] = min(st["attempted"], st["total"])
+        st["no_progress"] = bool(st["attempts"]) and st["accepted"] == 0
+        out[lv] = st
+    return out
+
+
+def _level_coverage(stats) -> str:
+    return " · ".join(
+        "%s %d/%d(试%d%s)" % (
+            lv, stats[lv]["attempted"], stats[lv]["total"], stats[lv]["attempts"],
+            ", NO_GAIN %d" % stats[lv]["nogain"] if stats[lv]["nogain"] else "")
+        for lv in LEVEL_ORDER)
+
+
+def _dynamic_level(doc, recs, stats, chain) -> tuple:
+    """**按数据**选层：返回 `(level, reason)`；`(None, "")` = 交给既有回退逻辑。
+
+    规则（业主口径「level 要随试过的方向/采集的数据动态变化」）：
+      ① 首轮（首选层也从未试过）→ 保持 bottleneck 首选，不跳级；
+      ② 已有数据 + 存在**从未试过**且有活候选的层 → 取层号最低的（P0 先，
+         「低位先做」；实测 P2 已被证伪 9 次却仍在重试，P0/P1 一条没跑）；
+      ③ 都试过 → 按证据选：accepted 优先，NO_GAIN 少优先，再按 bottleneck 相邻性；
+      ④ 没有活候选 → `(None, "")`。
+    """
+    alive = [lv for lv in LEVEL_ORDER
+             if stats[lv]["alive"] > 0 and not level_spent(recs, doc, lv)[0]]
+    if not alive:
+        return None, ""
+    untried = [lv for lv in alive if stats[lv]["attempts"] == 0]
+    if untried:
+        if chain and chain[0] in untried:
+            return chain[0], ("瓶颈路由首选 %s 尚未试过 → 先试它（覆盖：%s）"
+                              % (chain[0], _level_coverage(stats)))
+        lv = min(untried, key=lambda x: LEVEL_ORDER.index(x))
+        return lv, ("已试层都没有可采纳进展 → 按**覆盖优先**选最低未试层 %s"
+                    "（覆盖：%s）" % (lv, _level_coverage(stats)))
+    tried = [lv for lv in alive if stats[lv]["attempts"] > 0]
+    if not tried:
+        return None, ""
+
+    def key(x):
+        st = stats[x]
+        return (-st["accepted"], st["nogain"],
+                chain.index(x) if chain and x in chain else len(LEVEL_ORDER),
+                LEVEL_ORDER.index(x))
+
+    lv = min(tried, key=key)
+    return lv, ("按数据选 %s（accepted=%d、NO_GAIN=%d；覆盖：%s）"
+                % (lv, stats[lv]["accepted"], stats[lv]["nogain"],
+                   _level_coverage(stats)))
+
+
 def _route_level(card, doc=None, recs=None) -> dict:
     """`route_level` 的实现（可传入已加载的 candidates/records，省一次读盘）。"""
     card = Path(card)
@@ -1258,6 +1375,25 @@ def _route_level(card, doc=None, recs=None) -> dict:
     chain = ROUTE_ORDERS.get(kind) or tuple(LEVEL_ORDER)
     preferred = chain[0]
     res["preferred"] = preferred
+
+    # ★ 2026-12-05：**数据驱动动态选层**（业主口径）。
+    # 有账本数据时不再死守 bottleneck 首选层：按「试过哪些方向/哪些层有没有
+    # 进展」重新选层。这修的是实测死锁 —— P2 被证伪 9 次仍一直重试，
+    # P0/P1/P3/P4 的 14 条候选一条没跑过。
+    stats = level_stats(doc, recs)
+    res["level_stats"] = stats
+    _dyn, _dyn_why = _dynamic_level(doc, recs, stats, chain)
+    if _dyn:
+        res["level"] = _dyn
+        res["dynamic"] = True
+        res["reason"] = (_route_why(kind, bn, preferred, _dyn) + "；" + _dyn_why)
+        res["allowed_classes"], res["allowed_dirs"] = _route_surfaces(
+            kind, _dyn, str(bn.get("bound") or ""))
+        if _dyn in chain:
+            res["fallback"] = _route_fallback(chain, chain.index(_dyn), kind,
+                                              recs, doc)
+        return res
+
     chosen_i = None
     for i, lv in enumerate(chain):
         if _level_available(recs, doc, lv):
@@ -1511,7 +1647,14 @@ def required_language(card, level: str = "") -> tuple:
 
     分两层是刻意的：`_required_language_ideal()` 只表达「方法论上该到哪档」，
     这里负责「本机实际能不能到」—— 两者分开，才不会被环境问题掩盖方法判断。
+
+    ★ 2026-12-05：未显式给 `level` 时用**动态路由层**（数据驱动结论），
+    这样 `next`/报告看到的是同一层；否则路由说 P0、语言门按全卡最高档要求 hip，
+    两边打架（真臂实测）。
     """
+    # 注意：**不要**在这里把 level 默认成动态路由层 —— 语言轴看的是
+    # 「整卡证据」（E2/E3/E7），不是只看当前路由层；需要层上下文的调用方
+    # （gate_problems / escalation_report / next）都会显式传 level。
     lang, why = _required_language_ideal(card, level)
     real, note = _step_up_available(lang)
     if real != lang:
@@ -1537,6 +1680,16 @@ def _required_language_ideal(card, level: str = "") -> tuple:
         return ("triton",
                 "普通逐元素算子：Triton 完全够用，换语言没有结构性收益 —— "
                 "该换方向/算法（或换 precision 路径），不是换语言")
+    # ⓪ **P0 换库阶段：语言轴不适用**（2026-12-05 真臂实测）
+    #    P0 是「换实现栈」（aiter / hipblaslt / 库自带 native kernel），
+    #    本来就不写 kernel；语言档从 P1+ 结构层开始要求。
+    #    实测：动态路由到 P0 后语言门仍要 hip → P0 候选全被拒 →
+    #    「先换库（最便宜、天花板最高）」这条路被语言门堵死。
+    if str(level or "").strip().upper() == "P0":
+        return ("triton",
+                "P0 换库阶段：不要求换语言（换实现栈 ≠ 写 kernel；"
+                "语言档从 P1+ 结构层开始）")
+
     # ② 汇编「必要」判定（E5/E7 + 已在 ISA 层）—— 最高优先
     _need_asm, _asm_why = asm_needed(card)
     if _need_asm:

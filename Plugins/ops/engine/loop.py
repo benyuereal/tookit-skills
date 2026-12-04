@@ -464,9 +464,21 @@ def bottleneck_problems(cands, tags=None, card=None):
     """
     probs = []
     bn = cands.get("bottleneck")
-    # 真值优先级：<卡>/roofline.json（derive.py 的正式产物）> candidates.yaml 的
-    # bottleneck 块（手工补充）。两份都在时以 roofline.json 为准，
-    # 因为它是脚本产出的，而 bottleneck 块是人写的。
+    # 真值优先级：**只静态模型推出来的 bound 不算实测**。
+    #
+    # 历史：这条门原写「roofline.json 优先于 candidates.yaml 的 bottleneck 块」，
+    # 理由是「脚本产出 > 人写的」。实测证伪了这个理由（2026-12-05）：
+    # op-flash-mla 的 roofline.json 是 derive.py 的**静态模型**输出（只算
+    # 流量地板 / MMA 地板，`result.bound=memory`），而该卡 candidates.yaml 里
+    # `bound: mixed` 带 derive_evidence ——「DRAM 348 MB ÷ 1724 GB/s = 202 µs，
+    # 只占实耗 693 µs 的 29%（MBU 26.9%，无单元打满）；1 CTA/CU 实测慢 67~69%」
+    # 这是 PMC + 同进程 ABBA 的实测。「脚本 > 人写」把实测压掉了，
+    # 于是 shorten-max-chain（ledger 实测 −11.7%）这类 pipeline 类候选全被
+    # 「bound=memory 只允许 residency/layout/memory-path/isa-policy」拦死。
+    #
+    # 新优先级：**哪份带实测证据用哪份**。判据是 roofline.json 里是否有
+    # 实测时间（t_actual/t_actual_us/measured_us/achieved_tf）。静态模型没有这些，
+    # 就只能是「未实测的初判」，不能覆盖手写的实测归因。
     roof = None
     p_roof = (card / "roofline.json") if card else None
     if p_roof is not None and p_roof.is_file():
@@ -477,13 +489,28 @@ def bottleneck_problems(cands, tags=None, card=None):
         probs.append("缺 bottleneck 记录：先做第 3 步（derive.py 出 bound + "
                      "按 surfaces 的 check 取证），再列候选")
         return probs
-    if roof:
-        bound = str(roof.get("bound") or "")
-        ev = str(roof.get("evidence") or roof.get("derive_evidence") or
-                 "roofline.json 的 bound（derive.py 产出）").strip()
+    _MEASURED_KEYS = ("t_actual", "t_actual_us", "measured_us", "achieved_tf")
+    _roof_measured = bool(roof) and any(
+        isinstance(roof.get(k), (int, float)) for k in _MEASURED_KEYS)
+    _bn_measured = isinstance(bn, dict) and bool(
+        str(bn.get("derive_evidence") or "").strip())
+    # 归一化：bound 允许别名（atlas 的 bandwidth → memory）
+    def _norm(b):
+        return BOUND_ALIASES.get(str(b or "").strip(), str(b or "").strip())
+    if _roof_measured or not isinstance(bn, dict):
+        bound = _norm(roof.get("bound") if roof else "")
+        ev = str((roof or {}).get("evidence")
+                 or (roof or {}).get("derive_evidence")
+                 or "roofline.json 的 bound（derive.py 产出）").strip()
     else:
-        bound = str(bn.get("bound") or "")
+        # 静态模型 vs 实测归因：**实测赢**，并在输出里说明为什么换了源，
+        # 免得下一个人又把它改回「脚本优先」。
+        bound = _norm(bn.get("bound"))
         ev = str(bn.get("derive_evidence") or "").strip()
+        if roof and _norm(roof.get("bound")) != bound:
+            ev += ("（覆盖 roofline.json 的静态 bound=%s：该文件无实测时间字段，"
+                   "属未实测初判；本卡 bottleneck 块带实测证据）"
+                   % _norm(roof.get("bound")))
     # ---- P0-3：remaining 符号门 + 同口径校验
     # floor.py 有三处明写「负 remaining = 判据本身错了（上限估低或流量算多）」，
     # 而 R0 的 roofline.json 里 remaining=-0.0404 照样放行进了 EV。
@@ -761,6 +788,11 @@ def read_records(card, include_noise=False):
     smoke 要判断的是「引擎到底出没出数」，把它们当成"没产出"会让整条链
     误报 REVERT（2026-12-01 冒烟实测：baseline MAD 8~12% 时 iterate 报
     「引擎 run 没产出本候选的记录」，而记录其实在 noise/ 里）。
+
+    为什么还要过滤 `record_kind`：iterate 轮次也写进同一个目录
+    （`record_kind: iteration` 行），它**没有 `tag` 字段**。调用方普遍
+    按 `r["tag"]` 取值，混进来就 KeyError（2026-12-05 实测：op-flash-mla
+    的 `queue` 直接崩）。这里统一丢掉非测量行，调用方不必各自防御。
     """
     out = []
     pats = ["*.jsonl"] + (["noise/*.jsonl"] if include_noise else [])
@@ -769,9 +801,12 @@ def read_records(card, include_noise=False):
             line = line.strip()
             if line:
                 try:
-                    out.append(json.loads(line))
+                    r = json.loads(line)
                 except json.JSONDecodeError:
-                    pass
+                    continue
+                if isinstance(r, dict) and "tag" not in r:
+                    continue
+                out.append(r)
     return out
 
 
@@ -2679,6 +2714,18 @@ def cmd_next(a):
             if _la and _la != "triton":
                 _esc_lines.append("要求实现语言 **%s** —— 候选需声明 `language: %s`"
                                   % (_la, _la))
+            # ★ P 层覆盖（动态选层的依据）：让 agent 看到「哪层试过/没试」，
+            # 否则它只会看到「最低可做层 P0」却不知道 P0 从没试过（实测根因）。
+            _st = (((_rep.get("route") or {}).get("level_stats")) or {})
+            if _st:
+                _cov = " · ".join(
+                    "%s %d/%d(试%d%s)" % (
+                        lv, int(st.get("attempted") or 0),
+                        int(st.get("total") or 0), int(st.get("attempts") or 0),
+                        ", NO_GAIN %d" % st.get("nogain")
+                        if st.get("nogain") else "")
+                    for lv, st in _st.items())
+                _esc_lines.append("P 层覆盖（动态选层依据）：" + _cov)
             for _r in (_rep.get("reasons") or [])[:3]:
                 _esc_lines.append("· " + str(_r))
             # 语言档可用性：让 agent 知道哪档真能用（缺库/没权限的档要求它也做不到）
@@ -3816,8 +3863,17 @@ def _cand_level(declared, tag):
 
     为什么允许 unknown：交接文档 §6 硬约束 1「不许用推断代替记录」。
     给没标层的候选编一个 P2，会让五层统计从第一天起就是假的。
+
+    ★ 2026-12-05 修：记录的 `tag` 是**变体名**（如 `auto-p2-occupancy`），
+    候选 id 是 `p2-occupancy` —— 只查 `declared[tag]` 会漏，导致全部
+    auto-* 实验的 level 记成 unknown。后果（真臂 16/17 实测）：
+    `escalation.level_spent`/`nogain_streak` 按 level 统计永远为 0 →
+    P2 永远不判走完 → 路由永远停在 P2，**P0/P1/P3/P4 永远排不到队**。
+    现在先按 tag 查，查不到再经 `_cid_of` 反查候选 id（与 direction 同一条路）。
     """
-    c = (declared or {}).get(str(tag)) or {}
+    c = (declared or {}).get(str(tag))
+    if not isinstance(c, dict):
+        c = (declared or {}).get(_cid_of(str(tag))) or {}
     lv = str(c.get("level") or "").strip()
     return lv if lv in ("P0", "P1", "P2", "P3", "P4") else "unknown"
 

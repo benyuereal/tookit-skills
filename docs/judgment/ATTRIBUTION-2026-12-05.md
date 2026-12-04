@@ -1,0 +1,121 @@
+# 归因 / 消融 / K 分支分析（2026-12-05，moe-layer-l1-opt）
+
+> 目的：回答「0.16304 ms 是不是硬件瓶颈？P0–P4 都试了吗？」—— **不是瓶颈**；
+> P0/P1/P3/P4 基本没试过。本文是数据，不是结论口号。
+
+## 1. 现状归因（干净口径）
+
+测量方法：`torch.profiler(wait=1, warmup=2, active=10)`，单进程预跑 5 次后
+测 10 次迭代，取 active 窗口内 device 时间 / 10。GPU 空闲，无其他作业。
+
+| kernel | us/iter | 占比 | FLOPs | 实测 TF | 说明 |
+|---|---|---|---|---|---|
+| `_gemm1_swiglu` | **98.16** | 59.4% | 8.59 GF | **87.5** | 当前结构上限 90 TF 的 **97%** |
+| `_gemm2` | **56.65** | 34.3% | 4.29 GF | **75.8** | 每 expert 单独 launch |
+| `_gate_route` | **10.34** | 6.3% | 0.034 GF | ~3 | 路由/排序主导 |
+| **合计** | **165.15** | 100% | 12.92 GF | 78.2 | vs achievable 213.9 / nominal 247.7@1.2GHz |
+
+> 注意：`rocprofv2 --kernel-trace` 整进程 trace 里出现的 rocprim partition /
+> block_reduce / index_elementwise **不是热路径** —— 那是 `bench/ab.py` 的
+> reference 校验在跑 torch 算子。热路径只有上面 3 个 Triton kernel。
+
+## 2. 天花板：为什么 87.5 TF 不是硬件极限
+
+`roofline.json` 的 ceiling 是 `cta_per_cu_bound`：
+
+```
+grid_bound_tf      = 133.7   (achievable × min(cta_per_cu,1.0)，cta_per_cu=0.625)
+occupancy_bound_tf =  90.0   (resident_cta_per_cu = 1)
+max_tf_at_current_grid = min(133.7, 90) = 90 TF
+achieved = 89.67  →  99.6% of 90
+```
+
+PMC（`hipprof`）：`arch_vgpr=80`、`residency_by_vgpr=1`、`residency_by_lds=2`、
+`likely_limiter=vgpr`、`min_residency_bound=1`。
+
+⇒ **绑定约束是驻留（1 CTA/CU），不是算力、不是带宽**：
+- 内存侧：整层读写约 46 MB / 0.165 ms ≈ 282 GB/s = HBM 峰值的 ~14%；
+  roofline 带宽 19.1% 还是「只计读」的下界口径。
+- 算力侧：87.5 / 213.9 achievable = 41%；87.5 / 247.7（1.2GHz nominal）= 35%。
+
+**结构上限抬升路径**：
+1. `133.7 TF`：把驻留抬到 2 CTA/CU（VGPR 80→≤32/线程@512线程 或 ≤64@256线程，
+   或换 tile 组合）→ 按比例 gemm1 ≈ 66us（-32us）；
+2. `213.9 TF`：再加 grid/并行度（split-K、persistent、算子融合/换库）。
+
+## 3. 消融结果（**顺序测量有偏，交错 A/B 才是准的**）
+
+### 3.1 配置扫（顺序测量，仅作方向参考）
+
+| 变更 | g1 us | g2 us | 总 us | 结论 |
+|---|---|---|---|---|
+| base BM128/BN128/BK64/s2/w8 | 103.6 | 60.3 | 205.1 | — |
+| BK=32 | 95.2 | 68.4 | 203.2 | g1 变快、g2 变慢（**不能共用**） |
+| BK=128 | 119.3 | 72.9 | 230.9 | 更差 |
+| stages=3 | 145.5 | 82.2 | 266.9 | 更差（smem 撑爆驻留） |
+| BM=64 / 256 | 122.8 / 109.4 | 72.2 / 67.6 | 232 / 213 | 更差 |
+| BN=64 / 256 | 122.7 / 127.9 | 70.8 / 74.7 | 234 / 240 | 更差 |
+| gate.BM=16 | 93.3 | 54.5 | 180.4 | **有效**（impl-q 已采用） |
+| gate.BM=8 | — | — | 285 | 灾难（gate_route 131us） |
+
+### 3.2 交错 A/B（**结论以这个为准**）
+
+champion vs `g1.BK=32`：交替各测 12 次取中位数
+- champion：**0.16256 ms**
+- g1.BK=32：0.16920 ms → **+4.08% 更慢**
+
+⇒ 「g1 喜欢 BK=32」是顺序测量偏置（先测的配置遇到不同时钟/缓存状态）。
+**当前 tile/K 配置已是局部最优，配置调参没有剩余空间。**
+
+## 4. K 分支 / ISA 事实（gfx938）
+
+从 Triton 编译产物的 `amdgcn` 统计（`_gemm1_swiglu` / `_gemm2`）：
+
+| 项 | gemm1 | gemm2 | 含义 |
+|---|---|---|---|
+| 矩阵指令 | **`v_mmac_f32_16x16x16_bf16` × 96**（DCU 上 MFMA 叫 MMAC） | ×96 | 96 条/循环体，说明循环内已展开 |
+| 控制流 | `s_cbranch` ×2 | ×2 | 只有 K 循环 + 尾部谓词，**没有多余分支** |
+| 流水等待 | `s_waitcnt` ×45 | ×44 | 每 96 条 MMAC 有 45 次等待 ⇒ 1 CTA/CU 下延迟藏不住 |
+| LDS | `ds_read2st64_b64` ×38 / `ds_write` ×18 | ×36 / ×20 | 双缓冲 LDS 已用 |
+| VGPR（PMC） | 80 | 80 | 2 CTA/CU 需要 ≤32@512 线程或 ≤64@256 线程 |
+
+K 维：gemm1 K=1024/BK=64 → 16 次迭代；gemm2 K=512 → 8 次。
+- split-K ×2 可把 grid 翻倍（40→80 CTA），但 K 只剩 8/4 次迭代，
+  且要付 +16 MB fp32 中间量（≈8us）— **收益不确定，属于 P2/split-k 该实测的候选**；
+- 真正的根因是 `s_waitcnt` 太密 → **需要更高驻留**，Triton 控不住 VGPR/LDS 排布
+  ⇒ E3 语言门要求 hip 是**对的**。
+
+## 5. P0–P4 覆盖（真卡账本，2026-12-05 04:00）
+
+| 层 | 候选 | 已试候选 | 尝试记录 | NO_GAIN | 状态 |
+|---|---|---|---|---|---|
+| P0 换库 | 4 | **0** | 0 | 0 | **从没试过** |
+| P1 结构 | 4 | 2 | 18 | 7 | 部分（impl-* 手写实现） |
+| P2 配置 | 9 | 2 | 24 | 15 | occupancy/grid-tail 反复试（**被证伪后仍在重试的原因见 §6**） |
+| P3 ISA | 3 | **0** | 0 | 0 | **从没试过** |
+| P4 创新算法 | 1 | **0** | 0 | 0 | **从没试过** |
+
+## 6. 为什么之前调度不到其他层（已修的根因）
+
+1. `auto-*` 变体（forge 运行时生成）不在 `candidates.yaml` 里，记录
+   `level=unknown` → `level_spent`/`nogain_streak` 按层统计恒 0 →
+   **P2 永远「没走完」**，路由永远停在 P2。修复：
+   `loop._cand_level` 经 `_cid_of` 反查 + `escalation._rec_level` 记账兜底。
+2. 路由是**静态** bottleneck 映射（mixed→P2），不随数据变化。修复：
+   `escalation._dynamic_level` —— 有账本数据后按「覆盖优先 + 证据」选层；
+   实测该卡现在自动路由到 **P0（0/4 从未试过）**，并印出上面那张覆盖表。
+3. P0 换库被语言门拦（P0 是换实现栈，不写 kernel）→ 已加 P0 语言豁免。
+
+## 7. 数据支撑的下一步方向（按预期收益排序）
+
+| 方向 | 层 | 预期收益 | 依据 |
+|---|---|---|---|
+| 抬驻留（VGPR/LDS 排布）→ 2 CTA/CU | P2→语言 hip | gemm1 98→66us（-32us，-19%） | ceiling 90→133.7 TF |
+| gemm2 单 launch 分组 + 融合 combine 到 epilogue | P1 融合 | gemm2 56.6→~40us（-16us，-10%） | 34% 时间、75.8 TF 的 under-fill |
+| split-K（K=1024 切 2） | P2 | 不确定，需实测 | grid 40→80、+16MB 中间量 |
+| 换库（aiter-ck-moe / hipblaslt） | P0 | 取决于库；**0 次尝试** | 最便宜、天花板最高 |
+| mega-kernel（gate+gemm1+gemm2 融合、专家流水） | P4 | 消除 2 次 kernel 边界 + 权重/激活重叠 | gate 10.3us + 访存 ~13us 可被重叠 |
+
+**结论**：0.16304 ms 是「当前 Triton 结构 + 1 CTA/CU」的上限（90 TF 的 99.6%），
+**不是硬件瓶颈**；真正空间在结构调整（驻留/融合/换库/算法），而 P0/P3/P4 零覆盖
+是流程缺陷（本轮已修：动态选层 + 覆盖表 + P0 语言豁免）。

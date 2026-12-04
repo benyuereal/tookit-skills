@@ -319,19 +319,20 @@ def test_starved_routed_level_asks_for_new_candidates(tmp_path):
              "level": "P2", "shape": "pub-2048",
              "decision": "REJECTED_NO_GAIN", "cand_ms": 0.2, "base_ms": 0.19}]
     card = _card(tmp_path, cands, recs=recs)
-    assert esc.route_level(card).get("level") == "P2"
-    # 前提：P0 候选确实会被 run 的强制门拒（所以不许派它）
-    assert _p_axis(card, "p0-y"), "夹具前提变了：P0 应立即被 P 轴强制门拒"
+    # ★ 2026-12-05 口径更新（业主：level 要按试过的数据动态变化）：
+    # P2 的唯一候选已跑过（REJECTED_NO_GAIN）而 P0 **从未试过** →
+    # 动态选层按「覆盖优先」路由到 P0，派 p0-y。旧口径（死守 routed P2、
+    # 派空指令让 agent 造 P2 候选）已被真实臂证伪：P0/P1/P3/P4 永远排不到。
+    route = esc.route_level(card)
+    assert route.get("level") == "P0", route
+    assert route.get("dynamic") is True, route
+    # 前提：路由已到 P0 → P0 候选必须被强制门放行（否则又是必拒指令）
+    assert _p_axis(card, "p0-y") == [], _p_axis(card, "p0-y")
 
     plan = ns.plan_next(card)
     det = plan.get("detail") or {}
     assert plan.get("task_type") == "implement", plan
-    assert str(det.get("tag") or "") == "", (
-        "不许点名候选（点名的都会是必拒的低层候选）：%r" % det)
-    assert str(det.get("level") or "") == "P2", det
-    assert (plan.get("cmd") or "") == "", plan
-    assert det.get("manual_steps"), "空 cmd 必须给 manual_steps（cmd 契约）"
-    assert "造 P2" in str(plan.get("reason") or ""), plan.get("reason")
+    assert str(det.get("tag") or "") == "p0-y", det
 
 
 # =====================================================================
