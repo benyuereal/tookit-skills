@@ -34,10 +34,45 @@
 | **P1** | 结构融合 / 布局（fusion-boundary / layout-pack / table-miss）| 改数据流边界 |
 | **P2** | 执行配置（tile / 常驻 / 调度）| 不改语义，**最容易一头扎进来**的一层 |
 | **P3** | ISA 级（矢量宽度 / 分支特化 / 指令选择）| 需要 SASS 验证 |
-| **P4** | 精度 / 语义降级（fp8 / w8a8）| 动数值，最激进 |
+| **P4** | **创新性算法：数据加载与计算重叠**（FlashAttention / Mega-MoE / mHC 这类）+ 精度路径 | 换算法本身，上限最高 |
 
 `LEVEL_ORDER = ("P0","P1","P2","P3","P4")` —— 单点定义在 `escalation.py`，
 `nextstep` 的排序/判定全部委托它（两份实现曾经漂移过，见 `bound-to-class.yaml` 事故）。
+
+### P4 = 创新性算法（不是「再调一轮参数」）
+
+业主 2026-12-04：
+
+> 「创新性算法 比如说 mhc / mega / mega moe / flash attn 这种
+>  **用数据加载重叠计算**的算法创新思想，是我们一个很重要的手段。」
+
+P0–P3 是「把现有实现调到硬件顶」；**P4 是换算法本身**，让搬运与计算在时间上重叠：
+
+| P4 模式 | 代表 | 重叠什么 |
+|---|---|---|
+| `algo.overlap.tile-stream` | FlashAttention | 流式分块，不物化 N×N，边算边归约 |
+| `algo.overlap.online-reduction` | online softmax / Welford | 消掉第二趟全量读 |
+| `algo.overlap.async-double-buffer` | Mega / MegaMoE | 第 i+1 块加载与第 i 块计算交错 |
+| `algo.overlap.mega-kernel` | Mega / MegaMoE | 层内多 kernel 合一，中间结果留片上 |
+| `algo.overlap.expert-pipeline` | MegaMoE | expert 权重加载/通信与 GEMM 计算重叠 |
+| `algo.overlap.hc-fuse` | mHC（本仓 `mhc-post-l1`）| 混合融进相邻算子 epilogue，消掉残差往返 |
+| `algo.precision-path` | reduced-precision GEMM | 减总搬运量（与 overlap 正交）|
+
+目录（机器可读）：`Plugins/ops/skills/op-optimize/references/p4-algorithmic.yaml`
+（每条 pattern 都要求候选写 `algorithm_change` / `equivalence` / `expect_basis` / `fallback`，
+缺一条 → 候选有效性不成立）。
+
+### ⚠️ 两条独立轴：**P 晋升** 与 **语言晋升** 不冲突
+
+| 轴 | 是什么 | 档位 |
+|---|---|---|
+| **P 轴** | 方法/算法创新层级 | P0 → P1 → P2 → P3 → P4 |
+| **语言轴** | 实现语言 | triton → tilelang → hip → asm |
+
+- **P4 + triton 合法**（算法创新不一定要原生语言）
+- **P2 + hip 合法**（结构天花板与 P 层无关）
+- 任一轴晋升都**不"消耗"**另一轴；两轴判据独立计算
+- 门禁消息带轴标签：`【P 轴】` / `【P 轴·跳级】` / `【语言轴】`，一眼能看出是哪条线在拒
 
 ---
 

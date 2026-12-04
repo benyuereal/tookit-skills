@@ -1,0 +1,212 @@
+meta:
+  # P4 创新性算法目录 —— 三条核心思想（都有上游实证）
+  #
+  # 业主口径（2026-12-04，逐条补充）：
+  #   「创新性算法 比如说 mhc / mega / mega moe / flash attn 这种用数据加载重叠计算的思想」
+  #   「不仅仅是数据加载与计算重叠，还有**最终结果不变**——flash attn 不就是通过
+  #     公式推导、最终结果不变吗」
+  #   「还有**减少中间数据落地**」
+  #
+  # ══════════════════════════════════════════════════════════════════════
+  # 三条核心思想（P4 与 P0–P3 的分界就在这）
+  # ══════════════════════════════════════════════════════════════════════
+  #   ① 数学等价变换 —— **最终结果不变**（可证明的公式推导，不是近似）
+  #      代表：FlashAttention 的 online softmax
+  #      关键：rescaling 因子 exp(m_old - m_new) 恒 ≤ 1，且推导上与原 softmax 恒等；
+  #            变化只是**累加顺序**，fp 误差是舍入级，不是算法级
+  #   ② 数据加载与计算重叠
+  #      代表：MegaMoE（把 all-to-all 融进 grouped GEMM，通信与计算重叠）
+  #   ③ 减少中间数据落地
+  #      代表：FlashAttention 不物化 N×N（该中间量占 97% 访存）；
+  #            mHC 把每 token ~250 个小算子融成 2 个
+  #
+  # 与 P0–P3 的区别：P0–P3 是把现有实现调到硬件顶；P4 换算法结构。
+  # 两条独立轴（不冲突）：P 轴（本文件）与语言轴（triton→tilelang→hip→asm）。
+  version: 2
+  updated: '2026-12-04'
+  axis: P4
+  ideas: [数学等价变换（结果不变）, 数据加载与计算重叠, 减少中间数据落地]
+  # ══════════════════════════════════════════════════════════════════════
+  # 思想 ①：数学等价变换 —— 最终结果不变
+  # ══════════════════════════════════════════════════════════════════════
+
+patterns:
+- id: algo.equivalent.online-softmax
+  idea: ① 数学等价变换
+  name: Online Softmax —— 分块计算，结果与全局 softmax 恒等
+  exemplar: FlashAttention
+  source: https://huggingface.co/blog/atharv6f/flash-attention-online-softmax
+  core_claim: >
+    逐块累加 (max, sum) 状态，用 rescaling 因子 exp(m_old - m_new) 把旧累加器
+    换算到新 max 尺度。**推导上与原 softmax 完全恒等**（差别只在 fp 舍入与
+    累加顺序），不是近似算法。
+  why_it_works:
+    - "m_new = max(m_old, m_block) ⇒ m_old - m_new ≤ 0 ⇒ rescaling 因子恒 ≤ 1（不会溢出）"
+    - "旧值按新尺度等比缩放，等价于「用最终全局 max 一次性算」"
+    - "分块累加后分母 / 分子同时缩放，比值不变 ⇒ softmax 结果不变"
+  enables: 分块流式 + 不物化 N×N（见思想③）
+  equivalence:
+    mode: bit_exact_math
+    must_provide: >
+      写出 rescaling 推导（m_new/l_new/acc 的更新式），并说明变换前后是
+      **同一表达式**；给出 fp 误差来源（累加顺序 + exp 舍入），不要求逐位一致
+      但要求与基线在容差内且压力档无相对退化
+  validation:
+    - "对拍：分块实现 vs 全局实现，max_abs / cosine 在容差内"
+    - "压力档（大 qscale）相对退化倍数不放大"
+  risk: 数值稳定性（rescale 时机）、寄存器压力
+  applies_to: [attention, softmax, mhc]
+
+- id: algo.equivalent.associative-reduction
+  idea: ① 数学等价变换
+  name: 结合律重排 —— 归约顺序改变但结果不变
+  exemplar: 分块归约 / 树形归约
+  source: 本仓 `method_catalog` + 通用并行归约
+  core_claim: >
+    加法/乘法满足结合律，因此可以把「串行累加」重排成「分块部分和 + 树形合并」，
+    并行度上升而数学结果不变（仅 fp 舍入顺序不同）。
+  equivalence:
+    mode: bit_exact_math
+    must_provide: "说明归约算子的结合律适用性（加法/乘/最大），并给误差上界 O(log n · eps)"
+  validation: ["对拍 max_abs 在容差内", "误差随分块数的增长曲线"]
+  risk: 累加顺序改变会放大 fp 误差（大动态范围数据要谨慎）
+  applies_to: [reduce, rmsnorm, layernorm, softmax, moe]
+
+# ══════════════════════════════════════════════════════════════════════
+# 思想 ②：数据加载与计算重叠
+# ══════════════════════════════════════════════════════════════════════
+- id: algo.overlap.mega-moe-fuse
+  idea: ② 加载与计算重叠
+  name: MegaMoE —— 把 EP all-to-all 融进 grouped GEMM
+  exemplar: MegaMoE（AMD Primus / ROCm）
+  source: https://rocm.docs.amd.com/projects/primus/en/main/04-technical-guides/mega-moe.html
+  core_claim: >
+    用两个融合 kernel 取代「dispatch → GEMM → combine」的串行：
+      · `dispatch_grouped_gemm`：token dispatch(all-to-all) 融进 L1 grouped GEMM
+      · `grouped_gemm_combine`：L2 grouped GEMM 融进 combine(all-to-all) + 加权归约
+    再配上路由与 SwiGLU，整条 expert 路径变成
+    `dispatch_grouped_gemm → SwiGLU → grouped_gemm_combine`。
+    **通信被计算掩盖**，中间结果不落地。
+  upstream_note: >
+    CANN 的 `mega_moe` 同一思路：把 Dispatch + Linear1 + Activation + Linear2 +
+    Combine 融成单个算子，实现通信与计算重叠。
+    （https://www.hiascend.com/en-sg/document/detail/en/CANNCommunityEdition/latest/API/aolapi/context/ops-transformer/torchapi_mega_moe.md）
+  equivalence:
+    mode: bit_exact
+    must_provide: "融合只改调度与落点，不改算术顺序 ⇒ 应逐位一致；若归约顺序变了降级为 within_tolerance"
+  validation:
+    - "kernel 数（GRBM_COUNT）下降；中间张量零 HBM 流量"
+    - "计算利用率与带宽利用率同时上升（不是一升一降）"
+    - "端到端 vs 分段之和：应显著低于"
+  risk: 寄存器/LDS 压力、负载不均、需要 persistent kernel（可能要 asm）
+  applies_to: [moe, fmoe, grouped-gemm, expert]
+
+- id: algo.overlap.async-double-buffer
+  idea: ② 加载与计算重叠
+  name: 异步拷贝 + 多级缓冲 —— load 与 compute 交错
+  exemplar: Mega / MegaMoE 的流水化；cp.async 类机制
+  core_claim: >
+    把「全局→LDS」的搬运异步化，用双/多级缓冲让第 i+1 块加载与第 i 块计算
+    同时进行：串行的 T_load + T_compute → max(T_load, T_compute)。
+  equivalence:
+    mode: bit_exact
+    must_provide: "只改调度不改算术 ⇒ 逐位一致"
+  validation:
+    - "SASS: 有异步拷贝指令，且 `s_waitcnt lgkmcnt(N)` 深度 > 0（有在飞的块）"
+    - "isa_probe: waitcnt_lgkm 深度与预期吻合"
+    - "带宽与算力利用率同时上升"
+  risk: 缓冲深度增加 LDS/VGPR 压力，可能降低驻留
+  applies_to: [matmul, gemm, moe, attention, mhc]
+
+# ══════════════════════════════════════════════════════════════════════
+# 思想 ③：减少中间数据落地
+# ══════════════════════════════════════════════════════════════════════
+- id: algo.less-materialization.tile-stream
+  idea: ③ 减少中间落地
+  name: 分块流式 —— 永不物化 N×N 中间矩阵
+  exemplar: FlashAttention
+  source: https://huggingface.co/blog/atharv6f/flash-attention-basics
+  core_claim: >
+    标准 attention 把 N×N 注意力矩阵写进 HBM，**该中间量占 97% 访存**且随 N² 增长。
+    分块后每块在 SRAM 内完成「加载→计算→归约进累加器」，N×N 从不落地：
+    访存从 O(N²) 降到 O(N)。
+  equivalence:
+    mode: bit_exact_math
+    must_provide: "配合思想①的 online softmax，说明最终结果与原实现等价"
+  validation:
+    - "PMC: HBM 读写字节数应下降一个量级（对照 N×N×dtype 的理论值）"
+    - "SASS: 循环体是分块加载 + 累加，而不是整块 buffer 读写"
+  risk: 数值稳定性、寄存器压力
+  applies_to: [attention, softmax, matmul, mhc]
+
+- id: algo.less-materialization.mhc-fuse
+  idea: ③ 减少中间落地
+  name: mHC 混合算子融合 —— 每 token ~250 个小算子融成 2 个
+  exemplar: mHC（manifold-constrained hyper-connections，DeepSeek-V4 / GLM-5.3）
+  source: https://github.com/openvinotoolkit/openvino/pull/40364
+  core_claim: >
+    mHC 在每个 sublayer 周围混合多条残差流：每 token 24 个 mixing logits →
+    pre/post 权重 + 一个 **4×4 Sinkhorn 归一化矩阵**，再把 sublayer 输出写回各流。
+    用 stock ops 拼出来是 **~250 个小算子/次调用、90 次/ token**，
+    在 Arc B390 上 **38.7 ms/token**。
+    融合成两个算子后中间张量不再落地：
+      · `HyperConnectionMix`：每 token 一个 16-lane 子组，行列和用 subgroup shuffle
+      · `HyperConnectionPost`：每元素一个 work-item，一次写全部流
+  local_case: 本仓 `mhc-post-l1`（`hc_post` 那一段：out = post*x + comb*residual）
+  equivalence:
+    mode: bit_exact
+    must_provide: "逐元素乘加顺序不变，融合只改落点 ⇒ 逐位一致"
+  validation:
+    - "kernel 数 / launch 数应大幅下降（对照 stock 实现的 250×90）"
+    - "PMC: 中间张量的 HBM 往返消失"
+    - "端到端 token 时间下降（38.7 ms/token 这类基线可对照）"
+  risk: 上游 kernel 变复杂；epilogue 控制可能需要 asm
+  applies_to: [mhc, hyper-connection, fusion, rmsnorm, attention]
+
+- id: algo.less-materialization.fusion-boundary
+  idea: ③ 减少中间落地
+  name: 跨算子边界融合 —— 消掉中间张量的一次往返
+  exemplar: epilogue 融合（bias/激活/归约/quant）
+  core_claim: >
+    相邻两步之间如果只有一次「写回 HBM 再读回来」，把后一步融进前一步的
+    epilogue，就消掉一次全量读写。收益 = 消掉的字节 / 总字节。
+  equivalence:
+    mode: bit_exact
+    must_provide: "融合不改变累加顺序与精度 ⇒ 逐位一致"
+  validation: ["PMC: 对应字节数下降", "kernel 数下降"]
+  risk: epilogue 变复杂可能降低主循环效率（本仓实测有慢 2.5–3× 的反例）
+  applies_to: [fusion, moe, attention, norm, elementwise]
+
+# ══════════════════════════════════════════════════════════════════════
+# 正交手段：精度路径（减总搬运量，不属①②③但同属 P4）
+# ══════════════════════════════════════════════════════════════════════
+- id: algo.precision-path
+  idea: 正交（减搬运量）
+  name: 换精度路径（fp8 / int8 / 混合精度，保留 fp32 累加）
+  exemplar: reduced-precision GEMM
+  core_claim: 数据宽度减半 ⇒ 同带宽下算力翻倍或流量减半
+  equivalence:
+    mode: within_tolerance
+    must_provide: "max_abs / cosine 对比契约容差；非有限数 == 0；压力档相对退化倍数"
+  validation: ["acc_probe 主口径过容差", "PMC: 字节减半或算力翻倍"]
+  risk: 量化误差 + scale 计算开销
+  applies_to: [gemm, moe, attention, elementwise]
+
+# ══════════════════════════════════════════════════════════════════════
+# 反作弊（照抄 method_catalog 口径）
+# ══════════════════════════════════════════════════════════════════════
+anticheat:
+  - "新结构无法用既有 ID 表达时，保留独立实验，不伪造方法 ID 或归因"
+  - "缺少证据记『未验证』，不许写成 ACCEPTED"
+  - "不许用『理论上更快』代替实测；理论只能进 expect_basis"
+  - "不许把『调参没试』写成『算法没空间』"
+  - "equivalence 不许空泛：bit_exact / bit_exact_math(给推导) / within_tolerance(给数) / statistically_equivalent(给分布) 四选一"
+  - "引用了上游论文/仓的实现，必须在 evidence 里写清来源，不许把别人的算法当自己的"
+
+# ══════════════════════════════════════════════════════════════════════
+# 候选字段
+# ══════════════════════════════════════════════════════════════════════
+candidate_fields:
+  required: [id, level, direction, algorithm_change, equivalence, expect, expect_basis, fallback]
+  optional: [language, skip_level_reason, skip_level_evidence, cost_account, source]
+  level_value: P4

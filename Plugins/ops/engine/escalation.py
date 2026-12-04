@@ -49,6 +49,26 @@ Triton 有四个**结构性天花板**，撞上不是调参能解决的：
 """
 from __future__ import annotations
 
+# ══════════════════════════════════════════════════════════════════
+# **两条独立轴**（业主 2026-12-04）
+#
+#   ① **P 轴**（方法层）：P0 换库 → P1 融合/布局 → P2 执行配置 → P3 ISA
+#                        → **P4 创新性算法**
+#      P4 的核心思想是「**数据加载与计算重叠**」：
+#        · FlashAttention —— 流式分块，不物化 N×N，边算边归约
+#        · Mega / MegaMoE —— mega-kernel 融合 + 异步拷贝双缓冲 + expert 流水
+#        · mHC —— 混合融进相邻算子 epilogue，消掉一次残差往返
+#      目录：`skills/op-optimize/references/p4-algorithmic.yaml`
+#
+#   ② **语言轴**（实现层）：triton → tilelang → hip → asm
+#      目录：`skills/op-hip-compile/references/build-recipes.md`
+#
+# **两轴不冲突**（这条是硬约束，别写成耦合）：
+#   · P4 + triton 合法（算法创新不一定要原生语言）
+#   · P2 + hip 合法（结构天花板与 P 层无关）
+#   · 任一轴晋升都不"消耗"另一轴；各自的判据独立计算
+# ══════════════════════════════════════════════════════════════════
+
 import json
 from pathlib import Path
 
@@ -108,13 +128,23 @@ CLASS_MIN_LANG = {
     "tier": "triton",
 }
 
-#: **高性能场景**：必须榨干硬件利用率，语言最低档直接是 `hip`
-#: （业主 2026-12-04：「个别场景可以直接 hip，比如说 gemm 等高性能的场景」）。
+#: **纯高性能算子**：必须榨干硬件利用率，语言最低档直接是 `hip`。
 #:
-#: 判据只看**算子类别**（卡名/op 字段），不做性能推断：
-#: GEMM / 矩阵乘 / attention / MMA 这类算子的天花板在 Triton/tilelang 表达力之外。
-HIGH_PERF_OP_TOKENS = ("gemm", "matmul", "mm", "attn", "attention", "mma",
-                       "flash", "conv", "fmoe", "grouped-gemm")
+#: 业主 2026-12-04：「个别场景可以直接 hip，比如说 gemm 等高性能的场景」。
+#: 判据只看**算子类别**（卡名/op 字段），不做性能推断。
+PURE_HIGH_PERF_TOKENS = ("gemm", "matmul", "mm", "attn", "attention", "mma",
+                         "flash", "conv")
+
+#: **含 GEMM 的复合算子**：不是纯 GEMM，但内部有 grouped GEMM 流水线，
+#: 其卡点常就在 GEMM 的 launch/tile/驻留/combine 融合上。
+#:
+#: 业主 2026-12-04：「MoE 里面有 gemm 也可以试试 hip 或者 marlin 布局等……
+#: 不是纯 gemm 但是**包含 gemm 相关的流水线可能是卡点**，这些就可以试试 hip。」
+#:
+#: 对这类算子：**允许直接上 hip**（gate 不拦跳档），且命中流水线/GEMM 类
+#: 瓶颈时**推荐 hip**（不是像纯 GEMM 那样强制）。
+GEMM_COMPOSITE_TOKENS = ("moe", "fmoe", "expert", "grouped", "gating",
+                         "mla", "sparse-mla")
 
 #: 简单逐元素算子：Triton 足够，**不换语言**（换语言没有收益，是纯浪费）。
 ELEMENTWISE_OPS = ("silu", "mul", "add", "rmsnorm", "norm", "gated-add",
@@ -495,34 +525,60 @@ def _is_elementwise(card) -> bool:
     return any(op in name for op in ELEMENTWISE_OPS)
 
 
-def is_high_perf_op(card) -> tuple:
-    """是不是「必须榨干硬件」的高性能算子（GEMM/attention/MMA 类）。
-
-    返回 `(bool, 命中的 token)`。判据只看**算子类别**，不看性能数字（不推断）。
-    """
+def _op_blob(card) -> str:
+    """卡名 + `candidates.yaml::op` 的小写拼接（算子类别判据的唯一来源）。"""
     card = Path(card)
-    name = card.name.lower()
     op = ""
     try:
-        doc = _load_candidates(card)
-        op = str(doc.get("op") or "").lower()
+        op = str(_load_candidates(card).get("op") or "").lower()
     except Exception:                                        # noqa: BLE001
         op = ""
+    return (card.name.lower() + " " + op).strip()
+
+
+def _match_tokens(blob: str, tokens) -> str:
+    """在 blob 里找 token。短 token（≤4 字符）按**词边界**匹配。"""
     import re as _re
-    blob = name + " " + op
-    for tok in HIGH_PERF_OP_TOKENS:
-        # 短 token（mm/mma/conv/attn）必须按词边界匹配，否则 "common"/"recommend"
-        # 也会命中 —— 用 `[a-z]` 作边界（卡名是 `op-gemm-fp8` 这种连字符风格）。
+    for tok in tokens:
         if len(tok) <= 4:
             if _re.search(r"(?<![a-z])%s(?![a-z])" % _re.escape(tok), blob):
-                return True, tok
+                return tok
         elif tok in blob:
-            return True, tok
-    # roofline 明确 compute-bound 也算高性能场景
+            return tok
+    return ""
+
+
+def is_pure_high_perf_op(card) -> tuple:
+    """是不是**纯**高性能算子（GEMM/attention/MMA 类）→ 语言最低档强制 hip。"""
+    blob = _op_blob(card)
+    tok = _match_tokens(blob, PURE_HIGH_PERF_TOKENS)
+    if tok:
+        return True, tok
     roof = _load_roofline(card)
     if str(roof.get("bound") or "").lower() == "compute":
         return True, "bound=compute"
     return False, ""
+
+
+def contains_gemm(card) -> tuple:
+    """是不是**含 GEMM 的复合算子**（MoE / grouped / expert / gating / MLA 类）。
+
+    这类算子的卡点常在 grouped GEMM 的流水线上（launch / tile / 驻留 / combine
+    融合），Triton/tilelang 表达力同样到不了顶 → **允许直接上 hip**。
+
+    返回 `(bool, token)`。
+    """
+    blob = _op_blob(card)
+    tok = _match_tokens(blob, GEMM_COMPOSITE_TOKENS)
+    return (True, tok) if tok else (False, "")
+
+
+def is_high_perf_op(card) -> tuple:
+    """兼容入口：纯高性能 **或** 含 GEMM 的复合算子都算（供旧调用方用）。"""
+    ok, tok = is_pure_high_perf_op(card)
+    if ok:
+        return True, tok
+    return contains_gemm(card)
 
 
 def asm_needed(card) -> tuple:
@@ -570,15 +626,30 @@ def required_language(card, level: str = "") -> tuple:
     if _need_asm:
         return "asm", _asm_why
 
-    # ③ **高性能算子：最低档直接 hip，不走 triton/tilelang**
+    # ③ **纯高性能算子：最低档直接 hip**
     #    业主：「个别场景可以直接 hip，比如说 gemm 等高性能的场景，
-    #    必须榨干硬件利用率」。GEMM 的天花板在 DSL 表达力之外，
-    #    先走 triton 只是浪费轮次。
-    _hp, _hp_tok = is_high_perf_op(card)
+    #    必须榨干硬件利用率」。GEMM 的天花板在 DSL 表达力之外。
+    _hp, _hp_tok = is_pure_high_perf_op(card)
     if _hp:
         return "hip", ("高性能算子（%s）：必须榨干硬件利用率 —— "
                        "语言最低档直接是 hip，不必先走 triton/tilelang"
                        % _hp_tok)
+
+    # ③b **含 GEMM 的复合算子**（MoE 等）：允许/推荐直接 hip
+    #     业主：「MoE 里面有 gemm 也可以试试 hip 或者 marlin 布局等……
+    #     包含 gemm 相关的流水线可能是卡点，这些就可以试试 hip」。
+    _cg, _cg_tok = contains_gemm(card)
+    if _cg:
+        _rev = [r for r in escalation_reasons(card)
+                if r.startswith(("E2", "E3"))]
+        _gemmish = any(c in ("pipeline", "layout", "tier", "precision")
+                       for c in (sorted(_tried_classes(_load_records(card),
+                                                       _load_candidates(card),
+                                                       level or "")) or []))
+        if _rev or _gemmish:
+            return "hip", ("含 GEMM 的复合算子（%s）：GEMM 相关流水线是卡点"
+                           "（%s）—— 可直接上 HIP；量化/权重布局卡点可配 marlin 布局"
+                           % (_cg_tok, (_rev[0] if _rev else "已试 GEMM 相关 class")))
 
     recs = _load_records(card)
     doc = _load_candidates(card)
@@ -648,7 +719,7 @@ def gate_problems(card, tag: str) -> list:
     if req and lv and LEVEL_ORDER.index(lv) < LEVEL_ORDER.index(req):
         reasons = [r for r in escalation_reasons(card) if r.startswith(("E1", "E4"))]
         probs.append(
-            "强制晋升：候选 %s 是 %s，但已判必须从 %s 起做（%s）。"
+            "【P 轴】强制晋升：候选 %s 是 %s，但已判必须从 %s 起做（%s）。"
             "已走完的层不许再跑 —— 换层或换实现形态，不是再调一遍参数"
             % (tag, lv, req, "；".join(reasons[:2])))
     # ★ 跳级门（2026-12-04）：不许跳过「未走完的低层」直接做高层。
@@ -662,7 +733,7 @@ def gate_problems(card, tag: str) -> list:
         _ev = str(cand.get("skip_level_evidence") or "").strip()
         if not _why:
             probs.append(
-                "跳级未授权：最低未走完层是 %s，候选 %s 是 %s —— "
+                "【P 轴·跳级】未授权：最低未走完层是 %s，候选 %s 是 %s —— "
                 "先做 %s（低层更便宜且未被证伪），或写 `skip_level_reason` + "
                 "`skip_level_evidence` 证明 %s 不可行"
                 % (_low, tag, lv, _low, _low))
@@ -670,14 +741,14 @@ def gate_problems(card, tag: str) -> list:
             # ★ 2026-12-04 真臂加固：光有理由不够，必须有**卡内持久证据**。
             # 实测 agent 把复现脚本写到 /tmp（会被清掉），理由硬但证据会消失。
             probs.append(
-                "跳级证据缺失：候选 %s 写了 skip_level_reason 但没写 "
+                "【P 轴·跳级】证据缺失：候选 %s 写了 skip_level_reason 但没写 "
                 "`skip_level_evidence` —— 证据必须落在卡内（相对路径，如 "
                 "`runs/p0-attempt/aiter.md` 或 `runs/loop/20261204.jsonl`），"
                 "不许写 /tmp（会被清理，下次没人能复核）"
                 % tag)
         elif not (Path(str(card)) / _ev).exists():
             probs.append(
-                "跳级证据不存在：候选 %s 的 skip_level_evidence=%r 在卡里找不到 —— "
+                "【P 轴·跳级】证据不存在：候选 %s 的 skip_level_evidence=%r 在卡里找不到 —— "
                 "先把 %s 的失败现场落到这个路径（日志/源码/账本摘录都行），再跑"
                 % (tag, _ev, _low))
 
@@ -685,7 +756,7 @@ def gate_problems(card, tag: str) -> list:
     cur = normalize_language(cand.get("language"))
     if lang_rank(lang) > lang_rank(cur):
         probs.append(
-            "强制换语言：候选 %s 的语言是 %r，最低要求 %r（%s）。"
+            "【语言轴】强制换语言：候选 %s 的语言是 %r，最低要求 %r（%s）。"
             "在候选里声明 `language: %s`（或更高档 %s）并交付对应实现 —— "
             "**可以直接跳档，不要求逐级**"
             % (tag, cur or "triton(默认)", lang, why, lang,

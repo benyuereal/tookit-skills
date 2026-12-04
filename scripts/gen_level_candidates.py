@@ -142,6 +142,97 @@ def _candidate_of(surface: dict) -> dict:
     }
 
 
+_P4_CATALOG = _REPO / "Plugins/ops/skills/op-optimize/references/p4-algorithmic.yaml"
+
+#: 算子族 → 适用哪些 P4 pattern（`applies_to` 里出现该族就适用）。
+_OP_FAMILY_HINTS = {
+    "attention": ("attn", "attention", "mla", "flash", "gqa", "mha"),
+    "softmax": ("softmax", "logits"),
+    "matmul": ("gemm", "matmul"),
+    "moe": ("moe", "fmoe", "expert", "grouped"),
+    "rmsnorm": ("rmsnorm", "norm"),
+    "layernorm": ("layernorm", "norm"),
+    "reduce": ("reduce", "sum", "mhc"),
+    "mhc": ("mhc", "hyper-connection", "hc"),
+    "elementwise": ("silu", "mul", "add", "swiglu", "rope", "gated"),
+    "fusion": ("fused", "fusion"),
+}
+
+
+def _op_families(card: Path) -> set:
+    """从卡名猜算子族（只匹配已知 token，不猜具体语义）。"""
+    name = (card.name + " " + str(_load_card_op(card) or "")).lower()
+    out = set()
+    for fam, toks in _OP_FAMILY_HINTS.items():
+        if any(t in name for t in toks):
+            out.add(fam)
+    return out
+
+
+def _load_card_op(card: Path) -> str:
+    """卡的算子名。**优先 contract.yaml::op**（权威），其次 candidates.yaml::op。
+
+    只靠卡目录名不行：复制/改名后的卡（测试夹具、临时卡）名字会变，
+    算子族就判不出来了 —— 实测复制到 `/tmp/.../card` 后 P4 pattern 全被过滤掉。
+    """
+    import yaml as _y
+    for rel in ("contract.yaml", "candidates.yaml"):
+        p = card / rel
+        if not p.is_file():
+            continue
+        try:
+            d = _y.safe_load(p.read_text(encoding="utf-8")) or {}
+        except Exception:                                    # noqa: BLE001
+            continue
+        if isinstance(d, dict) and d.get("op"):
+            return str(d["op"])
+    return ""
+
+
+def _load_p4_catalog() -> list:
+    """读 P4 算法目录。**顶层可以是 list 或 {patterns: [...]}**（v2 是 list）。"""
+    if not _P4_CATALOG.is_file():
+        return []
+    import yaml as _y
+    d = _y.safe_load(_P4_CATALOG.read_text(encoding="utf-8")) or {}
+    items = d if isinstance(d, list) else (d.get("patterns") or [])
+    return [p for p in items if isinstance(p, dict) and p.get("id")]
+
+
+def _p4_candidate_of(pattern: dict, families: set) -> dict:
+    """把 P4 pattern 变成候选。**算法细节与等价性论证必须 agent 填**（引擎不代写）。
+
+    三条核心思想（目录 v2）：①数学等价变换（结果不变）②加载与计算重叠
+    ③减少中间数据落地。
+    """
+    pid = str(pattern["id"])
+    short = pid.split(".")[-1]
+    eq = pattern.get("equivalence") or {}
+    return {
+        "id": "p4-algo-" + short,
+        "level": "P4",
+        "direction": pid,
+        "status": "pending",
+        "priority": _PRIORITY.get("P4", 40),
+        "change_scope": "algorithm",
+        "idea": str(pattern.get("idea") or ""),          # ①②③ 哪条思想
+        "means": str(pattern.get("name") or "")[:200],
+        "variant": None,
+        "expect": "-5%",
+        "expect_basis": str(pattern.get("core_claim") or "")[:300],
+        "expect_confidence": "low",
+        "algorithm_change": "",          # ← agent 必须填：从什么算法换成什么
+        "equivalence": str(eq.get("mode") or ""),
+        "equivalence_arg": "",           # ← agent 必须填：等价性论证
+        "fallback": "",                  # ← agent 必须填：回退到哪个已验实现
+        "validation": pattern.get("validation") or [],
+        "risk": str(pattern.get("risk") or ""),
+        "evidence": str(pattern.get("exemplar") or ""),
+        "source": str(pattern.get("source") or "p4-algorithmic.yaml"),
+        "applies_to": pattern.get("applies_to") or [],
+    }
+
+
 def _load_candidates_file(card: Path):
     p = card / "candidates.yaml"
     if not p.is_file():
@@ -174,6 +265,15 @@ def main(argv=None) -> int:
 
     surfaces = [s for s in _load_surfaces()
                 if str(s.get("level") or "").upper() in want]
+    # P4 算法创新：surfaces 里只有 precision-drop，真正的算法模式在 p4-algorithmic.yaml
+    p4_patterns = []
+    if "P4" in want:
+        _fams = _op_families(card)
+        for _p in _load_p4_catalog():
+            _ap = _p.get("applies_to") or []
+            # 族能对上，或 pattern 是通用的（applies_to 含 elementwise/fusion 等）
+            if not _ap or (_fams & set(_ap)):
+                p4_patterns.append(_p)
     if not surfaces:
         print("✗ surfaces.yaml 里没有 %s 层的手法" % "/".join(want), file=sys.stderr)
         return 1
@@ -186,6 +286,16 @@ def main(argv=None) -> int:
     existing = {str(c.get("id")): c for c in doc["candidates"]
                 if isinstance(c, dict)}
     added, skipped = [], []
+    for _pat in p4_patterns:
+        _c = _p4_candidate_of(_pat, _op_families(card))
+        if _c["id"] in existing and not a.force:
+            skipped.append(_c["id"])
+            continue
+        if _c["id"] in existing:
+            existing[_c["id"]].update(_c)
+        else:
+            doc["candidates"].append(_c)
+        added.append(_c["id"])
     for s in surfaces:
         c = _candidate_of(s)
         sid = str(s.get("id"))

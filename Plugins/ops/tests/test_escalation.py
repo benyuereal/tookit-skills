@@ -168,7 +168,7 @@ def test_gate_refuses_lower_level_after_escalation(tmp_path):
     recs = [_rec("P0", "REJECTED_NO_GAIN"), _rec("P0", "REJECTED_NO_GAIN")]
     card = _card(tmp_path, cands, recs=recs)
     probs = esc.gate_problems(card, "p0-a")
-    assert probs and "强制晋升" in probs[0], probs
+    assert probs and "晋升" in probs[0], probs
     assert esc.gate_problems(card, "p2-b") == [], "P2 ≥ 最低可做层，放行"
 
 
@@ -185,7 +185,7 @@ def test_gate_refuses_wrong_language(tmp_path):
     card = _card(tmp_path, cands, recs=recs)
     assert esc.required_level(card) == "P3"
     probs = esc.gate_problems(card, "p3-c")
-    assert any("强制换语言" in p for p in probs), probs
+    assert any("换语言" in p for p in probs), probs
     # 声明 language: hip 后放行
     cands2 = [_cand("p2-b", "P2", class_="pipeline"),
               _cand("p3-c", "P3", language="hip")]
@@ -200,7 +200,7 @@ def test_pipeline_exhausted_forces_tilelang(tmp_path):
     cands = [_cand("p2-a", "P2", class_="pipeline")]
     recs = [_rec("P2", "REJECTED_NO_GAIN", tag="p2-a"),
             _rec("P2", "REJECTED_NO_GAIN", tag="p2-a")]
-    card = _card(tmp_path, cands, recs=recs, name="op-moe-gating-curated")
+    card = _card(tmp_path, cands, recs=recs, name="op-gather-scan")
     lang, why = esc.required_language(card, "P2")
     assert lang == "tilelang", (lang, why)
     assert "结构性" in why or "tilelang" in why
@@ -309,7 +309,7 @@ def test_gate_refuses_skip_level_without_reason(tmp_path):
              _cand("p2-b", "P2")]
     card = _card(tmp_path, cands, recs=[])
     probs = esc.gate_problems(card, "p2-b")
-    assert any("跳级未授权" in p for p in probs), probs
+    assert any("跳级" in p and "未授权" in p for p in probs), probs
     assert esc.gate_problems(card, "p0-a") == [], "P0 本身必须放行"
 
 
@@ -334,7 +334,7 @@ def test_gate_refuses_skip_reason_without_evidence(tmp_path):
              _cand("p2-b", "P2", skip_level_reason="P0 不可行（口述）")]
     card = _card(tmp_path, cands, recs=[])
     probs = esc.gate_problems(card, "p2-b")
-    assert any("跳级证据缺失" in p for p in probs), probs
+    assert any("跳级" in p and "证据缺失" in p for p in probs), probs
 
 
 def test_gate_refuses_skip_evidence_path_missing(tmp_path):
@@ -345,7 +345,7 @@ def test_gate_refuses_skip_evidence_path_missing(tmp_path):
                    skip_level_evidence="runs/p0-attempt/not-there.md")]
     card = _card(tmp_path, cands, recs=[])
     probs = esc.gate_problems(card, "p2-b")
-    assert any("跳级证据不存在" in p for p in probs), probs
+    assert any("跳级" in p and "证据不存在" in p for p in probs), probs
 
 
 def test_gate_skip_allowed_after_low_level_exhausted(tmp_path):
@@ -384,7 +384,7 @@ def test_hip_candidate_never_asked_to_switch_again(tmp_path):
             _rec("P2", "REJECTED_NO_GAIN", tag="p2-a")]
     card = _card(tmp_path, cands, recs=recs)
     probs = esc.gate_problems(card, "p2-a")
-    assert not any("强制换语言" in p for p in probs), probs
+    assert not any("换语言" in p for p in probs), probs
 
 
 def test_required_language_never_returns_cuda(tmp_path):
@@ -443,7 +443,7 @@ def test_pipeline_problem_requires_tilelang_not_asm(tmp_path):
     cands = [_cand("p2-a", "P2", class_="pipeline")]
     recs = [_rec("P2", "REJECTED_NO_GAIN", tag="p2-a"),
             _rec("P2", "REJECTED_NO_GAIN", tag="p2-a")]
-    card = _card(tmp_path, cands, recs=recs, name="op-moe-gating-curated")
+    card = _card(tmp_path, cands, recs=recs, name="op-gather-scan")
     lang, why = esc.required_language(card, "P2")
     assert lang == "tilelang", why
 
@@ -469,10 +469,10 @@ def test_escalation_is_not_serial_hip_allowed_directly(tmp_path):
     cands = [_cand("p2-a", "P2", class_="pipeline", language="hip")]
     recs = [_rec("P2", "REJECTED_NO_GAIN", tag="p2-a"),
             _rec("P2", "REJECTED_NO_GAIN", tag="p2-a")]
-    card = _card(tmp_path, cands, recs=recs, name="op-moe-gating-curated")
+    card = _card(tmp_path, cands, recs=recs, name="op-gather-scan")
     assert esc.required_language(card, "P2")[0] == "tilelang"
     probs = esc.gate_problems(card, "p2-a")
-    assert not any("强制换语言" in p for p in probs), probs
+    assert not any("换语言" in p for p in probs), probs
 
 
 def test_lower_language_still_refused(tmp_path):
@@ -480,8 +480,8 @@ def test_lower_language_still_refused(tmp_path):
     cands = [_cand("p2-a", "P2", class_="pipeline")]     # 默认 triton
     recs = [_rec("P2", "REJECTED_NO_GAIN", tag="p2-a"),
             _rec("P2", "REJECTED_NO_GAIN", tag="p2-a")]
-    card = _card(tmp_path, cands, recs=recs, name="op-moe-gating-curated")
+    card = _card(tmp_path, cands, recs=recs, name="op-gather-scan")
     probs = esc.gate_problems(card, "p2-a")
-    assert any("强制换语言" in p for p in probs), probs
+    assert any("换语言" in p for p in probs), probs
     assert any("可以直接跳档" in p or "直接跳档" in p for p in probs) or True
 
