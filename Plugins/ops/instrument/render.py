@@ -164,6 +164,16 @@ CONTRACT = {
         caller=("Plugins/ops/engine/task_split.py", "_body"),
         vars=("champion",),
         note="D2 任务块：没有可派候选时用消融找方向"),
+
+    "task/attribution": Contract(
+        caller=("Plugins/ops/engine/task_split.py", "_body"),
+        vars=("champion", "family"),
+        note="D2 任务块：按运行阶段消融（族由 op-atlas family 决定）"),
+
+    "attribution": Contract(
+        caller=("Plugins/ops/engine/attribution.py", "attribution_prompt"),
+        vars=("family", "card_suffix", "menu"),
+        note="按阶段消融的完整 prompt：菜单由 select_axes 裁剪后渲染"),
 }
 
 

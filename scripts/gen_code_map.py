@@ -48,6 +48,7 @@ GROUPS = [
         ("Plugins/ops/engine/cli.py", "explore / floor 的薄 CLI 层：只解析参数、打印、定退出码"),
         ("Plugins/ops/engine/judge.py", "从 description+shapes 生成 judge、GPU 校准并**冻结容差**（fail-closed）"),
         ("Plugins/ops/engine/ablate.py", "消融流水线：champion 逐项删方法 → 引擎测 → 自动生成 ablate spec（归因仍由 scripts/ablate.py 算）"),
+        ("Plugins/ops/engine/attribution.py", "按运行阶段消融归因：六族 × 分段 × 消融轴表 + Attribution 账本（加总对账 / 显著性 / 轴筛选）"),
         ("Plugins/ops/engine/_loader.py", "按路径加载模块的唯一实现（sys.modules 缓存；失败清理缓存）"),
         ("Plugins/ops/engine/guard.py", "命令级守卫：测量只能走 loop.py run；只读查看放行（D1 的代码级强制）"),
         ("Plugins/ops/engine/nextstep.py", "唯一的策略实现：算出「下一步做什么」（run/implement/explore/fix/stop）"),
@@ -113,6 +114,7 @@ GROUPS = [
         ("scripts/fmla_patch.py", "给 FlashMLA-das 打 d=512 支持补丁"),
         ("scripts/minimal_repro.py", "kernel 崩了/算错了，用递减实验定位到根因"),
         ("scripts/ablate.py", "消融归因（纯读：不跑 bench / 不写 runs/ / 不改卡片）"),
+        ("scripts/attribution.py", "阶段消融的 CLI：menu 出本轮该试的轴 / prompt 给 agent / record 写账本 / show 读回"),
     ]),
     ("⑦ 评分与治理（深度 / 覆盖 / 质量）", [
         ("scripts/scorecard.py", "三维（深度/覆盖/质量）可机检评分卡"),

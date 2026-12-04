@@ -156,7 +156,22 @@ def _champion(records) -> str:
 
 
 # ------------------------------------------------------------------ 文案
-def _body(kind: str, c: dict | None, variant: str, champion: str) -> str:
+def _family_of(card) -> str:
+    """卡的 op-atlas family（取不到返回空串 —— 不猜）。"""
+    try:
+        import yaml
+        atlas = Path(card).resolve().parent.parent / "op-atlas" / "cards"
+        for f in atlas.glob("*.yaml"):
+            d = yaml.safe_load(f.read_text(encoding="utf-8")) or {}
+            if Path(str(d.get("op_card") or "")).name == Path(card).name:
+                return str(d.get("family") or "")
+    except Exception:                                          # noqa: BLE001
+        pass
+    return ""
+
+
+def _body(kind: str, c: dict | None, variant: str, champion: str,
+          family: str = "") -> str:
     """这一件事的正文。**只讲这一件**，其余一律列为禁止项。
 
     四段骨架在 `instrument/prompts/task/*.txt`：这里只**挑模板 + 填值**。
@@ -170,7 +185,21 @@ def _body(kind: str, c: dict | None, variant: str, champion: str) -> str:
         return render_strict("task/implement", variant=variant, means=means)
     if kind == "tune":
         return render_strict("task/tune", variant=variant)
+    # 消融：本族有阶段定义就按阶段做（引擎筛轴），否则退回逐个删方法。
+    if family and _attribution_family(family) is not None:
+        return render_strict("task/attribution", champion=champion,
+                             family=family)
     return render_strict("task/ablate", champion=champion)
+
+
+def _attribution_family(name):
+    """按族名取阶段定义；模块不可用返回 None（退回老路径，不炸）。"""
+    try:
+        sys.path.insert(0, str(_ENGINE))
+        import attribution
+        return attribution.family(name)
+    except Exception:                                          # noqa: BLE001
+        return None
 
 
 def _success_check(kind: str, card: str, variant: str, tag: str) -> str:
@@ -215,7 +244,7 @@ def next_task(card, round_no: int, records: list, candidate: dict | None = None)
         round_no=round_no,
         kind_label=_KIND_LABEL.get(kind, kind),
         scope_line=(" · 候选 `%s`" % tag) if tag else "",
-        body=_body(kind, c, variant, _champion(records)),
+        body=_body(kind, c, variant, _champion(records), _family_of(card)),
         success_check=_success_check(kind, card, variant, tag),
     ).strip("\n") + "\n"
     lines = block.splitlines()

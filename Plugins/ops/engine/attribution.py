@@ -27,7 +27,7 @@
 | 消融表 `delta_us` | **不可加** | 单开关的边际贡献；组合看 `interaction_us` |
 | Δ 落在置信区间内 | -- | 记 `inconclusive`，**不报数字** |
 
-术语（与 `docs/judgment/ABLATION-LAYERS.md` §1 同口径）：
+术语（与 `docs/judgment/ABLATION-BY-STAGE.md` §1 同口径）：
 **消融** = 关掉某个可选优化测边际 Δ；**归因** = 把总耗时拆成可加的阶段构成；
 **中性化** = 对不可删阶段（发射/访存/计算）用实验手段消掉其影响。
 """
@@ -232,8 +232,13 @@ class Attribution:
         for a in self.ablations:
             if a.verdict == "measured" and a.delta_us is None:
                 problems.append("消融 %s 标 measured 却没有 delta" % a.axis)
-            if a.verdict == "inconclusive" and a.delta_us is not None:
-                problems.append("消融 %s 在置信区间内却报了数字（应记无显著差异）" % a.axis)
+            if a.verdict == "inconclusive" and a.delta_us is None:
+                problems.append("消融 %s 标 inconclusive 却没记 Δ（不显著也要留数以便审计）"
+                                % a.axis)
+            if (a.verdict == "measured" and a.delta_us is not None
+                    and a.ci_us is not None and not a.significant()):
+                problems.append("消融 %s 标 measured 但 |Δ|<=CI（应记 inconclusive）"
+                                % a.axis)
             if a.verdict == "measured" and not a.numerics:
                 problems.append("消融 %s 没有数值校验（性能数据无效）" % a.axis)
         return {
@@ -334,7 +339,7 @@ _register(StageFamily(
             "收紧变慢=已最优；放松无变化=延迟已藏住"),
         _ax("split-k", "reduction", "切几刀",
             ("1", "2", "4", "6", "8", "stream-k"),
-            "收益必须覆盖归约开销；M=128 down 最优是 6 不是 8", "split_k_streamk"),
+            "收益必须覆盖归约开销；M=128 down 最优是 6 不是 8", "latency.split_k_streamk"),
         _ax("occupancy", "launch", "每 CU 驻留几个 CTA", ("1", "2", "3"),
             "hbird: 丢第二个 CTA -6.5%、丢第三个 -27%；驻留由 LDS 定不是 VGPR",
             "occupancy"),
@@ -502,6 +507,8 @@ _register(StageFamily(
 
 
 #: op-atlas family -> 本表 family。**没有映射的族返回 None，不编造分段**。
+_OPS_DIR = Path(__file__).resolve().parent.parent
+
 _ALIAS = {
     "linear-attn": "attention",
     "kv": "attention",
@@ -523,6 +530,23 @@ def names() -> List[str]:
     return sorted(FAMILIES)
 
 
+def unwired(registry_ids: Sequence[str] = (),
+            surface_ids: Sequence[str] = ()) -> List[Dict[str, str]]:
+    """哪些轴挂在不存在的方法/surfaces 上。空列表才是干净。
+
+    纯函数：不读文件，调用方把 id 集合传进来（`method_registry.json` 与
+    `surfaces.yaml` 的读取各有一处实现，这里不另起炉灶）。
+    """
+    known = set(registry_ids) | set(surface_ids)
+    bad = []
+    for fam in FAMILIES.values():
+        for ax in fam.axes:
+            if ax.wired and ax.wired not in known:
+                bad.append({"family": fam.family, "axis": ax.id,
+                            "wired": ax.wired})
+    return bad
+
+
 def coverage(atlas_families: Sequence[str]) -> Dict[str, Any]:
     """哪些 atlas 族有分段定义、哪些没有。`missing` 不许静默为空。"""
     covered, missing = [], []
@@ -530,3 +554,159 @@ def coverage(atlas_families: Sequence[str]) -> Dict[str, Any]:
         (covered if family(f) else missing).append(f)
     return {"covered": covered, "missing": missing,
             "pct": round(len(covered) / max(len(atlas_families), 1) * 100, 1)}
+
+
+# --------------------------------------------------------------------- 轴筛选
+#: 一轮最多派几条轴。超过这个数，agent 会同时改多处、Δ 无法归属，
+#: 而且单卡一次实验预算撑不住（本仓 loop.py 一轮约 3-6 分钟）。
+MAX_AXES_PER_ROUND = 4
+
+
+def select_axes(fam: StageFamily, *, bound: Optional[str] = None,
+                surfaces: Sequence[str] = (), achieved_pct: Optional[float] = None,
+                ceiling_hit: bool = False,
+                limit: int = MAX_AXES_PER_ROUND) -> Dict[str, Any]:
+    """按信号把一族轴裁成**这一轮该试的**，并说明砍掉的为什么。
+
+    设计取舍（业主 2026-12-04）：**代码筛菜单，agent 做菜，代码验菜**。
+    纯靠 agent 挑会漂（同一张卡两次给不同轴），纯靠代码挑落不了地
+    （轴要变成变体，只有 agent 能写）。所以这里只做「排序 + 剪枝 + 给理由」，
+    不产出变体，也不判定结果。
+
+    返回 `keep`（按优先级排序，带理由）/ `drop`（带理由）/ `deferred`。
+    """
+    surf = set(x for x in surfaces if x)
+    keep: List[Dict[str, Any]] = []
+    drop: List[Dict[str, Any]] = []
+
+    # 阶段级的剪枝：这个族里本卡根本用不到的段
+    if bound == "memory" and achieved_pct is not None and achieved_pct >= 85.0:
+        # 带宽已贴顶：访存类轴全部推后，先看发射与融合
+        mem_stages = {s.id for s in fam.stages if s.kind == "mem"}
+    else:
+        mem_stages = set()
+
+    order = {a: i for i, a in enumerate(fam.priority)}
+    for ax in fam.axes:
+        reasons: List[str] = []
+        score = 100 - order.get(ax.id, 50)
+        if ax.id in fam.priority:
+            reasons.append("本族优先轴（第 %d 位）" % (order[ax.id] + 1))
+        if ax.wired and ax.wired in surf:
+            reasons.append("本卡攻击面命中 `%s`" % ax.wired)
+            score += 20
+        if bound == "compute" and ax.stage in ("kloop", "qk", "pv", "compute", "gemm1", "gemm2"):
+            reasons.append("本卡判定为计算受限，该轴直接作用在计算段")
+            score += 10
+        if bound == "memory" and ax.stage in ("kv-load", "load", "read", "store", "apack"):
+            reasons.append("本卡判定为访存受限，该轴直接作用在访存段")
+            score += 10
+        if ax.id in ("b-cache-hint", "prefetch-depth") and ceiling_hit:
+            reasons.append("同类轴已证伪/已到顶，降权")
+            score -= 60
+
+        row = {"axis": ax.id, "stage": ax.stage, "question": ax.question,
+               "levels": list(ax.levels), "read": ax.read,
+               "wired": ax.wired, "score": score, "why": reasons}
+        if score <= 40:
+            row["why"] = reasons + ["分数低于阈值，本轮不派"]
+            drop.append(row)
+        elif ax.stage in mem_stages and achieved_pct is not None and achieved_pct >= 85.0:
+            row["why"] = reasons + ["有效带宽已 %.1f%%（>=85%%），访存微调已到顶" % achieved_pct]
+            drop.append(row)
+        else:
+            keep.append(row)
+
+    keep.sort(key=lambda r: (-r["score"], r["axis"]))
+    deferred: List[Dict[str, Any]] = []
+    if limit and len(keep) > limit:
+        for r in keep[limit:]:
+            r["why"] = r["why"] + ["超出本轮轴数上限 %d，排到下一轮" % limit]
+        deferred = keep[limit:]
+        keep = keep[:limit]
+    return {
+        "family": fam.family,
+        "keep": keep,
+        "drop": drop,
+        "deferred": deferred,
+        "traps": list(fam.traps),
+        "n_stages": len(fam.stages),
+        "limit": limit,
+    }
+
+
+def render_menu(fam: StageFamily, picked: Dict[str, Any], card: str = "") -> str:
+    """把 `select_axes` 的结果渲染成给 agent 的人读块（也进 prompt）。"""
+    L: List[str] = []
+    L.append("阶段（%d 段）：" % len(fam.stages))
+    for s in fam.stages:
+        tag = "" if s.directly_measurable else "（不可直接测，靠删除反推）"
+        L.append("  - `%s` %s [%s]%s" % (s.id, s.name, s.kind, tag))
+        if s.note:
+            L.append("      注：%s" % s.note)
+    L.append("")
+    L.append("本轮该试的轴（%d 条，已按本卡信号排序）：" % len(picked["keep"]))
+    for r in picked["keep"]:
+        L.append("  - `%s`（阶段 `%s`）：%s" % (r["axis"], r["stage"], r["question"]))
+        L.append("      档位：%s" % " / ".join(r["levels"]))
+        L.append("      判读：%s" % r["read"])
+        if r["why"]:
+            L.append("      为什么选它：%s" % "；".join(r["why"]))
+    if picked.get("deferred"):
+        L.append("")
+        L.append("排到下一轮（%d 条）：%s"
+                 % (len(picked["deferred"]),
+                    "、".join("`%s`" % r["axis"] for r in picked["deferred"])))
+    if picked["drop"]:
+        L.append("")
+        L.append("本轮不派（%d 条，附理由）：" % len(picked["drop"]))
+        for r in picked["drop"]:
+            L.append("  - `%s`：%s" % (r["axis"], "；".join(r["why"])))
+    if fam.traps:
+        L.append("")
+        L.append("本族的坑：")
+        for t in fam.traps:
+            L.append("  - %s" % t)
+    return "\n".join(L)
+
+
+# --------------------------------------------------------------------- prompt
+def attribution_prompt(card: str, fam: StageFamily, picked: Dict[str, Any]) -> str:
+    """把筛好的菜单渲染成给 agent 的 prompt（模板 `prompts/attribution.txt`）。
+
+    与 `ablate.ablate_prompt` 同一渲染器（严格模式）：缺键抛错，不静默变空串。
+    """
+    # 必须用**严格**渲染器（instrument/render.py）：宽松版缺键会静默变空串，
+    # 而这些文本是喂给被测 agent 的 prompt —— 少一行就是改 benchmark。
+    _render = __import__("importlib").util.spec_from_file_location(
+        "_attr_render", str(_OPS_DIR / "instrument" / "render.py"))
+    _m = __import__("importlib").util.module_from_spec(_render)
+    _render.loader.exec_module(_m)
+
+    card_name = Path(card).name if card else ""
+    return _m.render(
+        "attribution",
+        family=fam.family,
+        card_suffix=("：" + card_name) if card_name else "",
+        menu=render_menu(fam, picked, card_name),
+    )
+
+
+def prompt_from_signals(card: str, family_name: str, *,
+                        bound: Optional[str] = None,
+                        surfaces: Sequence[str] = (),
+                        achieved_pct: Optional[float] = None,
+                        ceiling_hit: bool = False,
+                        limit: int = MAX_AXES_PER_ROUND) -> Dict[str, Any]:
+    """一步到位：族名 + 信号 -> {picked, prompt}。族未定义时**不编造**，返回 None。"""
+    fam = family(family_name)
+    if fam is None:
+        return {"ok": False, "reason": "family_not_defined",
+                "family": family_name,
+                "known": names(),
+                "detail": "op-atlas 的 family=%r 还没有阶段定义" % family_name}
+    picked = select_axes(fam, bound=bound, surfaces=surfaces,
+                         achieved_pct=achieved_pct, ceiling_hit=ceiling_hit,
+                         limit=limit)
+    return {"ok": True, "family": fam.family, "picked": picked,
+            "prompt": attribution_prompt(card, fam, picked)}

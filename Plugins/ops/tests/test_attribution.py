@@ -156,14 +156,39 @@ def test_measured_without_numerics_is_contradiction():
     assert any("数值校验" in p for p in res["problems"]), res["problems"]
 
 
-def test_inconclusive_must_not_carry_a_number():
-    """落在置信区间内还报数字，等于把噪声当收益。"""
+def test_inconclusive_keeps_numbers_for_audit():
+    """★ 业主口径 2026-12-05：**不显著也要留数以便审计**。
+
+    落在 CI 内是「噪声内」，不是「不存在」。抹掉数字只剩一句「无显著差异」，
+    下一个人就分不清是「真没差」还是「测法太糙」——所以 Δ 和 CI 都必须留着，
+    只是不许进 `conclusive()`（不许当结论）。
+    """
     att = _ledger()
     att.add_ablation("b-cache-hint", "default", "slc", delta_us=0.2, ci_us=1.0,
                      verdict="inconclusive", numerics="ok")
     res = att.check()
-    assert any("置信区间内却报了数字" in p for p in res["problems"]), \
-        res["problems"]
+    assert not any("置信区间" in p for p in res["problems"]), res["problems"]
+    a = att.ablations[0]
+    assert a.delta_us == 0.2 and a.ci_us == 1.0, "数字必须留在账本里供审计"
+    assert att.conclusive() == [], "不显著的不许当结论"
+
+
+def test_inconclusive_without_numbers_is_a_problem():
+    """不显著**不是**丢数字的理由：没记 Δ/CI 就没法复核「为什么算不显著」。"""
+    att = _ledger()
+    att.add_ablation("b-cache-hint", "default", "slc", delta_us=None,
+                     ci_us=None, verdict="inconclusive")
+    res = att.check()
+    assert any("不显著也要留数" in p for p in res["problems"]), res["problems"]
+
+
+def test_measured_but_not_significant_is_contradiction():
+    """标 measured 就必须真的显著；噪声内标 measured 比 inconclusive 更糟。"""
+    att = _ledger()
+    att.add_ablation("split-k", "6", "8", delta_us=0.2, ci_us=1.0,
+                     verdict="measured", numerics="ok")
+    res = att.check()
+    assert any("应记 inconclusive" in p for p in res["problems"]), res["problems"]
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -255,3 +280,61 @@ def test_coverage_reports_missing_explicitly():
     assert "no-such-family" in cov["missing"]
     assert set(cov["covered"]) == {"gemm", "attention"}
     assert cov["pct"] == round(2 / 3 * 100, 1)
+
+
+# ══════════════════════════════════════════════════════════════════
+# ⑦ 菜单裁剪（`select_axes`）：代码筛菜单，agent 做菜，代码验菜
+# ══════════════════════════════════════════════════════════════════
+
+def test_select_axes_respects_round_limit():
+    """一轮最多派 N 条轴 —— 同时改多处会让 Δ 无法归属。"""
+    fam = A.family("gemm")
+    picked = A.select_axes(fam, limit=2)
+    assert len(picked["keep"]) <= 2
+    assert picked["keep"], "不能把轴全砍掉"
+    total = len(picked["keep"]) + len(picked["deferred"]) + len(picked["drop"])
+    assert total == len(fam.axes), (total, len(fam.axes))
+
+
+def test_select_axes_puts_compute_stage_first_on_compute_bound():
+    fam = A.family("gemm")
+    picked = A.select_axes(fam, bound="compute")
+    assert picked["keep"][0]["stage"] == "kloop", picked["keep"][0]
+
+
+def test_select_axes_demotes_known_traps_when_ceiling_hit():
+    """已到顶/已证伪的同类轴要降权，别把 agent 推回死路。"""
+    fam = A.family("gemm")
+    picked = A.select_axes(fam, bound="compute", ceiling_hit=True)
+    demoted = {r["axis"] for r in picked["drop"]}
+    assert demoted & {"b-cache-hint", "prefetch-depth"}, (
+        "ceiling 命中时这两个轴应被降权/砍掉，实得 drop=%r" % demoted)
+
+
+def test_unwired_reports_axes_pointing_at_unknown_methods():
+    """轴挂在不存在的方法上 = 派出去也落不了地。传全量 id 时必须干净。"""
+    all_wired = {ax.wired for fam in A.FAMILIES.values() for ax in fam.axes
+                 if ax.wired}
+    assert all_wired, "夹具失效：没有任何轴声明 wired"
+    bad = A.unwired(sorted(all_wired), [])
+    assert bad == [], bad
+    n_axes_with_wired = sum(1 for fam in A.FAMILIES.values()
+                            for ax in fam.axes if ax.wired)
+    assert len(A.unwired([], [])) == n_axes_with_wired
+
+
+def test_prompt_from_signals_renders_and_refuses_unknown_family():
+    got = A.prompt_from_signals("/tmp/op-gemm-bf16", "gemm", bound="compute")
+    assert got["ok"] is True
+    assert "gemm" in got["prompt"] and "kloop" in got["prompt"], got["prompt"][:400]
+    miss = A.prompt_from_signals("/tmp/x", "no-such-family")
+    assert miss["ok"] is False and miss["reason"] == "family_not_defined"
+    assert "gemm" in miss["known"]
+
+
+def test_attribution_prompt_mentions_menu_and_card():
+    fam = A.family("moe")
+    picked = A.select_axes(fam, bound="mixed")
+    txt = A.attribution_prompt("/x/op-moe-layer-l1", fam, picked)
+    assert "op-moe-layer-l1" in txt, txt[:300]
+    assert "本轮该试的轴" in txt
