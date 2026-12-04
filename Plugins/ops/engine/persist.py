@@ -1628,6 +1628,22 @@ def _card_has_variant(ctx: dict, tag: str) -> bool:
         return False
 
 
+def _repo_variant_sha(ctx: dict, tag: str):
+    """仓库卡 `variants/<tag>.json` 里记录的 sha256（没有返回 None）。"""
+    p = ctx["card_dir"] / VARIANTS_REL / (_tag_file(tag) + ".json")
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+        return str(d.get("sha256") or "") or None
+    except (OSError, ValueError):
+        return None
+
+
+def _attempt_impl_sha(ctx: dict, tag: str, ms=None):
+    """attempt 里该变体**被测量源码**的 sha256（找不到返回 None）。"""
+    found = _find_champion_source(ctx, tag, ms)
+    return (found or {}).get("sha256")
+
+
 def _step_accepted_variants(ctx: dict) -> dict:
     """把**非冠军但已被判 ACCEPTED** 的实现也持久化（源码 + 注册 + 候选条目）。
 
@@ -1658,13 +1674,23 @@ def _step_accepted_variants(ctx: dict) -> dict:
             newest[tag] = r
     if not newest:
         return {"status": "no-op", "variants": {}}
-    todo = [(tag, r) for tag, r in newest.items()
-            if not _card_has_variant(ctx, tag)]
-    # 按 cand_ms 升序：收益最大的先保（实测 attempt-24 里旧的 impl-l/m/k/j 记录
-    # 比 impl-kpack 的 ts 更新，按时间排会把 -3.7% 的实现挤出前 5 名）。
-    todo.sort(key=lambda x: float(x[1].get("cand_ms") or 9e9))
+    # ★ 2026-12-05（attempt-24 缺口）：只按「有没有注册」判断会漏掉
+    #   **同一变体被改进**的情况 —— attempt-24 里 agent 把 impl-kpack 又改了
+    #   （记录 sha=ec20b3…），仓库里是 attempt-22 版（eae89a…），但名字已注册 →
+    #   跳过 → 被测量的新版本没写回（只能手工恢复）。
+    #   现在按 **sha 是否变化**判断：找不到源码的先跳过（管线自己会 skipped）。
+    ordered = sorted(newest.items(),
+                     key=lambda x: float(x[1].get("cand_ms") or 9e9))
+    todo = []
+    for tag, r in ordered[:15]:
+        src_sha = _attempt_impl_sha(ctx, tag, r.get("cand_ms"))
+        if not src_sha:
+            continue
+        if _repo_variant_sha(ctx, tag) == src_sha:
+            continue
+        todo.append((tag, r, src_sha))
     done = {}
-    for tag, r in todo[:10]:
+    for tag, r, src_sha in todo[:10]:
         base_doc = {"base": tag, "ms": r.get("cand_ms"),
                     "ts": r.get("ts"), "source_tag": tag}
         try:
@@ -1677,7 +1703,9 @@ def _step_accepted_variants(ctx: dict) -> dict:
             continue
         done[tag] = {"status": res.get("status"), "ms": res.get("ms"),
                      "impl_path": res.get("impl_path"),
-                     "how": res.get("how")}
+                     "how": res.get("how"),
+                     "source_sha": src_sha,
+                     "sha_matches_ledger": res.get("sha_matches_ledger")}
     wrote = any(v.get("status") in ("written", "would-write")
                 for v in done.values())
     return {"status": "written" if wrote else "no-op", "variants": done}

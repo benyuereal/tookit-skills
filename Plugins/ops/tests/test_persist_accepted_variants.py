@@ -114,3 +114,26 @@ def test_rejected_variant_not_persisted(tmp_path):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ── ④ 已注册但实现变了 → 仍要更新（attempt-24 缺口）──────────────
+def test_registered_variant_with_changed_sha_is_updated(tmp_path):
+    """名字已注册 ≠ 实现没变：attempt-24 里 impl-kpack 被改进过（sha 变了），
+    只按「有没有注册」跳过 → 被测量的新版本丢在 attempt 里。
+    """
+    ctx, rc = _mk(tmp_path, [LEDGER])
+    # 预置：仓库已注册 impl-x，但版本是旧的（sha 与 attempt 源码不同）
+    (rc / "variants" / "impl-x.json").write_text(json.dumps(
+        {"tag": "impl-x", "impl_path": "baselines/impl-x.py",
+         "sha256": "0" * 64, "ms": 0.2}), encoding="utf-8")
+    (rc / "baselines" / "impl-x.py").write_text(
+        '"""old version"""\n\n\ndef moe_layer(*a, **k):\n    return "old"\n',
+        encoding="utf-8")
+    r = P._step_accepted_variants(ctx)
+    assert r["status"] == "written", r
+    new_src = (rc / "baselines" / "impl-x.py").read_text(encoding="utf-8")
+    assert "old version" not in new_src, "实现没被更新"
+    var = json.loads((rc / "variants" / "impl-x.json").read_text(encoding="utf-8"))
+    import hashlib
+    want = hashlib.sha256(new_src.encode("utf-8")).hexdigest()
+    assert var["sha256"] == want, (var.get("sha256"), want)
