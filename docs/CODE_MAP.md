@@ -44,7 +44,7 @@
 | 查「这个操作以前谁做过」 | `scripts/atlas_query.py` / `scripts/recall.py` | 图谱查询 / 跨卡检索 |
 | 算分：深度/覆盖/质量 | `scripts/scorecard.py` / `scripts/depth.py` | 三维可机检 |
 
-## 四、全量清单（按角色分组，共 133 个文件）
+## 四、全量清单（按角色分组，共 136 个文件）
 
 ### ① 驱动一次优化（入口）
 
@@ -223,6 +223,9 @@
 | `Plugins/ops/prompts/stages/blocked.md` | stage 模板：卡住 |
 | `Plugins/ops/prompts/stages/stop.md` | stage 模板：停止 |
 | `scripts/check_reachability.py` | 可达性检查：构造最小状态问 plan_next，替代「真臂碰不碰得到」 |
+| `scripts/gen_p0_candidates.py` | 从 registry 生成 P0 换库候选（三级覆盖判据） |
+| `scripts/layered_report.py` | 分层报表 + 跳级检测（P0-P4 五层） |
+| `scripts/surface_levels.py` | surfaces.yaml 的 level 分布统计（判据脚本） |
 
 ---
 

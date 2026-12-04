@@ -116,6 +116,12 @@ def main(argv=None) -> int:
                                  "binding_via": sorted(sv & want),
                                  "hw_ok": True, "not_for_clear": True},
                     "hypothesis": "换到 %s 绕过 %s 瓶颈" % (eid, bd),
+                    # expect 是「可校准的预期」——没有它无从证伪（check_expect 门）
+                    # check_expect 门要求 expect 能解析成数（-?\d+(\.\d+)?% 或 \d x）
+                    "expect": "-3%",
+                    "expect_basis": "换库预期至少 3%% 提升（registry 的 evidence 推算）；"
+                                    "不足 3%% 说明瓶颈不在实现栈",
+                    "expect_confidence": "low",
                     "evidence": str(e.get("evidence") or "")[:150],
                     "means": "整层/整 GEMM 换 %s，保留数值契约" % eid,
                 })

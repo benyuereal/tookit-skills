@@ -176,6 +176,9 @@ GROUPS = [
         ("Plugins/ops/prompts/stages/blocked.md", "stage 模板：卡住"),
         ("Plugins/ops/prompts/stages/stop.md", "stage 模板：停止"),
         ("scripts/check_reachability.py", "可达性检查：构造最小状态问 plan_next，替代「真臂碰不碰得到」"),
+        ("scripts/gen_p0_candidates.py", "从 registry 生成 P0 换库候选（三级覆盖判据）"),
+        ("scripts/layered_report.py", "分层报表 + 跳级检测（P0-P4 五层）"),
+        ("scripts/surface_levels.py", "surfaces.yaml 的 level 分布统计（判据脚本）"),
     ]),
 ]
 
