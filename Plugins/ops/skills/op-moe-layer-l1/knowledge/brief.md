@@ -1,26 +1,27 @@
 # op-moe-layer-l1 工作简报
 
 <!-- auto:begin summary -->
-- **当前最强（event_batched 口径）**：pub-2048 **0.1772 ms**（`impl-d`，比 base 快 4.9%）— runs/loop/20261203.jsonl:19
+- **当前最强（event_batched 口径）**：pub-2048 **0.1627 ms**（`impl-hip`，比 base 快 11.9%）— runs/loop/20261204.jsonl:23
 - 参考（旧口径 event_isolated，**不可混比**）：0.1824 ms（impl-a）— knowledge/best_known.json:10
-- ⚠️ 账本最快 `impl-b` **0.1755 ms** 但**当前不可运行**（不在 `_common.py::VARIANTS`）—— 别追它，先把源码恢复到 `baselines/impl-b.py` 并注册 — runs/loop/20261203.jsonl:11
 - pub-4096 未测（账本里没有 pub-4096 的可采纳记录）
-- 账本 184 条 / 9 轮（重跑 175）· 最近 2026-12-03T06:58:20 impl-a REJECTED_NO_GAIN — runs/loop/20261203.jsonl:22
-- 分析层记录 binding=occupancy bound=mixed layer=implementation；实测 95.80 µs vs 地板 95.44 µs（**分析输出，非定论**）— roofline.json:7,46,45
+- 账本 236 条 / 40 轮（重跑 196）· 最近 2026-12-04T12:47:52 impl-hip ACCEPTED_NUMERICS_PENDING_E2E — runs/loop/20261204.jsonl:28
+- 分析层记录 binding=occupancy bound=mixed layer=implementation；实测 95.80 µs vs 地板 95.44 µs（**分析输出，非定论**）— roofline.json:7,47,46
 - ⚠️ **分析数据可能不准（自己核对，别直接采信）**：① `layer_why`/`task.md` 的 LDS 叙述与 `roofline.json` 的 `pmc_crosscheck` **不一致**（模型 64 KB vs PMC 实测 32 KB）；② 里面还有 `residency_by_lds` / `residency_by_vgpr` / `likely_limiter` 几个实测数。**先把两边对一遍再定方向** — roofline.json:pmc_crosscheck
-- 候选 7 条 / 默认 base lightop-1000-128 / 口径 event_batched — candidates.yaml:2,29
-- 变体 9 个：impl-d ref-heavy impl-a lightop-1000-128 lightop-577-64 lightop-568-32 lightop-500-16 lightop-persist fused-gate — _common.py:37
+- 候选 28 条 / 默认 base lightop-1000-128 / 口径 event_batched — candidates.yaml:9,137
+- 变体 9 个：impl-hip ref-heavy impl-a lightop-1000-128 lightop-577-64 lightop-568-32 lightop-500-16 lightop-persist fused-gate — _common.py:37
 <!-- auto:end summary -->
 
 <!-- auto:begin reusable -->
 | 变体 | 耗时（当前口径） | 相对基线 | 怎么用 |
 |---|---|---|---|
-| `impl-d` | 0.1772 ms | -4.4% | `loop.py run impl-d --bench-std results/bench_std.json` |
+| `impl-hip` | 0.1635 ms | -11.5% | ❌无候选 |
+| `impl-q` | 0.1763 ms | -4.6% | ❌未实现 |
 
-- **已注册**：`_common.py::VARIANTS` 里有，**不用改 `_common.py`**
-- 源码：`baselines/impl-d.py`（入口 `evaluate`）
-- ⚠️ **`impl-d` 是起点，不是终点**：你的任务是**超越它** —— pub-2048 < 0.1824、pub-4096 < 0.288（`must_beat` 硬判，见 `tasks/moe-layer-l1-opt/definition.json`）。直接交它的数字 = `no_progress`，不算完成。
-- 上一轮：`impl-d` pub-2048 → **ACCEPTED_NUMERICS_PENDING_E2E**，cand 0.1772 ms — runs/loop/20261203.jsonl:19
+- ⚠️ **队列里没有对应候选**：`impl-hip` 在 `_common.py::VARIANTS` 里，但 `candidates.yaml` 没有 `variant: impl-hip` 的候选 —— 先补一条（带 direction + expect）再 run
+- ⚠️ 上表另有 `impl-q` 未实现：**这些不能直接 run**（原因见上）
+- 源码：`baselines/impl-hip.py`（入口 `moe_layer`）
+- ⚠️ **`impl-hip` 是起点，不是终点**：你的任务是**超越它** —— pub-2048 < 0.1824、pub-4096 < 0.288（`must_beat` 硬判，见 `tasks/moe-layer-l1-opt/definition.json`）。直接交它的数字 = `no_progress`，不算完成。
+- 上一轮：`impl-g` pub-2048 → **REJECTED_NO_GAIN**，cand 0.1641 ms — runs/loop/20261204.jsonl:27
 <!-- auto:end reusable -->
 
 ## 这张卡是什么（**人工维护**）
@@ -51,9 +52,9 @@ MoE 整层前向（E=8, topk=2, H=1024, I=512）：`x[M,1024] / gate_w[8,1024] /
 <!-- auto:end tried -->
 
 <!-- auto:begin rounds -->
-- 2026-12-02T21:04:00 `impl-b` pub-2048 → **REJECTED_NO_GAIN**，cand 0.1856 ms，+1.0% vs base 0.1837 ms（event_batched）— runs/loop/20261202.jsonl:119
-- 2026-12-03T02:50:31 `impl-c` pub-2048 → **REJECTED_NO_GAIN**，cand 0.3004 ms，+63.7% vs base 0.1835 ms（event_batched）— runs/loop/20261203.jsonl:15
-- 2026-12-03T05:12:16 `impl-d` pub-2048 → **ACCEPTED_NUMERICS_PENDING_E2E**，cand 0.1772 ms，-4.9% vs base 0.1864 ms（event_batched）— runs/loop/20261203.jsonl:19
+- 2026-12-04T07:15:42 `impl-hip` pub-4096 → **ACCEPTED_VS_TASK_BASELINE**，cand 0.2682 ms，-12.0% vs base 0.3048 ms（event_batched）— runs/loop/20261204.jsonl:24
+- 2026-12-04T12:38:44 `impl-hip` pub-2048 → **INCONCLUSIVE**，cand 0.1627 ms，-0.3% vs base 0.1633 ms（event_batched）— runs/loop/20261204.jsonl:25
+- 2026-12-04T12:45:57 `impl-g` pub-2048 → **REJECTED_NO_GAIN**，cand 0.1641 ms，+0.8% vs base 0.1627 ms（event_batched）— runs/loop/20261204.jsonl:27
 <!-- auto:end rounds -->
 
 ## 怎么改（**人工维护**）
