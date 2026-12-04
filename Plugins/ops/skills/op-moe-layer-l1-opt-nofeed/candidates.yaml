@@ -42,5 +42,100 @@ candidates:
   expect: 仅取基线；不声称收益
   expect_confidence: low
   expect_basis: calibration-only：baseline 是 correctness_only 的参考实现，loop.py 只接受它作校准（CALIBRATION_ONLY），不计收益；未实测，给不出数值
+- id: p0-swap-aiter-ck-moe
+  level: P0
+  direction: swap-library
+  status: pending
+  priority: 0
+  change_scope: 换库：aiter-ck-moe
+  library: aiter-ck-moe
+  coverage:
+    binding_hit: true
+    binding: unknown
+    binding_via:
+    - launch
+    - memory
+    hw_ok: true
+    not_for_clear: true
+  hypothesis: 换到 aiter-ck-moe 绕过 unknown 瓶颈
+  evidence: 入口签名（整层，只有 hidden_states/w1/w2/topk_weights/topk_ids + 可选 scale/block_m）：
+    ops/moe_op.py:281-303；C++ 实现：aiter_meta/csrc/py_itfs_ck/moe_kernels.cu:57（ck
+  means: 整层/整 GEMM 换 aiter-ck-moe，保留数值契约
+- id: p0-swap-aiter-ck-grouped-gemm-moe
+  level: P0
+  direction: swap-library
+  status: pending
+  priority: 0
+  change_scope: 换库：aiter-ck-grouped-gemm-moe
+  library: aiter-ck-grouped-gemm-moe
+  coverage:
+    binding_hit: true
+    binding: unknown
+    binding_via:
+    - compute
+    - grid_quantization
+    hw_ok: true
+    not_for_clear: true
+  hypothesis: 换到 aiter-ck-grouped-gemm-moe 绕过 unknown 瓶颈
+  evidence: Python 封装吃 List[Tensor] 每专家 A/B：ops/grouped_gemm.py:85-88；host 侧逐组 pad：_pad_a_rows
+    :75-82 被 :112 调用；逐组校验/拿 m,n,k 建 desc：aiter_meta/csrc/py_itfs_ck/gro
+  means: 整层/整 GEMM 换 aiter-ck-grouped-gemm-moe，保留数值契约
+- id: p0-swap-deepgemm-legacy-triton
+  level: P0
+  direction: swap-library
+  status: pending
+  priority: 0
+  change_scope: 换库：deepgemm-legacy-triton
+  library: deepgemm-legacy-triton
+  coverage:
+    binding_hit: true
+    binding: unknown
+    binding_via:
+    - compute
+    - padding
+    hw_ok: true
+    not_for_clear: true
+  hypothesis: 换到 deepgemm-legacy-triton 绕过 unknown 瓶颈
+  evidence: 静态 grid：grid=cdiv(M,BM)*cdiv(N,BN)（m_grouped_gemm.py:77）； pid 先做 1D 轮转
+    + GROUP_SIZE_M 的 L2 分组重排（:22-30）； group 选择在 GEMM 内用 device 侧 m_indices（:36）→ ex
+  means: 整层/整 GEMM 换 deepgemm-legacy-triton，保留数值契约
+- id: p0-swap-lightop-moe-chain
+  level: P0
+  direction: swap-library
+  status: pending
+  priority: 0
+  change_scope: 换库：lightop-moe-chain
+  library: lightop-moe-chain
+  coverage:
+    binding_hit: true
+    binding: unknown
+    binding_via:
+    - launch
+    - memory
+    hw_ok: true
+    not_for_clear: true
+  hypothesis: 换到 lightop-moe-chain 绕过 unknown 瓶颈
+  evidence: 分段边界（5 段）：lightop_marlin_fp8_moe.py:5-23（docstring）+ apply 里 align lightop_marlin_fp8_moe.py:391-393、gemm1
+    lightop_marlin_fp8_moe.py:399-402、 fuse_sil
+  means: 整层/整 GEMM 换 lightop-moe-chain，保留数值契约
+- id: p0-swap-hipblaslt
+  level: P0
+  direction: swap-library
+  status: pending
+  priority: 0
+  change_scope: 换库：hipblaslt
+  library: hipblaslt
+  coverage:
+    binding_hit: true
+    binding: unknown
+    binding_via:
+    - compute
+    - launch
+    hw_ok: true
+    not_for_clear: true
+  hypothesis: 换到 hipblaslt 绕过 unknown 瓶颈
+  evidence: 'grouped 支持：library/include/hipblaslt/hipblaslt-ext.hpp:778-786（GroupedGemm
+    实例类）； CHANGELOG.md:212（aldebaran grouped GEMM tuning）、:219（extension group '
+  means: 整层/整 GEMM 换 hipblaslt，保留数值契约
 refuted: []
 note: 由 op_bootstrap 生成。真实候选请按 op-optimize 的方向预算补进 candidates；baseline-ref 只用于校准。
