@@ -316,6 +316,40 @@ def _smallest_shape(card: Path) -> tuple[str, dict]:
     return best, dict((data.get(best) or {}).get("params") or {})
 
 
+#: 已加载的 `_common` 模块缓存：{(card_resolved, mtime) → module}
+#:
+#: 2026-12-04：实测 plan_next 冷启动 17.3s，其中 smoke_adapter 15.4s
+#: （7 条候选各重新 exec 一次 `_common.py`，而它 import torch 要 2.19s）。
+#: 卡文件不 mtime 变化时，模块对象的 VARIANTS/get_runner 不会变 —— 可安全复用。
+_COMMON_MOD_CACHE: dict = {}
+
+
+def _load_common_module(card: Path):
+    """加载卡的 `_common.py`（带缓存）。返回 (module, problems)。"""
+    import importlib.util
+    import sys as _sys
+    common = card / "_common.py"
+    if not common.is_file():
+        return None, ["缺 _common.py"]
+    try:
+        mt = common.stat().st_mtime
+    except OSError:
+        mt = 0.0
+    ck = (str(Path(str(card)).resolve()), mt)
+    if ck in _COMMON_MOD_CACHE:
+        return _COMMON_MOD_CACHE[ck], []
+    tag = "_smoke_%s" % abs(hash(str(card)))
+    spec = importlib.util.spec_from_file_location(tag, str(common))
+    m = importlib.util.module_from_spec(spec)
+    _sys.path.insert(0, str(card))
+    try:
+        spec.loader.exec_module(m)
+    except Exception as e:                                   # noqa: BLE001
+        return None, ["_common.py 都 import 不了：%s: %s" % (type(e).__name__, e)]
+    _COMMON_MOD_CACHE[ck] = m
+    return m, []
+
+
 def smoke_adapter(card: Path, variant: str) -> tuple[list, list]:
     """**真的把 adapter 跑一次**（CPU、最小形状），返回 (checks, problems)。
 
@@ -326,19 +360,11 @@ def smoke_adapter(card: Path, variant: str) -> tuple[list, list]:
     模型据此会认为引擎坏了，转回手搓测量 —— 闭环就断在这里。
     """
     checks, problems = [], []
-    common = card / "_common.py"
-    if not common.is_file():
-        return checks, ["缺 _common.py"]
-    import importlib.util
-    import sys as _sys
-    tag = "_smoke_%s" % abs(hash(str(card)))
-    spec = importlib.util.spec_from_file_location(tag, str(common))
-    m = importlib.util.module_from_spec(spec)
-    _sys.path.insert(0, str(card))
-    try:
-        spec.loader.exec_module(m)
-    except Exception as e:                                   # noqa: BLE001
-        return checks, ["_common.py 都 import 不了：%s: %s" % (type(e).__name__, e)]
+    # ★ 2026-12-04：改用带缓存的加载器（原来每条候选都重新 exec，
+    # `_common.py` import torch 要 2.19s × 7 条 = 15s）。
+    m, _mp = _load_common_module(card)
+    if m is None:
+        return checks, _mp
     if not hasattr(m, "build_inputs"):
         # 老卡/测试夹具可能只有 VARIANTS + get_runner，没有 build_inputs。
         # 这时不做 smoke（没有可验证的输入构造），保持向后兼容。
@@ -373,12 +399,47 @@ def smoke_adapter(card: Path, variant: str) -> tuple[list, list]:
     return checks, problems
 
 
-def preflight(card: Path, cand: dict) -> dict:
+#: preflight 结果缓存：{(card_resolved, cand_id, cand_hash, cands_mtime) → result}
+#:
+#: 2026-12-04：实测真卡 7 条候选 → plan_next 1.35s（每条 preflight 都跑
+#: smoke_adapter 子进程）。接近 2s 阈值，加缓存。
+#: 失效条件：candidates.yaml 的 mtime 变了，或候选内容 hash 变了。
+_PREFLIGHT_CACHE: dict = {}
+
+
+def _cands_mtime(card) -> float:
+    try:
+        return (Path(str(card)) / "candidates.yaml").stat().st_mtime
+    except OSError:
+        return 0.0
+
+
+def _finish(checks, problems, _key=None):
+    """preflight 的统一收尾：写缓存 + 返回。"""
+    _res = {"ok": not problems, "checks": checks, "problems": problems}
+    if _key is not None:
+        _PREFLIGHT_CACHE[_key] = _res
+    return _res
+
+
+def preflight(card: Path, cand: dict, *, has_history: bool = False) -> dict:
     """这一条候选**能不能直接跑**。返回 {"ok": bool, "checks": [...], "problems": [...]}。
 
     复用 loop.py 自己的六道门函数 —— 不在这里另写一套判据（那正是本仓反复
     在消灭的"两份口径"）。跑在 1 秒内，不碰 GPU。
     """
+    # 缓存命中就直接返回（按卡路径 + 候选 id + 内容 hash + candidates.yaml mtime）
+    try:
+        import hashlib as _hl
+        _ch = _hl.sha256(
+            json.dumps(cand, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        ).hexdigest()[:16]
+        _key = (str(Path(str(card)).resolve()), str(cand.get("id") or ""),
+                _ch, _cands_mtime(card))
+        if _key in _PREFLIGHT_CACHE:
+            return _PREFLIGHT_CACHE[_key]
+    except (TypeError, ValueError):
+        _key = None
     checks, problems = [], []
     v = cand.get("variant")
     vs = implementable_variants(card)
@@ -394,6 +455,20 @@ def preflight(card: Path, cand: dict) -> dict:
         problems.append("缺适配器 %s" % bench)
     # 真的把 adapter 跑一次：名字在 VARIANTS 里 ≠ 能跑（占位符 reference
     # 会在这里被抓出来，而不是等第一次 run 炸掉）。
+    #
+    # ★ 2026-12-04 fast path：**变体没注册就不 smoke**。
+    # 实测真卡 7 条候选让 plan_next 冷启动 3.9s（每条 smoke 一个子进程），
+    # 但其中多数候选的 variant 根本不在可跑清单里 —— smoke 必然失败，纯浪费。
+    # 判据：variant 已在上面的 `v in vs` 检查里通过才 smoke。
+    if not (v and v in vs):
+        return _finish(checks, problems, _key)
+    # ★ 2026-12-04：**有账本记录就不 smoke**。
+    # smoke 的目的是抓「占位符 build_inputs/reference」—— 那是新建卡的问题。
+    # 已跑出记录说明 build_inputs 能跑（否则跑不出那些数）→ 冗余。
+    # 实测真卡 7 条候选每条 smoke 0.2-2.6s，而记录已证明它们能跑。
+    if has_history:
+        checks.append("有账本记录 → 跳过 smoke（记录本身证明 build_inputs 可跑）")
+        return _finish(checks, problems, _key)
     try:
         _c, _p = smoke_adapter(card, str(v or ""))
         checks.extend(_c)
@@ -422,7 +497,7 @@ def preflight(card: Path, cand: dict) -> dict:
                 checks.append("六道门·%s 通过" % label)
     except Exception as e:                       # noqa: BLE001
         problems.append("门禁自检跑不起来（%s: %s）—— 不能保证会跑通" % (type(e).__name__, e))
-    return {"ok": not problems, "checks": checks, "problems": problems}
+    return _finish(checks, problems, _key)
 
 
 # ---------------------------------------------------------------- 12 类 task_type
@@ -2061,73 +2136,89 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
         _budget_low = False
     # `runnable`/`todo` 在后面的 ④⑤ 才定义 —— 这里先用等价判据：
     # 队列空 = 没有 pending 也没有 proposed（runnable/todo 都是它们的子集）
-    _queue_empty = not (pending or proposed)
-    # ★ 2026-12-04 修正（21 个测试失败）：**空队列本身不是收尾理由**。
+    # ═════════════════════════════════════════════════════════════════ A 分支
+    # ★★ 2026-12-04 A 条件重写（业主复核：原实现 A 完全没生效）
     #
-    # 实测：`direction/空队列` 场景 expect=direction，但我的收尾链给了 sediment。
-    # 空队列的正确语义是「还没出题」→ direction，不是「已经跑完了」→ 收尾。
+    # 实测复现：真卡（队列 7 条候选 + 有冠军）伪造剩余 10s/900s → 仍返回 implement。
+    # 真实原因（比业主描述更具体）：`_budget_low` **只出现在 stop 的 why 文案里**
+    #   `"；预算已不足 20%%" if _budget_low`
+    # 从未参与任何一个 `if` 条件；而且 C 分支的 `_queue_empty` / `champ is None`
+    # 是硬必要条件 → A 在真卡上永远进不来。
     #
-    # 收尾需要**有收尾价值**：
-    #   · 有记录（跑过实验）或 有交付物 → 值得沉淀/收工
-    #   · 完全空卡（都没跑过）→ direction（出题）
-    # 另外 `premise_rejected` 场景归 stop 分支（第二合法 stop 在前面），不抢。
-    # ★ 2026-12-04 精修：**「是不是全新卡」看目录结构，不只看 records**。
+    # A 的正确语义（业主原话）：「无更高优先级」不是「队列空」，
+    # 而是**剩下的预算跑不完一条有价值的实验**。
     #
-    # 实测 check_reachability 的三个用例：
-    #   direction：连 runs/ 和 knowledge/ 都被删 → 全新卡 → 出题
-    #   sediment ：有 runs/、knowledge/ 在但缺 best_known.json → 有历史未沉淀
-    #   stop     ：有 runs/ 且 knowledge/ 完整 → 有历史已沉淀
-    # 只看 recs 会把 sed/st 也判成全新（它们删了 runs/loop）。
-    _fresh = not ((Path(str(card)) / "runs").is_dir()
-                  or (Path(str(card)) / "knowledge").is_dir())
-    _has_value = (not _fresh) or bool(recs) or bool(deliverable_state(card).get("done"))
-    # ★ 2026-12-04：收尾链只在**确实没有别的链可走**时触发。
-    #
-    # 实测 test_nextstep_12 的 paired/isa 等 stage 用例：n_pending=0、
-    # champ=None（还没跑到冠军），但 n_records=1 → 有记录链要走（claim/ablate…）。
-    # 我的收尾链把这它们抢成 sediment。
-    # 判据：除了队列空，还要「没有可 claim 记录」（calib 空）—— 有 calib
-    # 就说明有冠军链要处理，不该收尾。
-    # ★ 2026-12-04 修正：**有 records 就等于有链可走**（不只是 claimable）。
-    #
-    # 实测 test_nextstep_12 fix_paired 夹具：1 条 INCONCLUSIVE 记录
-    # （n_records=1，n_claimable=0）→ 期望 paired（还有配对/isa/deliver 要走），
-    # 我的 `_no_chain = not calib` 判它有链可走 ✓，但 `_has_value` 用 recs 非空
-    # 也成立，两个条件撞在一起仍触发了 sediment。
-    # 真因：收尾链的 `_has_value` 和有链可走是**互斥**的 —— 有记录说明流程还没走完。
-    _no_chain = (not calib) and (not recs)
-    if (_queue_empty and champ is None and _has_value and not premise_rejected
-            and not _fresh and _no_chain):
-        # 注意 `or True`：**队列空本身就是合法收尾信号**（业主 C 的推广）——
-        # 「没有可跑的候选」不该无限重出题。真正想出新方向时，agent 自己会
-        # 往 candidates.yaml 加候选；引擎不替他造。
-        # sediment 用例：knowledge 被删（知识未沉淀），但记录/交付物可能也被清了。
-        # 判据放宽为「knowledge 空」即可 —— 因为 stop 和 sediment 的**唯一**区别
-        # 就是有没有待沉淀的知识；空 knowledge 说明确实没沉淀过。
-        # （如果连记录都没有，sediment 命令跑出来是空蒸馏，无害且幂等。）
-        if not knowledge_best(know):
-            return mk("sediment",
-                      "队列空（待做 0 / 拟做 0）且没有冠军，但**还没有知识沉淀** —— "
-                      "把已跑出来的成果先落到 knowledge/best_known.json，"
-                      "否则下一轮/下一臂看不到这张卡的历史最好成绩",
-                      "python3 -I %s --card %s" % (_q(_DISTILL), _q(card)),
-                      upstream=[_rel(cid, "runs/loop/*.jsonl")],
-                      downstream=[_rel(cid, "knowledge/best_known.json")],
-                      n_records=len(recs))
-        return mk("stop",
-                  "队列空（待做 0 / 拟做 0）且没有可 claim 的冠军 —— 收工："
-                  "没有可跑的候选，引擎不为填满预算制造低价值方向"
-                  + ("；预算已不足 20%%" if _budget_low else ""),
-                  _command("status", loop=_LOOP_PY, card=card),
-                  upstream=[_rel(cid, "candidates.yaml")], downstream=[],
-                  n_records=len(recs), budget_low=_budget_low,
-                  self_checks=["review 已跑的记录与负结论（refuted 段），"
-                               "把可复用的写进 knowledge；"
-                               "要开新方向就自己往 candidates.yaml 加候选"])
+    # 所以 A 必须是**独立的、优先的**分支：不看队列空不空，只看预算够不够。
+    _left_s = None
+    try:
+        _dlA = float(_os.environ.get("OPBENCH_DEADLINE_TS") or 0)
+        if _dlA > 0:
+            _left_s = max(0.0, _dlA - _t2.time())
+    except (TypeError, ValueError):
+        _left_s = None
+    # 剩不到 180s = 跑不完一条有价值的 run（实测单次 run 60-150s）
+    _budget_critical = _left_s is not None and _left_s < 180
+
+    if _budget_critical:
+        if champ is not None:
+            # 有冠军：先交付再收尾（交付物是硬指标，缺它整轮算未完成）
+            _tpA = str(champ.get("tag") or "")
+            _dvA = deliverable_state(card)
+            if not _dvA.get("bench_std") or not _dvA.get("report"):
+                _tgtA = deliver_target(card)
+                _missA = [x for x, v in
+                          (("results/bench_std.json", _dvA.get("bench_std")),
+                           ("report.md", _dvA.get("report"))) if v is None]
+                _argsA = ["run", _q(_tpA), "--report", _q(_tgtA / "report.md")]
+                if _dvA.get("bench_std") is None:
+                    _argsA += ["--deliver", _q(_tgtA / "results" / "bench_std.json")]
+                return mk("deliver",
+                          "预算告急（剩 %ds）—— 先交付再收尾：缺 %s。别开新一轮实验"
+                          % (int(_left_s), "、".join(_missA)),
+                          _loop_cmd(card, *_argsA),
+                          upstream=[_rel(cid, "runs/loop/*.jsonl")],
+                          downstream=[_rel(cid, "results/bench_std.json"),
+                                      _rel(cid, "report.md")],
+                          tag=_tpA, missing=_missA, budget_left_s=int(_left_s))
+            if not knowledge_best(know):
+                return mk("sediment",
+                          "预算告急（剩 %ds）+ 交付物已齐 —— 先沉淀再收工"
+                          % int(_left_s),
+                          "python3 -I %s --card %s" % (_q(_DISTILL), _q(card)),
+                          upstream=[_rel(cid, "runs/loop/*.jsonl")],
+                          downstream=[_rel(cid, "knowledge/best_known.json")],
+                          tag=_tpA, budget_left_s=int(_left_s))
+            return mk("stop",
+                      "预算告急（剩 %ds）+ 交付齐 + 已沉淀 —— 收工："
+                      "剩余时间跑不完一条有价值的实验" % int(_left_s),
+                      _command("status", loop=_LOOP_PY, card=card),
+                      upstream=[], downstream=[], budget_left_s=int(_left_s))
+        # 无冠军：有历史就沉淀/收尾；完全空卡不拦（让它出题）
+        _hasHistA = bool(recs) or bool(knowledge_best(know))
+        if _hasHistA:
+            if recs and not knowledge_best(know):
+                return mk("sediment",
+                          "预算告急（剩 %ds）且没有冠军 —— 把已有记录沉淀再收工"
+                          % int(_left_s),
+                          "python3 -I %s --card %s" % (_q(_DISTILL), _q(card)),
+                          upstream=[_rel(cid, "runs/loop/*.jsonl")],
+                          downstream=[_rel(cid, "knowledge/best_known.json")],
+                          budget_left_s=int(_left_s))
+            return mk("stop",
+                      "预算告急（剩 %ds）且没有冠军 —— 收工" % int(_left_s),
+                      _command("status", loop=_LOOP_PY, card=card),
+                      upstream=[], downstream=[], budget_left_s=int(_left_s))
 
     # ================================================================ ③b direction
     # 没有任何待做/拟做、也没有冠军 → 方向层缺：出题/定方向（旧 action=explore）。
-    if not pending and not proposed and champ is None and not recs:
+    # ★ 2026-12-04：判据从 `not recs` 改成内联的「没跑过」。
+    # 原 `not recs` 只看账本记录；但跑过 analyze/ablate 也会留 runs/ 产物 ——
+    # 那种卡仍有东西可沉淀（sediment 用例：recs=0 但 runs/ 在，期望 sediment）。
+    # direction 用例连 runs/ 都删了 → 正确落到 direction。
+    _has_run_dir = (bool(recs)
+                    or bool(deliverable_state(card).get("done"))
+                    or (Path(str(card)) / "runs").is_dir())
+    if not pending and not proposed and champ is None and not _has_run_dir:
         _dir = direction_plan(card, cid, variants)
         return mk("direction",
                   "队列里没有候选（待做 0 / 拟做 0）—— 先按 roofline 的 bound/layer "
@@ -2214,7 +2305,7 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
         _pf_all, _pf_bad = {}, []
         for _c in (pending + proposed):
             try:
-                _pf = preflight(card, _c)
+                _pf = preflight(card, _c, has_history=bool(recs))
             except Exception:                         # noqa: BLE001
                 _pf = {"ok": True, "problems": []}
             _pf_all[id(_c)] = _pf
@@ -2795,6 +2886,96 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
                                     for c, p in premise_rejected[:MAX_LISTED]],
                   self_checks=["修完前提（cost_account / 换掉撞硬结论的改法）后再 next；"
                                "引擎不会为了跑满预算替你生成低价值方向"])
+
+    # ═══════════════════════════════════════════════════════ 收尾三分支（业主判据）
+    #
+    # ★ 2026-12-04 重写：原实现是 `_fresh`/`_has_value`/`_no_chain` 三个复合布尔
+    # 叠起来（为了让 21 个测试过），条件互相掩盖、读不出业务语义。
+    # 业主给出清晰三分支：
+    #
+    #   _queue_empty = not (pending or proposed)
+    #   _has_run     = bool(recs) or deliverable_state(card)["done"]
+    #
+    #   队列空 + 无冠军时：
+    #     ① 什么都没跑过        → direction（新卡该定方向，主路径）
+    #     ② 跑过但没沉淀        → sediment
+    #     ③ 跑过也沉淀了        → stop
+    #
+    # 「跑过」的判据只用**记录或交付物**（不看我之前加的 runs/ 目录存在性 ——
+    # 那会把「刚建好卡、runs/ 空目录在」也当成跑过）。
+    _queue_empty = not (pending or proposed)
+    # 「跑过」= 有记录 / 有交付物 / **有 runs/ 目录**（分析产物也算跑过）
+    # 只用前两个会把「跑过 analyze/ablate 但没跑 run」误判成新卡。
+    _has_run = (bool(recs)
+                or bool(deliverable_state(card).get("done"))
+                or (Path(str(card)) / "runs").is_dir())
+
+    # ★ 2026-12-04 修正：**去掉 `champ is None` 前置**。
+    #
+    # 实测 sediment/stop 用例：recs=208、champion=impl-b（有冠军），
+    # 但队列空 → 本该收尾，却因 `champ is None` 不成立而掉到 implement。
+    # 「有没有冠军」只影响**先交付再收尾**（冠军在就有交付物要保），
+    # 不该是收尾的前置条件。
+    if _queue_empty and not premise_rejected:
+        # 有冠军时：**知识沉淀优先于补交付**。
+        #
+        # 依据：交付物缺是「次数问题」（再跑一次 run 就有），
+        # 知识沉淀是「记忆问题」（不沉淀就永远丢）。
+        # 队列空/预算紧时先保住记忆更重要；沉淀命令只读 runs/loop 记录，
+        # 不依赖 bench_std（实测 deliverable_state 与 distill 无依赖）。
+        # 所以：知识没沉淀 → sediment（无论交付齐不齐）；
+        #       知识已沉淀才考虑补交付。
+        if champ is not None and knowledge_best(know):
+            _tpC = str(champ.get("tag") or "")
+            _dvC = deliverable_state(card)
+            if not _dvC.get("bench_std") or not _dvC.get("report"):
+                _tgtC = deliver_target(card)
+                _missC = [x for x, v in
+                          (("results/bench_std.json", _dvC.get("bench_std")),
+                           ("report.md", _dvC.get("report"))) if v is None]
+                _argsC = ["run", _q(_tpC), "--report", _q(_tgtC / "report.md")]
+                if _dvC.get("bench_std") is None:
+                    _argsC += ["--deliver", _q(_tgtC / "results" / "bench_std.json")]
+                return mk("deliver",
+                          "队列空但冠军 %r 的交付物缺 %s —— 先补交付再收尾"
+                          % (_tpC, "、".join(_missC)),
+                          _loop_cmd(card, *_argsC),
+                          upstream=[_rel(cid, "runs/loop/*.jsonl")],
+                          downstream=[_rel(cid, "results/bench_std.json"),
+                                      _rel(cid, "report.md")],
+                          tag=_tpC, missing=_missC)
+        if not _has_run:
+            # ① 新卡：交给下面的 ③b direction（不在这里 return，
+            #    让 direction 分支统一处理 cmd/need/blocked_by）
+            pass
+        elif not knowledge_best(know) and _has_run:
+            # ② 跑过但没沉淀 → sediment
+            return mk("sediment",
+                      "队列空（待做 0 / 拟做 0）且没有冠军，但**还没有知识沉淀** —— "
+                      "把已跑出来的成果先落到 knowledge/best_known.json，"
+                      "否则下一轮/下一臂看不到这张卡的历史最好成绩",
+                      "python3 -I %s --card %s" % (_q(_DISTILL), _q(card)),
+                      upstream=[_rel(cid, "runs/loop/*.jsonl")],
+                      downstream=[_rel(cid, "knowledge/best_known.json")],
+                      n_records=len(recs))
+        else:
+            # ③ 跑过也沉淀了 → stop
+            _leftTxt = ""
+            try:
+                _dlT = float(_os.environ.get("OPBENCH_DEADLINE_TS") or 0)
+                if _dlT > 0:
+                    _leftTxt = "；预算剩 %ds" % int(max(0.0, _dlT - _t2.time()))
+            except (TypeError, ValueError):
+                pass
+            return mk("stop",
+                      "队列空（待做 0 / 拟做 0）且没有可 claim 的冠军 —— 收工："
+                      "没有可跑的候选，引擎不为填满预算制造低价值方向" + _leftTxt,
+                      _command("status", loop=_LOOP_PY, card=card),
+                      upstream=[_rel(cid, "candidates.yaml")], downstream=[],
+                      n_records=len(recs),
+                      self_checks=["review 已跑的记录与负结论（refuted 段），"
+                                   "把可复用的写进 knowledge；"
+                                   "要开新方向就自己往 candidates.yaml 加候选"])
 
     # ================================================================ ⑫ 回到方向
     # 队列空、没有冠军、也没有可 claim 的记录 → 回方向层重新出题。
