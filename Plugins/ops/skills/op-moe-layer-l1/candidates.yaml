@@ -135,6 +135,34 @@ directions:
   status: open
   refutes: 0
 candidates:
+- id: "impl-fastmath"
+  variant: "impl-fastmath"
+  status: pending
+  priority: 1
+  level: P3
+  language: hip
+  direction: "lds-read-form"
+  class: isa-policy
+  action_class: reduce-flops
+  purpose: performance
+  change_scope: "swiglu 分母 1+exp(-g) 的除法：IEEE v_div 序（64 条）→ inline v_rcp_f32（16 条）"
+  means: "ISA 反汇编实测：gemm1_swiglu（整层 42.5%）里 v_div_scale×32 + v_div_fmas×16 + v_div_fixup×16 占 ~10% 指令，全部来自 sigmoid"
+  transform: ['v_div_scale/v_div_fmas/v_div_fixup -> v_rcp_f32']
+  legality: ['非 bit-exact：本机实测 vs impl-hip max_abs=0.015625、cos=1.000000000；契约容差 rtol 0.02 / max_abs 0.05']
+  precondition: "有 gemm1 的 ISA 反汇编"
+  precondition_check: "python3 -I scripts/isa_probe.py <gemm1>.hsaco --json | grep -E 'v_div_scale|v_rcp'"
+  expect: "-2~-4%"
+  expect_basis: "gemm1 占 42.5%，其中除法指令约占 10% ⇒ 理论上界约 4%；v_rcp 与 v_div 的 issue 周期差需 A/B 实测，故给 2~4% 而不是上界"
+  expect_confidence: low
+  evidence: "runs/isa/gemm1_swiglu.ISA（卡内）+ 2026-12-05 同机 inline-asm 微测：div 64→0、rcp 16，数值 maxdiff 2.4e-7"
+  cost_account:
+    saves: "gemm1 的 64 条 IEEE 除法指令（v_div_scale/fmas/fixup）→ 16 条 v_rcp_f32"
+    adds: "无新增指令；数值从 IEEE 正确舍入降为硬件近似"
+    fits: "gemm1 占整层 42.5%，除法占其指令 ~10%"
+    verdict: net_positive
+    basis: "ISA 计数（卡内 runs/isa/gemm1_swiglu.ISA）+ 微测 div 64→0 / maxdiff 2.4e-7"
+  expected_evidence: "runs/loop 里 tag=impl-fastmath 的同批 A/B（event_batched）+ 精度门记录"
+  precise_target_evidence: "runs/loop/*.jsonl 里 tag=impl-fastmath 的 cand_ms/base_ms 与 acc_ok"
 - id: "impl-hip"
   variant: "impl-hip"
   status: pending

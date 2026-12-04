@@ -37,6 +37,7 @@ TOP_K = 2
 
 VARIANTS = (
     "impl-hip",
+    "impl-fastmath",
     "impl-q",
     "ref-heavy",
     "impl-a",
@@ -216,6 +217,8 @@ def get_runner(name, **kwargs):
     p = dict(kwargs or {})
     if name == "impl-hip":
         return _load_impl_hip()
+    if name == "impl-fastmath":
+        return _load_impl_fastmath()
     if name == "impl-q":
         return _load_impl_q()
     if name == "ref-heavy":
@@ -311,6 +314,22 @@ def _load_impl_hip():
     spec = _ilu.spec_from_file_location("_impl_hip", base / "impl-hip.py")
     m = _ilu.module_from_spec(spec)
     _s.modules["_impl_hip"] = m
+    spec.loader.exec_module(m)
+    return lambda *a, **kw: m.moe_layer(*a)
+
+
+def _load_impl_fastmath():
+    """impl-fastmath：impl-hip + SwiGLU 分母走 inline v_rcp_f32（ISA 依据见该文件头）。"""
+    import importlib.util as _ilu
+    import sys as _s
+    from pathlib import Path as _P
+
+    base = _P(__file__).resolve().parent / "baselines"
+    if str(base) not in _s.path:
+        _s.path.insert(0, str(base))
+    spec = _ilu.spec_from_file_location("_impl_fastmath", base / "impl-fastmath.py")
+    m = _ilu.module_from_spec(spec)
+    _s.modules["_impl_fastmath"] = m
     spec.loader.exec_module(m)
     return lambda *a, **kw: m.moe_layer(*a)
 

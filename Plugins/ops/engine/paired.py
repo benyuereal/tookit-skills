@@ -227,7 +227,8 @@ def _one_round(card, control_v, cand_v, round_no, args):
         else:
             control_ms, cand_ms = second, first
         cases.append({
-            "shape": (row.get("shape") or {}).get("shape") or ab.get("shape", {}).get("shape"),
+            "shape": (_shape_name(row.get("shape"))
+                      or _shape_name(ab.get("shape"))),
             "control_ms": control_ms, "candidate_ms": cand_ms,
             "ratio": (control_ms / cand_ms) if cand_ms else None,
             "first_ms": first, "second_ms": second,
@@ -238,6 +239,20 @@ def _one_round(card, control_v, cand_v, round_no, args):
 
 
 # ---------------------------------------------------------------- 判定
+
+def _shape_name(x):
+    """从 `shape` 字段取一个可读名字。**两种形态都合法**：
+    · dict —— 本仓大部分卡（`{"shape": "...", "_name": "pub-2048", "params": {...}}`）；
+    · str  —— ab.py 只回形状名的卡（实测 op-moe-layer-l1 的 `runs[].shape` 是 dict，
+      但 `ab["shape"]` 是字符串 → 原实现 `.get` 直接 AttributeError，paired 整条命令崩）。
+    2026-12-05 修：不许它把 ABBA 复测门变成不可用。
+    """
+    if isinstance(x, dict):
+        return x.get("shape") or x.get("_name") or x.get("name")
+    if isinstance(x, str):
+        return x or None
+    return None
+
 
 def assess(rounds_data, noise_pct, max_regression_pct) -> dict:
     """四轮 AB/BA → verdict。**四轮全过才 improved**；每 case 独立退化门。"""
