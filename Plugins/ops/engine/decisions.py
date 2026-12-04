@@ -133,14 +133,9 @@ def is_pending_e2e(decision) -> bool:
 E2E_VERIFIED = "ACCEPTED"
 
 
-def is_e2e_verified(decision) -> bool:
-    """这条记录是不是「端到端已验证」的正式接受（可晋升）。"""
-    return str(decision or "") == E2E_VERIFIED
-
-
 __all__ = [
     "ACCEPTED_PREFIX", "WEAK_BASELINE_DECISION", "NOT_REALLY_ACCEPTED",
     "FIRST_CHAMPION_DECISIONS", "PENDING_E2E", "E2E_VERIFIED",
-    "is_weak_baseline", "is_accepted", "is_pending_e2e", "is_e2e_verified",
+    "is_weak_baseline", "is_accepted", "is_pending_e2e",
     "is_accepted_or_calibration", "is_first_champion_decision",
 ]

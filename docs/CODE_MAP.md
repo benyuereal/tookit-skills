@@ -44,7 +44,7 @@
 | 查「这个操作以前谁做过」 | `scripts/atlas_query.py` / `scripts/recall.py` | 图谱查询 / 跨卡检索 |
 | 算分：深度/覆盖/质量 | `scripts/scorecard.py` / `scripts/depth.py` | 三维可机检 |
 
-## 四、全量清单（按角色分组，共 137 个文件）
+## 四、全量清单（按角色分组，共 135 个文件）
 
 ### ① 驱动一次优化（入口）
 
@@ -212,8 +212,6 @@
 | `scripts/brief.py` | 从工作沉淀 brief.md：分区 + 幂等 + 人工区保护 |
 | `scripts/pmc_counters.py` | 本卡可用 PMC 计数器清单（从 XML 定义解析 + 真机核对） |
 | `scripts/rocprof_trace.py` | rocprofv2 / hipprof 的统一 trace 包装器（三种模式一个 JSON） |
-| `Plugins/ops/engine/_nextstep_p0b.py` | （待补充职责说明） |
-| `Plugins/ops/engine/_ns_p0b.py` | （待补充职责说明） |
 | `scripts/mcp_toolbox_server.py` | MCP 工具服务器：把 engine/toolbox.py 的 17 个工具注册成 Claude Code 可调用的 MCP tools |
 | `Plugins/ops/engine/tool_evidence.py` | 工具输出落盘与格式化：report「依据」段的数据源 |
 | `Plugins/ops/engine/stage_prompt.py` | stage 模板渲染：role/rules/context/next 四段 |

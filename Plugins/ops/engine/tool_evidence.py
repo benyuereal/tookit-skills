@@ -83,5 +83,3 @@ def format_evidence(attempt_root: Path | str, *, max_chars: int = MAX_CHARS) -> 
     return body
 
 
-def has_evidence(attempt_root: Path | str) -> bool:
-    return bool(load(attempt_root))
