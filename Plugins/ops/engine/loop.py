@@ -3428,6 +3428,93 @@ def _impl_from_variant_runner(card, variants):
         return None, None
     return None, None
 
+
+def _ledger_impl_text(card, tag):
+    """账本记录的 `impl` 字段：变体跑的是**哪个文件:入口**。
+
+    ## 为什么改（2026-12-04，交接文档 §4 问题 2）
+
+    原来写死 `"%s/bench/ab.py:_measure  —  变体 %s"` —— 那是**计时循环**，
+    不是算子实现。全仓 293/293 条记录都是这个值，后果：
+
+      · `promote` 无法判断「这条记录到底跑的哪个实现」（A2 ④ 门无从下手）
+      · 交接文档记录的污染事件：`impl-b/c/d` 五元组全缺、`impl` 指向
+        `bench/ab.py`，却被晋升成基线 → 被迫回退到 `impl-a`
+
+    现在按变体 runner 反解（与交付物 `impl` 用同一个解析器）。**反解不出来
+    就如实写 `unresolved`，不再谎报成 bench/ab.py** —— 谎报比缺失更糟：
+    它让下游以为「有定位」，实际是假定位。
+
+    返回形如 `baselines/impl.py:moe_layer  —  变体 impl-a`；
+    反解失败返回 `unresolved(variant=<tag>)  —  变体 <tag>`。
+    """
+    card_p = Path(str(card))
+    try:
+        _p, _n = _impl_from_variant_runner(card_p, [tag])
+    except Exception:                                  # noqa: BLE001
+        _p, _n = None, None
+    if _p is None or not _n:
+        return ("unresolved(variant=%s)  —  变体 %s（实现文件反解失败，"
+                "不可作为晋升依据）" % (tag, tag))
+    # 相对卡根：账本是跨机可读的，绝对路径换个 checkout 就失效
+    try:
+        rel = Path(str(_p)).resolve().relative_to(card_p.resolve()).as_posix()
+    except (ValueError, OSError):
+        rel = str(_p)
+    return "%s:%s  —  变体 %s" % (rel, _n, tag)
+
+
+def _impl_locatable(card, impl_str):
+    """账本 `impl` 是否指向**卡内真实实现**（A2 ④ 门的判据）。
+
+    三条，任一不过就返回 (False, why)：
+      ① 能把 `impl` 解析成 `path:entry`（`— 说明` 部分不算）
+      ② path 不含 `bench/`、basename 不是 `ab.py`（那是计时循环，不是算子实现）
+      ③ 解析后落在卡根内，且 basename 匹配 `impl*.py` 或在 `baselines/` 下
+
+    **不校验 entry 是否真实存在** —— 那要 import/ast 解析，promote 是热路径；
+    而且反解失败已经由 `_ledger_impl_text` 写成 `unresolved(...)`，① 会先拦住。
+    """
+    raw = str(impl_str or "").strip()
+    if not raw:
+        return False, "impl 字段为空（无法定位实现）"
+    head, _sep, _note = raw.partition("—")
+    head = head.strip()
+    if not head:
+        return False, "impl 字段只有说明、没有 path:entry"
+    if head.startswith("unresolved"):
+        return False, ("impl 是 unresolved（实现文件反解失败）—— "
+                       "这条记录不能作晋升依据")
+    path_part = head.split(":", 1)[0].strip()
+    if not path_part:
+        return False, "impl 字段里没有文件路径"
+    low = path_part.replace("\\", "/").lower()
+    if "bench/" in low or low.rsplit("/", 1)[-1] == "ab.py":
+        return False, ("impl 指向 %r —— 那是**计时循环**（bench 适配器），"
+                       "不是算子实现" % path_part)
+    card_r = Path(str(card)).resolve()
+    cands = [Path(path_part)] if Path(path_part).is_absolute() else [
+        card_r / path_part, Path(path_part)]
+    hit = None
+    for c in cands:
+        try:
+            rc = c.resolve()
+            rc.relative_to(card_r)
+        except (ValueError, OSError):
+            continue
+        hit = rc
+        break
+    if hit is None:
+        return False, ("impl 路径 %r 解析不到卡内（卡根 %s）"
+                       % (path_part, card_r.name))
+    name = hit.name
+    in_baselines = "baselines" in hit.relative_to(card_r).parts
+    if not (name.startswith("impl") and name.endswith(".py")) and not in_baselines:
+        return False, ("impl 指向 %r —— 不在 baselines/ 下，也不是 impl*.py"
+                       % hit.relative_to(card_r).as_posix())
+    return True, ""
+
+
 def _impl_file_for(card, impl_str=None):
     """被测实现的文件。优先**本次实际跑的**那个（`--impl-str`），再回落卡声明。
 
@@ -4491,6 +4578,16 @@ def can_promote(card, tag):
         return False, ("记录判定 %s（base=%s 不是该 shape 的当前最强），不许晋升："
                        "先换当前最强作 base 重测"
                        % (rec.get("decision"), rec.get("base_variant"))), {}
+    # ④ 记录必须指得出**卡内真实实现**（交接文档 A2 第 4 条硬门，2026-12-04）
+    #
+    # 为什么加：`impl` 原来被写死成 `<卡>/bench/ab.py:_measure`（计时循环），
+    # 全仓 293/293 条都是。于是 impl-b/c/d 在「实现指向无效」的情况下仍被晋升，
+    # 污染基线后被追回退到 impl-a（交接文档 §4 问题 2）。
+    # 判据见 `_impl_locatable`：不能是 bench/、必须落在卡内、必须是真实现文件。
+    _ok_impl, _why_impl = _impl_locatable(card, rec.get("impl"))
+    if not _ok_impl:
+        return False, ("impl 不可定位（%s）—— 晋升后无法复核「到底跑的哪个实现」，"
+                       "拒绝写入基线" % _why_impl), {}
     # ④ 不能是同一份代码（防自己跟自己比）
     hist = _read_history(card)
     new_sha = (five.get("code") or {}).get("impl_sha256")
@@ -5301,8 +5398,15 @@ def cmd_run(a):
                 # 实测 2026-11-28：`claim` 一上来就判引擎自己的记录 FAIL ——
                 # 缺复跑命令 / 实现定位 / 环境指纹。我们要求 agent 留痕，
                 # 自己的账本先得可审计。
-                "impl": "%s/bench/ab.py:_measure  —  变体 %s"
-                        % (card.name, v["tag"]),
+                #
+                # ★ 2026-12-04 修：原来写死 `%s/bench/ab.py:_measure` —— 那是
+                # **计时循环**，不是算子实现。全仓 293 条记录 100% 是这个值，
+                # 于是 promote 没有任何办法判断「这条记录到底跑的哪个实现」
+                # （交接文档 §4 问题 2：impl-b/c/d 因此被晋升成基线 → 污染）。
+                # 现在按变体 runner 反解真实实现（与交付物 `impl` 同一个解析器
+                # `_impl_from_variant_runner`）；反解不出来就**如实写反解失败**，
+                # 不再谎报成 bench/ab.py。
+                "impl": _ledger_impl_text(card, v["tag"]),
                 "command": " ".join(cmd),
                 # adapter 的环境指纹原样保留：claim_gate 在 caliber 缺 device 时
                 # 从这里回落取 gfx/device，避免位置不同就误判口径不全。
