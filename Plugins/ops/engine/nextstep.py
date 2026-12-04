@@ -460,21 +460,31 @@ def preflight(card: Path, cand: dict, *, has_history: bool = False) -> dict:
     # 实测真卡 7 条候选让 plan_next 冷启动 3.9s（每条 smoke 一个子进程），
     # 但其中多数候选的 variant 根本不在可跑清单里 —— smoke 必然失败，纯浪费。
     # 判据：variant 已在上面的 `v in vs` 检查里通过才 smoke。
+    #
+    # ★ 2026-12-04 修：**只跳过 smoke，不许跳过六道门**。
+    # 性能提交（5a7e0ac）把 `has_history` 的提前返回放在六道门之前 →
+    # 「有账本」的卡永远不再做 preflight 门校验，`preflight().ok` 恒为 True。
+    # 后果实测（判定表行 8）：候选 direction 拼错（bottleneck_problems /
+    # budget_problems 都会报）但卡里有记录 → preflight 报 ok=True →
+    # plan_next 判 direction，`fix` 不可达。判定表行 8 要求「全部预检失败」
+    # 才推 fix —— 预检本身不能因为"有历史"而被阉掉。
+    _smoke_skipped = False
     if not (v and v in vs):
-        return _finish(checks, problems, _key)
+        _smoke_skipped = True                 # 变体没注册：smoke 必然失败，跳过
     # ★ 2026-12-04：**有账本记录就不 smoke**。
     # smoke 的目的是抓「占位符 build_inputs/reference」—— 那是新建卡的问题。
     # 已跑出记录说明 build_inputs 能跑（否则跑不出那些数）→ 冗余。
     # 实测真卡 7 条候选每条 smoke 0.2-2.6s，而记录已证明它们能跑。
-    if has_history:
+    elif has_history:
         checks.append("有账本记录 → 跳过 smoke（记录本身证明 build_inputs 可跑）")
-        return _finish(checks, problems, _key)
-    try:
-        _c, _p = smoke_adapter(card, str(v or ""))
-        checks.extend(_c)
-        problems.extend(_p)
-    except Exception as e:                                   # noqa: BLE001
-        problems.append("adapter smoke 自身失败：%s: %s" % (type(e).__name__, e))
+        _smoke_skipped = True
+    if not _smoke_skipped:
+        try:
+            _c, _p = smoke_adapter(card, str(v or ""))
+            checks.extend(_c)
+            problems.extend(_p)
+        except Exception as e:                               # noqa: BLE001
+            problems.append("adapter smoke 自身失败：%s: %s" % (type(e).__name__, e))
     try:
         loop = _load("loop")
         cands = _load("card").load_candidates(card)
@@ -2042,6 +2052,22 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
 
     # ================================================================ ② analyze
     rs = roofline_state(card)
+    # ★ 2026-12-04 判定表行 2：**roofline 缺 / binding 不可用 / 自洽门 mismatch
+    #   都要拦在 analyze**，表说「自相矛盾必须拦住，不许往下」。
+    #
+    # 原实现只在 `not rs["done"]` 时进 analyze；`roofline_selfcheck` 的
+    # mismatch 被并进了返回字段（selfcheck / blocked_by / real_limiter），
+    # 但 `plan_next` **从没读过它** —— 唯一的消费者是 `loop.py status` 的
+    # 第一屏提示。实测真卡 op-moe-layer-l1：selfcheck=mismatch（叙述说 LDS，
+    # PMC 说 VGPR）、layer/binding 都"可用" → 直接往下走到冠军链（implement）。
+    # 这与表行 2 的「自相矛盾必须拦住」相反。
+    #
+    # binding 不可用同样拦：`derive.diagnose` 只把 `d.get("binding") or
+    # d.get("bound")` 塞进返回值，**不校验它非空**（实测 roofline 里
+    # binding/bound 都缺 → done=True）。而 analyze 的下游（方向/候选）全靠它。
+    _sc_mismatch = bool(rs.get("selfcheck") == "mismatch")
+    _binding_missing = rs["done"] and not str(
+        (rs.get("diag") or {}).get("binding") or "").strip()
     if not rs["done"]:
         shapes_ok = _exists(card / "shapes.yaml")
         tdir, defs = task_definition_dir(card)
@@ -2099,7 +2125,36 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
                       downstream=[_rel(cid, "roofline.json")],
                       blocked_by=blocked, layer=rs.get("layer"),
                       diagnose=rs.get("diag"),
+                      selfcheck=rs.get("selfcheck"),
+                      real_limiter=rs.get("real_limiter"),
                       need=_aneed)
+
+    # ★ 判定表行 2 的第二段：roofline 判 done=True，但**内容不可消费**
+    #   （自洽门 mismatch / binding 缺失）。表说「自相矛盾必须拦住，不许往下」，
+    #   而原实现只把 selfcheck 塞进返回字段 —— `plan_next` 从没读过它，
+    #   唯一消费者是 `loop.py status` 的第一屏提示。实测真卡
+    #   op-moe-layer-l1：selfcheck=mismatch（叙述说 LDS、PMC 说 VGPR）、
+    #   layer/binding 都"可用" → 直接往下走到冠军链。
+    if _sc_mismatch or _binding_missing:
+        _acmd2 = analyze_cmd(card) if _exists(card / "shapes.yaml") else ""
+        if _sc_mismatch:
+            _why2 = ("roofline.json 自相矛盾：%s —— 先补分析；"
+                     "照错的叙述动手会把方向判反（实测慢 63.7%%/87.8%%）"
+                     % rs.get("selfcheck_why", ""))
+            _blocked2 = [rs.get("blocked_by")
+                         or "roofline 自相矛盾（叙述与 PMC 判据打架）"]
+        else:
+            _why2 = ("roofline.json 没有可用的 binding/bound —— "
+                     "分析层没给出「卡在哪个资源」，不许往下猜")
+            _blocked2 = ["roofline.json 没有 binding（bound 也没有）"]
+        return mk("analyze", _why2, _acmd2,
+                  upstream=[_rel(cid, "shapes.yaml")],
+                  downstream=[_rel(cid, "roofline.json")],
+                  blocked_by=_blocked2, layer=rs.get("layer"),
+                  diagnose=rs.get("diag"),
+                  selfcheck=rs.get("selfcheck"),
+                  real_limiter=rs.get("real_limiter"),
+                  need=analyze_need(card, rs))
 
     # ---- 候选的硬前提（**提到 ③ 之前**：2026-12-04 业主定位）
     #
