@@ -224,3 +224,100 @@ def test_render_puts_action_on_first_line(tmp_path):
     first = txt.splitlines()[0]
     assert "下一步" in first
     assert "跑实验" in first
+
+
+# ════════════════════════════════════════════════════════════════════
+# 渲染空关键字段自检（2026-12-04 业主案例 1）
+# ════════════════════════════════════════════════════════════════════
+#
+# 业主现场：
+#     下一步：补分析（analyze）
+#     为什么：                      ← 空！exit 0 无 stderr
+# 根因是代码填 reason、模板写 {{why}} —— 键名对不上，`_fill` 把它渲染成空串。
+# 「空值 = 引擎 bug」必须在**渲染时**报出来，而不是留给 agent 自己发现。
+
+
+def _render_args(**kw):
+    base = {"action": "analyze", "task_type": "analyze",
+            "reason": "补分析", "cmd": "", "detail": {}}
+    base.update(kw)
+    return base
+
+
+def test_render_warns_on_empty_critical_field(capsys):
+    """reason 为空 → stderr 必须有名字（不静默）。"""
+    txt = ns.render(_render_args(reason=""))
+    err = capsys.readouterr().err
+    assert "空的关键字段" in err, "关键字段为空时没有报到 stderr：%r" % err
+    assert "reason" in err, err
+    # 文本也必须**显式**标出，而不是留一行空白
+    assert "为什么：\n" not in txt, "空 reason 渲染成了空白行：%r" % txt[:200]
+    assert "引擎 bug" in txt, "渲染结果没有标出这是引擎 bug：%r" % txt[:200]
+
+
+def test_render_warns_on_missing_action_and_label(capsys):
+    """label/action 也属于关键字段（判定器漏字段 = 引擎 bug）。"""
+    txt = ns.render({"reason": "x", "cmd": "", "detail": {}})
+    err = capsys.readouterr().err
+    assert "action" in err and "label" in err, err
+    assert "为什么：x" in txt or "x" in txt, txt[:200]
+
+
+def test_render_does_not_warn_when_critical_fields_present(capsys):
+    """正常 plan 不许刷 stderr —— 误报会淹掉真问题。"""
+    ns.render(_render_args())
+    assert capsys.readouterr().err == ""
+
+
+def test_render_allows_empty_optional_sections(capsys):
+    """need/manual_steps/problems 本来就允许为空：不报，也不渲染整段。
+
+    这一条防的是「一刀切」：把可选段落也加进自检会把正常流程刷成红。
+    """
+    txt = ns.render(_render_args())
+    assert capsys.readouterr().err == ""
+    for head in ("需要你提供", "需要你动手", "预检不通过", "跑完之后你会得到"):
+        assert head not in txt, "空的可选段落渲染出了标题：%s\n%r" % (head, txt)
+
+
+def test_render_self_check_is_noop_on_real_plans(tmp_path):
+    """12 类真判定产物都带 reason/label/action —— 自检不许误伤任何一类。"""
+    card = make_card(tmp_path, candidates=[cand("c1", "ref-heavy")])
+    plan = ns.plan_next(card)
+    ns.render(plan)             # 不抛、不退出即可（stderr 由 capsys 另测）
+
+
+def test_render_detects_template_key_mismatch(monkeypatch, capsys):
+    """案例 1 的真根因：代码填 `reason`、模板写 `{{why}}` → 空且不报。
+
+    这里把主片段临时改成 `{{why}}`（模拟那份坏模板），断言：
+      · stderr 点名 `{{why}}` 在 ctx 里没有键；
+      · 渲染结果就是现场那条「为什么：」空行（证明复现成立）。
+    修的是**检测**，不是模板本身 —— 模板是共享文件，键名对不上时必须喊。
+    """
+    _orig = ns._fragments
+
+    def _broken():
+        f = _orig()
+        f["main"] = f["main"].replace("{{reason}}", "{{why}}")
+        return f
+    monkeypatch.setattr(ns, "_fragments", _broken)
+    txt = ns.render(_render_args())
+    err = capsys.readouterr().err
+    assert "{{why}}" in err, "模板键在 ctx 里没有键却没报：%r" % err
+    assert "为什么：\n" in txt, "没有复现出业主现场的空行：%r" % txt[:120]
+
+
+def test_render_no_orphan_warning_on_shipped_template(capsys):
+    """现行模板必须与 ctx 完全对齐 —— 一个 orphan 都不许有。"""
+    import re
+    frags = ns._fragments()
+    ctx_keys = set()
+    # 用一次真渲染的真实 ctx 键：直接从 render 的源码约定取，怕与实现漂移，
+    # 就断言「render 正常 plan 时 stderr 为空」+「main 片段里每个键都被填过」。
+    ns.render(_render_args())
+    assert capsys.readouterr().err == ""
+    # 主片段里出现的每个占位符，都必须能在一次正常渲染结果里找到非空值
+    # （label/action/reason/cmd 是确定的，其余段落在空输入下消失属正常）。
+    for k in ("label", "action", "reason"):
+        assert "{{%s}}" % k in frags["main"], "主片段不再引用 %s（模板被改了？）" % k

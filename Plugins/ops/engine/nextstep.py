@@ -3813,8 +3813,13 @@ def render(plan: dict) -> str:
     _tt = str(plan.get("task_type") or act)
     label = frags.get("label_" + str(act))
     if label is None:
-        label = _LABELS.get(_tt) or _LABELS.get(str(act)) or str(act)
-    label = _fill(label) if isinstance(label, str) else str(act)
+        # ★ 2026-12-04：`action` 为空时**不许**兜底成字符串 "None"。
+        # 老实现 `str(act)` 会把缺失的 action 伪装成「下一步：None（None）」——
+        # 看着有值，其实是把空字段吞了（自检就报不出来）。
+        # 这里保持空，交给 `_empty_critical` 报。
+        label = (_LABELS.get(_tt) or _LABELS.get(str(act))
+                 or (str(act) if act else ""))
+    label = _fill(label) if isinstance(label, str) else (str(act) if act else "")
     d = plan.get("detail") or {}
     also = d.get("also")
     spec = {k: v for k, v in (d.get("spec") or {}).items() if v}
@@ -3834,7 +3839,7 @@ def render(plan: dict) -> str:
                   else list(_man_items or []))
     ctx = dict(
         label=label,
-        action=act,
+        action=("" if act is None else act),
         reason=plan.get("reason", ""),
         cmd=plan.get("cmd", ""),
         cmd_block=("\n\n" + _fill(frags["cmd_block"], cmd=_cmd)) if _cmd else "",
@@ -3858,4 +3863,69 @@ def render(plan: dict) -> str:
         spec=("\n\n" + _fill(frags["spec"], items=spec_body) if spec else ""),
         status_line=_status_line(plan),
     )
+    # ★ 2026-12-04：**关键字段不可为空**。空值 = 引擎 bug，不是「没有内容」。
+    #
+    # 实测（业主案例）：代码填 `ctx["reason"]`，模板写 `{{why}}` →
+    #   `为什么：` 后面是空的，exit 0、无 stderr。agent 读到一行空白的
+    #   「下一步」照样会行动 —— 静默失败比报错更贵。
+    #
+    # 只有 `label` / `action` / `reason` 三个是**每步都必须有**的：
+    #   · label/action 来自 `_LABELS` 兜底与 `mk()`，缺了说明判定器漏了字段；
+    #   · reason 是「为什么是这一步」的唯一载体，空 = 判了却没解释。
+    # `need`/`manual_steps`/`problems`/`self_checks`/`produces`/`on_failure`
+    # 等**本来就允许为空**（没有就整段消失），绝不在这里一刀切。
+    _miss = _empty_critical(ctx)
+    # 模板占位符在 ctx 里**根本没有对应键** → 渲染成空白（案例 1 的真根因）。
+    # 只查「主片段里引用、但 ctx 没提供的键」；可选段落的值本来就是空串，
+    # 它们**有键**，所以不会误报。
+    _orphan = _orphan_placeholders(frags["main"], ctx)
+    if _miss or _orphan:
+        _tell(plan, _miss, _orphan)
+    # 显式标出，不静默：把空值渲染成可被 grep 的哨兵，而不是空白。
+    for _k in _miss:
+        ctx[_k] = ctx[_k] or "%s（未提供 —— 引擎 bug：判定器没填这个字段）" % _k
     return _fill(frags["main"], **ctx)
+
+
+#: **必须非空**的渲染字段。超出这三个就会误伤（可选段落本来就允许空）。
+_MUST_NONEMPTY = ("label", "action", "reason")
+
+
+def _empty_critical(ctx: dict) -> list:
+    """渲染上下文里**必须有值却没有**的关键字段（已去重保序）。"""
+    out = []
+    for k in _MUST_NONEMPTY:
+        v = ctx.get(k)
+        if v is None or (isinstance(v, str) and not v.strip()):
+            out.append(k)
+    return out
+
+
+def _orphan_placeholders(tpl: str, ctx: dict) -> list:
+    """模板里出现、但 ctx 没有对应键的 `{{key}}`（去重保序）。
+
+    这是案例 1 的**直接**根因：代码填 `ctx["reason"]`、模板写 `{{why}}`，
+    `_fill` 对缺键返回空串 —— 于是「为什么：」后面什么都没有，还 exit 0。
+    """
+    out = []
+    for m in _PLACEHOLDER_RE.finditer(tpl):
+        k = m.group(1)
+        if k not in ctx and k not in out:
+            out.append(k)
+    return out
+
+
+def _tell(plan: dict, missing: list, orphan: list = ()) -> None:
+    """把渲染自检的发现报到 stderr。不抛 —— `next` 仍要给出可读文本，
+    但**不再静默**：说清是「值空」还是「模板键在 ctx 里不存在」。"""
+    _tt = plan.get("task_type") or plan.get("action") or "?"
+    parts = []
+    if missing:
+        parts.append("空的关键字段 %s" % ", ".join(missing))
+    if orphan:
+        parts.append("模板占位符 %s 在 ctx 里没有键（会渲染成空白）"
+                     % ", ".join("{{%s}}" % k for k in orphan))
+    sys.stderr.write(
+        "[nextstep] 渲染自检失败（task_type=%s）：%s —— 这是引擎 bug，"
+        "不是「没有内容」。\n" % (_tt, "；".join(parts)))
+    sys.stderr.flush()
