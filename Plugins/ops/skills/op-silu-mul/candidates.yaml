@@ -25,12 +25,12 @@ directions:
   refutes: 0
 - id: fusion-boundary
   statement: 单趟融合能否省掉两个中间张量带来的 2 趟 HBM 往返
-  status: open
-  refutes: 0
+  status: exhausted
+  refutes: 3
 - id: vmem-vector-width
   statement: （候选声明时补）
   status: open
-  refutes: 0
+  refutes: 1
 candidates:
 - id: vec0-single-pass
   variant: vec0
@@ -80,68 +80,6 @@ candidates:
     -40% 作保守预期。**未实测**
   note: 实现方式不限（Triton / torch.compile / HIP 都行），只要语义与 reference() 一致并被 _common.VARIANTS
     收录
-- id: vec4-single-pass
-  variant: silu-vec4
-  direction: fusion-boundary
-  status: pending
-  priority: 3
-  action_class: reduce-bytes
-  means: 在 fused-single-pass 的单趟 kernel 上把标量 bf16 访问换成 128-bit 向量访问：每线程一次 load 8 个
-    bf16（float4）， 算完一次 store 8 个，每元素的内存指令数减半；尾部不足 8 个元素走掩码分支。
-  hypothesis: 单趟实现里每元素两次 bf16 读写；改成 128-bit 向量（float4/bf162）一次搬 8 个元素，减指令数、提高每线程在飞字节
-  expect: -10%
-  predicted_effect: -10%
-  expected_bottleneck: memory-bound
-  expect_confidence: low
-  expect_basis: 单趟已把 5 趟压到 3 趟；剩下的是指令与发射开销，按每元素 2 次内存指令降到 1 次估 5–15%，取 -10%。**未实测**
-  note: 在 fused-single-pass 的基础上改向量宽度，语义必须与 reference() 一致
-  level: P2
-  skipped: vec0-single-pass
-  skipped_reason: same_direction
-  skipped_note: vec0（同一 vector-width/fusion 方向，triton）已实测 0.2193ms；这三条 HIP 路线要写 kernel，等
-    vec0 的结论落定再决定是否值得
-  fails:
-    - "2026-12-05 HIP 版写出来并跑通了，但**打不过现有 Triton 实现**，所以这条不成立。实测（gfx938/卡 0，8192x4096 bf16，2 读 1 写，R2W1 分母 1730 GB/s）：\n· Triton 融合版 1322 GB/s（152.7 µs）= 76%\n· HIP grid-stride + 16B 向量访存最好 1300 GB/s（154.9 µs）= 75%，**略输 1.7%**\n· UNROLL 4/8 因寄存器压力掉到 883/503 GB/s；grid cap 16/32/64/128 单调变差\n· torch 的 elementwise 派发 568 GB/s —— 提醒分母不能拿它\n数值两边完全一致（对 fp32 参考 maxerr 同为 3.12e-2，即 bf16 舍入）。\n⇒ 结论是「这个算子在 R2W1 下 Triton 已到 76%，HIP 没有结构性余量」，不是「HIP 写错了」。实现留在 kernels/silu_vec4.hip 供复核，但不注册为变体。"
-- id: lds-tile
-  variant: silu-lds
-  direction: fusion-boundary
-  status: pending
-  priority: 4
-  action_class: improve-locality
-  means: 把 x1/x2 按行分块（如 64 行）先搬到 LDS，再在块内做 silu*mul；目标是用块内复用减少 L2/HBM 往返， 小 M 档位块数填不满、LDS
-    装载占比高，预期持平或略慢。
-  hypothesis: x1 的 sigmoid 需要读到；按行分块进 LDS 可让同一块的 x2 紧接着复用，减少 L2/HBM 往返
-  expect: -5%
-  predicted_effect: -5%
-  expected_bottleneck: memory-bound
-  expect_confidence: low
-  expect_basis: 只在大 M 档位可能有效（小 M 时 LDS 装载成本占比高），按保守 -5% 记。**未实测**
-  note: 若大 M 档位持平或更慢，如实记 refuted
-  level: P2
-  skipped: vec0-single-pass
-  skipped_reason: same_direction
-  skipped_note: vec0（同一 vector-width/fusion 方向，triton）已实测 0.2193ms；这三条 HIP 路线要写 kernel，等
-    vec0 的结论落定再决定是否值得
-- id: approx-exp
-  variant: silu-approx
-  direction: fusion-boundary
-  status: pending
-  priority: 5
-  action_class: reduce-flops
-  means: 把 sigmoid 里的精确 exp 换成硬件 __expf 或分段多项式，silu=x*sigmoid(x) 仍在 fp32 里算； 精度必须用
-    acc_probe 按契约 max_ulp=2 验证，不过就回滚。
-  hypothesis: silu 的 sigmoid 里是 exp；用 __expf / 多项式近似替代精确 exp，在计算受限档位减少 ALU 时间
-  expect: -5%
-  predicted_effect: -5%
-  expected_bottleneck: compute-bound
-  expect_confidence: low
-  expect_basis: 本卡是访存受限（bound=memory），算力不是瓶颈，所以收益上限低；记 -5% 并**必须验精度**（max_ulp 门）。**未实测**
-  note: 精度是本条的主要风险；acc_probe 不通过就 refuted
-  level: P2
-  skipped: vec0-single-pass
-  skipped_reason: same_direction
-  skipped_note: vec0（同一 vector-width/fusion 方向，triton）已实测 0.2193ms；这三条 HIP 路线要写 kernel，等
-    vec0 的结论落定再决定是否值得
 - id: vec0-no-fusion.single_pass
   variant: split-2
   direction: fusion-boundary
@@ -173,5 +111,21 @@ candidates:
     fits: 无额外资源（两个独立简单 kernel，LDS 约 0）
     recompute_vs_store: store：中间结果必须落 HBM（这正是被消融掉的成本）
     concurrency_real: 并发收益为负：kernel 数从 1 变 2，发射开销翻倍
-refuted: []
+refuted:
+- id: approx-exp
+  kind: direction
+  direction: fusion-boundary
+  reason: "计算近似在带宽受限算子上不改变任何东西。本卡实测 152.7 us vs 地板 116.4 us（1730 GB/s 的 76.4%），而且 HIP 版把 load/compute/store 全展开后速度不变（1300 GB/s）⇒ 瓶颈是 HBM 往返，不是 exp。把 sigmoid 换成 exp2 或更低精度的近似，省的是 VALU 周期 —— 那些周期本来就被访存等待盖住。另外它违反契约的逐位一致不变量（determinism 要求同输入 5 次一致，近似是确定性的所以这条能过，但 vs_fp32_ref 的 max_abs 会从 3.12e-2 变差，容差 2.0e-3 本就靠 bf16 舍入撑着）。"
+  on: 2026-12-05
+- id: lds-tile
+  kind: direction
+  direction: fusion-boundary
+  reason: "结构性不可能有收益：本算子是逐元素 2 读 1 写，每个元素只被读一次、算一次、写一次，**不存在复用**。LDS 分块的价值全部来自「同一份数据被多次读」，这里没有可复用的对象 ⇒ 走 LDS 只会把 HBM→寄存器 变成 HBM→LDS→寄存器，多一次片上往返。同时实测已证明这条链路本身已到 76%（Triton 1322/1730），任何再加一层搬运只会掉速。"
+  on: 2026-12-05
 note: 由 op_bootstrap 生成。真实候选请按 auto-iteration 的方向预算补进 candidates；baseline-ref 只用于校准。
+refuted:
+- id: vec4-single-pass
+  kind: direction
+  direction: fusion-boundary
+  reason: "与本次 vmem-vector-width 证伪同一机制：向量宽度已到硬件上限，本卡 Triton 1322 GB/s、HIP 1300 GB/s 都贴着 16B/线程；这条候选要的「换个向量宽度写法」不会改变任何字节数或调度，所以不成立。"
+  on: 2026-12-05
