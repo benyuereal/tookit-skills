@@ -76,7 +76,7 @@ last_verdict:
       denominator:
         value: null
         source: constants.yaml:compute.bf16_gemm_peak_tf
-        why: 算力主导，分母用 compute 峰值
+        reason: 算力主导，分母用 compute 峰值
     decode:
       m: 1
       kind: bandwidth
@@ -86,7 +86,7 @@ last_verdict:
       denominator:
         value: 1848
         source: bw-ladder.yaml 2_read_only
-        why: decode 只读权重
+        reason: decode 只读权重
       measured: '**未测定**（本轮的 int8 复现卡在 W6 packed weight 前置条件）'
       baseline: null
       all_sources_far_from_peak: null

@@ -117,15 +117,15 @@ def rank(langs, meas, bound, shape):
         if ms is not None:
             row["tier"] = 1
             row["confidence"] = "high"
-            row["why"] = "实测 %.1f µs" % (ms * 1000)
+            row["reason"] = "实测 %.1f µs" % (ms * 1000)
         elif L.get("unmeasured"):
             row["tier"] = 3
             row["confidence"] = "none"
-            row["why"] = "本仓无实测（%s）" % (L.get("evidence") or "")[:60]
+            row["reason"] = "本仓无实测（%s）" % (L.get("evidence") or "")[:60]
         else:
             row["tier"] = 2
             row["confidence"] = "low"
-            row["why"] = "无实测，按场景先验排序（bound=%s）" % bound
+            row["reason"] = "无实测，按场景先验排序（bound=%s）" % bound
         row["prior_rank"] = order.index(lid) if lid in order else 99
         rows.append(row)
 
@@ -162,10 +162,10 @@ def show(rows, card, shape, bound, note, as_json=False):
         return
     for i, r in enumerate(rows, 1):
         if r["tier"] == 3:
-            print("  ✗ %-10s %s" % (r["id"], r["why"]))
+            print("  ✗ %-10s %s" % (r["id"], r["reason"]))
             continue
         mark = "" if r["confidence"] == "high" else "  [%s]" % r["confidence"]
-        print("  %d. %-10s %s%s" % (i, r["id"], r["why"], mark))
+        print("  %d. %-10s %s%s" % (i, r["id"], r["reason"], mark))
     if note:
         print()
         print("  → %s" % note)

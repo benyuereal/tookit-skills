@@ -243,14 +243,14 @@ def assess(rounds_data, noise_pct, max_regression_pct) -> dict:
     """四轮 AB/BA → verdict。**四轮全过才 improved**；每 case 独立退化门。"""
     noise = float(noise_pct) / 100.0
     if not 0 <= noise < 1:
-        return {"status": "error", "why": "noise_pct 必须在 [0,100)"}
+        return {"status": "error", "reason": "noise_pct 必须在 [0,100)"}
     limit = float(max_regression_pct) / 100.0
     by_round, differences, controls, cands = {}, [], [], []
     guards_ok = True
     guard_fail = []
     for rd in rounds_data:
         if rd.get("error"):
-            return {"status": "error", "why": "第 %s 轮失败：%s"
+            return {"status": "error", "reason": "第 %s 轮失败：%s"
                     % (rd.get("round"), rd["error"]), "rounds": rounds_data}
         for c in rd.get("cases") or []:
             ratio = c["ratio"]
@@ -271,7 +271,7 @@ def assess(rounds_data, noise_pct, max_regression_pct) -> dict:
             controls.append(c["control_ms"])
             cands.append(c["candidate_ms"])
     if not by_round:
-        return {"status": "error", "why": "四轮都没有可用的 case（ab.py 没出数）",
+        return {"status": "error", "reason": "四轮都没有可用的 case（ab.py 没出数）",
                 "rounds": rounds_data}
     round_speedups = []
     for r in sorted(by_round):
@@ -341,7 +341,7 @@ def cmd_paired(a) -> int:
         print("拒绝配对测量：%s" % why)
         if _json_ok(a):
             sibling("selfdev").emit_contract({"ok": False, "action": "paired",
-                                              "why": why})
+                                              "reason": why})
         return rc
 
     if not control_tag or not candidate_tag:

@@ -40,7 +40,7 @@ def main(argv=None) -> int:
         if a.json:
             print(json.dumps(d, ensure_ascii=False, indent=2))
         else:
-            print("%s —— %s" % (d["phase"], d["why"]))
+            print("%s —— %s" % (d["phase"], d["reason"]))
             for s in d["all_phases"]:
                 print("  %-12s %s  %s" % (s["phase"], "✓" if s["done"] else "·",
                                           s["evidence"]))

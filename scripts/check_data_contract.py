@@ -497,8 +497,8 @@ def check_accepted_startswith() -> Result:
                   "       但它是字符串参数传给 `_rec(...)`，AST 不是 `startswith` 调用，\n"
                   "       故不计入；字面计数会把它算进去，已在分布里显示。\n"
                   "为什么判 SKIP 而不是 FAIL：字面 `grep -rc` 把**解释规则本身的文档**\n"
-                  "也算成违规（`decisions.py:22`、`nextstep.py:91`、`_ns_p0b.py:91`、\n"
-                  "`_nextstep_p0b.py:91`、`acceptance_gate.py:15/409` 共 6 行是注释/反例说明）。\n"
+                  "也算成违规（`decisions.py:22`、`nextstep.py:91`、\n"
+                  "`acceptance_gate.py:15/409` 共 4 行是注释/反例说明）。\n"
                   "这 6 行在修好之后仍然存在，所以 PASS 条件（字面 = 0）不可达。\n"
                   "但**按意图口径（AST 真实调用）实测 14 处**，缺陷是真的。"
                   + explain_extra,
@@ -755,7 +755,7 @@ def check_why_code() -> Result:
                       "账本为空", crit, "没有被检查对象。")
     bad_rows = []
     for p, i, r in recs:
-        w = r.get("why")
+        w = r.get("reason")
         code = None
         if isinstance(w, dict):
             code = w.get("code")
@@ -767,7 +767,7 @@ def check_why_code() -> Result:
             bad_rows.append((p, i))
     ok_n = n - len(bad_rows)
     # 分布：why 是字符串 / dict
-    kinds = Counter(type(r.get("why")).__name__ for _, _, r in recs)
+    kinds = Counter(type(r.get("reason")).__name__ for _, _, r in recs)
     if bad_rows:
         by_card = Counter(p.parts[-4] for p, _ in bad_rows)
         miss = "缺 %d 条，分布 %s%s" % (

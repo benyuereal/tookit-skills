@@ -79,7 +79,7 @@ def probe(text):
         hit = _cols_present(cols, name)
         if not hit:
             out["counters"][name] = {"status": "missing", "total": None,
-                                     "columns": 0, "why": "CSV 里没有这一列"}
+                                     "columns": 0, "reason": "CSV 里没有这一列"}
             continue
         total = 0.0
         ok = True
@@ -92,15 +92,15 @@ def probe(text):
                     total += v
         if not ok:
             out["counters"][name] = {"status": "unparsable", "total": None,
-                                     "columns": len(hit), "why": "列存在但值不是数"}
+                                     "columns": len(hit), "reason": "列存在但值不是数"}
         elif total == 0:
             out["counters"][name] = {
                 "status": "all_zero", "total": 0.0, "columns": len(hit),
-                "why": "列存在但全 0 —— 可能真的没发生，也可能没启用/要权限，"
+                "reason": "列存在但全 0 —— 可能真的没发生，也可能没启用/要权限，"
                        "**不许直接当成 0 下结论**"}
         else:
             out["counters"][name] = {"status": "present", "total": total,
-                                     "columns": len(hit), "why": ""}
+                                     "columns": len(hit), "reason": ""}
 
     for c in PLACEMENT_COLS:
         out["placement"][c] = (_num(rows[0].get(c)) if c in cols else None)
@@ -124,7 +124,7 @@ def show(res):
     for name, v in res["counters"].items():
         tot = "-" if v["total"] is None else "%.0f" % v["total"]
         print("%-32s %-10s %6d %10s  %s"
-              % (name, v["status"], v["columns"], tot, v["why"]))
+              % (name, v["status"], v["columns"], tot, v["reason"]))
     print("\n可写进判据：%s" % (", ".join(usable) if usable else "（无）"))
     print("**不许写进判据**：%s" % (", ".join(banned) if banned else "（无）"))
     p = res["placement"]

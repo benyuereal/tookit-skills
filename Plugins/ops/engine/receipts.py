@@ -155,16 +155,16 @@ def load_all(card) -> tuple:
             d = json.loads(p.read_text(encoding="utf-8"))
         except (OSError, ValueError) as e:
             problems.append({"path": str(p), "reason": "receipt_corrupt",
-                             "why": "%s: %s" % (type(e).__name__, e)})
+                             "reason_detail": "%s: %s" % (type(e).__name__, e)})
             continue
         miss = [f for f in REQUIRED_FIELDS if f not in d]
         if miss:
             problems.append({"path": str(p), "reason": "receipt_corrupt",
-                             "why": "缺字段 %s" % ", ".join(miss)})
+                             "reason_detail": "缺字段 %s" % ", ".join(miss)})
             continue
         if d.get("schema") != SCHEMA:
             problems.append({"path": str(p), "reason": "receipt_corrupt",
-                             "why": "schema=%r（期望 %d）" % (d.get("schema"), SCHEMA)})
+                             "reason_detail": "schema=%r（期望 %d）" % (d.get("schema"), SCHEMA)})
             continue
         out.append(d)
     return out, problems
@@ -200,7 +200,7 @@ def find_for_number(card, value_ms, *, tol=DEFAULT_TOL,
         if measure_mode and str(r.get("measure_mode")) != str(measure_mode):
             if issues is not None:
                 issues.append({"path": r.get("receipt_id"), "reason": "caliber_mismatch",
-                               "why": "收据 measure_mode=%r，本次=%r"
+                               "reason_detail": "收据 measure_mode=%r，本次=%r"
                                       % (r.get("measure_mode"), measure_mode),
                                "value_ms": value_ms})
             continue
@@ -218,20 +218,20 @@ def check_number(card, value_ms, *, tol=DEFAULT_TOL, measure_mode=None,
     hits = find_for_number(card, value_ms, tol=tol,
                            measure_mode=measure_mode, issues=issues)
     if hits:
-        return {"ok": True, "reason": "ok", "why": "", "receipts": hits,
+        return {"ok": True, "reason": "ok", "reason_detail": "", "receipts": hits,
                 "value_ms": value_ms}
     # 有没有"口径不同因此被排除"的收据？有就报 caliber_mismatch（更准确）
     cal = [i for i in issues if i.get("reason") == "caliber_mismatch"]
     if cal:
         return {"ok": False, "reason": "caliber_mismatch",
-                "why": "该数只找到口径不一致的收据：%s" % cal[0]["why"],
+                "reason_detail": "该数只找到口径不一致的收据：%s" % cal[0]["reason"],
                 "receipts": [], "value_ms": value_ms}
     if not paths(card):
         return {"ok": False, "reason": "receipts_missing",
-                "why": "runs/receipts/ 不存在或为空 —— 这条测量链路从没跑过引擎",
+                "reason_detail": "runs/receipts/ 不存在或为空 —— 这条测量链路从没跑过引擎",
                 "receipts": [], "value_ms": value_ms}
     return {"ok": False, "reason": "unbacked_number",
-            "why": "找不到任何收据支撑这个数（±%.2f%%）%s"
+            "reason_detail": "找不到任何收据支撑这个数（±%.2f%%）%s"
                    % (tol * 100, ("；上下文：" + what) if what else ""),
             "receipts": [], "value_ms": value_ms}
 

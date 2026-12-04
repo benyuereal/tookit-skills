@@ -88,7 +88,7 @@ last_verdict:
       denominator:
         value: null
         source: constants.yaml:compute.bf16_gemm_peak_tf
-        why: 达成率型，分母用对应精度的实测峰值
+        reason: 达成率型，分母用对应精度的实测峰值
     decode:
       m: 1
       kind: bandwidth
@@ -98,7 +98,7 @@ last_verdict:
       denominator:
         value: 1848
         source: bw-ladder.yaml 2_read_only
-        why: decode 只读 KV/权重，纯读路径
+        reason: decode 只读 KV/权重，纯读路径
   floor:
     remaining: 0.4532
     t_floor_us: 7881.8

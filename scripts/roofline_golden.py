@@ -67,11 +67,11 @@ GOLDEN = [
     {"template": "reduce-lastdim-2out", "card": "rmsnorm-fused",
      "params": {"M": 8192, "H": 4096, "dtype_bytes": 2},
      "t_us": 197.0, "pattern": "rw_1to1",
-     "why": "lightop 实测 197.0 µs（三次独立，MAD 0.3~0.6）"},
+     "reason": "lightop 实测 197.0 µs（三次独立，MAD 0.3~0.6）"},
     {"template": "matmul", "card": "gemm-bf16",
      "params": {"M": 8192, "N": 8192, "K": 8192, "dtype_bytes": 2},
      "t_us": 4404.6, "pattern": "rw_2to1",
-     "why": "torch.mm 8192³ 实测 4.4046 ms"},
+     "reason": "torch.mm 8192³ 实测 4.4046 ms"},
 ]
 
 
@@ -104,7 +104,7 @@ def evaluate_one(g, tpl_mod):
                 "t_us": g["t_us"], "metric": "MFU",
                 "achieved": round(tflops, 1), "denominator": float(peak),
                 "utilization": round(util, 3), "band": list(BAND),
-                "verdict": verdict, "why": g["why"]}
+                "verdict": verdict, "reason": g["reason"]}
     util = achieved / denom
     lo, hi = BAND
     if util < lo:
@@ -117,7 +117,7 @@ def evaluate_one(g, tpl_mod):
             "bytes": byts, "bytes_mb": round(byts / 1e6, 1),
             "t_us": g["t_us"], "achieved_gbs": round(achieved, 1),
             "denominator_gbs": denom, "utilization": round(util, 3),
-            "band": list(BAND), "verdict": verdict, "why": g["why"]}
+            "band": list(BAND), "verdict": verdict, "reason": g["reason"]}
 
 
 def show(rows, as_json=False):

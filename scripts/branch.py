@@ -473,7 +473,7 @@ def make_triton_branch(card, tag, combo, base, branch_root, dry_run,
         rec["failed_why"] = str(e)
         # 诚实标注体检走到了哪一步：替换失败时 py_compile 根本没跑，不能写成 failed
         if rec.get("health") is None:
-            rec["health"] = ({"generated": False, "why": "替换失败，未进入编译"}
+            rec["health"] = ({"generated": False, "reason": "替换失败，未进入编译"}
                              if isinstance(e, Unsplittable) else
                              {"py_compile": "failed"})
         if not dry_run:

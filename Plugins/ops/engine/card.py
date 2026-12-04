@@ -33,6 +33,7 @@ mtime/size 放进 key 就能在文件真的变了时重新读（见 `load_candid
 """
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 # 卡片里的文件名一律在这里写死一次。散落在各脚本里的字面量拼错不会报错，
@@ -74,12 +75,59 @@ def read_yaml(path, default=None):
     except ImportError:                                  # 无 PyYAML 环境
         return {} if default is None else default
     try:
-        d = yaml.safe_load(p.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        text = p.read_text(encoding="utf-8")
+    except OSError:
         return {} if default is None else default
+    # ★ 2026-12-04 修：`yaml.YAMLError` **不是** `ValueError` 的子类
+    # （ScannerError → MarkedYAMLError → YAMLError → Exception）。
+    # 原来只捕 (OSError, ValueError)，于是**任何** YAML 语法错误都会穿透
+    # 这个「容错读」函数直接抛出去 —— 契约写的是「解析失败返回 default」。
+    #
+    # 实测代价（op-mqa-logits，contract.yaml 第 31 行 `- **H=32...**` 被
+    # YAML 当成 alias 起始符）：`explore` / `loop.py next` 两条主流程都
+    # ScannerError 崩掉，rc≠0 —— 一张卡的一个笔记行让整条链走不动，而
+    # 这条笔记本来只是给人看的散文。修法是**这里**容错（下游本来就按
+    # 「没有 contract」处理），不靠在每张卡的 YAML 上加引号。
+    try:
+        d = yaml.safe_load(text)
+    except OSError:
+        return {} if default is None else default
+    except yaml.YAMLError:
+        # 语法坏 = 读不出内容，但**有内容**。退回仓库的容错解析器
+        # （scripts/opverify.parse_yaml，卡片生成侧本来就在用它）：它按行解析，
+        # 对 `- **散文**` 这类行是原样保留，能救回大部分块。
+        # 仍救不回来就返回 default —— 与「文件不存在」同一语义。
+        d = _tolerant_yaml(text)
+        if d is None:
+            return {} if default is None else default
     if d is None:
         return {} if default is None else default
     return d
+
+
+def _tolerant_yaml(text):
+    """`scripts/opverify.parse_yaml` 的按路径加载；拿不到/解析失败返回 None。
+
+    为什么复用而不是在这里再写一份：卡片生成侧（op_bootstrap / 读 shapes 的
+    各脚本）用的就是它，两处解析口径必须同源（见 op-roofline/derive.py
+    的 `_read_shape_params`，它也走同一个解析器）。
+    """
+    import importlib.util
+    p = Path(__file__).resolve().parents[3] / "scripts" / "opverify.py"
+    if not p.is_file():
+        return None
+    try:
+        key = "_ops_opverify_tolerant"
+        mod = sys.modules.get(key)
+        if mod is None:
+            spec = importlib.util.spec_from_file_location(key, str(p))
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[key] = mod
+            spec.loader.exec_module(mod)
+        d = mod.parse_yaml(text)
+        return d if isinstance(d, (dict, list)) else None
+    except Exception:                                    # noqa: BLE001
+        return None
 
 
 def read_json(path, default=None):

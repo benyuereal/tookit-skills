@@ -4,7 +4,7 @@
 
 契约见 `engine/loop.py` 的 ADAPTER_AB：输出
     {"shape": {...}, "runs": [{"base_ms", "base_mad", "variants": [
-        {"tag", "ms", "mad", "delta_pct", "significant", "why", "maxdiff", "rel"}]}]}
+        {"tag", "ms", "mad", "delta_pct", "significant", "reason", "maxdiff", "rel"}]}]}
 
 **为什么要有通用版**：新建卡（op_bootstrap）以前只生成 contract/shapes/
 _common/SKILL/variants，没有 `bench/ab.py`，于是 `loop.py run` 直接拒绝
@@ -188,7 +188,7 @@ def main(argv=None):
             row["variants"].append({
                 "tag": tag, "ms": med, "mad": mad, "min_ms": vmin, "delta_pct": delta,
                 "significant": bool(sig),
-                "why": "Δ=%.2f%% vs base=%.4fms（3×MAD 判据）" % (delta or 0, bmed),
+                "reason": "Δ=%.2f%% vs base=%.4fms（3×MAD 判据）" % (delta or 0, bmed),
                 "maxdiff": None, "rel": None,
             })
             print("# %s @%s: %.4fms (%.4fx) Δ=%.2f%% sig=%s"

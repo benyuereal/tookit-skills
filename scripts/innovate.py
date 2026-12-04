@@ -706,7 +706,7 @@ def evaluate(innov: Dict[str, Any], signals: Dict[str, Dict[str, Any]],
         checks.append({
             "id": pc.get("id"), "statement": pc.get("statement"),
             "signal": sid, "value": val, "status": st,
-            "on_missing": how, "why": why,
+            "on_missing": how, "reason": why,
         })
         if st == "fail":
             blocked_by.append("%s：%s —— %s" % (pc.get("id"), pc.get("statement"), why))
@@ -838,12 +838,12 @@ def render_text(card: Dict[str, Any], catalog: Dict[str, Any], gate: dict,
             ",".join(r["target_bindings"]) or "-", _short(r["statement"], 110)))
         for c in r["preconditions"]:
             if c["status"] == "pass":
-                out.append("        前提 ✓ %s：%s" % (c["id"], _short(c["why"], 90)))
+                out.append("        前提 ✓ %s：%s" % (c["id"], _short(c["reason"], 90)))
             elif c["status"] == "fail":
                 out.append("        前提 ✗ %s：%s（%s）" % (
-                    c["id"], _short(c["statement"], 70), _short(c["why"], 90)))
+                    c["id"], _short(c["statement"], 70), _short(c["reason"], 90)))
             else:
-                out.append("        前提 ? %s：%s（缺证据）" % (c["id"], _short(c["why"], 100)))
+                out.append("        前提 ? %s：%s（缺证据）" % (c["id"], _short(c["reason"], 100)))
         me = r["math_equivalence"] or {}
         out.append("        等价性=%s：%s" % (
             me.get("mode") or "未写", _short(me.get("statement"), 120)))

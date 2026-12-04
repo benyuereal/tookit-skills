@@ -273,7 +273,7 @@ def report(cards, as_json=False):
     for card in cards:
         rows[card.name] = check_card(card)
     if as_json:
-        print(json.dumps({k: [{"item": i, "ok": o, "why": w} for i, o, w in v]
+        print(json.dumps({k: [{"item": i, "ok": o, "reason": w} for i, o, w in v]
                           for k, v in rows.items()}, ensure_ascii=False, indent=1))
         return rows
 

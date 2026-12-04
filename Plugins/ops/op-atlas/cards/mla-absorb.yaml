@@ -88,7 +88,7 @@ last_verdict:
       denominator:
         value: null
         source: constants.yaml:compute.bf16_gemm_peak_tf
-        why: 算力主导，分母用 compute 峰值
+        reason: 算力主导，分母用 compute 峰值
     decode:
       m: 1
       kind: bandwidth
@@ -97,7 +97,7 @@ last_verdict:
       denominator:
         value: null
         source: bw-ladder.yaml:2_read_only
-        why: 带宽主导，分母用纯读可达
+        reason: 带宽主导，分母用纯读可达
       measured: KV=32768/B=8 达 0.35 of 1724；短 KV 0.07~0.12
       baseline: flash_mla
   floor:

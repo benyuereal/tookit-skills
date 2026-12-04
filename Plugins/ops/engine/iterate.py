@@ -570,7 +570,7 @@ def _record_ref(path, rec):
         "tag": rec.get("tag"),
         "ts": rec.get("ts"),
         "decision": rec.get("decision"),
-        "why": rec.get("why"),
+        "reason": rec.get("reason"),
         "measure_mode": rec.get("measure_mode"),
         "impl": rec.get("impl"),
     }

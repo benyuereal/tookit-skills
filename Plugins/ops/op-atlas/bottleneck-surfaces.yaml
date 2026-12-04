@@ -21,15 +21,15 @@ bottlenecks:
     criterion: "TCC_MISS 求和 × 128B / 墙钟 ÷ 峰值带宽 ≥ 0.85"
     first_try:
       - id: fusion-boundary
-        why: 把相邻算子融进同一趟，省一次写+读
+        reason: 把相邻算子融进同一趟，省一次写+读
         cost: mid
         from_attribution: "TCC_MISS 偏高但 L2 命中不低 ⇒ 字节数本身是瓶颈"
       - id: precision-drop
-        why: bf16→fp8 让每次搬运承载更多元素
+        reason: bf16→fp8 让每次搬运承载更多元素
         cost: high
         from_attribution: "TCC_MISS × 128B 折算出的字节数 / 元素数 = 每元素字节数，大于 dtype 宽度"
       - id: layout-pack
-        why: 消掉读放大（sector 未用满）
+        reason: 消掉读放大（sector 未用满）
         cost: low
         from_attribution: "有用字节 / (sector 数 × 32B) < 1.0"
     dead_ends:
@@ -41,15 +41,15 @@ bottlenecks:
     criterion: "TCC_HIT/(TCC_HIT+TCC_MISS) < 0.6 且 HBM 未饱和"
     first_try:
       - id: table-miss
-        why: LUT 超过 L1 时改分块查表
+        reason: LUT 超过 L1 时改分块查表
         cost: low
         from_attribution: "TCC_HIT 低 + 请求数远大于有用行数"
       - id: layout-pack
-        why: 把随机访问改成连续 sector，提高每次 miss 的利用率
+        reason: 把随机访问改成连续 sector，提高每次 miss 的利用率
         cost: mid
         from_attribution: "TCC_MISS 高而 TCC_HIT 低 ⇒ miss 的颗粒度太细"
       - id: prefetch-depth
-        why: 深 prefetch 掩盖 miss 延迟
+        reason: 深 prefetch 掩盖 miss 延迟
         cost: low
         from_attribution: "TCP_TCP_TA_DATA_STALL_CYCLES 占 GRBM 比例高"
     dead_ends:
@@ -61,15 +61,15 @@ bottlenecks:
     criterion: "SQ_LDS_BANK_CONFLICT / SQ_INSTS_LDS 高于同形状已知高效实现 2× 以上"
     first_try:
       - id: cross-lane-fold
-        why: 用 ds_bpermute 代替 shared 中转
+        reason: 用 ds_bpermute 代替 shared 中转
         cost: mid
         from_attribution: "SQ_LDS_BANK_CONFLICT 高 + SQ_WAIT_INST_LDS 高"
       - id: layout-pack
-        why: 改 shared 里的排布（padding / swizzle）打散 bank
+        reason: 改 shared 里的排布（padding / swizzle）打散 bank
         cost: low
         from_attribution: "冲突集中在固定的 stride 上"
       - id: barrier-width
-        why: 缩窄同步范围，减少争用窗口
+        reason: 缩窄同步范围，减少争用窗口
         cost: mid
         from_attribution: "SQ_WAIT_INST_LDS 与 GRBM 比值高"
     dead_ends:
@@ -81,15 +81,15 @@ bottlenecks:
     criterion: "编译产物 scr > 0，或 arch_vgpr 接近上限且 CTA/CU 只有 1"
     first_try:
       - id: occupancy
-        why: 降低每线程 VGPR 需求，抬 CTA/CU
+        reason: 降低每线程 VGPR 需求，抬 CTA/CU
         cost: mid
         from_attribution: "geometry.arch_vgpr 接近 256 且 geometry.scr > 0"
       - id: tile-shape
-        why: 缩小 block_m 让累加器占用下降
+        reason: 缩小 block_m 让累加器占用下降
         cost: low
         from_attribution: "arch_vgpr × threads 超过每 CU 寄存器文件"
       - id: prefetch-depth
-        why: 把多级预取改成单级，省寄存器
+        reason: 把多级预取改成单级，省寄存器
         cost: low
         from_attribution: "spill 字节数随预取深度增加"
     dead_ends:
@@ -101,15 +101,15 @@ bottlenecks:
     criterion: "MFMA 占用低，且 (SQ_INSTS_VALU − MFMA)/MFMA 或 SQ_INSTS_LDS/MFMA 偏高"
     first_try:
       - id: cross-lane-fold
-        why: 减少每条 MMA 配的搬运指令
+        reason: 减少每条 MMA 配的搬运指令
         cost: mid
         from_attribution: "(SQ_INSTS_VALU − MFMA)/MFMA 高于参照实现 2×"
       - id: split-k
-        why: 拆开长依赖链，增加独立工作
+        reason: 拆开长依赖链，增加独立工作
         cost: mid
         from_attribution: "SQ_WAIT_INST_LDS 高但 LDS 不冲突"
       - id: pipeline-depth
-        why: 加深流水掩盖等待
+        reason: 加深流水掩盖等待
         cost: high
         from_attribution: "stall 集中在等待上一轮结果"
     dead_ends:
@@ -123,15 +123,15 @@ bottlenecks:
       且 SQ_WAIT_INST_LDS 与 SQ_LDS_BANK_CONFLICT 同时偏高，但 HBM 未饱和。
     first_try:
       - id: cross-lane-fold
-        why: 用 warp 内 shuffle（ds_bpermute / __shfl）代替跨 wave 的 shared 归约，去掉 block 级 barrier
+        reason: 用 warp 内 shuffle（ds_bpermute / __shfl）代替跨 wave 的 shared 归约，去掉 block 级 barrier
         cost: mid
         from_attribution: "SQ_WAIT_INST_LDS 高 + barrier 后 VMEM 空闲"
       - id: tile-shape
-        why: 让一行数据落在单个 wave 内（BLOCK ≤ 64×每线程元素），归约退化为 wave 内操作
+        reason: 让一行数据落在单个 wave 内（BLOCK ≤ 64×每线程元素），归约退化为 wave 内操作
         cost: low
         from_attribution: "GEOMETRY.wgr × wave_size 覆盖不了整行 ⇒ 必须跨 wave 归约"
       - id: pipeline-depth
-        why: 两行交错（一行归约时另一行在 load），用 ILP 盖住 barrier 停顿
+        reason: 两行交错（一行归约时另一行在 load），用 ILP 盖住 barrier 停顿
         cost: mid
         from_attribution: "归约等待期间 SQ_INSTS_VMEM 归零"
     dead_ends:

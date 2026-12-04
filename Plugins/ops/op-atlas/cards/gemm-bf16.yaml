@@ -177,7 +177,7 @@ last_verdict:
       denominator:
         value: null
         source: constants.yaml:compute.bf16_gemm_peak_tf
-        why: 达成率型，分母用对应精度的实测峰值
+        reason: 达成率型，分母用对应精度的实测峰值
     decode:
       m: 1
       kind: bandwidth
@@ -187,7 +187,7 @@ last_verdict:
       denominator:
         value: 1848
         source: bw-ladder.yaml 2_read_only（decode 只读权重）
-        why: decode M=1 时只读一遍权重，纯读路径，不用 1:1 的 1749
+        reason: decode M=1 时只读一遍权重，纯读路径，不用 1:1 的 1749
       measured: 'M=1: torch.mm bf16 67.0 µs, 权重 33.6MB ⇒ 501 GB/s ⇒ u=0.27；M=32: 77.6 µs u=0.23；M=128: 90.9 µs u=0.20'
       baseline: torch.mm（本卡 decode 下最强）
       all_sources_far_from_peak: true

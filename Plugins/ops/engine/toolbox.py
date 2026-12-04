@@ -517,7 +517,7 @@ def selfcheck(card=None):
         if not p.is_file():
             out["ok"] = False
             out["bad"].append({"id": t.get("id"), "path": str(p),
-                               "why": "脚本不存在"})
+                               "reason": "脚本不存在"})
             continue
         cmd = [_sys.executable, "-I", str(p), "--help"]
         try:
@@ -525,13 +525,13 @@ def selfcheck(card=None):
         except (subprocess.TimeoutExpired, OSError) as e:
             out["ok"] = False
             out["bad"].append({"id": t.get("id"), "path": str(p),
-                               "why": "%s: %s" % (type(e).__name__, e)})
+                               "reason": "%s: %s" % (type(e).__name__, e)})
             continue
         if r.returncode != 0:
             out["ok"] = False
             tail = ((r.stderr or r.stdout or "").strip().splitlines() or [""])[-1]
             out["bad"].append({"id": t.get("id"), "path": str(p),
-                               "why": "`--help` 退出码 %d" % r.returncode,
+                               "reason": "`--help` 退出码 %d" % r.returncode,
                                "rc": r.returncode, "tail": tail[:200]})
     return out
 

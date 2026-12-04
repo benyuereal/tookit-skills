@@ -131,8 +131,8 @@ def check_verification(doc):
                     probs.append("absorption[%d]（%s）absorb=true 但缺 %s"
                                  % (j, item, k))
         elif a["absorb"] is False:
-            if not a.get("why"):
-                probs.append("absorption[%d]（%s）absorb=false 但没说 why —— "
+            if not a.get("reason"):
+                probs.append("absorption[%d]（%s）absorb=false 但没说 reason —— "
                              "不吸收的理由必须留痕" % (j, item))
     return probs
 

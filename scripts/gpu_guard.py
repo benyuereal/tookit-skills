@@ -221,7 +221,7 @@ def main(argv=None):
 
     c, ok, why = check(a.card, settle=0 if a.no_settle else SETTLE_SECONDS)
     if a.json:
-        print(json.dumps({"card": c, "clean": ok, "why": why},
+        print(json.dumps({"card": c, "clean": ok, "reason": why},
                          ensure_ascii=False))
     else:
         print(("✓ HCU[%d] %s" % (c, why)) if ok else ("✗ " + why))

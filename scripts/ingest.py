@@ -82,7 +82,7 @@ def mk(f, i, line, kind, stage, metric, claimed=None, unit=None, **kw):
                                       if metric in ("bandwidth_gbs", "range_gbs") else [])
     for k in need:
         if d.get(k) in (None, ""):
-            d.setdefault("missing", {})[k] = "抽不到：%s" % (kw.get("why") or "该行缺少此列")
+            d.setdefault("missing", {})[k] = "抽不到：%s" % (kw.get("reason") or "该行缺少此列")
     d["human_pending"] = [h for h in HUMAN if h not in d]
     return d
 

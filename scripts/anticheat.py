@@ -81,7 +81,7 @@ def scan_forbidden(source):
             continue
         for pat, what, why in FORBIDDEN_PATTERNS:
             if pat.search(code):
-                hits.append({"line": i, "what": what, "why": why,
+                hits.append({"line": i, "what": what, "reason": why,
                              "code": code.strip()[:80]})
                 break
     return {"ok": not hits, "hits": hits,

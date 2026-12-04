@@ -88,7 +88,7 @@ last_verdict:
       denominator:
         source: bw-ladder.yaml:2_read_only
         value: null
-        why: decode 逐 token，读 gating_output 主导
+        reason: decode 逐 token，读 gating_output 主导
     prefill:
       kind: compute-bound
       m: pub-prefill-8192
@@ -98,7 +98,7 @@ last_verdict:
       denominator:
         source: constants.yaml:compute.bf16_gemm_peak_tf
         value: null
-        why: 大 M 时算力主导
+        reason: 大 M 时算力主导
   comparison:
     baseline: skillhub-gating
     baseline_role: competitor

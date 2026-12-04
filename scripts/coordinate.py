@@ -378,8 +378,8 @@ def coordinate(card: Path, max_rounds: int, implementer: Implementer,
                 break
             ok, why = implementer.implement(card, cand)
             log_step(card, {"ts": now(), "round": rnd, "action": "implement",
-                            "tag": cand.get("id"), "ok": ok, "why": why})
-            report["steps"].append({"round": rnd, "action": "implement", "ok": ok, "why": why})
+                            "tag": cand.get("id"), "ok": ok, "reason": why})
+            report["steps"].append({"round": rnd, "action": "implement", "ok": ok, "reason": why})
             emit_fn("  %s %s" % ("✓" if ok else "✗", why))
             if not ok:
                 report.update(status="blocked", reason="实现失败：%s" % why)

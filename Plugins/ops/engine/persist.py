@@ -29,7 +29,7 @@ skill 根当 attempt 传入）。`<卡>` 指 `Plugins/ops/skills/<card_name>`。
    没有该字段时用 `ts + tag + cand_ms` 兜底）。receipts 以文件名为键；
    base 历史以 `ts + base + ms` 为键；knowledge / overlay 只在严格更新时写。
 2. **失败必须显式**：任何一步写失败 → `ok=False` 且 `errors` 非空
-   （`errors` 是 `[{"what": 步骤, "why": 原因}]`），**不许静默跳过**。
+   （`errors` 是 `[{"what": 步骤, "reason": 原因}]`），**不许静默跳过**。
    调用方据此把本轮交付判 invalid。
 3. **写回后立刻读回验证**：`verify_readback()` 重新从仓库卡读账本 / base /
    overlay 等，证据落盘成 `<卡>/runs/persist/readback_<attempt>.json`。
@@ -324,7 +324,7 @@ def _step_ledger(ctx: dict) -> dict:
     if not sources:
         ctx["skipped"].append({
             "what": "ledger",
-            "why": "attempt 内没有账本（.artifacts/*/<卡>_*/runs/loop 与 <卡>/runs/loop 都为空）"})
+            "reason": "attempt 内没有账本（.artifacts/*/<卡>_*/runs/loop 与 <卡>/runs/loop 都为空）"})
         return {"status": "absent", "added": 0, "added_keys": [], "files": [],
                 "records_after": None}
 
@@ -395,7 +395,7 @@ def _step_ledger(ctx: dict) -> dict:
     if duplicate_total:
         ctx["skipped"].append({
             "what": "ledger",
-            "why": "%d 行记录因去重键命中被跳过（ts+tag+impl_sha256/cand_ms；"
+            "reason": "%d 行记录因去重键命中被跳过（ts+tag+impl_sha256/cand_ms；"
                    "含 .artifacts 主位置与卡内镜像的重复行）" % duplicate_total})
 
     # 写回后（或 dry-run 下假设写回后）账本总行数：读回验证要用
@@ -432,7 +432,7 @@ def _step_receipts(ctx: dict) -> dict:
     if not src_files:
         ctx["skipped"].append({
             "what": "receipts",
-            "why": "attempt 内没有收据（<卡>/runs/receipts/*.json 不存在）"})
+            "reason": "attempt 内没有收据（<卡>/runs/receipts/*.json 不存在）"})
         return {"status": "absent", "added": [], "skipped": [], "total": len(existing)}
 
     card_name = ctx["card_name"]
@@ -460,7 +460,7 @@ def _step_receipts(ctx: dict) -> dict:
     if skipped_names:
         ctx["skipped"].append({
             "what": "receipts",
-            "why": "%d 张收据已存在（按文件名去重）：%s"
+            "reason": "%d 张收据已存在（按文件名去重）：%s"
                    % (len(skipped_names), ", ".join(skipped_names))})
     if added:
         status = "would-write" if ctx["dry_run"] else "written"
@@ -477,7 +477,7 @@ def _step_knowledge(ctx: dict) -> dict:
     if not src.is_file():
         ctx["skipped"].append({
             "what": "knowledge",
-            "why": "attempt 内没有 knowledge/best_known.json"})
+            "reason": "attempt 内没有 knowledge/best_known.json"})
         upd = None
         if tgt.is_file():
             try:
@@ -506,7 +506,7 @@ def _step_knowledge(ctx: dict) -> dict:
     if tgt_bytes is not None and tgt_bytes == src_bytes:
         ctx["skipped"].append({
             "what": "knowledge",
-            "why": "与仓库内容一致（无需写）"})
+            "reason": "与仓库内容一致（无需写）"})
         return {"status": "no-op", "wrote": False, "updated": tgt_updated or src_updated}
 
     if tgt_bytes is not None:
@@ -514,7 +514,7 @@ def _step_knowledge(ctx: dict) -> dict:
         if not newer:
             ctx["skipped"].append({
                 "what": "knowledge",
-                "why": "attempt updated=%r 不晚于仓库 updated=%r（只在更新时写）"
+                "reason": "attempt updated=%r 不晚于仓库 updated=%r（只在更新时写）"
                        % (src_updated, tgt_updated)})
             return {"status": "stale", "wrote": False,
                     "updated": tgt_updated or src_updated}
@@ -1012,7 +1012,7 @@ def _register_champion_in_common(ctx: dict, tag: str, impl_file: str,
     if text is None:
         ctx["skipped"].append({
             "what": "champion_registry",
-            "why": "目标卡与 attempt 卡都没有 _common.py，无法注册变体 %r"
+            "reason": "目标卡与 attempt 卡都没有 _common.py，无法注册变体 %r"
                    "（源码 / variants 注册文件照写）" % tag})
         return {"status": "absent", "changes": [], "backup": None,
                 "path": str(tgt), "base_from": None}
@@ -1021,9 +1021,9 @@ def _register_champion_in_common(ctx: dict, tag: str, impl_file: str,
     except PersistError as e:
         ctx["skipped"].append({
             "what": "champion_registry",
-            "why": "自动追加 _common.py 失败（%s）—— 源码与 variants 已落盘，"
+            "reason": "自动追加 _common.py 失败（%s）—— 源码与 variants 已落盘，"
                    "_common.py 未改（请人工注册变体）" % e})
-        return {"status": "skipped", "changes": [], "why": str(e),
+        return {"status": "skipped", "changes": [], "reason": str(e),
                 "path": str(tgt), "base_from": base_from}
     if not changes:
         return {"status": "no-op", "changes": [], "path": str(tgt),
@@ -1054,10 +1054,10 @@ def _champion_pipeline(ctx: dict, tag: str, base_doc: dict) -> dict:
         # 或源码没落在 attempt 里。只记 skipped，绝不能拖垮整轮 persist。
         ctx["skipped"].append({
             "what": "champion",
-            "why": "找不到冠军源码 %r（查过 attempt 的 scripts/ baselines/ 与 "
+            "reason": "找不到冠军源码 %r（查过 attempt 的 scripts/ baselines/ 与 "
                    "_common.py::_load_%s）—— 变体持久化跳过，不影响其它写回"
                    % (tag, _tag_suffix(tag))})
-        return {"status": "skipped", "tag": tag, "why": "找不到冠军源码",
+        return {"status": "skipped", "tag": tag, "reason": "找不到冠军源码",
                 "ms": ms, "source": None}
 
     src = found["path"]
@@ -1137,14 +1137,14 @@ def _persist_champion_variant(ctx: dict, base_doc: dict) -> dict:
     if not tag:
         ctx["skipped"].append({
             "what": "champion",
-            "why": "base.json 没有 base/source_tag，无法定位冠军变体源码"})
-        return {"status": "skipped", "tag": None, "why": "base.json 没有冠军 tag"}
+            "reason": "base.json 没有 base/source_tag，无法定位冠军变体源码"})
+        return {"status": "skipped", "tag": None, "reason": "base.json 没有冠军 tag"}
     try:
         return _champion_pipeline(ctx, tag, base_doc)
     except (PersistError, OSError) as e:
         ctx["errors"].append({"what": "champion",
-                              "why": "冠军变体持久化失败：%s" % e})
-        return {"status": "error", "tag": tag, "why": str(e)}
+                              "reason": "冠军变体持久化失败：%s" % e})
+        return {"status": "error", "tag": tag, "reason": str(e)}
 
 
 def _load_brief_script(repo: Path):
@@ -1179,7 +1179,7 @@ def _step_brief(ctx: dict) -> dict:
     if not target.is_file():
         ctx["skipped"].append({
             "what": "brief",
-            "why": "卡里没有 knowledge/brief.md（简报是人立的资产，不自动新建）"})
+            "reason": "卡里没有 knowledge/brief.md（简报是人立的资产，不自动新建）"})
         return {"status": "absent", "wrote": False, "lines": None}
 
     mod = _load_brief_script(ctx["repo_root"])
@@ -1195,20 +1195,20 @@ def _step_brief(ctx: dict) -> dict:
     except Exception as e:                        # noqa: BLE001
         ctx["warnings"].append("简报刷新抛异常（不影响本轮写回）：%s: %s"
                                % (type(e).__name__, e))
-        return {"status": "error", "wrote": False, "why": str(e), "lines": None}
+        return {"status": "error", "wrote": False, "reason": str(e), "lines": None}
 
     if not res.get("ok"):
-        why = "; ".join(str(x.get("why")) for x in (res.get("errors") or [])) \
+        why = "; ".join(str(x.get("reason")) for x in (res.get("errors") or [])) \
             or "unknown"
         ctx["warnings"].append("简报刷新未完成（不影响本轮写回）：%s" % why)
         return {"status": res.get("status") or "error", "wrote": False,
-                "why": why, "lines": res.get("lines")}
+                "reason": why, "lines": res.get("lines")}
 
     after = _read_bytes(target, "仓库 brief")
     wrote = after != before
     if not wrote:
         ctx["skipped"].append({"what": "brief",
-                               "why": "auto 区已是最新（逐字节相同）"})
+                               "reason": "auto 区已是最新（逐字节相同）"})
     return {"status": "written" if wrote else "no-op", "wrote": wrote,
             "lines": res.get("lines")}
 
@@ -1255,7 +1255,7 @@ def _step_base(ctx: dict) -> dict:
     if not candidates:
         ctx["skipped"].append({
             "what": "base",
-            "why": "attempt 内没有 .artifacts/*/<卡>_*/runs/loop/base.json（本轮没晋升）"})
+            "reason": "attempt 内没有 .artifacts/*/<卡>_*/runs/loop/base.json（本轮没晋升）"})
         tgt_doc = _load_json(tgt, "仓库 base.json") if tgt.is_file() else None
         return {"status": "absent", "wrote": False,
                 "base": (tgt_doc or {}).get("base"),
@@ -1280,7 +1280,7 @@ def _step_base(ctx: dict) -> dict:
         if not newer:
             ctx["skipped"].append({
                 "what": "base",
-                "why": "仓库 base.json ts=%r 不早于 attempt ts=%r（不倒退）"
+                "reason": "仓库 base.json ts=%r 不早于 attempt ts=%r（不倒退）"
                        % ((tgt_doc or {}).get("ts"), src_doc.get("ts"))})
             return {"status": "repo-newer", "wrote": False,
                     "base": (tgt_doc or {}).get("base"),
@@ -1306,7 +1306,7 @@ def _step_base(ctx: dict) -> dict:
     else:
         ctx["skipped"].append({
             "what": "baseline_history",
-            "why": "同一晋升（ts=%r base=%r）已在历史里" % (entry.get("ts"), entry.get("base"))})
+            "reason": "同一晋升（ts=%r base=%r）已在历史里" % (entry.get("ts"), entry.get("base"))})
 
     # B4：晋升成功 → 冠军变体源码持久化（找不到源码只 skipped，base 写回照旧成功）
     champion = _persist_champion_variant(ctx, src_doc)
@@ -1325,7 +1325,7 @@ def _step_overlay(ctx: dict) -> dict:
     if not src.is_file():
         ctx["skipped"].append({
             "what": "overlay",
-            "why": "attempt 内没有 <卡>/runs/advance/overlay.yaml"})
+            "reason": "attempt 内没有 <卡>/runs/advance/overlay.yaml"})
         tgt_bytes = _read_bytes(tgt, "仓库 overlay") if tgt.is_file() else None
         return {"status": "absent", "wrote": False, "sha256": _sha256(tgt_bytes) if tgt_bytes else None,
                 "updated_at": _overlay_updated_at(tgt, required=False)}
@@ -1352,7 +1352,7 @@ def _step_overlay(ctx: dict) -> dict:
         tgt_updated = (tgt_doc or {}).get("updated_at") if isinstance(tgt_doc, dict) else None
 
     if tgt_bytes is not None and src_bytes == tgt_bytes:
-        ctx["skipped"].append({"what": "overlay", "why": "与仓库内容一致（无需写）"})
+        ctx["skipped"].append({"what": "overlay", "reason": "与仓库内容一致（无需写）"})
         return {"status": "no-op", "wrote": False,
                 "sha256": _sha256(tgt_bytes), "updated_at": tgt_updated or src_updated}
 
@@ -1362,7 +1362,7 @@ def _step_overlay(ctx: dict) -> dict:
         if not newer:
             ctx["skipped"].append({
                 "what": "overlay",
-                "why": "attempt updated_at=%r 不晚于仓库 updated_at=%r（保留最晚那份）"
+                "reason": "attempt updated_at=%r 不晚于仓库 updated_at=%r（保留最晚那份）"
                        % (src_updated, tgt_updated)})
             return {"status": "stale", "wrote": False,
                     "sha256": _sha256(tgt_bytes),
@@ -1660,14 +1660,14 @@ def _run_step(report: dict, name: str, fn, ctx: dict) -> None:
     try:
         report["detail"][name] = fn(ctx)
     except PersistError as e:
-        report["errors"].append({"what": name, "why": str(e)})
+        report["errors"].append({"what": name, "reason": str(e)})
         report["detail"][name] = {"status": "error"}
     except OSError as e:
-        report["errors"].append({"what": name, "why": "IO 失败：%s" % e})
+        report["errors"].append({"what": name, "reason": "IO 失败：%s" % e})
         report["detail"][name] = {"status": "error"}
     except Exception as e:                                     # noqa: BLE001
         report["errors"].append(
-            {"what": name, "why": "未预期异常 %s: %s" % (type(e).__name__, e)})
+            {"what": name, "reason": "未预期异常 %s: %s" % (type(e).__name__, e)})
         report["detail"][name] = {"status": "error"}
 
 
@@ -1688,8 +1688,8 @@ def persist_attempt(attempt_dir, card_name, *, dry_run=False, repo_root=None) ->
       "ok": bool,                       # False ⇒ 至少一步写失败（errors 非空）
       "written": {"ledger": n, "receipts": n, "knowledge": bool,
                    "base": bool, "history": n, "overlay": bool},
-      "skipped": [{"what": ..., "why": ...}],   # 幂等跳过的要能看见
-      "errors": [{"what": ..., "why": ...}],    # 显式失败
+      "skipped": [{"what": ..., "reason": ...}],   # 幂等跳过的要能看见
+      "errors": [{"what": ..., "reason": ...}],    # 显式失败
       "readback": {"ledger_n": ..., "base_variant": ..., "overlay": bool, ...},
       "detail": {步骤: 详情}, "artifact_dirs": [...],
     }
@@ -1712,7 +1712,7 @@ def persist_attempt(attempt_dir, card_name, *, dry_run=False, repo_root=None) ->
         "warnings": [],
         # 读回结果：**任何返回路径**都带这几个键（调用方不用做 None 判断）
         "readback": {"ok": None, "ledger_n": None, "base_variant": None,
-                     "overlay": False, "evidence": None, "why": []},
+                     "overlay": False, "evidence": None, "reason": []},
         "detail": {},
     }
 
@@ -1728,7 +1728,7 @@ def persist_attempt(attempt_dir, card_name, *, dry_run=False, repo_root=None) ->
         skill = _find_skill_dir(root)
         card_base = Path(repo_root) if repo_root is not None else _repo_root()
     except PersistError as e:
-        report["errors"].append({"what": "args", "why": str(e)})
+        report["errors"].append({"what": "args", "reason": str(e)})
         report["ok"] = False
         report["finished_at"] = _now()
         return report
@@ -1739,7 +1739,7 @@ def persist_attempt(attempt_dir, card_name, *, dry_run=False, repo_root=None) ->
     if not card_dir.is_dir():
         report["errors"].append({
             "what": "card_dir",
-            "why": "仓库卡目录不存在：%s（写回目标必须是已存在的真实卡）" % card_dir})
+            "reason": "仓库卡目录不存在：%s（写回目标必须是已存在的真实卡）" % card_dir})
         report["ok"] = False
         report["finished_at"] = _now()
         return report
@@ -1763,7 +1763,7 @@ def persist_attempt(attempt_dir, card_name, *, dry_run=False, repo_root=None) ->
     try:
         ctx["artifact_dirs"] = _artifact_card_dirs(skill, card_name)
     except PersistError as e:
-        report["errors"].append({"what": "discover", "why": str(e)})
+        report["errors"].append({"what": "discover", "reason": str(e)})
         ctx["artifact_dirs"] = []
     report["artifact_dirs"] = [str(d) for d in ctx["artifact_dirs"]]
 
@@ -1814,18 +1814,18 @@ def persist_attempt(attempt_dir, card_name, *, dry_run=False, repo_root=None) ->
                 "evidence": str(ev_path),
                 "expected": expected,
                 "missing": rb.get("missing") or [],
-                "why": rb.get("errors") or [],
+                "reason": rb.get("errors") or [],
             }
             if not rb.get("ok"):
                 report["errors"].append({
                     "what": "readback",
-                    "why": "读回验证失败：%s" % ((rb.get("missing") or [])
+                    "reason": "读回验证失败：%s" % ((rb.get("missing") or [])
                                               + (rb.get("errors") or []))})
         except (PersistError, OSError) as e:
-            report["errors"].append({"what": "readback", "why": str(e)})
+            report["errors"].append({"what": "readback", "reason": str(e)})
             report["readback"] = {"ok": False, "ledger_n": None, "base_variant": None,
                                   "overlay": False, "evidence": None,
-                                  "why": [str(e)]}
+                                  "reason": [str(e)]}
 
     report["ok"] = not report["errors"]
     report["finished_at"] = _now()

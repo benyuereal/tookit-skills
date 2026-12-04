@@ -17,7 +17,7 @@ rules:
     statement: >
       性能结论必须对「也在做同一件优化过的活」的基线上算；
       不许对 torch 参考实现、fp32 分步拼接、来源不明历史数字算加速比。
-    why: >
+    reason: >
       2026-11-23 我们用「triton 融合 vs torch 三段式」算出 3.65×，
       这个数在工程上等于零——torch 三段式是未优化的参考实现。
       24 张卡里 19 张「有数但没优化」，根子就在这里。
@@ -36,7 +36,7 @@ rules:
     statement: >
       卡片必须声明该算子的访存契约：读几份输入、写几份输出、几趟访存。
       跨实现比较前必须断言双方契约一致。
-    why: >
+    reason: >
       2026-11-23 我们「快 1.18×」是假的——因为 lightop 写 2 份输出（268MB），
       我们只写 1 份（201MB），**少干 1/3 的活**。
       variants.yaml 里早写了「会原地改写」，但只说了改写、没说输出几份；
@@ -57,7 +57,7 @@ rules:
       measured 卡必须给出 next_probe，且 surface=none 只允许在「已证伪所有结构变换」时使用，
       并必须带 falsifier（换哪种实现能推翻这个结论）。
       只调 tile / occupancy / num_warps 不算深度优化。
-    why: >
+    reason: >
       2026-11-23 我在 rmsnorm 上试了 cross-lane-fold 后判死并标 at_floor，
       后来发现 tilelang 能做到 0.82（我做到 0.78）——**那是 triton 的 codegen 上限，
       不是方法极限**。没有 falsifier 的「到顶」结论，等于把工具限制记成物理规律。

@@ -298,7 +298,7 @@ def probe_xcompute_tools():
         "equivalents": {
             "sqtt": {
                 "exists": False,
-                "why": "本机无 sqtt* 可执行文件/库（find /opt /usr/local /workspace = 0）",
+                "reason": "本机无 sqtt* 可执行文件/库（find /opt /usr/local /workspace = 0）",
                 "equivalent": "rocprofv2 --plugin att",
                 "equivalent_path": "/opt/dtk/rocprofiler/lib/rocprofiler/libatt_plugin.so",
                 "entry": "python3 -I scripts/rocprof_trace.py --mode att",
@@ -310,7 +310,7 @@ def probe_xcompute_tools():
             "xcompute_sections": {
                 "exists": False,
                 "equivalent": None,
-                "why": "section 视图（speed_of_light/memory_workload/occupancy）是分析侧 GUI，"
+                "reason": "section 视图（speed_of_light/memory_workload/occupancy）是分析侧 GUI，"
                        "本机没有；ATT 回答的是指令执行流，不是 section 归因",
                 "partial": ["python3 -I scripts/rocprof_trace.py --mode kernel-trace",
                             "python3 -I scripts/pmc_counters.py --list",
@@ -499,7 +499,7 @@ def _unavailable_pmc_evidence(card_dir, probe, ts):
     return {
         "schema": 1, "kind": "pmc", "status": "explicit_unavailable",
         "tool": None, "tool_path": None,
-        "why": probe.get("available") and "unknown" or
+        "reason": probe.get("available") and "unknown" or
                "本机没有可用的 PMC 采集工具（hipprof / rocprof 都探测不到或不可执行）",
         "probe": probe,
         "card": os.path.basename(os.path.abspath(card_dir)) if card_dir else None,
@@ -596,7 +596,7 @@ def collect_pmc(card, *, device=None, kernel_cmd=None, timeout=1200, iters=8,
     # ---- 失败也要留证据（不静默）-----------------------------------------
     if not csvs:
         base.update({"status": "collect_failed",
-                     "why": "工具没产出 CSV（检查 --pmc-type 支持与权限）",
+                     "reason": "工具没产出 CSV（检查 --pmc-type 支持与权限）",
                      "evidence_path": evidence_path})
         if write:
             _write_json(evidence_path, base)
@@ -606,7 +606,7 @@ def collect_pmc(card, *, device=None, kernel_cmd=None, timeout=1200, iters=8,
     # 只保留非空 CSV，取最大的一份（hipprof 可能同时落几种表）
     nonempty = [p for p in csvs if os.path.getsize(p) > 0]
     if not nonempty:
-        base.update({"status": "collect_failed", "why": "CSV 存在但 0 字节",
+        base.update({"status": "collect_failed", "reason": "CSV 存在但 0 字节",
                      "evidence_path": evidence_path})
         if write:
             _write_json(evidence_path, base)
@@ -617,7 +617,7 @@ def collect_pmc(card, *, device=None, kernel_cmd=None, timeout=1200, iters=8,
     hits = [s for s in TOOL_SIGNATURES.get(tool, ()) if s in (log or "")]
     if not hits:
         base.update({"status": "collector_unverified",
-                     "why": "工具日志里找不到工具签名 %s ⇒ CSV 来路不可核验，"
+                     "reason": "工具日志里找不到工具签名 %s ⇒ CSV 来路不可核验，"
                             "拒绝写 collected（这是防假 CSV 的硬闸门）"
                             % (TOOL_SIGNATURES.get(tool),),
                      "source_csv": csv_path,
@@ -738,7 +738,7 @@ def collect_xcompute(card, *, device=None, kernel_cmd=None, timeout=1200,
             "card": os.path.basename(card_dir), "device": None if device is None else str(device),
             "host": os.uname().nodename if hasattr(os, "uname") else None,
             "probe": probe,
-            "why": probe["why_unavailable"],
+            "reason": probe["why_unavailable"],
             "impact": "XCompute 的 section 视图（speed_of_light / compute_workload / "
                       "memory_workload / occupancy / scheduler_statistics）**无法产出**；"
                       "本仓的 PMC 证据链改走 hipprof（scripts/pmc_tools.py collect）",
@@ -994,7 +994,7 @@ def main(argv=None):
         else:
             print("XCompute 证据：%s" % ev["evidence_path"])
             print("  status=%s tool=%s" % (ev["status"], ev["tool"]))
-            print("  why=%s" % ev["why"])
+            print("  why=%s" % ev["reason"])
         return 0 if ev["status"] == "collected" else 3
     if a.cmd == "apply-roofline":
         res = apply_pmc_to_roofline(a.card, shape=a.shape)

@@ -386,7 +386,7 @@ def classify_bound(flops, bytes_moved, precision="bf16", pattern="rw_2to1",
         which, why = "both", "AI=%.1f 落在 ridge=%.1f 的 ±15%% 灰区 ⇒ 两条腿都可能顶到" % (
             ai, ridge)
     return {"ai_flops_per_byte": round(ai, 2), "ridge": r,
-            "primary_metric": which, "why": why,
+            "primary_metric": which, "reason": why,
             "report": (["MBU"] if which == "MBU" else
                        ["MFU"] if which == "MFU" else ["MFU", "MBU"])}
 

@@ -10,7 +10,7 @@ agent 每轮都会重踩已证死路（真臂实测：tile 扫描、压寄存器
 这份记忆是「有状态优化」的最小载体：方法 id + 参数 + 判定 + 证据路径。
 不落进卡里，下一轮（或下一条臂）就只能从零开始重试。
 
-## Schema（严格照 `docs/WORKFLOW-FIX-PLAN.md` §2 B1）
+## Schema（严格照 `docs/archive/WORKFLOW-FIX-PLAN.md` §2 B1）
 
     {"schema": 1,
      "entries": [{"scope": "card|global",

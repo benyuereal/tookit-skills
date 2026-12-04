@@ -109,7 +109,7 @@ def plan_doc(what):
     return {
         "what": what,
         "layers": [
-            {"id": lid, "desc": desc, "why": why, "cmd": "", "expect": "crash"}
+            {"id": lid, "desc": desc, "reason": why, "cmd": "", "expect": "crash"}
             for lid, desc, why in CANONICAL_LAYERS
         ],
         "note": "x".replace("x", ""),

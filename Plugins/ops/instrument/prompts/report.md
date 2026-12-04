@@ -94,7 +94,7 @@ report.md — loop.py 报告渲染模板（`write_report` 落盘 / `cmd_report` 
 ## 6. 引擎判定
 
 - `decision` = **{{decision}}**
-- 理由：{{why}}
+- 理由：{{reason}}
 
 ## 7. 依据（工具输出）
 

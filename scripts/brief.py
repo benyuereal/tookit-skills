@@ -676,7 +676,7 @@ def _pick_task_dir_with_extra(dirs, card: Path, allow_single=False):
     """
     cand = list(dirs)
     if not cand:
-        return [], {"picked": None, "why": None, "hint": None, "hint_src": None,
+        return [], {"picked": None, "reason": None, "hint": None, "hint_src": None,
                     "with_must_beat": [], "n_candidates": 0, "n_relevant": 0,
                     "n_ignored": 0}
     hint, hint_src = _task_hint_from_card(card)
@@ -686,7 +686,7 @@ def _pick_task_dir_with_extra(dirs, card: Path, allow_single=False):
         doc = _load_json(d / "definition.json")
         mb = doc.get("must_beat") if isinstance(doc, dict) else None
         return [d], {"picked": str(d),
-                     "why": "--tasks-root 只给了这一道题（显式指名，不判相关性）",
+                     "reason": "--tasks-root 只给了这一道题（显式指名，不判相关性）",
                      "hint": hint, "hint_src": hint_src,
                      "with_must_beat": ([str(d)]
                                         if isinstance(mb, dict) and mb else []),
@@ -1365,7 +1365,7 @@ def update_card(card_dir, repo_root=None, extra_roots=None) -> dict:
         if not target.is_file():
             out["status"] = "absent"
             out["ok"] = False
-            out["errors"].append({"what": "brief", "why": "卡里没有 knowledge/brief.md"})
+            out["errors"].append({"what": "brief", "reason": "卡里没有 knowledge/brief.md"})
             return out
         ctx = build_ctx(card, extra_roots)
         before = insert_missing_sections(_read_text(target))
@@ -1376,7 +1376,7 @@ def update_card(card_dir, repo_root=None, extra_roots=None) -> dict:
             out["ok"] = False
             out["status"] = "manual_changed"
             out["errors"].append({"what": "brief",
-                                  "why": "渲染改动了人工区（拒绝写入）"})
+                                  "reason": "渲染改动了人工区（拒绝写入）"})
             return out
         if out["lines"] > LINE_LIMIT:
             out["ok"] = False
@@ -1385,7 +1385,7 @@ def update_card(card_dir, repo_root=None, extra_roots=None) -> dict:
             # 「没变化」与「想写但写不了」。
             out["status"] = "over_limit"
             out["errors"].append({"what": "brief",
-                                  "why": "渲染结果 %d 行 > 上限 %d"
+                                  "reason": "渲染结果 %d 行 > 上限 %d"
                                          % (out["lines"], LINE_LIMIT)})
             return out
         if out["lines"] > LINE_LIMIT - MANUAL_HEADROOM:
@@ -1400,7 +1400,7 @@ def update_card(card_dir, repo_root=None, extra_roots=None) -> dict:
     except (OSError, ValueError) as e:
         out["ok"] = False
         out["status"] = "error"
-        out["errors"].append({"what": "brief", "why": "%s: %s" % (type(e).__name__, e)})
+        out["errors"].append({"what": "brief", "reason": "%s: %s" % (type(e).__name__, e)})
     return out
 
 
@@ -1461,7 +1461,7 @@ def main(argv=None) -> int:
     pick = ctx.get("must_beat_pick")
     if pick and pick.get("picked"):
         print("INFO must_beat 选题目录：%s（依据：%s）"
-              % (pick["picked"], pick["why"]), file=sys.stderr)
+              % (pick["picked"], pick["reason"]), file=sys.stderr)
         if pick.get("hint"):
             print("      卡自己的证据指向 %s（%s）" % (pick["hint"], pick["hint_src"]),
                   file=sys.stderr)

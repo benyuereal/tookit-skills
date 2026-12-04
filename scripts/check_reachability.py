@@ -72,7 +72,7 @@ def _plan(card: Path, env=None):
             else:
                 os.environ[k] = str(v)
         p = ns.plan_next(card)
-        return p.get("action"), p.get("task_type"), str(p.get("why") or "")[:120]
+        return p.get("action"), p.get("task_type"), str(p.get("reason") or "")[:120]
     except Exception as e:  # noqa: BLE001
         return "EXC", type(e).__name__, str(e)[:120]
     finally:

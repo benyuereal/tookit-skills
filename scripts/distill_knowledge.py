@@ -222,7 +222,7 @@ def _ledger_refuted(recs: list) -> list:
         if rec.get("falsified") is not True:
             continue
         seen.add(d)
-        out.append({"direction": d, "why": str(rec.get("why") or ""),
+        out.append({"direction": d, "reason": str(rec.get("reason") or ""),
                     "source": "ledger", "ts": rec.get("ts")})
     return out
 

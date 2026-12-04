@@ -114,7 +114,7 @@ def record_failure(card, *, phase, plan, why) -> dict:
     fps = list(c.get("failed_plans") or [])
     key = (str(plan or "").strip())[:120]
     if key and not any(str(x.get("plan") or "").strip()[:120] == key for x in fps):
-        fps.append({"plan": key, "why": str(why or "")[:200],
+        fps.append({"plan": key, "reason": str(why or "")[:200],
                     "at": time.strftime("%Y-%m-%dT%H:%M:%S")})
         c["failed_plans"] = fps[-20:]      # 只留最近 20 条
     # ★ MAX_RETRY 真生效：同一 phase 失败太多次 → 标记卡住（给人/agent 看的信号）
@@ -139,20 +139,6 @@ def _n_files(d: Path, pat="*") -> int:
         return sum(1 for _ in d.glob(pat)) if d.is_dir() else 0
     except OSError:
         return 0
-
-
-def _newest_mtime(d: Path, pat="*") -> float:
-    best = 0.0
-    try:
-        if d.is_dir():
-            for f in d.glob(pat):
-                try:
-                    best = max(best, f.stat().st_mtime)
-                except OSError:
-                    pass
-    except OSError:
-        pass
-    return best
 
 
 def _records(card) -> list:
@@ -240,7 +226,7 @@ def _plan_phase(card) -> dict | None:
         if not ph:
             return None
         return {"phase": ph, "task_type": tt,
-                "why": str(plan.get("why") or "")[:160],
+                "reason": str(plan.get("reason") or "")[:160],
                 "cmd": str(plan.get("cmd") or "")[:120],
                 "blocked_by": list(plan.get("blocked_by") or [])}
     except Exception:                                 # noqa: BLE001
@@ -256,7 +242,7 @@ def derive_phase(card) -> dict:
       ablate|isa|paired|claim|promote→ABLATING / deliver|sediment→DELIVER
 
     `plan_next` 不可用时降级为「从产物推断」（下面的 all_phases）。
-    返回 {"phase", "why", "evidence", "all_phases", "authority"}
+    返回 {"phase", "reason", "evidence", "all_phases", "authority"}
     """
     card = Path(card)
     recs = _records(card)
@@ -319,7 +305,7 @@ def derive_phase(card) -> dict:
     # ── 真源：plan_next 说下一步做什么，就说明当前在哪个阶段 ──
     _pp = _plan_phase(card)
     if _pp:
-        return {"phase": _pp["phase"], "why": _pp["why"],
+        return {"phase": _pp["phase"], "reason": _pp["reason"],
                 "authority": "plan_next:%s" % _pp["task_type"],
                 "task_type": _pp["task_type"], "cmd": _pp["cmd"],
                 "blocked_by": _pp["blocked_by"],
@@ -329,7 +315,7 @@ def derive_phase(card) -> dict:
 
     # ── 降级：plan_next 不可用时，从产物推断 ──
     cur = next((s for s in steps if not s["done"]), steps[-1])
-    return {"phase": cur["phase"], "why": cur["evidence"],
+    return {"phase": cur["phase"], "reason": cur["evidence"],
             "authority": "products(降级)",
             "evidence": {"best_ms": best, "must_beat": must,
                          "n_records": len(recs),
@@ -388,7 +374,7 @@ def failed_plans_text(card, limit=3) -> str:
         parts = []
         for f in fps:
             p = str(f.get("plan") or "")[:40]
-            w = str(f.get("why") or "")[:30]
+            w = str(f.get("reason") or "")[:30]
             parts.append("%s（%s）" % (p, w) if w else p)
         return "别再试     " + " / ".join(parts)
     except Exception:                                 # noqa: BLE001

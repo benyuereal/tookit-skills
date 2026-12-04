@@ -76,7 +76,7 @@ card_io = _engine("card")
 floor_io = _engine("floor")
 # 记账入口：纯数据结构、replan、overlay、progress 都在 engine/ledger.py。
 # 本文件只留「编排」——它读模块级 SURFACES_PATH（测试 monkeypatch 的那个名字），
-# 搬走会让补丁静默失效，见 run_advance 的说明。
+# 搬走会让补丁静默失效，见 advance 的说明。
 _ledger = _engine("ledger")
 
 # 进度文件 / stage 语义 / overlay 命名定义在 engine/ledger.py（与 explore 共用）。
@@ -186,7 +186,7 @@ def build_plan(card, ledger=None):
 
     **只在这里读 SURFACES_PATH**：测试用 monkeypatch 把它指到临时文件，
     所以"从哪读 surfaces"这个知识必须留在本模块（这也是 build_plan 没搬进
-    engine 的唯一原因，见 run_advance 的说明）。纯排序逻辑在 ledger.build_plan。
+    engine 的唯一原因，见 advance 的说明）。纯排序逻辑在 ledger.build_plan。
     """
     cands, _src = _load_candidates_via_loop(card)
     return _ledger.build_plan(cands, load_surfaces(), ledger=ledger)
@@ -270,17 +270,17 @@ def gate(cands, card, runner):
     for c in cands:
         if not c.precondition_check:
             passed.append(c)
-            log.append({"id": c.id, "check": None, "ok": True, "why": "无 precondition_check"})
+            log.append({"id": c.id, "check": None, "ok": True, "reason": "无 precondition_check"})
             continue
         cmd = _subst_check(c.precondition_check, card, cid, results_rel)
         if cmd is None:
             log.append({"id": c.id, "check": c.precondition_check, "ok": False,
-                        "why": "unrunnable：占位符无法落地"})
+                        "reason": "unrunnable：占位符无法落地"})
             continue
         rc, out = runner.precondition(cmd, cwd=REPO_ROOT)
         ok = (rc == 0)
         log.append({"id": c.id, "check": cmd, "ok": ok, "rc": rc,
-                    "why": "" if ok else "precondition 未通过 (rc=%d)" % rc})
+                    "reason": "" if ok else "precondition 未通过 (rc=%d)" % rc})
         if ok:
             passed.append(c)
     return passed, log
@@ -417,7 +417,7 @@ def write_frontier(card, records, tags, *, round_no=None, tag_to_candidate=None)
             "speedup_vs_champion": speedup,
             "decision": dec,
             "state": f.get("state"),
-            "why": why,
+            "reason": why,
             "champion_tag": champ_tag or None,
             "champion_ms": champ_ms,
             "delta_vs_champion_ms": f.get("delta_vs_champion_ms"),
@@ -548,33 +548,106 @@ def _shape_of(card):
     return {}
 
 
+# forge 的模板都是 `scripts/templates/hip_fused.hip` 这一族「融合残差行内归约」的
+# 库形态实现（y = w*(x+r)*rsqrt(mean((x+r)^2)+eps)）。只有半精度行内归约类算子
+# 能用它；给 MoE / GEMM 卡套这个模板会生成一个**语义完全不同的 kernel**，
+# 而且编译、体检、登记全都会通过 —— 这正是「能跑但算错」那一类。
+#
+# 契约 math 文本 → 模板可套性的判据。**用关键词而不是卡名**：卡名可以随便改，
+# 而 `contract.yaml::math` 是算子语义的唯一真源（bootstrap 与 gate 都读它）。
+# 只认「行内归约 + 逐元素乘」这一族；匹配不上就**拒绝造**（不猜、不硬塞）。
+_FORGE_MATH_HINTS = ("mean(", "sqrt(", "rsqrt(", "rmsnorm", "layernorm")
+
+
+def _forger_template_applicable(card):
+    """判断卡的算术语义是否能被 forge 的模板表达。返回 (ok, reason)。
+
+    读 `contract.yaml::math`。**分三种情况**：
+      · 契约文件读不到（合成卡/最小夹具）→ 无法判定 ⇒ 放行（保留旧行为，
+        不因为缺一份文件就把整个 forge 判死；真卡都带 contract.yaml）；
+      · math 存在但是占位（空 / `moe` / `TODO…`）→ 无法确认能表达 ⇒ 拒绝；
+      · math 是具体公式但与「行内归约/逐元素」无关 ⇒ 拒绝（套模板会算错）。
+    """
+    try:
+        contract = card_io.load_contract(card)
+    except Exception:                            # noqa: BLE001
+        contract = {}
+    if not contract:
+        # 没有契约文件 = 没有可判定的语义。放行（旧行为），但绝不伪造一个结论。
+        return True, ""
+    math = str((contract or {}).get("math") or "").lower().strip()
+    if not math or math in ("moe",) or math.startswith("todo"):
+        return False, ("卡的 contract.yaml::math 不是具体公式（%r），"
+                       "forge 无法确认模板能表达它 —— 不猜、不造" % (math or "空"))
+    if not any(h in math for h in _FORGE_MATH_HINTS):
+        return False, ("卡的算术语义（%r）不是行内归约/逐元素形态，"
+                       "forge 只有 fused-add-reduce / reduce-lastdim 模板，"
+                       "套上去会生成**语义不同的 kernel**（能编、能过体检、但算错）"
+                       " —— 这类算子请用 `scripts/branch.py --space` 或手写实现"
+                       % math[:80])
+    return True, ""
+
+
+def _forge_direction(card, surfaces):
+    """给生成变体挑方向。**只从 surfaces 里挑**，不发明、不默认第一项。
+
+    曾经默认取「卡上第一个 open 方向」—— 而 MoE 卡第一个 open 是 `baseline`，
+    它不在 surfaces.yaml 里（baseline 是校准不是攻击面），于是 forge 100% 直接
+    失败。反过来，若 first-open 恰好是 `precision-drop`，它也不是「这个变体实际
+    改了什么」的正确描述。
+    """
+    valid = [str(s["id"]) for s in surfaces]
+    # 生成变体的实际改动就是「同一结构 + 换 tile 超参」⇒ 最贴 attack surface 的
+    # 是 residency / grid 那两格。按优先级挑第一个**既 open 又在 surfaces 里**的。
+    prefer = ("occupancy", "grid-tail", "split-k", "layout-pack",
+              "fusion-boundary", "barrier-width", "epilogue-expansion")
+    try:
+        opens = [str(x.get("id")) for x in card_io.load_directions(card)
+                 if str(x.get("status")) == "open"]
+    except Exception:                            # noqa: BLE001
+        opens = []
+    open_set = set(opens)
+    for d in prefer:
+        if d in open_set and (not valid or d in valid):
+            return d, ""
+    for d in opens:
+        if not valid or d in valid:
+            return d, ""
+    return None, ("卡上没有「open 且属于 surfaces.yaml」的方向；"
+                  "候选方向=%s，surfaces 可选=%s"
+                  % (opens, sorted(valid)[:8]))
+
+
 def forge_next(card, shape, direction=None, emit=print, sweep=3,
                template="fused-add-reduce", forge_fn=None):
     """当队列里没有更好的变体时，造一个新的。
 
     返回 {"forged": bool, "id":..., "reason":..., "evidence":...}。
     **不抛异常**（造不出来是正常结果，不该让整轮编排崩），但必须带原因。
+
+    **只给「模板真能表达」的算子造。** forge 的模板是融合残差行内归约的库形态；
+    MoE / GEMM / attention 这类算子套上去会产出语义不同的 kernel，而它**能编译、
+    能过体检、能登记** —— 那类错误只会在 `loop.py run` 的 correctness 门才暴露，
+    等于先污染一轮方向预算再被拒。所以这里先按 `contract.yaml::math` 判可套性，
+    匹配不上就明确说「forge 不合适，请用 branch.py / 手写」。
     """
     if forge_fn is None:
         mod, err = _load_forge()
         if err:
             return {"forged": False, "reason": err}
         forge_fn = mod
-    # 方向必须来自 surfaces.yaml，**不许发明**。第一次实现硬编码
-    # direction="fused-kernel"，loop.py 立刻拒绝：「不在 surfaces.yaml 里，
-    # 无法判断它属于哪类攻击面」—— 门拦得对，是生成端错了。
-    # 默认取卡上第一个 open 方向；卡上没有就报错（不猜）。
+    # ① 算术语义必须先能落在模板上。**放在最前**：方向/形状都对了但模板套错，
+    #    产出的东西是「算错的」，那比「造不出来」危险得多。
+    applicable, why = _forger_template_applicable(card)
+    if not applicable:
+        return {"forged": False, "reason": why}
+    # ② 方向必须来自 surfaces.yaml，**不许发明**。第一次实现硬编码
+    #    direction="fused-kernel"，loop.py 立刻拒绝：「不在 surfaces.yaml 里，
+    #    无法判断它属于哪类攻击面」—— 门拦得对，是生成端错了。
     if direction is None:
-        try:
-            # directions 段的读法（裸 list 卡没有这一段 ⇒ []）在 card 里。
-            opens = [x.get("id") for x in card_io.load_directions(card)
-                     if str(x.get("status")) == "open"]
-        except Exception:                       # noqa: BLE001
-            opens = []
-        if not opens:
-            return {"forged": False,
-                    "reason": "卡上没有 open 方向，无法为生成变体挂方向（不猜）"}
-        direction = opens[0]
+        direction, why = _forge_direction(card, load_surfaces())
+        if direction is None:
+            return {"forged": False, "reason": why}
     valid = {str(s["id"]) for s in load_surfaces()}
     if valid and direction not in valid:
         return {"forged": False,
@@ -660,7 +733,7 @@ _advance_stage = _ledger.advance_stage
 
 # ---------------------------------------------------------------- 编排
 
-def run_advance(card, max_rounds, runner=None, dry_run=False, emit=print,
+def advance(card, max_rounds, runner=None, dry_run=False, emit=print,
                 write_state=None, forge_mode=False, forge_module=None,
                 forge_sweep=3):
     """跑多轮。返回报告 dict。dry-run 跳过 run，且不落任何状态。"""
@@ -726,6 +799,37 @@ def run_advance(card, max_rounds, runner=None, dry_run=False, emit=print,
 
     emit("plan（简化版：按 expected_gain 排序，不做完整 EV）")
     _emit_plan(prev_top)
+    if not prev_top and forge_mode and dry_run:
+        # **dry-run 也要回答「forge 会不会产出」**。原来整段被 `not dry_run` 跳过，
+        # 于是 `--forge --dry-run` 永远报 `"forge": null` —— 看起来像「forge 没
+        # 接上」，实际只是没跑。这里只做到「能不能套模板 / 有没有合法方向 / 枚举
+        # 出几组」这一步（不编译、不写 overlay），把结论如实放进报告。
+        _ok, _why = _forger_template_applicable(card)
+        if _ok:
+            _dir, _dwhy = _forge_direction(card, load_surfaces())
+            if _dir is None:
+                _why = _dwhy
+        else:
+            _dir = None
+        _shape = _shape_of(card)
+        _combos = []
+        if _ok and _dir and int(_shape.get("H") or 0):
+            try:
+                _mod, _err = (forge_module, None) if forge_module is not None else _load_forge()
+                if not _err:
+                    _combos = _mod.enumerate_params(int(_shape["H"]), max_variants=forge_sweep)
+                else:
+                    _why = _err
+            except Exception as e:              # noqa: BLE001
+                _why = str(e)
+        report["forge"] = {
+            "forged": False, "dry_run": True, "applicable": _ok,
+            "direction": _dir, "H": _shape.get("H"),
+            "would_forge": len(_combos), "combos": _combos,
+            "reason": (("dry-run：语法可套、方向 %s、可枚举 %d 组（未编译/未落盘）"
+                        % (_dir, len(_combos))) if _ok and _dir else _why),
+        }
+        emit("  forge（dry-run）：%s" % report["forge"]["reason"])
     if not prev_top and forge_mode and not dry_run:
         # 队列空了不等于没路走：这正是「写新实现」该出场的时刻。
         # 造出来之后重排一次，让它照常过六道门 —— 不绕过任何一道。
@@ -979,7 +1083,7 @@ def main(argv=None):
 
     # --json 时把人读日志关掉，避免污染机器可读输出
     emit = (lambda *args, **kw: None) if a.json else print
-    report = run_advance(Path(a.card).resolve(), a.max_rounds,
+    report = advance(Path(a.card).resolve(), a.max_rounds,
                          dry_run=a.dry_run, emit=emit, forge_mode=a.forge_mode,
                          forge_sweep=a.forge_sweep)
     if a.json:

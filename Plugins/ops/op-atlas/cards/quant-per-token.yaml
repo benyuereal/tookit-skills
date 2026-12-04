@@ -83,7 +83,7 @@ last_verdict:
       denominator:
         value: 1801
         source: bw-ladder.yaml 2_rw_1to1（读 x 一份、写 q 一份，scale 可忽略）
-        why: per-token 量化是 1 读 1 写的主导路径，用 1:1 而非纯读
+        reason: per-token 量化是 1 读 1 写的主导路径，用 1:1 而非纯读
     prefill:
       kind: bandwidth
       bound: memory
@@ -91,7 +91,7 @@ last_verdict:
       denominator:
         value: null
         source: bw-ladder.yaml:2_read_only
-        why: 带宽主导，分母用纯读可达
+        reason: 带宽主导，分母用纯读可达
   next_probe:
     surface: fusion-boundary
     hypothesis: 独立量化是读 x 一份 + 写 q 一份（scale 可忽略），共 2 趟；融合进上游后上游已持有 x，只剩写 q 一趟，纯量化段理论 ≥2 倍；实测若 <1.2 倍说明上游主导了计时

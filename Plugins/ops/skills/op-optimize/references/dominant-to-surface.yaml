@@ -22,12 +22,12 @@ dominant_to_surface:
 unknown_states:
   csv_missing:
     action: 去采 PMC CSV
-    why: 还没有数据
+    reason: 还没有数据
   counter_incomplete:
     action: 换采集参数或换 kernel 段
-    why: 采到了但列不全
+    reason: 采到了但列不全
   counter_suspect:
     action: 放弃该计数器，换证据路径（ISA / 消融）
-    why: 已知坏：SQ_LDS_BANK_CONFLICT 恒 0 / SQ_WAVES 缺列
+    reason: 已知坏：SQ_LDS_BANK_CONFLICT 恒 0 / SQ_WAVES 缺列
 escalation:
   rule: 同卡连续 2 轮 unknown → blocked，要求换采集方式，不许再采一次

@@ -6,13 +6,13 @@
 `scripts/advance.py` 原来的 1058 行里混着三种东西：
   ① **纯数据结构与纯函数**（Cand/Top、parse_gain、replan、ledger_cites）
   ② 读写运行时文件的记账动作（runs/loop/*.jsonl、overlay、progress.json）
-  ③ 编排骨架（run_advance 的 while 轮次、子进程调 loop.py、stop 判据）
+  ③ 编排骨架（advance 的 while 轮次、子进程调 loop.py、stop 判据）
 
 ①② 与「谁在跑编排」无关：`explore --apply` 也要写 overlay，
 `check_diagnosis` 也要读流水，测试也要独立验证 replan 的七个分支。
 把它们留在 advance.py 里，等于逼着每个消费者 import 一个有子进程、
 有 GPU 假设、有 1000 行的编排器。这里只装 ①②，③ 留在 scripts/advance.py
-（原因见该文件 run_advance 的注释：它读模块级 SURFACES_PATH，测试用
+（原因见该文件 advance 的注释：它读模块级 SURFACES_PATH，测试用
 monkeypatch 改的就是那个名字，搬走会让补丁静默失效）。
 
 ## 一条纪律
@@ -41,6 +41,39 @@ TERMINAL = ("blocked", "stopped")
 
 
 # ---------------------------------------------------------------- 数据结构
+
+@dataclass
+class Cand:
+    """一个候选（来自 candidates.yaml + surfaces.yaml 的排序附加信息）。"""
+    id: str
+    direction: str
+    ev: float
+    priority: int = 99
+    surface: dict = None
+    precondition_check: str = None
+    variant: str = None
+    raw: dict = None
+
+
+class RejectedList(list):
+    """rejected 列表。带上 ledger，使 `ledger_cites(rejected, prev)` 保持 2 参签名。"""
+
+    def __init__(self, items=(), ledger=None):
+        super().__init__(items)
+        self.ledger = ledger
+
+
+class Top(list):
+    """top-N 计划。保留 `.rejected` / `.ledger`，与 §6.3 的伪代码对齐。"""
+
+    def __init__(self, items=(), rejected=None, ledger=None):
+        super().__init__(items)
+        if isinstance(rejected, RejectedList):
+            self.rejected = rejected
+        else:
+            self.rejected = RejectedList(rejected or [], ledger=ledger)
+        self.ledger = ledger
+
 
 class RecordView:
     """**只读的 dict 兼容层**：类型化记录对象仍然可以按旧方式 `r["key"]` 读。
@@ -100,39 +133,6 @@ class RecordView:
         return NotImplemented
 
     __hash__ = None                      # 可变视图不做键
-
-
-@dataclass
-class Cand:
-    """一个候选（来自 candidates.yaml + surfaces.yaml 的排序附加信息）。"""
-    id: str
-    direction: str
-    ev: float
-    priority: int = 99
-    surface: dict = None
-    precondition_check: str = None
-    variant: str = None
-    raw: dict = None
-
-
-class RejectedList(list):
-    """rejected 列表。带上 ledger，使 `ledger_cites(rejected, prev)` 保持 2 参签名。"""
-
-    def __init__(self, items=(), ledger=None):
-        super().__init__(items)
-        self.ledger = ledger
-
-
-class Top(list):
-    """top-N 计划。保留 `.rejected` / `.ledger`，与 §6.3 的伪代码对齐。"""
-
-    def __init__(self, items=(), rejected=None, ledger=None):
-        super().__init__(items)
-        if isinstance(rejected, RejectedList):
-            self.rejected = rejected
-        else:
-            self.rejected = RejectedList(rejected or [], ledger=ledger)
-        self.ledger = ledger
 
 
 # ---------------------------------------------------------------- 读流水
@@ -197,13 +197,6 @@ def judge(card, before_len) -> Judgement:
         return Judgement(decision=None, records=[], reason="本轮没有新增记录")
     return Judgement(decision=new[-1].get("decision"), records=new,
                      reason="读自 runs/loop")
-
-
-def confirm_record(card, before_len):
-    """确认 loop.py 的 append 真的落盘了（advance 只确认，不代写）。"""
-    recs = read_records(card)
-    new = recs[before_len:]
-    return len(new) > 0, new
 
 
 def confirm_record(card, before_len):
@@ -509,6 +502,97 @@ def progress_path(card):
     return Path(card) / "runs" / ADVANCE_DIR / "progress.json"
 
 
+@dataclass
+class BudgetSpend:
+    """**跨会话**的预算账（2026-12-04，断点续传的记账层）。
+
+    ## 为什么需要它（业主：「端点续传，不能每次都从最开始驱动引擎」）
+
+    现在 `OPBENCH_DEADLINE_TS` 是 harness **单次注入**的绝对时间戳：
+    第 2 次会话拿到的是一个**新的** deadline，引擎只知道「这次还剩多少」，
+    **不知道历史上已经花了多少**。于是：
+      · 无法判断「这张卡总共给了 900s×3，已用 2000s」
+      · 重新起会话时不知道该不该继续
+      · 报告里也说不出「这条结论花了多少预算换来」
+
+    这个类只记**事实**（每次会话花了多少秒、多少次），不猜「还剩多少」——
+    剩余由调用方用 total_budget_s - spent_s 算，且 total 未知（None）时
+    不假装知道（返回 None 而不是 0）。
+
+    ## 字段语义
+
+      sessions         第几次会话（从 1 起）
+      spent_s          累计**已用**秒数（含所有会话）
+      total_budget_s   业主/题面给的总预算；None = 未知，不许瞎设
+      last_at          最后一次会话的结束时间（人读/排期用）
+    """
+    sessions: int = 0
+    spent_s: float = 0.0
+    total_budget_s: float = None
+    last_at: str = ""
+
+    @classmethod
+    def from_doc(cls, doc) -> "BudgetSpend":
+        """从 progress.json 的字段构造。**读不懂就是 0/None，不抛**。"""
+        if not isinstance(doc, dict):
+            return cls()
+        def _num(v):
+            try:
+                return float(v) if v is not None and not isinstance(v, bool) else None
+            except (TypeError, ValueError):
+                return None
+        try:
+            n = int(doc.get("sessions") or 0)
+        except (TypeError, ValueError):
+            n = 0
+        return cls(sessions=max(0, n),
+                   spent_s=max(0.0, _num(doc.get("spent_s")) or 0.0),
+                   total_budget_s=_num(doc.get("total_budget_s")),
+                   last_at=str(doc.get("last_at") or ""))
+
+    def to_doc(self) -> dict:
+        """写回 progress.json 的字段（**字段名与旧文件兼容**：旧文件没这几个键，
+        读时按 0/None 处理，所以加字段不会破坏已有 progress.json）。"""
+        return {"sessions": self.sessions, "spent_s": round(self.spent_s, 1),
+                "total_budget_s": self.total_budget_s, "last_at": self.last_at}
+
+    @property
+    def remaining_s(self):
+        """还剩多少秒。**total 未知就返回 None**（不假装知道）。"""
+        if self.total_budget_s is None:
+            return None
+        return max(0.0, float(self.total_budget_s) - float(self.spent_s))
+
+    def add_session(self, spent_s, total_budget_s=None) -> "BudgetSpend":
+        """记一次会话的消耗（原地更新并返回 self，便于链式）。
+
+        `total_budget_s=None` 表示**这次不知道总预算**，此时**保留已有的值**
+        （不是抹成 None）。理由：第 1 次会话业主给了 2700s，第 2 次会话没重新
+        指定 —— 总预算没变，不该因为没传就丢信息。
+        """
+        try:
+            self.spent_s += max(0.0, float(spent_s or 0.0))
+        except (TypeError, ValueError):
+            pass
+        self.sessions += 1
+        if total_budget_s is not None:
+            try:
+                self.total_budget_s = float(total_budget_s)
+            except (TypeError, ValueError):
+                pass
+        self.last_at = time.strftime("%Y-%m-%dT%H:%M:%S")
+        return self
+
+    def describe(self) -> str:
+        """一行摘要（status/报告用）。total 未知时明说，不编。"""
+        if self.total_budget_s is None:
+            return ("预算  已用 %.0fs / %d 次会话（总预算未知）"
+                    % (self.spent_s, self.sessions))
+        return ("预算  已用 %.0fs / %.0fs（剩 %.0fs）· %d 次会话"
+                % (self.spent_s, self.total_budget_s, self.remaining_s,
+                   self.sessions))
+
+
 def load_progress(card):
     p = progress_path(card)
     try:
@@ -519,6 +603,50 @@ def load_progress(card):
         pass
     return {"card": Path(card).name, "round": 0, "stage": "idle",
             "since": time.strftime("%Y-%m-%dT%H:%M:%S"), "history": []}
+
+
+def load_budget(card) -> BudgetSpend:
+    """读跨会话预算账（`progress.json` 的 **`budget` 嵌套字段**）。没有就是 0/None。
+
+    注意：传进去的必须是 `doc["budget"]` 这一层，不是整个 progress doc ——
+    两者字段完全不同（progress 有 card/round/stage/history），
+    直接把整个 doc 喂给 `BudgetSpend.from_doc` 会静默读成 0/None（实测踩过）。
+    """
+    return BudgetSpend.from_doc((load_progress(card) or {}).get("budget"))
+
+
+def save_budget(card, spend: BudgetSpend) -> None:
+    """把预算账写回 progress.json（**保留其它字段**，不覆盖 round/stage/history）。
+
+    注意：读的是**磁盘上**的 progress.json 再合并，所以调用方必须先
+    `load_budget` → 修改 → `save_budget`（不要用旧的 BudgetSpend 对象反复写，
+    否则会把中间的其他会话记录覆盖掉 —— 这是并发下的已知取舍：
+    预算记账不是强一致需求，宁可丢一次也不要写坏 progress.json）。
+    """
+    state = load_progress(card)
+    state["budget"] = spend.to_doc()
+    save_progress(card, state)
+
+
+def track_spend(card, spent_s, total_budget_s=None) -> BudgetSpend:
+    """把**这次会话花掉的秒数**累计进卡上的预算账（读 → 加 → 写）。
+
+    为什么叫 track 不是 record：它维护的是一本**长期账**（跨会话累计），
+    每次调用都是「在已有账上加一笔」，不是产生一条独立记录。
+
+    这是 `BudgetSpend.add_session()` 的**落盘版**：`add_session` 只改内存对象，
+    这个函数负责「从磁盘读出来、加上去、写回去」，避免调用方自己拼顺序
+    （实测踩过：先 `load` 再 `save` 一个旧对象，会把中间别的会话的记录覆盖掉）。
+
+    `total_budget_s` 只在**已知**时传。不传就沿用磁盘上已有的值
+    （第 2 次会话没重新指定总预算，不代表总预算变成了未知）。
+
+    返回累计后的 `BudgetSpend`（已落盘）。
+    """
+    spend = load_budget(card)
+    spend.add_session(spent_s, total_budget_s=total_budget_s)
+    save_budget(card, spend)
+    return spend
 
 
 def save_progress(card, state):

@@ -199,7 +199,7 @@ def score_card(card_id, card):
     return {"DS": ds, "B": round(B, 2), "U": round(U, 2), "S": round(S, 2),
             "R": round(R, 2), "M": round(M, 2),
             "status": card.get("status"), "family": card.get("family"),
-            "why": {"B": b_why, "U": u_why, "S": s_why, "R": r_why, "M": m_why},
+            "reason": {"B": b_why, "U": u_why, "S": s_why, "R": r_why, "M": m_why},
             "missing": [k for k, v in (("B", B), ("U", U), ("S", S), ("R", R), ("M", M))
                         if v == 0]}
 
@@ -322,7 +322,7 @@ def main(argv=None):
               else "%s  DS=%d  (B%.0f U%.0f S%.0f R%.0f M%.0f)\n%s"
                    % (a.card, s["DS"], s["B"] * 25, s["U"] * 25, s["S"] * 20,
                       s["R"] * 15, s["M"] * 15,
-                      "\n".join("  %s: %s" % (k, v) for k, v in s["why"].items())))
+                      "\n".join("  %s: %s" % (k, v) for k, v in s["reason"].items())))
         return 0
 
     if a.family:

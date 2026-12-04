@@ -287,7 +287,7 @@ def verify_against_live(counter_list):
     known = set(live["unique"]) | set(live_derived["unique"])
     if not known:
         return {"checked": False,
-                "why": "真机枚举不可用（%s）" % (live.get("error") or live_derived.get("error")),
+                "reason": "真机枚举不可用（%s）" % (live.get("error") or live_derived.get("error")),
                 "live_basic": live, "live_derived": live_derived}
     hit = [c["name"] for c in counter_list if c["name"] in known]
     miss = [c["name"] for c in counter_list if c["name"] not in known]
@@ -319,7 +319,7 @@ def print_list(counters, arch, notes, verify=None, limit=None):
             print("  与真机核对：命中 %d / 未命中 %d（%s）"
                   % (verify["matched"], verify["unmatched"], verify["live_basic"]["cmd"]))
         else:
-            print("  与真机核对：跳过 —— %s" % verify.get("why"))
+            print("  与真机核对：跳过 —— %s" % verify.get("reason"))
     print("")
     print("  %-34s %-4s %-46s %s" % ("name", "kind", "expr/block", "source_file"))
     print("  " + "-" * 100)

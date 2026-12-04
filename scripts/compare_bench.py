@@ -98,14 +98,14 @@ def main(argv=None):
     try:
         da, db = _load(a.a), _load(a.b)
     except Exception as e:                              # noqa: BLE001
-        print(json.dumps({"comparable": False, "why": "读文件失败: %s" % e},
+        print(json.dumps({"comparable": False, "reason": "读文件失败: %s" % e},
                          ensure_ascii=False) if a.json
               else "NOT_COMPARABLE: 读文件失败: %s" % e)
         return 2
 
     ok, why = comparable(da, db, strict=a.strict)
     if a.json:
-        print(json.dumps({"comparable": ok, "why": why}, ensure_ascii=False))
+        print(json.dumps({"comparable": ok, "reason": why}, ensure_ascii=False))
     else:
         print(("COMPARABLE: " if ok else "NOT_COMPARABLE: ") + why)
     return 0 if ok else 1

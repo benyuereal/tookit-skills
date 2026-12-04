@@ -140,7 +140,7 @@ def check_card(card, surfaces=SURFACES):
             if not c.get("forge_evidence"):
                 problems.append({
                     "id": cid, "field": "forge_evidence",
-                    "why": "缺 forge_evidence —— 自动生成候选必须证明过体检，"
+                    "reason": "缺 forge_evidence —— 自动生成候选必须证明过体检，"
                            "否则无法区分「真生成」和「手填冒充分自动产物」",
                 })
             continue
@@ -151,7 +151,7 @@ def check_card(card, surfaces=SURFACES):
                  lambda v: _bottleneck_problem(v, valid))):
             why = fn(c.get(field))
             if why:
-                problems.append({"id": cid, "field": field, "why": why})
+                problems.append({"id": cid, "field": field, "reason": why})
     return problems, {"card": card.name, "checked": checked}
 
 
@@ -177,28 +177,28 @@ def selftest():
     print("[ok] 区间 predicted_effect（-6%~-10%）通过")
 
     p = check_card(mk([{k: v for k, v in full.items() if k != "means"}]))[0]
-    assert p and "缺 means" in p[0]["why"], p
+    assert p and "缺 means" in p[0]["reason"], p
     print("[ok] 缺 means → 报错")
 
     p = check_card(mk([dict(full, means="TODO")]))[0]
-    assert p and "占位符" in p[0]["why"], p
+    assert p and "占位符" in p[0]["reason"], p
     print("[ok] means=TODO 占位符 → 报错")
 
     p = check_card(mk([dict(full, means="调参")]))[0]
-    assert p and "字符" in p[0]["why"], p
+    assert p and "字符" in p[0]["reason"], p
     print("[ok] means 过短（调参）→ 报错")
 
     p = check_card(mk([dict(full, predicted_effect="省一次写回")]))[0]
-    assert p and "可机检" in p[0]["why"], p
+    assert p and "可机检" in p[0]["reason"], p
     print("[ok] 散文 predicted_effect → 报错")
 
     p = check_card(mk([dict(full, expected_bottleneck="gpu-bound")]))[0]
-    assert p and "不在 surfaces.yaml" in p[0]["why"], p
+    assert p and "不在 surfaces.yaml" in p[0]["reason"], p
     print("[ok] 自造 bottleneck（gpu-bound）→ 报错")
 
     p = check_card(mk([{"id": "auto-1", "status": "pending",
                         "_origin": "advance-overlay"}]))[0]
-    assert p and "forge_evidence" in p[0]["why"], p
+    assert p and "forge_evidence" in p[0]["reason"], p
     print("[ok] 自动生成候选缺 forge_evidence → 报错")
 
     auto = {"id": "auto-1", "status": "pending", "_origin": "advance-overlay",
@@ -238,7 +238,7 @@ def main(argv=None):
     elif probs:
         print("✗ %s" % st["card"])
         for pr in probs:
-            print("    %-22s [%s] %s" % (pr["id"], pr["field"], pr["why"]))
+            print("    %-22s [%s] %s" % (pr["id"], pr["field"], pr["reason"]))
     else:
         print("✓ %s %d 个 pending 候选，推理齐" % (st["card"], st["checked"]))
     return 0 if not probs else 1

@@ -1269,7 +1269,7 @@ def generate(name, title, family, math, shape_text, inputs_text,
         else:
             card.setdefault("floor_inputs", {})["layer_floor"] = None
             out["layer_floor"] = {"floor_us": None,
-                                  "why": "未声明分段，无法计算（--segments a:gemm,b:reduce,...）"}
+                                  "reason": "未声明分段，无法计算（--segments a:gemm,b:reduce,...）"}
             out["floor_note"] = "layer 但没给 --segments：floor 留空，不猜。"
 
     # floor：有 bytes 就立刻算，让语言路由有输入

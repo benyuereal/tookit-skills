@@ -1853,8 +1853,22 @@ def champion_of(recs) -> dict | None:
 
 
 def _candidate_of(cands, tag):
-    for c in ((cands or {}).get("candidates") or []):
-        if isinstance(c, dict) and str(c.get("id")) == str(tag):
+    """按候选 id 找候选；找不到再按**变体名**找一次（不猜，只做反查）。
+
+    为什么需要第二跳（2026-12-04 修）：账本记录的 `tag` 是**变体名**
+    （`loop.py cmd_run` 把 `v["tag"]` 写进记录），而候选 id ≠ 变体名在真卡里
+    是常态（15 张卡里 11 张有这种候选，例：`p1-layout-pack` → `impl-x`）。
+    原来只按 id 比 → 冠军链拿到 `cand=None` → 候选上声明的 `isa_expect` /
+    `isa_target` / `isa_kernel` **被静默丢弃**，`isa` 分支结构性不可达
+    （复核：`_candidate_of` 的唯一调用点是冠军链 3152 行）。
+    这与 `paired_control_problem::_variant_of` 已有的「id → variant」反查同一语义。
+    """
+    cs = [c for c in ((cands or {}).get("candidates") or []) if isinstance(c, dict)]
+    for c in cs:
+        if str(c.get("id")) == str(tag):
+            return c
+    for c in cs:
+        if c.get("variant") and str(c.get("variant")) == str(tag):
             return c
     return None
 
@@ -2310,7 +2324,12 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
     #     而不是让后半段静默不可达（agent 会以为「链走完了」）。
     _champ_blocked = []
     if champ is None:
-        _weak = [r for r in recs
+        # ★ 2026-12-04 修：与冠军池同口径 —— **只看本轮记录**。
+        # 实测 attempt-9：本轮全是 INCONCLUSIVE，但这里扫的是合并后的 188 条，
+        # 于是报「账本里只有 ACCEPTED_VS_TASK_BASELINE」—— 那是**历史**，
+        # 与 agent 刚跑完的事实不符。诊断信息必须描述**本轮**状态，
+        # 否则 agent 会去追一条它自己没跑过的记录。
+        _weak = [r for r in _champ_pool
                  if _decisions().is_weak_baseline(r.get("decision"))]
         if _weak:
             _cur = current_best_card(card, know)
@@ -2377,6 +2396,16 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
         d["action"] = ACTION_ALIAS.get(task_type, task_type)
         d["task_type"] = task_type
         d["reason"] = why
+        # ★ 2026-12-04 修：**老字段 `why` 必须继续给出**。
+        #
+        # a850bb0 把这里的 `d["why"]` 改成了 `d["reason"]`，但：
+        #   · `plan_next` 的 docstring 明确承诺「老字段 action/why/cmd 全部保留」；
+        #   · `ctx.py:243` / `stage_prompt.py:156` 仍 `plan.get("why")` —— 读的人不是报错，
+        #     而是**静默拿到空串**（阶段提示里的 block_reason 变成「—」）；
+        #   · `test_nextstep_12.py` 的 12 类夹具（含 `isa`）全部 KeyError。
+        # 这不是「改测试期望」能修的：删掉 why 等于**对外契约静默破坏**。
+        # 两份都写（同值），`reason` 是主名，`why` 是兼容别名。
+        d["why"] = why
         d["cmd"] = cmd
         d["upstream"] = list(upstream or [])
         d["downstream"] = list(downstream or [])
@@ -3394,9 +3423,15 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
                       # ctor 出来是 `--expect <路径> --out v_mfma` —— 命令看似
                       # 完整、L2 `--help` 也过（argparse 只看值，不看语义），
                       # 但真跑会把输出路径当指令名、把指令名当输出文件。
-                      "python3 -I %s %s --kernel %s --expect %s --out %s --json" % (
+                      #
+                      # ★ 2026-12-04：`--tag` = 冠军记录的 tag（= 变体名）。
+                      # 落盘物带 tag + counts，`escalation.load_isa_evidence`
+                      # 才能把这份证据认领到候选；不带 tag 时它归到空 key，
+                      # E5「SASS 未验证」会永远成立 —— 证据写了没人能认领。
+                      "python3 -I %s %s --kernel %s --expect %s --tag %s "
+                      "--out %s --json" % (
                           _q(_ISA_PROBE), _q(_isa_target), _q(_isa_kernel),
-                          _q(_isa_declared), _q(_isa_out)),
+                          _q(_isa_declared), _q(tag), _q(_isa_out)),
                       upstream=[_rel(cid, "_common.py")],
                       downstream=[_rel(cid, "runs/isa/")],
                       tag=tag, declared=isa["declared"])

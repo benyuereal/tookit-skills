@@ -205,7 +205,7 @@ last_verdict:
       denominator:
         value: null
         source: constants.yaml:compute.bf16_gemm_peak_tf
-        why: 达成率型，分母用对应精度的实测峰值
+        reason: 达成率型，分母用对应精度的实测峰值
       measured: '8192³: 2205.7 µs = 498.5 TF'
     prefill_mid:
       m: 4096
@@ -215,7 +215,7 @@ last_verdict:
       denominator:
         value: null
         source: constants.yaml:compute.bf16_gemm_peak_tf
-        why: 达成率型，分母用对应精度的实测峰值
+        reason: 达成率型，分母用对应精度的实测峰值
       measured: '4096³: 300.3 µs = 457.6 TF'
     decode:
       m: 1
@@ -225,7 +225,7 @@ last_verdict:
       denominator:
         value: 1848
         source: bw-ladder.yaml 2_read_only
-        why: decode 只读权重
+        reason: decode 只读权重
       measured: 'M=1: aiter fp8 842.6 µs u=0.01；**未测 hipBLASLt 的 decode 档**'
     prefill:
       m: 大 M
@@ -233,7 +233,7 @@ last_verdict:
       denominator:
         value: null
         source: constants.yaml:compute.bf16_gemm_peak_tf
-        why: 算力主导，分母用 compute 峰值
+        reason: 算力主导，分母用 compute 峰值
       value: null
       unmeasured: true
       note: 未实测：本卡数据只在 decode 档

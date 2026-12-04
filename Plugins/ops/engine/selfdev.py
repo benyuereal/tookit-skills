@@ -288,17 +288,22 @@ def diagnose(card) -> dict:
     """
     p = roofline_path(card)
     if not p.is_file():
+        # ★ 2026-12-04 修：原来 `"reason"` 在同一个 dict 里写了**两次** ——
+        # 前一个是错误码（"missing_file"），后一个是人读说明；后者覆盖前者，
+        # 于是 `d["reason"] == "missing_file"` 这个约定**从来没生效过**。
+        # 按 DATA-CONTRACT-AUDIT §三① 拆成 `{reason(code), reason_detail}`。
         return {"ok": False, "reason": "missing_file", "layer": None,
                 "binding": None, "mode": None, "next_move": None,
                 "explore_allowed": False,
-                "why": "缺 %s —— 分析层没产出，禁止 explore（分母和 layer 都是空的）"
-                       % p.name,
+                "reason_detail": ("缺 %s —— 分析层没产出，禁止 explore"
+                                  "（分母和 layer 都是空的）" % p.name),
                 "next_cmd": _DERIVE_CMD}
     d = load_roofline(card)
     if not d:
         return {"ok": False, "reason": "bad_json", "layer": None, "binding": None,
                 "mode": None, "next_move": None, "explore_allowed": False,
-                "why": "%s 读不出 JSON 对象 —— 先修文件再 explore" % p.name,
+                "reason_detail": ("%s 读不出 JSON 对象 —— 先修文件再 explore"
+                                  % p.name),
                 "next_cmd": "cat %s" % p}
     g = launch_geometry(d)
     derived, derived_why = derive_layer(d)
@@ -325,13 +330,13 @@ def diagnose(card) -> dict:
     if layer_used in (None, "", "null", "unknown"):
         base.update(ok=False, reason="layer_unknown", mode=None, next_move=None,
                     explore_allowed=False,
-                    why="roofline.json 的 layer 为空/unknown —— 未知不许猜，先补分析",
+                    reason_detail="roofline.json 的 layer 为空/unknown —— 未知不许猜，先补分析",
                     next_cmd=_DERIVE_CMD)
         return base
     if layer_used not in LAYERS:
         base.update(ok=False, reason="layer_unrecognized", mode=None, next_move=None,
                     explore_allowed=False,
-                    why="layer=%r 不在四值里（%s）—— 先修分析层输出"
+                    reason_detail="layer=%r 不在四值里（%s）—— 先修分析层输出"
                         % (layer_used, "/".join(LAYERS)),
                     next_cmd=_DERIVE_CMD)
         return base
@@ -345,7 +350,8 @@ def diagnose(card) -> dict:
                 withheld_bound=d.get("withheld_bound"))
     if mode is None:
         base.update(ok=False, reason="layer_not_explorable", mode=None,
-                    explore_allowed=False, why=nm_why, next_cmd=_DERIVE_CMD)
+                    explore_allowed=False, reason_detail=nm_why,
+                    next_cmd=_DERIVE_CMD)
         return base
     why = ("layer=%s / next_move=%s ⇒ mode=%s（%s）；%s"
            % (layer_used, next_move, mode, MODE_MEANING[mode], nm_why))
@@ -354,7 +360,7 @@ def diagnose(card) -> dict:
     if d.get("withheld_bound"):
         why += "；not_accounted 非空 ⇒ withheld_bound=true（模型只给方向，不给定量预测）"
     base.update(ok=True, reason="ok", mode=mode, explore_allowed=True,
-                why=why, next_cmd=ADVANCE_CMD)
+                reason_detail=why, next_cmd=ADVANCE_CMD)
     if next_move == "change_impl":
         base["next_move_guidance"] = (
             "下一步**不是**继续扫 tile，是换实现形态让 LDS 降下来。" + CHANGE_IMPL_REF)
@@ -459,27 +465,27 @@ def role_hashes(card) -> dict:
 
 KNOWN_REFUTED = (
     {"keyword": "split-k", "match": r"split[-_]?k",
-     "why": "split-K 三票否决：K=1024 太短；每 split 需 ≥10 k-pair；"
+     "reason": "split-K 三票否决：K=1024 太短；每 split 需 ≥10 k-pair；"
             "partial 流量 2sMN4 在 s=2 时 67MB ≫ payload"},
     {"keyword": "persistent", "match": r"persistent",
-     "why": "persistent 在本卡实测 +18.6% 更慢（359.1 vs 302.3 µs），路线已删"},
+     "reason": "persistent 在本卡实测 +18.6% 更慢（359.1 vs 302.3 µs），路线已删"},
     {"keyword": "combine-fusion", "match": r"(combine|gemm2).*(融|fuse|fusion|epilogue)|"
                                           r"(fuse|fusion).*(combine|gemm2)",
-     "why": "combine 融 gemm2 持平也输：bf16 atomic 20.97MB = 现状 20.97MB（正向持平），"
+     "reason": "combine 融 gemm2 持平也输：bf16 atomic 20.97MB = 现状 20.97MB（正向持平），"
             "但 atomic RMW 每字节代价 > 纯 store，且多一次 zeros；fp32 = 54.5MB"},
     {"keyword": "gather-compact", "match": r"gather.*(compact|连续|contiguous)|"
                                           r"(compact|连续).*gather",
-     "why": "A gather 压连续：gemm1 只快 0.84%、端到端 +3.2%（两条独立证据）"},
+     "reason": "A gather 压连续：gemm1 只快 0.84%、端到端 +3.2%（两条独立证据）"},
     {"keyword": "tile-transpose", "match": r"(tile|stage|transpose|转置).*(tune|扫|sweep)|"
                                            r"(weight|权重).*transpose",
-     "why": "tile/stage/权重转置 6 组全更慢 —— 但只在 grid=40(<1 CTA/CU) 前提下；"
+     "reason": "tile/stage/权重转置 6 组全更慢 —— 但只在 grid=40(<1 CTA/CU) 前提下；"
             "先修 grid 再重扫（§10.1）", "guard": "grid>=2cta"},
     {"keyword": "opus", "match": r"\bopus\b",
-     "why": "aiter.gemm_a16w16_opus：23.3 TF 且数值错"},
+     "reason": "aiter.gemm_a16w16_opus：23.3 TF 且数值错"},
     {"keyword": "lightop-gate-up", "match": r"lightop.*gate[-_]?up|gate[-_]?up.*lightop",
-     "why": "lightop gate-up GEMM 150 µs，比我们慢 1.57×"},
+     "reason": "lightop gate-up GEMM 150 µs，比我们慢 1.57×"},
     {"keyword": "hbird-grouped-large-me", "match": r"hbird.*grouped",
-     "why": "hbird grouped 的 M_e > 16 不适用（16 行 tile 会重复读 B）"},
+     "reason": "hbird grouped 的 M_e > 16 不适用（16 行 tile 会重复读 B）"},
 )
 
 
@@ -515,12 +521,12 @@ def known_refuted_problems(cand, card=None) -> list:
             cta = _cta_per_cu(card) if card else None
             if cta is None:
                 out.append("候选撞已知硬结论「%s」：%s；且 roofline.json 没有 cta_per_cu，"
-                           "无法证明 grid 已 ≥2 CTA/CU ⇒ 不许重扫" % (k["keyword"], k["why"]))
+                           "无法证明 grid 已 ≥2 CTA/CU ⇒ 不许重扫" % (k["keyword"], k["reason"]))
             elif cta < 2.0:
                 out.append("候选撞已知硬结论「%s」：%s（当前 cta_per_cu=%.2f < 2）"
-                           % (k["keyword"], k["why"], cta))
+                           % (k["keyword"], k["reason"], cta))
             continue
-        out.append("候选撞已知硬结论「%s」：%s —— 不许重复试" % (k["keyword"], k["why"]))
+        out.append("候选撞已知硬结论「%s」：%s —— 不许重复试" % (k["keyword"], k["reason"]))
     return out
 
 
@@ -707,7 +713,7 @@ def cost_account_problems(cands, tags) -> tuple:
                             % tag)
             continue
         if verdict in ("neutral", "net_negative"):
-            refutations.append({"tag": tag, "verdict": verdict, "why": basis,
+            refutations.append({"tag": tag, "verdict": verdict, "reason": basis,
                                 "direction": cand.get("direction"),
                                 "cost_account": ca})
     return problems, refutations
@@ -1190,7 +1196,7 @@ def batch_standings(records, tags) -> dict:
         latest[str(r["tag"])] = r                # 记录按文件顺序，后者覆盖前者 = 最新
     if not latest:
         return {"status": "no_records", "tags": tags, "champion": None,
-                "frontier": [], "why": "本批没有任何带 cand_ms 的记录"}
+                "frontier": [], "reason": "本批没有任何带 cand_ms 的记录"}
     accepted = {t: r for t, r in latest.items()
                 if _decisions().is_accepted(r.get("decision"))}
     frontier = []
@@ -1201,7 +1207,7 @@ def batch_standings(records, tags) -> dict:
                              "state": r.get("candidate_state"),
                              "delta_vs_champion_ms": None})
         return {"status": "no_accepted", "champion": None, "frontier": frontier,
-                "why": "本批 %d 条记录里没有 ACCEPTED（判定：%s）"
+                "reason": "本批 %d 条记录里没有 ACCEPTED（判定：%s）"
                        % (len(latest),
                           ", ".join("%s=%s" % (t, r.get("decision"))
                                     for t, r in sorted(latest.items())))}
@@ -1211,7 +1217,7 @@ def batch_standings(records, tags) -> dict:
     for t, r in ranked[1:]:
         sig, why = _sig(champ, r)
         if not sig:
-            tied.append({"tag": t, "ms": r.get("cand_ms"), "why": why})
+            tied.append({"tag": t, "ms": r.get("cand_ms"), "reason": why})
     for t, r in sorted(latest.items(), key=lambda kv: kv[1]["cand_ms"]):
         if t == champ_tag:
             continue
@@ -1235,7 +1241,7 @@ def batch_standings(records, tags) -> dict:
         out["paired_cmd"] = (
             "python3 -I Plugins/ops/engine/loop.py -C <卡> paired "
             "--control %s --candidate %s" % (champ_tag, tied[0]["tag"]))
-        out["why"] = ("前两名 %s=%.5fms 与 %s=%.5fms 的差异未过 3×MAD 噪声门 ⇒ 冠军未定；"
+        out["reason"] = ("前两名 %s=%.5fms 与 %s=%.5fms 的差异未过 3×MAD 噪声门 ⇒ 冠军未定；"
                       "用 paired.py 做 4 轮 AB/BA 复测"
                       % (champ_tag, champ["cand_ms"], tied[0]["tag"], tied[0]["ms"]))
     return out
@@ -1347,7 +1353,7 @@ def cmd_diagnose(a) -> int:
             print("下一步：%s" % diag["next_move_guidance"])
         print("命令：%s" % diag.get("next_cmd"))
         return 0
-    print("拒绝跑：%s" % diag.get("why"))
+    print("拒绝跑：%s" % diag.get("reason"))
     print("下一步：%s" % diag.get("next_cmd"))
     return 2
 

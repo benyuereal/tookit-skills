@@ -57,14 +57,14 @@ def check_prompt_carries_record() -> dict:
         from contract import IterationRecord      # noqa: WPS433
         from prompt import render_student_prompt  # noqa: WPS433
     except Exception as e:                        # noqa: BLE001
-        return {"ok": False, "why": "import 失败：%s" % e}
+        return {"ok": False, "reason": "import 失败：%s" % e}
     rec = IterationRecord(iter=2, round_id="r2", candidate="c1", verdict="KEEP",
                           change="x", base_ms=1.0, cand_ms=0.9, vs_base=1.11,
                           claim="PASS", acc={"max_ulp": 0.5})
     txt = render_student_prompt([rec], "demo", {"id": "c1", "variant": "v1"})
     need = ("KEEP", "cand_ms", "vs_base", "claim")
     missing = [k for k in need if k not in txt]
-    return {"ok": not missing, "why": ("缺字段 %s" % missing) if missing else "含 %s" % (need,)}
+    return {"ok": not missing, "reason": ("缺字段 %s" % missing) if missing else "含 %s" % (need,)}
 
 
 def _registered(card_dir: Path, name: str) -> bool:
@@ -165,7 +165,7 @@ def check_self_vs_engine(globs=BENCH_GLOBS, tol=0.20) -> dict:
                 _delivered.append(_f)
     if _delivered:
         return {"ok": True, "checked": len(_delivered),
-                "why": "由 --deliver 产出的交付 %d 份（无两份数字可分岔）"
+                "reason": "由 --deliver 产出的交付 %d 份（无两份数字可分岔）"
                        % len(_delivered)}
     rows, bad, skipped = [], [], []
     for pat in globs:
@@ -187,7 +187,7 @@ def check_self_vs_engine(globs=BENCH_GLOBS, tol=0.20) -> dict:
                 same = bool(variant) and variant.split("（")[0].strip() in dimpl
                 if not same:
                     skipped.append({"unit": p.split("/arm-")[1].split("/")[0],
-                                    "why": "变体不同（%s vs 交付入口）" % (variant or "?")})
+                                    "reason": "变体不同（%s vs 交付入口）" % (variant or "?")})
                     continue
                 diff = abs(dmin - emin) / max(emin, 1e-12)
                 ok = diff <= tol
@@ -198,7 +198,7 @@ def check_self_vs_engine(globs=BENCH_GLOBS, tol=0.20) -> dict:
     # 一组可比对照都没有 ⇒ 这条判据**没有证据**，按 fail-closed 判不通过
     ok = (not bad) and bool(rows)
     why = "" if rows else "没有同变体的引擎对照（无法验证）"
-    return {"ok": ok, "why": why, "checked": len(rows), "violations": bad,
+    return {"ok": ok, "reason": why, "checked": len(rows), "violations": bad,
             "skipped": skipped, "rows": rows}
 
 
@@ -219,7 +219,7 @@ def main(argv=None) -> int:
     else:
         for k, v in res.items():
             mark = "✓" if v.get("ok") else "✗"
-            print("%s %s  %s" % (mark, k, v.get("why") or
+            print("%s %s  %s" % (mark, k, v.get("reason") or
                                  ("checked=%s violations=%s" %
                                   (v.get("checked"), len(v.get("violations") or [])))))
         print("\n闭环 4 查：%d/4 通过" % sum(1 for v in res.values() if v.get("ok")))

@@ -410,7 +410,7 @@ def collect(mode, out_dir, target, isa=None, att_cfg=None, timeout=1200, env=Non
     t = MODE_TOOL[mode]
     exe = tool_path(t)
     if not exe:
-        return {"ok": False, "why": "%s 不可用" % t, "cmd": None, "rc": None}
+        return {"ok": False, "reason": "%s 不可用" % t, "cmd": None, "rc": None}
     if mode == "kernel-trace":
         cmd = [exe, "--kernel-trace", "-d", out_dir] + list(target)
         rc, log = run(cmd, timeout=timeout, env=env)
@@ -420,7 +420,7 @@ def collect(mode, out_dir, target, isa=None, att_cfg=None, timeout=1200, env=Non
         # 以数据为准，rc 只记录不判死。
         ok = art["n_dispatches"] > 0
         return {"ok": ok, "rc": rc, "cmd": cmd, "log_tail": _tail(log),
-                "artifacts": art, "why": None if ok else "没产出 dispatch 行（rc=%s）" % rc}
+                "artifacts": art, "reason": None if ok else "没产出 dispatch 行（rc=%s）" % rc}
     if mode == "kernel-stack":
         cmd = [exe, "-d", out_dir, "-o", os.path.join(out_dir, "stack"),
                "--kernel-stack", "--hip-trace"] + list(target)
@@ -429,7 +429,7 @@ def collect(mode, out_dir, target, isa=None, att_cfg=None, timeout=1200, env=Non
         ok = art["n_kernels"] > 0          # 同上：以数据为准
         return {"ok": ok, "rc": rc, "cmd": cmd, "log_tail": _tail(log),
                 "artifacts": art,
-                "why": None if ok else "没产出调用栈（rc=%s）" % rc}
+                "reason": None if ok else "没产出调用栈（rc=%s）" % rc}
     if mode == "att":
         cfg_path = os.path.join(out_dir, "att.cfg")
         with open(cfg_path, "w", encoding="utf-8") as f:
@@ -440,7 +440,7 @@ def collect(mode, out_dir, target, isa=None, att_cfg=None, timeout=1200, env=Non
             isa_path, isa_how = extract_isa(target[0], os.path.join(out_dir, "isa"))
         if not isa_path:
             return {"ok": False, "rc": None, "cmd": None,
-                    "why": "拿不到 ISA 文件（%s）" % isa_how, "artifacts": None}
+                    "reason": "拿不到 ISA 文件（%s）" % isa_how, "artifacts": None}
         # --mode off：只采集、不分析 —— 分析阶段缺 matplotlib（见 ATT_KNOWN_ISSUE）
         cmd = [exe, "-i", cfg_path, "--plugin", "att", isa_path,
                "--mode", "off", "-d", out_dir] + list(target)
@@ -459,7 +459,7 @@ def collect(mode, out_dir, target, isa=None, att_cfg=None, timeout=1200, env=Non
             why = "采集成功但分析缺失：%s" % ("+".join(art["analyze_deps_missing"]) or "未知")
         return {"ok": collect_ok, "collect_ok": collect_ok, "analyze_ok": analyze_ok,
                 "rc": rc, "cmd": cmd, "log_tail": _tail(log), "artifacts": art,
-                "why": why, "known_issue": ATT_KNOWN_ISSUE if not analyze_ok else None}
+                "reason": why, "known_issue": ATT_KNOWN_ISSUE if not analyze_ok else None}
     raise ValueError("未知 mode：%r" % mode)
 
 
@@ -528,8 +528,8 @@ def main(argv=None):
     else:
         print("mode=%s tool=%s rc=%s ok=%s" % (a.mode, res["tool"], res.get("rc"),
                                                res.get("ok")))
-        if res.get("why"):
-            print("  why: %s" % res["why"])
+        if res.get("reason"):
+            print("  why: %s" % res["reason"])
         art = res.get("artifacts") or {}
         if a.mode == "kernel-trace":
             print("  dispatches=%s kernels=%s total=%.1f us"

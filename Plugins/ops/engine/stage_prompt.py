@@ -85,7 +85,7 @@ def _dead_ends(cand: Dict[str, Any], plan: Dict[str, Any]) -> str:
     names = []
     for it in items if isinstance(items, list) else []:
         if isinstance(it, dict):
-            names.append(str(it.get("id") or it.get("tag") or it.get("why") or "?"))
+            names.append(str(it.get("id") or it.get("tag") or it.get("reason") or "?"))
         elif isinstance(it, str):
             names.append(it)
     if not names:
@@ -153,7 +153,7 @@ def build_fields(
         "cmd": str(plan.get("cmd") or "—"),
         "verify": verify or "见 status 的「下一步」",
         # 只有 blocked / stop 用得到
-        "block_reason": str(plan.get("why") or "—")[:100],
+        "block_reason": str(plan.get("reason") or "—")[:100],
         "missing": "、".join(plan.get("blocked_by") or []) or "—",
         "delta_summary": "—",
         "receipt_n": "—",
