@@ -483,8 +483,59 @@ CLAUDE.md 的硬约束写明「每卡 used 需 < 30 GB」，实际 139 GB。
 
 ---
 
+## D25 · persist 回写的冠军变体是孤儿（`_common.py` 没注册）
+
+### 怎么查出来（机器判据）
+
+```bash
+python3 - <<'PY'
+import sys, json, glob, pathlib
+sys.path.insert(0, "Plugins/ops/engine")
+import persist
+for v in sorted(glob.glob("Plugins/ops/skills/*/variants/*.json")):
+    tag = json.load(open(v))["tag"]
+    card = pathlib.Path(v).parents[2]
+    st = persist._common_registration_state(
+        (card / "_common.py").read_text(encoding="utf-8"), tag)
+    if not (st or {}).get("normal"):
+        print("ORPHAN", card.name, tag, st)
+PY
+```
+
+实测（2026-12-05）：`op-moe-layer-l1` 有
+`baselines/impl-hip.py`（sha256 `a0d3ecb7…`，pub-2048 = 0.16272 ms）、
+`baselines/impl-q.py`、`variants/impl-hip.json`、`variants/impl-q.json`，
+但 `grep -c "impl-hip" _common.py` = **0**，`VARIANTS` 里没有、没有
+`_load_impl_hip`、`get_runner` 里没有分支 → 按 tag 跑必抛「未知变体」。
+
+### 为什么重要
+
+B4「冠军变体持久化」的设计目标是**下一轮/下一臂能直接复用冠军实现**
+（`persist.py` 文档写明：`<卡>/baselines/<tag>.py` + `<卡>/variants/<tag>.json`
++ `<卡>/_common.py` 只追加注册）。现在前两件写了、第三件没写 ——
+文件在、数在，但**跑不起来**，等于白回写。而且它会污染 `git status`
+（看起来像「该提交的产物」，实际提交了也没用）。
+
+### 根因（待确认）
+
+`persist` 的第 3 步是**按锚点追加** `_common.py`（`VARIANTS` 元组 + `get_runner`
+分支 + `_load_<tag>`）。锚点找不到时抛 `PersistError`，调用方转成 `skipped`
+（**不写坏文件**，也不让整轮失败）—— 所以这里很可能是「锚点没匹配上 →
+skipped 被静默吞掉」，需要查当轮 persist 的 `skipped` 原因。
+
+### 处理
+
+1. 先查真臂当轮 persist 的 `skipped` 理由（`meta.json::persist`），确认是锚点问题
+   还是「根本没走到变体回写」；
+2. 修好后重跑一次回写，让 `_common.py` 注册到位；**注册到位前这两个变体文件不要入库**
+   （现在就是未跟踪状态）；
+3. 加一条回归：`persist` 回写后立刻读回验证 —— `_common_registration_state(tag).normal`
+   必须为 True，否则整轮判 `invalid:persist`（而不是 `skipped` 静默通过）。
+
+**当前防回退**：无机器判据（上面的查法只是脚本，还没进测试）。
+
 ---
 
 > **已结案的历史债（D13–D24，FlashMLA / HCU 调查）** 见
 > [../archive/DEBT-RESOLVED.md](../archive/DEBT-RESOLVED.md)。
-> 本文件只保留**未结**条目（D1–D12），每条的机器判据仍要能查到。
+> 本文件只保留**未结**条目（D1–D12、D25），每条的机器判据仍要能查到。
