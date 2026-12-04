@@ -4026,6 +4026,39 @@ def _cand_level(declared, tag):
     return lv if lv in ("P0", "P1", "P2", "P3", "P4") else "unknown"
 
 
+def _ceiling_action_problems(declared, tags, allowed) -> tuple:
+    """天花板动作类门的问题清单：`(offenders, undeclared)`。
+
+    ## 为什么 P0 换库要豁免（真臂 attempt-18 实测，2026-12-05）
+
+    P0 候选（`p0-swap-aiter-ck-*`）的 `action_class: route-eval` 不在 mixed
+    允许集合 → `run` 直接拒：「动作类不在允许集合内」。但 P0 是**换实现栈**
+    （库自带 kernel/实现策略），动作类模型是给「改现有 kernel」的候选用的，
+    对换库不成立（`route_level` 文档也写「P0 不受 class 过滤」）。
+    实测后果：动态选层把 agent 推到 P0，`run` 又把唯一的路堵死。
+
+    判据：`level == P0` 且（`direction == swap-library` 或声明了 `library`）。
+    """
+    offenders = []
+    undeclared = []
+    for tag in tags:
+        cid = _cid_of(str(tag)) or str(tag)
+        cand = ((declared or {}).get(str(tag))
+                or (declared or {}).get(cid) or {})
+        if _cand_level(declared, str(tag)) == "P0" and (
+                str(cand.get("direction") or "") == "swap-library"
+                or str(cand.get("library") or "").strip()):
+            continue                     # P0 换库：不按动作类约束
+        cls = cand.get("action_class")
+        if cls is None:
+            if str(cand.get("purpose") or "") != "calibration":
+                undeclared.append(str(tag))
+            continue
+        if cls not in allowed:
+            offenders.append((str(tag), cls))
+    return offenders, undeclared
+
+
 def _variant_backend(card, tag):
     """变体的技术栈（triton / hip / vendor-lib:<name> / unknown）。
 
@@ -5523,16 +5556,7 @@ def cmd_run(a):
     # 于是越界的改法照样能跑，薄约束在最后一步漏了。
     allowed, bound = load_allowed_actions(card)
     if allowed is not None:
-        offenders = []
-        for tag in a.tags:
-            cand = declared.get(tag) or {}
-            cls = cand.get("action_class")
-            if cls is None:
-                continue                    # 未声明动作类：不拦（向后兼容），但提示
-            if cls not in allowed:
-                offenders.append((tag, cls))
-            elif cls:
-                pass
+        offenders, undeclared = _ceiling_action_problems(declared, a.tags, allowed)
         if offenders:
             for tag, cls in offenders:
                 print(_c("拒绝跑 %s：动作类 %r 不在允许集合 %s 内"
@@ -5542,11 +5566,8 @@ def cmd_run(a):
             print("要越界请先改 roofline.json 的 bound（需附新的推导），"
                   "或在候选里把 action_class 改成允许集合内的值。")
             return 2
-        # calibration 候选豁免 action_class：天花板约束是给**优化**候选的，
-        # calibration 只复测/取口径，不声称改动（与 baseline-ref 同口径）。
-        undeclared = [t for t in a.tags
-                      if not (declared.get(t) or {}).get("action_class")
-                      and (declared.get(t) or {}).get("purpose") != "calibration"]
+        # calibration 候选豁免 action_class（helper 内已处理）；
+        # P0 换库候选同样豁免（库自带实现栈，动作类模型不适用）。
         if undeclared:
             # **拦，不是警告**。不声明 action_class 就等于绕过了天花板约束，
             # 而"绕过"和"没约束"在结果上无法区分——那条约束就等于不存在。
