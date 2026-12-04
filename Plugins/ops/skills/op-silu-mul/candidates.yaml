@@ -100,6 +100,8 @@ candidates:
   skipped_reason: same_direction
   skipped_note: vec0（同一 vector-width/fusion 方向，triton）已实测 0.2193ms；这三条 HIP 路线要写 kernel，等
     vec0 的结论落定再决定是否值得
+  fails:
+    - "2026-12-05 HIP 版写出来并跑通了，但**打不过现有 Triton 实现**，所以这条不成立。实测（gfx938/卡 0，8192x4096 bf16，2 读 1 写，R2W1 分母 1730 GB/s）：\n· Triton 融合版 1322 GB/s（152.7 µs）= 76%\n· HIP grid-stride + 16B 向量访存最好 1300 GB/s（154.9 µs）= 75%，**略输 1.7%**\n· UNROLL 4/8 因寄存器压力掉到 883/503 GB/s；grid cap 16/32/64/128 单调变差\n· torch 的 elementwise 派发 568 GB/s —— 提醒分母不能拿它\n数值两边完全一致（对 fp32 参考 maxerr 同为 3.12e-2，即 bf16 舍入）。\n⇒ 结论是「这个算子在 R2W1 下 Triton 已到 76%，HIP 没有结构性余量」，不是「HIP 写错了」。实现留在 kernels/silu_vec4.hip 供复核，但不注册为变体。"
 - id: lds-tile
   variant: silu-lds
   direction: fusion-boundary

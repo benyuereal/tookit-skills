@@ -66,3 +66,21 @@ python3 -I Plugins/ops/engine/loop.py -C Plugins/ops/skills/op-silu-mul run vec0
 ```bash
 python3 -I /workspace/tookit-skills/Plugins/ops/engine/loop.py -C /workspace/tookit-skills/Plugins/ops/skills/op-silu-mul run vec0 --report /workspace/tookit-skills/Plugins/ops/skills/op-silu-mul/report.md
 ```
+
+## 2026-12-05：HIP 版实测与 Triton 打平（略输），方向不成立
+
+| 实现 | 耗时 | 带宽 | 占 R2W1 (1730) |
+|---|---|---|---|
+| Triton 融合 vec4 | 152.7 µs | 1322 GB/s | **76.4%** |
+| HIP grid-stride, 16B 向量, U=1 | 154.9 µs | 1300 GB/s | 75.1% |
+| HIP U=4 | 228.1 µs | 883 GB/s | 51.0% |
+| HIP U=8 | 400.2 µs | 503 GB/s | 29.1% |
+| torch silu*x2 | 354.7 µs | 568 GB/s | 32.8% |
+
+- 数值两边完全一致：对 fp32 参考 maxerr 都是 3.12e-2（bf16 舍入）。
+- UNROLL 4/8 掉速是寄存器压力（每线程 8 个 float4 + 索引），不是带宽问题。
+- grid cap 16/32/64/128 单调变差（1237→1170 GB/s）：这个算子是**纯带宽**，
+  多波次持久化没有收益，一次铺满更快。
+- ⇒ **Triton 已把这条 2:1 流量的 76% 吃干**，剩下的 24% 不是「换个语言」能拿到的。
+  实现留在 `kernels/silu_vec4.hip` 供复核，不注册为变体。
+- 分母提醒：torch 的 568 GB/s 是 elementwise 派发开销，**不能当基线**。
