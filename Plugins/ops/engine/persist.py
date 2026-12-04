@@ -1833,6 +1833,118 @@ def _step_promote_accepted(ctx: dict) -> dict:
     return {"status": "written", "base": doc, "prev": cur.get("base")}
 
 
+def _yaml_list_item_lines(item: dict, indent: str) -> str:
+    """把一个 dict 序列化成 YAML 列表项（块式，键顺序保持 dict 顺序）。"""
+    import yaml as _yaml
+    dumped = _yaml.safe_dump([item], allow_unicode=True, sort_keys=False,
+                             default_flow_style=False, width=100000)
+    out = []
+    for ln in dumped.splitlines():
+        if not ln.strip():
+            continue
+        out.append(indent + ln)
+    return "\n".join(out) + "\n"
+
+
+def _append_to_section(text: str, section: str, items: list) -> tuple:
+    """在 `section:` 段首插入 YAML 列表项（文本级，保留注释与其它段）。
+
+    返回 `(new_text, added_count)`。找不到段 / 无可加 → 原样返回。
+    """
+    import re as _re
+    if not items:
+        return text, 0
+    lines = text.splitlines(keepends=True)
+    idx = None
+    pat = _re.compile(r"^%s:\s*(\[\s*\])?\s*$" % _re.escape(section))
+    for i, ln in enumerate(lines):
+        if pat.match(ln.rstrip("\n")):
+            idx = i
+            break
+    if idx is None:
+        return text, 0
+    if lines[idx].strip() != section + ":":
+        lines[idx] = section + ":\n"
+    indent = "  "
+    for ln in lines[idx + 1:]:
+        s2 = ln.strip()
+        if not s2:
+            continue
+        if s2.startswith("- "):
+            indent = ln[: len(ln) - len(ln.lstrip())]
+        break
+    block = ""
+    for it in items:
+        block += _yaml_list_item_lines(it, indent)
+    lines.insert(idx + 1, block)
+    return "".join(lines), len(items)
+
+
+def _step_candidates_merge(ctx: dict) -> dict:
+    """把 attempt 卡**新增的候选 / 方向 / 证伪条目**合并回仓库卡（只追加）。
+
+    ## 为什么（真臂 attempt-25 实测，2026-12-05 07:49）
+
+    agent 在 attempt 里登记了 3 条 P3 候选（impl-bm64/impl-stg3/impl-w16）和一个
+    新方向 `structure-residency`，但 persist 从不合并 `candidates.yaml` 的
+    新增条目 → 下一轮从仓库卡起跑，**登记白做**（每轮重写）。
+    同理 agent 写的 `refuted`（mechanism 证伪）也丢 —— 证据门要求「新增证伪
+    必须写机制（机制能迁移，结论不能）」。
+
+    只做**新增 id 的追加**；已有条目的字段修订不在这里动（避免覆盖人工内容）。
+    """
+    import yaml as _yaml
+    src = ctx["attempt_card"] / "candidates.yaml"
+    dst = ctx["card_dir"] / "candidates.yaml"
+    if not src.is_file() or not dst.is_file():
+        return {"status": "absent"}
+    try:
+        sdoc = _yaml.safe_load(_read_text(src, "attempt candidates.yaml")) or {}
+        ddoc = _yaml.safe_load(_read_text(dst, "仓库卡 candidates.yaml")) or {}
+    except Exception as e:                               # noqa: BLE001
+        ctx["warnings"].append("candidates_merge: YAML 解析失败：%s" % e)
+        return {"status": "error", "reason": str(e)}
+    text = _read_text(dst, "仓库卡 candidates.yaml")
+
+    def _ids(doc, key):
+        return {str(x.get("id")) for x in (doc.get(key) or [])
+                if isinstance(x, dict) and x.get("id")}
+
+    added = {"candidates": [], "directions": [], "refuted": []}
+    for key in ("candidates", "directions", "refuted"):
+        have = _ids(ddoc, key)
+        new_items = [x for x in (sdoc.get(key) or [])
+                     if isinstance(x, dict) and x.get("id")
+                     and str(x.get("id")) not in have]
+        if not new_items:
+            continue
+        if ctx.get("dry_run"):
+            added[key] = [str(x.get("id")) for x in new_items]
+            continue
+        text, n = _append_to_section(text, key, new_items)
+        if n:
+            added[key] = [str(x.get("id")) for x in new_items]
+    total = sum(len(v) for v in added.values())
+    if not total:
+        return {"status": "no-op", "added": added}
+    if not ctx.get("dry_run"):
+        try:
+            back = _yaml.safe_load(text) or {}
+        except Exception as e:                           # noqa: BLE001
+            ctx["warnings"].append("candidates_merge 写回前校验失败：%s" % e)
+            return {"status": "error", "reason": str(e)}
+        for key, ids in added.items():
+            have = {str(x.get("id")) for x in (back.get(key) or [])
+                    if isinstance(x, dict)}
+            for i in ids:
+                if i not in have:
+                    ctx["warnings"].append(
+                        "candidates_merge: %s/%s 追加后校验不到" % (key, i))
+        _write_bytes(dst, text.encode("utf-8"))
+    return {"status": str("would-write" if ctx.get("dry_run") else "written"),
+            "added": added}
+
+
 def _step_overlay(ctx: dict) -> dict:
     """overlay：整体替换，**保留 `updated_at` 最晚的那份**（内容按原字节保真）。"""
     src = ctx["attempt_card"] / ADVANCE_REL / "overlay.yaml"
@@ -2311,6 +2423,8 @@ def persist_attempt(attempt_dir, card_name, *, dry_run=False, repo_root=None) ->
     for name, fn in (("ledger", _step_ledger),
                      # 方向计数（证伪回写）在账本之后：它是账本决策的派生物。
                     ("direction_counts", _step_direction_counts),
+                    # agent 新登记的候选/方向/证伪条目：只追加、按 id 去重
+                    ("candidates_merge", _step_candidates_merge),
                     ("receipts", _step_receipts),
                      ("knowledge", _step_knowledge),
                      ("base", _step_base),
