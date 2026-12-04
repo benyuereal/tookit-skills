@@ -1,19 +1,13 @@
 methods:
-  - id: "memory.coalesced_access"
-    desc: "合并各段的首尾访存"
-    status: "todo"
-  - id: "latency.waitcnt_pipeline"
-    desc: "段间流水与等待调度，压 launch 间空隙"
-    status: "todo"
-
+- id: memory.coalesced_access
+  desc: 合并各段的首尾访存
+  status: todo
+- id: latency.waitcnt_pipeline
+  desc: 段间流水与等待调度，压 launch 间空隙
+  status: todo
 defaults:
   base: lightop-1000-128
   rounds: 3
-  # **2026-12-02：口径改 event_batched（业主定）**
-  # event_isolated 每次调用同步，会把 Python 派发算进区间（小算子上 38.6µs vs 9.3µs）；
-  # event_batched 与 opbench/harness 完全同协议：每轮一个 event 对、循环内不同步、
-  # L2 flush 在 event 对之外、末尾只同步一次。两者**不可混比**（见 measure_mode.py）。
-  # rounds 3 -> 10：给采样留足余量（→ ~70 iters/档，远高于引擎 50 下限）。
   bench_args:
   - --base
   - lightop-1000-128
@@ -32,6 +26,112 @@ bottleneck:
 directions:
 - id: baseline
   statement: 先量参考实现/现成实现的基线，作为后续改动的比较口径
+  status: open
+  refutes: 0
+- id: swap-library
+  statement: 换实现栈：判断该 shape 是否命中新库的调优表，未命中往往是最大收益
+  status: open
+  refutes: 0
+- id: occupancy
+  statement: CTA/CU 驻留数是否被 LDS 或寄存器打到更低档
+  class: residency
+  level: P2
+  status: open
+  refutes: 0
+- id: grid-tail
+  statement: grid 是否为 CU 数的整数倍；尾波占比多少
+  class: residency
+  level: P2
+  status: open
+  refutes: 0
+- id: prefetch-depth
+  statement: 预取/流水深度是否真的是延迟杠杆（多半不是）
+  class: pipeline
+  level: P2
+  status: open
+  refutes: 0
+- id: barrier-width
+  statement: 每个 barrier 之间摊了多少工作；barrier 是否过密
+  class: pipeline
+  level: P2
+  status: open
+  refutes: 0
+- id: layout-pack
+  statement: 是否每一步都付一次 pack/shuffle/转置
+  class: layout
+  level: P1
+  status: open
+  refutes: 0
+- id: table-miss
+  statement: 该 shape 是否落在库的调优表里（未命中往往是最大收益）
+  class: tier
+  level: P1
+  status: open
+  refutes: 0
+- id: fusion-boundary
+  statement: 融合是否真的减少了 HBM 往返（同时警惕把并行 kernel 串成依赖链）
+  class: memory-path
+  level: P1
+  status: open
+  refutes: 0
+- id: precision-drop
+  statement: 能否降到 fp8/int8 且仍过契约容差
+  class: precision
+  level: P4
+  status: open
+  refutes: 0
+- id: split-k
+  statement: split-K 切片数是否按 shape 单独搜过
+  class: residency
+  level: P2
+  status: open
+  refutes: 0
+- id: gather-path
+  statement: 数据搬运（gather/scatter）是否在关键路径且串行
+  class: memory-path
+  level: P2
+  status: open
+  refutes: 0
+- id: cross-lane-fold
+  statement: 跨 lane 归约是否用了更长指令序列（如 shfl 而非 bpermute）
+  class: pipeline
+  level: P3
+  status: open
+  refutes: 0
+- id: slc-policy
+  statement: 全局访存加 SLC/流式缓存提示（buffer_load ... slc）能否提速
+  class: isa-policy
+  level: P2
+  status: open
+  refutes: 0
+- id: prefetch-depth-isa
+  statement: 源码写几段预取/多少 lookahead，能否控制实际 waitcnt 深度
+  class: isa-policy
+  level: P3
+  status: open
+  refutes: 0
+- id: vmem-vector-width
+  statement: 读/写的向量宽度是否用满（buffer_load/store 的 dwordxN）
+  class: isa-policy
+  level: P3
+  status: open
+  refutes: 0
+- id: mls-path
+  statement: LDS 读走矩阵通路（ds_read_matrix_trans_format）还是标量 ds_read_b32
+  class: isa-policy
+  level: P2
+  status: open
+  refutes: 0
+- id: lds-read-form
+  statement: ds_read_b128 与 ds_read_b32 的比例（LDS 读是否已向量化）
+  class: isa-policy
+  level: P2
+  status: open
+  refutes: 0
+- id: epilogue-expansion
+  statement: 收尾段是否完全展开（热循环内无 s_cbranch 回跳）
+  class: pipeline
+  level: P1
   status: open
   refutes: 0
 candidates:
@@ -112,5 +212,453 @@ candidates:
   expect: 待测
   expect_confidence: low
   expect_basis: Triton 单 kernel gate，替掉 torch 的 5 次派发
+- id: p0-swap-aiter-ck-moe
+  level: P0
+  direction: swap-library
+  status: pending
+  priority: 0
+  change_scope: 换库：aiter-ck-moe
+  library: aiter-ck-moe
+  class: tier
+  action_class: route-eval
+  variant: aiter-ck-moe
+  coverage:
+    binding_hit: true
+    binding: occupancy
+    binding_via:
+    - launch
+    - memory
+    hw_ok: true
+    not_for_clear: true
+  hypothesis: 换到 aiter-ck-moe 绕过 occupancy 瓶颈
+  expect: -3%
+  expect_basis: 换库预期至少 3%% 提升（registry 的 evidence 推算）；不足 3%% 说明瓶颈不在实现栈
+  expect_confidence: low
+  evidence: 入口签名（整层，只有 hidden_states/w1/w2/topk_weights/topk_ids + 可选 scale/block_m）：
+    ops/moe_op.py:281-303；C++ 实现：aiter_meta/csrc/py_itfs_ck/moe_kernels.cu:57（ck
+  means: 整层/整 GEMM 换 aiter-ck-moe，保留数值契约
+- id: p0-swap-aiter-ck-grouped-gemm-moe
+  level: P0
+  direction: swap-library
+  status: pending
+  priority: 0
+  change_scope: 换库：aiter-ck-grouped-gemm-moe
+  library: aiter-ck-grouped-gemm-moe
+  class: tier
+  action_class: route-eval
+  variant: aiter-ck-grouped-gemm-moe
+  coverage:
+    binding_hit: true
+    binding: occupancy
+    binding_via:
+    - grid_quantization
+    hw_ok: true
+    not_for_clear: true
+  hypothesis: 换到 aiter-ck-grouped-gemm-moe 绕过 occupancy 瓶颈
+  expect: -3%
+  expect_basis: 换库预期至少 3%% 提升（registry 的 evidence 推算）；不足 3%% 说明瓶颈不在实现栈
+  expect_confidence: low
+  evidence: Python 封装吃 List[Tensor] 每专家 A/B：ops/grouped_gemm.py:85-88；host 侧逐组 pad：_pad_a_rows
+    :75-82 被 :112 调用；逐组校验/拿 m,n,k 建 desc：aiter_meta/csrc/py_itfs_ck/gro
+  means: 整层/整 GEMM 换 aiter-ck-grouped-gemm-moe，保留数值契约
+- id: p0-swap-lightop-moe-chain
+  level: P0
+  direction: swap-library
+  status: pending
+  priority: 0
+  change_scope: 换库：lightop-moe-chain
+  library: lightop-moe-chain
+  class: tier
+  action_class: route-eval
+  variant: lightop-moe-chain
+  coverage:
+    binding_hit: true
+    binding: occupancy
+    binding_via:
+    - launch
+    - memory
+    hw_ok: true
+    not_for_clear: true
+  hypothesis: 换到 lightop-moe-chain 绕过 occupancy 瓶颈
+  expect: -3%
+  expect_basis: 换库预期至少 3%% 提升（registry 的 evidence 推算）；不足 3%% 说明瓶颈不在实现栈
+  expect_confidence: low
+  evidence: 分段边界（5 段）：lightop_marlin_fp8_moe.py:5-23（docstring）+ apply 里 align lightop_marlin_fp8_moe.py:391-393、gemm1
+    lightop_marlin_fp8_moe.py:399-402、 fuse_sil
+  means: 整层/整 GEMM 换 lightop-moe-chain，保留数值契约
+- id: p0-swap-hipblaslt
+  level: P0
+  direction: swap-library
+  status: pending
+  priority: 0
+  change_scope: 换库：hipblaslt
+  library: hipblaslt
+  class: tier
+  action_class: route-eval
+  variant: hipblaslt
+  coverage:
+    binding_hit: true
+    binding: occupancy
+    binding_via:
+    - launch
+    hw_ok: true
+    not_for_clear: true
+  hypothesis: 换到 hipblaslt 绕过 occupancy 瓶颈
+  expect: -3%
+  expect_basis: 换库预期至少 3%% 提升（registry 的 evidence 推算）；不足 3%% 说明瓶颈不在实现栈
+  expect_confidence: low
+  evidence: 'grouped 支持：library/include/hipblaslt/hipblaslt-ext.hpp:778-786（GroupedGemm
+    实例类）； CHANGELOG.md:212（aldebaran grouped GEMM tuning）、:219（extension group '
+  means: 整层/整 GEMM 换 hipblaslt，保留数值契约
+- id: p2-occupancy
+  level: P2
+  direction: occupancy
+  status: pending
+  priority: 20
+  change_scope: residency
+  means: CTA/CU 驻留数是否被 LDS 或寄存器打到更低档
+  variant: null
+  expect: -15%
+  expect_basis: ≤15%（受 ISA 与硬件 wave 上限约束，超过要重新查分母）
+  expect_confidence: low
+  evidence: 'Plugins/ops/skills/op-roofline/references/pipeline.md#Q4 | check: pmc:
+    GRBM_COUNT + CSV 的 grd/wgr 算 CTA 数；inspect_so.py 看 VGPR/LDS 定驻留档（SQ_WAVES 本机 CSV
+    不提供，见 op-profiling/references/counters.md）'
+  precondition: 已知 tile 形状，且实测 occupancy < 目标档
+  precondition_check: python3 -I scripts/efficiency.py --record <results.json> --index
+    0 | grep -E 'ctas_per_cu|waves_per_cu'
+  transform: '[''BLOCK_M 256→128'', ''BLOCK_M 128→64'', ''num_warps 8→4'', ''num_stages
+    3→2'']'
+  legality:
+  - LDS=(BLOCK_M*BLOCK_K + BLOCK_K*BLOCK_N)*2B*stages <= 65536; VGPR<=255; grid>=64
+  cost: M
+  source: surfaces.yaml
+- id: p2-grid-tail
+  level: P2
+  direction: grid-tail
+  status: pending
+  priority: 20
+  change_scope: residency
+  means: grid 是否为 CU 数的整数倍；尾波占比多少
+  variant: null
+  expect: -5%
+  expect_basis: ≤5%（尾块只影响最后一波）
+  expect_confidence: low
+  evidence: 'Plugins/ops/skills/op-roofline/references/pipeline.md#Q4 | check: pmc:
+    GRBM_COUNT；对比 grid 与 CU 数取模'
+  precondition: grid 不是 CU 倍数的整数倍，且 kernel 占总时间 >5%
+  precondition_check: python3 -I -c "import json,sys;d=json.load(open('<results.json>'));print(d['metrics']['grid'])"
+    | awk '{print $1%64}'
+  transform: '[''BLOCK_M 128→96（让 grid 落在 CU 整数倍）'', ''BLOCK_N 128→64（块数翻倍，尾波变小）'']'
+  legality:
+  - grid=ceil(M/BM)*ceil(N/BN); grid % 64 越接近 0 越好
+  cost: S
+  source: surfaces.yaml
+- id: p2-prefetch-depth
+  level: P2
+  direction: prefetch-depth
+  status: pending
+  priority: 20
+  change_scope: pipeline
+  means: 预取/流水深度是否真的是延迟杠杆（多半不是）
+  variant: null
+  expect: -3%
+  expect_basis: ≈0（已实测证伪：源码级预取深度不可控）
+  expect_confidence: low
+  evidence: 'Plugins/ops/skills/op-roofline/references/pipeline.md#Q2 | check: python3
+    -I scripts/probe_stream.py（拿流式峰值）+ load-only 变体计时'
+  precondition: load-only 消融尚未达到流式读峰值；否则调深度无效
+  precondition_check: python3 -I scripts/pmc_probe.py <csv> | grep SQ_WAIT_INST_LDS
+  transform: null
+  legality:
+  - 实测证伪：编译器会重切 vmcnt，源码级深度不可控
+  cost: S
+  source: surfaces.yaml
+- id: p2-barrier-width
+  level: P2
+  direction: barrier-width
+  status: pending
+  priority: 20
+  change_scope: pipeline
+  means: 每个 barrier 之间摊了多少工作；barrier 是否过密
+  variant: null
+  expect: -8%
+  expect_basis: ≤8%
+  expect_confidence: low
+  evidence: 'Plugins/ops/skills/op-roofline/references/pipeline.md#Q3 | check: pmc:
+    SQ_WAIT_INST_LDS / SQ_INSTS_VALU（SQ_INSTS_BARRIER 本机 CSV 不提供；且 SWAIT 需先用带 LDS
+    的 kernel 验证非零，见 op-profiling/references/counters.md）'
+  precondition: PMC 显示同步类指令占 VALU 发射的显著比例
+  precondition_check: python3 -I scripts/pmc_probe.py <csv> | grep -E 'SQ_WAIT_INST_LDS|SQ_INSTS_VALU'
+  transform: null
+  legality:
+  - 需保证不改变语义；barrier 数下降但单次跨度增大
+  cost: M
+  source: surfaces.yaml
+- id: p1-layout-pack
+  level: P1
+  direction: layout-pack
+  status: pending
+  priority: 10
+  change_scope: layout
+  means: 是否每一步都付一次 pack/shuffle/转置
+  variant: null
+  expect: -40%
+  expect_basis: 15~40%（多一趟 HBM 往返就是线性收益）
+  expect_confidence: low
+  evidence: 'Plugins/ops/skills/op-roofline/references/pipeline.md#Q1 | check: 对比变体与生产
+    kernel 的 tensor stride/dtype；pmc: GRBM_COUNT 看是否多一次 kernel'
+  precondition: 变体输入布局与生产 kernel 输出布局不一致
+  precondition_check: python3 -I scripts/floor.py --card <card> --json | grep -E 'bytes_mb|remaining'
+  transform: '[''vec_width 2→4（dwordx2→dwordx4）'', ''stride 对齐 64B→128B'']'
+  legality:
+  - N % vec_width == 0; addr % (vec_width*2) == 0
+  cost: M
+  source: surfaces.yaml
+- id: p1-table-miss
+  level: P1
+  direction: table-miss
+  status: pending
+  priority: 10
+  change_scope: tier
+  means: 该 shape 是否落在库的调优表里（未命中往往是最大收益）
+  variant: null
+  expect: -20%
+  expect_basis: ≤20%
+  expect_confidence: low
+  evidence: 'Plugins/ops/skills/op-roofline/references/pipeline.md#Q4 | check: 打印
+    get_aiter_moe_config 的 solution_type / 查 DeepGEMM MODE 表'
+  precondition: 目标是 MoE / grouped GEMM 且走的是查表型后端
+  precondition_check: python3 -I scripts/pmc_probe.py <csv> | grep TCC_MISS
+  transform: '[''BLOCK_M 128→256'', ''BLOCK_N 128→256'', ''shape 4096→6144（对齐到库表档位）'']'
+  legality:
+  - 需查库的 tuning table；本仓无表则标 unknown
+  cost: S
+  source: surfaces.yaml
+- id: p1-fusion-boundary
+  level: P1
+  direction: fusion-boundary
+  status: pending
+  priority: 10
+  change_scope: memory-path
+  means: 融合是否真的减少了 HBM 往返（同时警惕把并行 kernel 串成依赖链）
+  variant: null
+  expect: -200%
+  expect_basis: 20~60%（省下的往返次数 × 单趟成本）
+  expect_confidence: low
+  evidence: 'Plugins/ops/skills/op-roofline/references/pipeline.md#Q3 | check: 用 scripts/opbench.py
+    bench_fn 分别量融合版与分拆版的 sum'
+  precondition: 候选是融合改动，且原 kernel 之间本可并行
+  precondition_check: 'python3 -I scripts/floor.py --card <card> --json | grep "\"binding\":
+    \"memory\""'
+  transform: null
+  legality:
+  - 输出份数必须 >= 1 且与原实现相等；LDS 增量 <= 65536 B
+  cost: L
+  source: surfaces.yaml
+- id: p4-precision-drop
+  level: P4
+  direction: precision-drop
+  status: pending
+  priority: 40
+  change_scope: precision
+  means: 能否降到 fp8/int8 且仍过契约容差
+  variant: null
+  expect: -200%
+  expect_basis: 约 2×（fp8 相对 bf16 的理论上限比）
+  expect_confidence: low
+  evidence: 'Plugins/ops/skills/op-roofline/references/pipeline.md#Q4 | check: opcheck
+    correctness --contract <card>/contract.yaml；看 max_abs vs 容差'
+  precondition: 主口径对 fp32 参考有足够余量；压力档无相对退化
+  precondition_check: python3 -I scripts/efficiency.py --card <card> --flops-unit
+    tflops --flops 0.001 --precision bf16 --pattern rw_1to1 --bw 1100
+  transform: '[''bf16→fp8-e4m3'', ''bf16→int8'']'
+  legality:
+  - 需过 contract 容差：max_abs <= 2.0e-3; 非 finite 数 == 0
+  cost: L
+  source: surfaces.yaml
+- id: p2-split-k
+  level: P2
+  direction: split-k
+  status: pending
+  priority: 20
+  change_scope: residency
+  means: split-K 切片数是否按 shape 单独搜过
+  variant: null
+  expect: -30%
+  expect_basis: 10~30%（M 小 N/K 大时才有效）
+  expect_confidence: low
+  evidence: 'Plugins/ops/skills/op-roofline/references/pipeline.md#Q1 | check: scripts/opbench.py
+    bench_fn 扫 s = 1,2,4,8，5 轮取中位数'
+  precondition: M 小且 N/K 大，单个 CTA 的 K 维工作量过长
+  precondition_check: python3 -I -c "print(open('<results.json>').read().count('split'))"
+  transform: '[''num_split 1→2'', ''num_split 2→4'']'
+  legality:
+  - K % (BK*num_split) 需为 0 或允许 padding；需额外归约步
+  cost: S
+  source: surfaces.yaml
+- id: p2-gather-path
+  level: P2
+  direction: gather-path
+  status: pending
+  priority: 20
+  change_scope: memory-path
+  means: 数据搬运（gather/scatter）是否在关键路径且串行
+  variant: null
+  expect: -50%
+  expect_basis: 20~50%（取决于随机度）
+  expect_confidence: low
+  evidence: 'Plugins/ops/skills/op-roofline/references/pipeline.md#Q1 | check: pmc:
+    对比 MMA 指令占比与 gather 相关指令/等待时间'
+  precondition: attention / indexer 类算子，且 MMA 占比远小于搬运
+  precondition_check: python3 -I scripts/pmc_probe.py <csv> | grep TA_FLAT_READ_WAVEFRONTS
+  transform: null
+  legality:
+  - 语义等价：重排后索引集合必须与原来相同
+  cost: M
+  source: surfaces.yaml
+- id: p3-cross-lane-fold
+  level: P3
+  direction: cross-lane-fold
+  status: pending
+  priority: 30
+  change_scope: pipeline
+  means: 跨 lane 归约是否用了更长指令序列（如 shfl 而非 bpermute）
+  variant: null
+  expect: -8%
+  expect_basis: ≤8%（已实测证伪：分块两趟全更慢）
+  expect_confidence: low
+  evidence: 'Plugins/ops/skills/op-roofline/references/pipeline.md#Q1 | check: pmc:
+    SQ_INSTS_VALU 与 MMAC 指令数之比；查 epilogue 归约写法'
+  precondition: epilogue 含跨 lane 归约，且 VALU 中非 MMAC 占比高
+  precondition_check: python3 -I scripts/pmc_probe.py <csv> | grep -E 'SQ_INSTS_VALU|SQ_INSTS_LDS'
+  transform: '[''__shfl_down_sync → ds_bpermute_b32'']'
+  legality:
+  - 'bit-exact: max_abs == 0'
+  cost: S
+  source: surfaces.yaml
+- id: p2-slc-policy
+  level: P2
+  direction: slc-policy
+  status: pending
+  priority: 20
+  change_scope: isa-policy
+  means: 全局访存加 SLC/流式缓存提示（buffer_load ... slc）能否提速
+  variant: null
+  expect: -13%
+  expect_basis: ≈0（已实测 -13%）
+  expect_confidence: low
+  evidence: 'Plugins/ops/skills/op-hip-compile/references/isa-census.md#四点五 | check:
+    hipcc 编两版（默认 descriptor vs -DW12SLC=1），opcheck correctness 验 bit-exact 后用 opbench
+    比耗时'
+  precondition: 该 kernel 的权重在 tile 内没有真实复用（有复用时此结论不适用）
+  precondition_check: python3 -I scripts/isa_probe.py <X>.co --json | grep -q isa
+  transform: null
+  legality:
+  - N % 8 == 0; 地址 16B 对齐
+  cost: S
+  source: surfaces.yaml
+- id: p3-prefetch-depth-isa
+  level: P3
+  direction: prefetch-depth-isa
+  status: pending
+  priority: 30
+  change_scope: isa-policy
+  means: 源码写几段预取/多少 lookahead，能否控制实际 waitcnt 深度
+  variant: null
+  expect: -3%
+  expect_basis: ≈0（已实测 -1.3%）
+  expect_confidence: low
+  evidence: 'Plugins/ops/skills/op-hip-compile/references/isa-census.md#四点六 | check:
+    dccobjdump --recompile 看 vmcnt 模式；或 hipcc 加 -mllvm=-hcu-update-wait-by-reverse-search=false
+    对比 opbench 耗时'
+  precondition: 使用 HCU 后端编译器，且有 prefetch 结构
+  precondition_check: grep -oE "s_waitcnt (v|lgkm)cnt\([0-9]+\)" <X>.ISA | sort |
+    uniq -c
+  transform: null
+  legality:
+  - 实测证伪：vmcnt 模式在开/关 wait-rewrite 后完全相同（差值 == 0）
+  cost: L
+  source: surfaces.yaml
+- id: p3-vmem-vector-width
+  level: P3
+  direction: vmem-vector-width
+  status: pending
+  priority: 30
+  change_scope: isa-policy
+  means: 读/写的向量宽度是否用满（buffer_load/store 的 dwordxN）
+  variant: null
+  expect: -10%
+  expect_basis: 上界 ≤10%（需 PMC 定级 + A/B 实测）
+  expect_confidence: low
+  evidence: 'Plugins/ops/skills/op-hip-compile/references/isa-census.md#一 | check:
+    python3 -I scripts/isa_probe.py <X>.co'
+  precondition: 有 .co 或内嵌 fatbin 可反汇编
+  precondition_check: python3 -I scripts/isa_probe.py <X>.co --json
+  transform: '[''store dwordx2→dwordx4'']'
+  legality:
+  - N % 8 == 0; addr 16B 对齐
+  cost: M
+  source: surfaces.yaml
+- id: p2-mls-path
+  level: P2
+  direction: mls-path
+  status: pending
+  priority: 20
+  change_scope: isa-policy
+  means: LDS 读走矩阵通路（ds_read_matrix_trans_format）还是标量 ds_read_b32
+  variant: null
+  expect: -15%
+  expect_basis: 上界 ≤15%（需 PMC 定级）
+  expect_confidence: low
+  evidence: 'Plugins/ops/skills/op-hip-compile/references/isa-census.md#一 | check:
+    python3 -I scripts/isa_probe.py <X>.co'
+  precondition: 目的是 GEMM 消费者 ⇒ kPack 必须为 1
+  precondition_check: python3 -I scripts/isa_probe.py <X>.co --json
+  transform: null
+  legality:
+  - kPack 必须为 1（bf16 因 gather 向量化要求 kpack=2 会被拒）
+  cost: L
+  source: surfaces.yaml
+- id: p2-lds-read-form
+  level: P2
+  direction: lds-read-form
+  status: pending
+  priority: 20
+  change_scope: isa-policy
+  means: ds_read_b128 与 ds_read_b32 的比例（LDS 读是否已向量化）
+  variant: null
+  expect: -15%
+  expect_basis: 上界 ≤15%（需 PMC 定级）
+  expect_confidence: low
+  evidence: 'Plugins/ops/skills/op-hip-compile/references/isa-census.md#一 | check:
+    python3 -I scripts/isa_probe.py <X>.co'
+  precondition: 有反汇编
+  precondition_check: python3 -I scripts/isa_probe.py <X>.co --json
+  transform: '[''ds_read_b32→b64'', ''ds_read_b64→b128'']'
+  legality:
+  - LDS 地址 % (width/8) == 0；每线程读宽 = width/16 个 bf16
+  cost: M
+  source: surfaces.yaml
+- id: p1-epilogue-expansion
+  level: P1
+  direction: epilogue-expansion
+  status: pending
+  priority: 10
+  change_scope: pipeline
+  means: 收尾段是否完全展开（热循环内无 s_cbranch 回跳）
+  variant: null
+  expect: -10%
+  expect_basis: 上界 ≤10%
+  expect_confidence: low
+  evidence: 'Plugins/ops/skills/op-hip-compile/references/isa-census.md#一 | check:
+    python3 -I scripts/isa_probe.py <X>.co'
+  precondition: 有反汇编，且能区分热循环与 epilogue
+  precondition_check: python3 -I scripts/isa_probe.py <X>.co --json
+  transform: '[''unroll 1→full（去掉 #pragma unroll 1）'']'
+  legality:
+  - 累加器索引必须是编译期常量；否则 spill bytes > 0
+  cost: S
+  source: surfaces.yaml
 refuted: []
 note: 由 op_bootstrap 生成。真实候选请按 op-optimize 的方向预算补进 candidates；baseline-ref 只用于校准。

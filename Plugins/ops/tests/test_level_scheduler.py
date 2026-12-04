@@ -227,11 +227,13 @@ def test_exhausted_p0_moves_to_next_level(tmp_path):
     card = _mkcard(tmp_path, [_p2_cand(), _p0_cand()])
     rd = card / "runs" / "loop"
     rd.mkdir(parents=True)
+    # 两条记录的 ts 必须不同：`read_records` 按整条 JSON 去重（防镜像重复），
+    # 两条完全相同的记录会被合并成 1 条 —— 那不是引擎的 bug，是畸形输入。
     with (rd / "20261204.jsonl").open("w", encoding="utf-8") as f:
-        for _ in range(2):
-            f.write('{"ts": "2026-12-04T00:00:01", "tag": "p0-x", "level": "P0",'
+        for _i in range(2):
+            f.write('{"ts": "2026-12-04T00:00:0%d", "tag": "p0-x", "level": "P0",'
                     ' "shape": "pub-2048", "decision": "REJECTED_NO_GAIN",'
-                    ' "cand_ms": 0.2, "base_ms": 0.19}\n')
+                    ' "cand_ms": 0.2, "base_ms": 0.19}\n' % (_i + 1))
     p = ns.plan_next(card)
     det = p.get("detail") or {}
     # P0 已实现（variant 在适配器里没有，但 P2 的 v1 可跑）→ 应该转到 ab_test 或至少不选 P0

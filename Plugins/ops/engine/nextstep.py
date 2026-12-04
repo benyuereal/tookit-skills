@@ -144,18 +144,94 @@ def implementable_variants(card: Path) -> set:
     return got
 
 
-def read_records(card: Path) -> list:
+def _jsonl_in(d) -> list:
+    """读一个目录下所有 `.jsonl`。坏行跳过，不抛。"""
     out = []
-    d = card / "runs" / "loop"
-    if not d.is_dir():
-        return out
-    for f in sorted(d.glob("*.jsonl")):
-        try:
-            for line in f.read_text(encoding="utf-8").splitlines():
-                if line.strip():
-                    out.append(json.loads(line))
-        except (OSError, json.JSONDecodeError):
+    try:
+        if not d.is_dir():
+            return out
+        for f in sorted(d.glob("*.jsonl")):
+            try:
+                for line in f.read_text(encoding="utf-8").splitlines():
+                    if line.strip():
+                        out.append(json.loads(line))
+            except (OSError, json.JSONDecodeError):
+                continue
+    except OSError:
+        pass
+    return out
+
+
+def _run_ledger_dir(card: Path):
+    """本轮**真账本**的目录（`.artifacts/<arm>/<卡>_<run>/runs/loop`）。
+
+    ## 为什么必须有它（2026-12-04 实测「数据落错位置」）
+
+    `loop.py run` 写账本的位置由 `loop.artifact_dir()` 决定 —— 真臂里是
+    `<attempt>/skill/.artifacts/<arm>/<卡>_<run>/runs/loop/`。而
+    `nextstep.read_records()` 原来只读**卡内** `runs/loop/`，于是：
+
+        实测 attempt-9：next 读到 **186 条**（卡内历史，别的臂的）
+                        run 写入 **2 条**（.artifacts，本轮的）
+        ⇒ agent 看不到自己刚跑的结果，看到的是别人的历史
+
+    这是「流程中需要的数据要适时放到合适位置」的反面 —— 生产者与消费者
+    用了两个不同的路径，而且**都不报错**（读空就是「没有记录」）。
+
+    ## 返回 None 的语义
+
+    拿不到 `loop.artifact_dir`（单文件部署 / 循环 import）时返回 None，
+    调用方退回「只读卡内」—— 与改动前行为一致，不制造新的失败模式。
+    """
+    try:
+        import importlib.util as _ilu
+        p = Path(__file__).resolve().parent / "loop.py"
+        if not p.is_file():
+            return None
+        key = "_ops_loop_for_records"
+        if key in sys.modules:
+            mod = sys.modules[key]
+        else:
+            spec = _ilu.spec_from_file_location(key, str(p))
+            mod = _ilu.module_from_spec(spec)
+            sys.modules[key] = mod
+            spec.loader.exec_module(mod)
+        d = Path(mod.artifact_dir(Path(card))) / "runs" / "loop"
+        return d if d.is_dir() else None
+    except Exception:                                 # noqa: BLE001
+        return None
+
+
+def read_records(card: Path) -> list:
+    """读账本。**运行账（.artifacts）优先，卡内历史只作补充**。
+
+    ## 两个位置都要读（2026-12-04）
+
+    | 位置 | 是什么 | 谁写 |
+    |---|---|---|
+    | `.artifacts/<arm>/<卡>_<run>/runs/loop/` | **本轮真账本** | `loop.py run` |
+    | `<卡>/runs/loop/` | 卡内历史（staging 带入 / 旧布局） | persist 镜像、历史 |
+
+    原来只读后者 → 真臂里 `next` 永远看不到本轮记录（实测 186 vs 2）。
+
+    **去重按整条记录的 JSON**：镜像写入会在两处放同一条
+    （`loop._mirror_ledger` 带 `mirror_of` 字段），不去重会让轮次/冠军统计翻倍。
+    保留**先读到的**（运行账优先），因为它才是本轮证据。
+    """
+    seen, out = set(), []
+    for src in (_run_ledger_dir(card), Path(card) / "runs" / "loop"):
+        if src is None:
             continue
+        for rec in _jsonl_in(src):
+            try:
+                key = json.dumps(rec, sort_keys=True, ensure_ascii=False,
+                                 default=str)
+            except (TypeError, ValueError):
+                key = repr(rec)
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(rec)
     return out
 
 
@@ -694,6 +770,17 @@ def _skip_level_note(pool, chosen, recs, all_cands=None) -> str:
             why = "候选已实现，跑实验分支会先跑它"
         parts.append("跳过 %s（%s）" % (l, why))
     return ("；" + "；".join(parts)) if parts else ""
+
+
+def _other_workable(pool, rejected) -> bool:
+    """池子里还有没有**没被前提否决**的候选。
+
+    为什么要这个判据：一条候选撞硬结论不该关停整张卡。
+    实测 op-moe-layer-l1：28 条里 1 条 split-K 被证伪 → 原逻辑直接 stop，
+    27 条候选（含 4 条 P0 换库）全被无视。
+    """
+    rid = {id(c) for c, _ in (rejected or [])}
+    return any(id(c) not in rid for c in (pool or []))
 
 
 #: 卡骨架（task_type=card 的下游产物）。缺任何一个就说明卡还没建好。
@@ -2609,7 +2696,11 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
     #     链尾那个保留给「跑完才发现」的场景）
     if premise_rejected and not (pending or proposed):
         pass                            # 队列本就空，交给下面的收尾链
-    elif premise_rejected:
+    elif premise_rejected and not _other_workable(pending + proposed, premise_rejected):
+        # ★ 2026-12-04 修：**只有「没有别的可做候选」时才走 fix/stop**。
+        # 原来只要 premise_rejected 非空就进（= 1 条撞硬结论 → 整卡 stop）。
+        # 实测 op-moe-layer-l1：28 条里 1 条 split-k 被证伪 → 整卡 stop，
+        # 27 条候选（含 4 条 P0 换库）全被无视 → P0 永远轮不到。
         _sd = _load("selfdev")
         _repairable = False
         if _sd is not None:

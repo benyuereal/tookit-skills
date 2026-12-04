@@ -7,7 +7,7 @@
   "binding": "occupancy",
   "bound": "mixed",
   "layer": "implementation",
-  "layer_why": "launch 320 CTA ≥ 64 CU（grid 够），但 resident=1.00 CTA/CU —— 128×128×BK64×2stage 的 LDS 64KB 把驻留卡在 1，延迟掩盖不足 ⇒ 这是**当前实现**（资源配比）的问题，不是拆分/接口：改实现（降 LDS 抬驻留 / 换流水），不是重排 grid。tile_sweep：最好 95.65 µs vs 当前 95.80 µs = -0.2%（4 组，极差 39.7%）⇒ tile 全平",
+  "layer_why": "launch 320 CTA ≥ 64 CU（grid 够），但 resident=1.00 CTA/CU。**真因是 VGPR 占用**：PMC 实测 arch_vgpr=80，按寄存器预算只允许驻留 1 个 CTA；而 LDS 实测 32768 B（模型估 65536 B，高估 2×，lds_match=false）本可支持驻留 2。⇒ 这是**当前实现**（资源配比）的问题，不是拆分/接口：改实现（降 VGPR 抬驻留 / 换流水），不是重排 grid。tile_sweep：最好 95.65 µs vs 当前 95.80 µs = -0.2%（4 组，极差 39.7%）⇒ tile 全平",
   "binding_confidence": "low",
   "nslot": 4096,
   "flops": 8589934592,
@@ -35,8 +35,9 @@
     "occupancy_bound_tf": 90.0,
     "measured_tf": 89.67,
     "residual_pct": -0.4,
-    "upgrade_path": "resident 1→2 CTA/CU（LDS 64KB→≤32KB）理论上可到 ~180 TF（**未实测**：2 CTA/CU 档没有本形状实测，仅方向估计，不许当结论；BK32/LDS32KB 的变体实测反而慢 2.2%，说明只降 LDS 不够）",
-    "note": "occupancy 上限来自「1 CTA/CU 时 ALU/MFMA 占空比约 42%%」这个**实测经验锚点**，不是从 cta_per_cu 算出来的；2 CTA/CU 档本形状**无实测** ⇒ 不发布上限、不线性外推。换 tile/换卡必须重测锚点"
+    "upgrade_path": "降 VGPR（BLOCK_M 256→128 或降低每线程累加器数）以提高 CTA/CU 驻留 —— PMC 实测 residency_by_vgpr=1 是瓶颈，residency_by_lds=2 说明 LDS 不是",
+    "note": "occupancy 上限来自「1 CTA/CU 时 ALU/MFMA 占空比约 42%%」这个**实测经验锚点**，不是从 cta_per_cu 算出来的；2 CTA/CU 档本形状**无实测** ⇒ 不发布上限、不线性外推。换 tile/换卡必须重测锚点",
+    "upgrade_path_before_fix": "resident 1→2 CTA/CU（LDS 64KB→≤32KB）理论上可到 ~180 TF（**未实测**：2 CTA/CU 档没有本形状实测，仅方向估计，不许当结论；BK32/LDS32KB 的变体实测反而慢 2.2%，说明只降 LDS 不够）"
   },
   "binding_evidence": {
     "compute_floor_us": 40.16,
