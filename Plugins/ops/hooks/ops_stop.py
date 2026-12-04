@@ -156,19 +156,55 @@ def _perf_gate_reason(card) -> str:
     return "\n".join(lines)
 
 
+def _declared_card(cwd: Path):
+    """交付物里声明的卡（`results/bench_std.json` 的 `detail.card` / `card`）。
+
+    这是**最硬**的判据：本轮到底交了哪张卡，交付物自己写着，不靠猜。
+    """
+    bs = Path(cwd) / "results" / "bench_std.json"
+    try:
+        if not bs.is_file():
+            return None
+        doc = json.loads(bs.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    name = str(((doc.get("detail") or {}).get("card")
+                or doc.get("card") or "")).strip()
+    if not name:
+        return None
+    for rel in (("skill", "Plugins", "ops", "skills", name),
+                ("Plugins", "ops", "skills", name),
+                (name,)):
+        cand = Path(cwd).joinpath(*rel)
+        try:
+            if (cand / "candidates.yaml").is_file():
+                return cand
+        except OSError:
+            continue
+    return None
+
+
 def _find_card(cwd: str):
     """找 cwd 这次跑用的卡。
 
-    两个方向都找（arm 里卡在**下面**）：
+    **第一判据：交付物声明的卡**（`bench_std.detail.card`）。为什么必须放最前
+    （2026-12-05 实测）：臂内副本把所有卡的 `runs/` 都拷进来了（有状态设计），
+    于是「有账本=used」对每张卡都成立 → 旧实现退化成按字母序选第一张，
+    Stop 性能门会去查**错的卡**（attempt-11 仿真：选成 op-fused-add-rmsnorm）。
+
+    兜底再按两个方向找（arm 里卡在**下面**）：
       ① 向下：`<cwd>/skill/Plugins/ops/skills/*/candidates.yaml`（臂的形态）
       ② 向上：父目录链上的 `candidates.yaml`（仓库直跑）
-
-    优先选**有账本或收据**的那张（臂里 bundle 有 10+ 张卡，只有一张本轮用了）。
+    并优先选**最近有写入**的那张（mtime，而不是"有没有 runs/"）。
     """
     try:
         p = Path(cwd or ".").resolve()
     except (OSError, ValueError):
         return None
+    # ⓪ 交付物声明的卡最硬
+    d = _declared_card(p)
+    if d is not None:
+        return d
     # ① 向下找臂内 bundle
     try:
         base = p / "skill" / "Plugins" / "ops" / "skills"
@@ -180,17 +216,22 @@ def _find_card(cwd: str):
                         continue
                 except OSError:
                     continue
-                used = False
+                # 「本轮用过」= 该卡的账本/收据**最近有写入**（mtime），
+                # 而不是「有没有 runs/」—— 臂内所有卡都拷了 runs/，
+                # 按存在性判会把每张卡都算「用过」（2026-12-05 实测）。
+                newest = 0.0
                 for sub in ("runs/loop", "runs/receipts"):
                     try:
-                        if any((d / sub).glob("*")):
-                            used = True
-                            break
+                        for f in (d / sub).glob("*"):
+                            try:
+                                newest = max(newest, f.stat().st_mtime)
+                            except OSError:
+                                continue
                     except OSError:
                         pass
-                cands.append((used, d))
+                cands.append((newest, d))
             if cands:
-                cands.sort(key=lambda x: (not x[0], str(x[1])))
+                cands.sort(key=lambda x: (-x[0], str(x[1])))
                 return cands[0][1]
     except OSError:
         pass
