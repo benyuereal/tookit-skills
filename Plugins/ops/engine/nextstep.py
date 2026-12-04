@@ -1980,20 +1980,25 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
 
     # ================================================================ ⓪ stop
     # **stop 只由地板决定，与知识层无关**（knowledge 是「卡的历史最好」，
-    # 本轮没超过它只说明还没追平，不说明已经收敛）。语序照旧：省时间。
-    if calib:
-        fs = floor_state(card)
-        if fs is not None:
-            remaining, src = fs
-            base["remaining"] = remaining
-            base["floor_source"] = src
-            if remaining < FLOOR_STOP:
-                return mk("stop",
-                          "剩余空间 %.3f < %.2f（地板来源 %s）：继续抠的收益低于测量噪声"
-                          % (remaining, FLOOR_STOP, src),
-                          _command("status", loop=_LOOP_PY, card=card),
-                          upstream=[], downstream=[],
-                          remaining=remaining)
+    # 本轮没超过它只说明还没追平，不说明已经收敛）。
+    #
+    # ★ 2026-12-04 判定表行 0：判据是「remaining < 0.10」，**表里没有
+    #   `calib` 前置**。原实现把它包在 `if calib:` 里，于是「roofline 已判
+    #   贴地板、但本轮还没有可 claim 记录」的卡会继续往下走（实测
+    #   op-rmsnorm-fused：remaining=-0.0015、0 条记录 → 原判 direction）。
+    #   地板是**收敛判据**，不该被「本轮有没有跑过」掩盖 —— 按表去掉前置。
+    fs = floor_state(card)
+    if fs is not None:
+        remaining, src = fs
+        base["remaining"] = remaining
+        base["floor_source"] = src
+        if remaining < FLOOR_STOP:
+            return mk("stop",
+                      "剩余空间 %.3f < %.2f（地板来源 %s）：继续抠的收益低于测量噪声"
+                      % (remaining, FLOOR_STOP, src),
+                      _command("status", loop=_LOOP_PY, card=card),
+                      upstream=[], downstream=[],
+                      remaining=remaining)
 
     # ================================================================ ① card
     missing = card_problems(card)
