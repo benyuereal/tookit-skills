@@ -1594,6 +1594,35 @@ def _target_shapes(defaults):
     return shapes or ([single] if single else [])
 
 
+def _task_target_card_warning(card) -> str:
+    """**跑错卡**提醒：与 `cwd/tasks/*/task.md` 里写的目标卡不一致时返回警告文案。
+
+    真臂 attempt-14 实测：题面指向 `op-moe-layer-l1`，agent 挑中了同前缀的
+    `op-moe-layer-l1-opt-nofeed`（对照卡），在它上面改候选/写实现/跑实验 ——
+    跑 25 分钟也不会是本题成绩。引擎不知道「题面」，只能从 cwd 下的题面输入
+    （`tasks/<task>/task.md`，由 harness 拷进来）读目标卡；读不到就**不提醒**。
+    """
+    import glob as _glob
+    try:
+        hits = []
+        for p in _glob.glob(str(Path.cwd() / "tasks" / "*" / "task.md")):
+            txt = Path(p).read_text(encoding="utf-8", errors="replace")
+            m = re.search(r"Plugins/ops/skills/(op-[A-Za-z0-9._-]+)", txt)
+            if m:
+                hits.append(m.group(1))
+        if not hits:
+            return ""
+        target = hits[0]
+        if str(Path(str(card)).name) == target:
+            return ""
+        return ("⚠ 跑错卡：题面指定的目标卡是 `Plugins/ops/skills/%s`，"
+                "你现在在 `%s` 上工作 —— 在对照卡上的实验不算本题成绩。"
+                "请改用 `-C skill/Plugins/ops/skills/%s`。"
+                % (target, Path(str(card)).name, target))
+    except Exception:                                    # noqa: BLE001
+        return ""
+
+
 def _known_variant_tags(card) -> set:
     """卡的已注册变体名（`_common.py` 的 `VARIANTS` 元组 + `HIP_VARIANTS` 字典）。
 
@@ -5175,6 +5204,9 @@ def cmd_run(a):
     except Exception:
         pass
     card = a.card
+    _wrong = _task_target_card_warning(card)
+    if _wrong:
+        print(_c(_wrong, WARN), flush=True)
     # `_doc`（bench_std 内容）只在「写了交付物」那条分支里赋值；记录里回填五元组
     # 却是无条件的。不给默认值的话，`run` 不带 --bench-std 会在记账前
     # UnboundLocalError 崩掉 —— 数测出来了、账本没有，等于白跑（2026-12-02 实测）。
