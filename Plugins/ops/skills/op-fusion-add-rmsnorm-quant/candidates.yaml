@@ -5,7 +5,7 @@
 - id: ref-heavy
   what: 纯 torch 参考实现（fp32，含对称 int8 量化）
   status: done
-  why: 正确性锚点。不能用来做性能对比。
+  reason: 正确性锚点。不能用来做性能对比。
 
 - id: lightop-fused-quant
   what: lightop 的 norm+quant 融合实现（若存在）
@@ -20,7 +20,7 @@
 - id: hand-hip-3in1
   what: 手写 HIP 三合一 kernel
   status: todo
-  why: |
+  reason: |
     这是本卡真正的目标。可复用 op-fused-add-rmsnorm 的寄存器驻留思路，
     在其基础上加一趟量化（不需要额外读，因为在寄存器里已经有值）。
 

@@ -5,19 +5,19 @@
 - id: ref-fp32
   what: torch fp32 的 A@B
   status: done
-  why: 正确性锚点。fp32 精度，**不是竞品**，不能用来算 B 项。
+  reason: 正确性锚点。fp32 精度，**不是竞品**，不能用来算 B 项。
 
 - id: torch-mm
   what: torch.mm（bf16 输入，走 hipBLASLt 后端）
   status: done
-  why: |
+  reason: |
     这是**框架默认路径**，多数场景下就是最优解。
     但它不是「厂商库」的最优形态 —— 它取决于 hipBLASLt 的启发式选择。
 
 - id: hipblaslt-tuned
   what: 直接调 hipBLASLt 并扫参数（而非走 torch 的默认启发式）
   status: todo
-  why: |
+  reason: |
     **这才是本卡真正该做的对比。** torch.mm 走的是 hipBLASLt 的默认
     启发式，手工扫 `layout` / `algo` 可能再快 5-15%。
     历史记录里 hipBLASLt 达 498.5 TF（gemm-fp8 卡），但 bf16 没测过。
@@ -43,7 +43,7 @@
     护栏已改为按 M 判定：M>=24 直接抛异常。
 
     root cause 未查（大概是 tile 分块假设了 M<=16 的 warp 布局）。
-  why: |
+  reason: |
     另有一个反向教训：第一次测（传参错误时）跑出「快 9.3 倍」，
     差点当成重大发现。**没验正确性的性能数字一文不值。**
 

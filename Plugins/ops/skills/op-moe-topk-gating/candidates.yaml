@@ -127,6 +127,6 @@ refuted:
 - id: bf16-gemm
   kind: impl
   mechanism: "topk_idx 是离散选择：logits 的 bf16 舍入会改变 argmax 的胜者，误差不随调参收敛；要逐位一致就必须在与参考相同的精度域（fp32 累加）里算。这也解释了 acc_probe 的 254/256 不一致为什么是结构性的，而不是噪声"
-  why: "bf16 GEMM 的输出舍入让 logits 变化，topk_idx 有 254/256 处不一致（acc_probe 实测）——离散量不容差，不是精度调参能救的"
+  reason: "bf16 GEMM 的输出舍入让 logits 变化，topk_idx 有 254/256 处不一致（acc_probe 实测）——离散量不容差，不是精度调参能救的"
 
 note: 2026-11-28 补建。真实候选需先实现 adapter，再把 status 从 blocked 改成 pending。

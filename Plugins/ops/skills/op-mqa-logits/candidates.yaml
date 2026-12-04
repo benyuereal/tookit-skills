@@ -7,12 +7,12 @@
 - id: ref-heavy
   what: 纯 torch 参考实现（fp32，逐头累加）
   status: done
-  why: 正确性锚点。**不是竞品**，不能用来算 B 项。
+  reason: 正确性锚点。**不是竞品**，不能用来算 B 项。
 
 - id: bf16-baseline
   what: torch 的 BF16 打分（不融合，模拟 v2 的 mqa_logits_128x128x32）
   status: todo
-  why: |
+  reason: |
     这是 v2 的生产实现。要复现「BF16 -> INT8 快 6.6x」，
     必须先有一个准确的 BF16 基线。
 
