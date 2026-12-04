@@ -124,7 +124,7 @@ def _append_record(card, tag, decision):
 
 
 def _run(card, rounds=1, runner=None, dry_run=False, **kw):
-    return adv.run_advance(card, rounds, runner=runner, dry_run=dry_run,
+    return adv.advance(card, rounds, runner=runner, dry_run=dry_run,
                            emit=lambda *a, **k: None, **kw)
 
 
@@ -468,7 +468,7 @@ def test_forge_registers_overlay_and_plan_picks_it_up(tmp_path, surfaces_file):
     """造出来的候选必须走 overlay → build_plan 能看见 → 才可能进六道门。"""
     card = _empty_queue_card(tmp_path)
     fk = _FakeForge()
-    r = adv.run_advance(card, 1, runner=FakeRunner(), emit=lambda *a, **k: None,
+    r = adv.advance(card, 1, runner=FakeRunner(), emit=lambda *a, **k: None,
                         forge_mode=True, forge_module=fk)
     assert r["forge"]["forged"] is True, r["forge"]
     ov = card / "runs" / "advance" / "overlay.yaml"
@@ -488,7 +488,7 @@ def test_forge_registers_overlay_and_plan_picks_it_up(tmp_path, surfaces_file):
 def test_forge_failure_does_not_register_overlay(tmp_path, surfaces_file):
     """**反向**：体检失败时**不许**写 overlay —— 一个算错的变体进队列会判死方向。"""
     card = _empty_queue_card(tmp_path)
-    r = adv.run_advance(card, 1, runner=FakeRunner(), emit=lambda *a, **k: None,
+    r = adv.advance(card, 1, runner=FakeRunner(), emit=lambda *a, **k: None,
                         forge_mode=True, forge_module=_FakeForge(fail=True))
     assert r["forge"]["forged"] is False
     assert "体检" in r["forge"]["reason"]
@@ -503,7 +503,7 @@ def test_forge_does_not_bypass_gates(tmp_path, surfaces_file):
     """
     card = _empty_queue_card(tmp_path)
     rn = FakeRunner(loop_rc=2)          # 模拟 loop.py 的门拒绝
-    r = adv.run_advance(card, 1, runner=rn, emit=lambda *a, **k: None,
+    r = adv.advance(card, 1, runner=rn, emit=lambda *a, **k: None,
                         forge_mode=True, forge_module=_FakeForge())
     assert r["status"] == "blocked", r["status"]
     assert rn.runs, "生成了变体却没交给 loop.py 跑"
@@ -518,7 +518,7 @@ def test_shape_missing_H_does_not_forge(tmp_path, surfaces_file):
         "candidates": [], "refuted": []})
     _write(card / "shapes.yaml", "s1:\n  params:\n    M: 8192\n")
     fk = _FakeForge()
-    r = adv.run_advance(card, 1, runner=FakeRunner(), emit=lambda *a, **k: None,
+    r = adv.advance(card, 1, runner=FakeRunner(), emit=lambda *a, **k: None,
                         forge_mode=True, forge_module=fk)
     assert r["forge"]["forged"] is False
     assert "H" in r["forge"]["reason"]
@@ -535,7 +535,7 @@ def test_forge_sweep_registers_all_passing_combos(tmp_path, surfaces_file):
     """
     card = _empty_queue_card(tmp_path)
     fk = _FakeForge()
-    r = adv.run_advance(card, 1, runner=FakeRunner(), emit=lambda *a, **k: None,
+    r = adv.advance(card, 1, runner=FakeRunner(), emit=lambda *a, **k: None,
                         forge_mode=True, forge_module=fk, forge_sweep=2)
     assert r["forge"]["forged"] is True
     assert len(r["forge"]["made"]) == 2, r["forge"]
@@ -558,7 +558,7 @@ def test_forge_sweep_skips_bad_combo_but_keeps_others(tmp_path, surfaces_file):
     """
     card = _empty_queue_card(tmp_path)
     fk = _FakeForge(fail_first=True)
-    r = adv.run_advance(card, 1, runner=FakeRunner(), emit=lambda *a, **k: None,
+    r = adv.advance(card, 1, runner=FakeRunner(), emit=lambda *a, **k: None,
                         forge_mode=True, forge_module=fk, forge_sweep=2)
     assert r["forge"]["forged"] is True, r["forge"]
     assert len(r["forge"]["made"]) == 1
@@ -578,7 +578,7 @@ def test_forge_sweep_reason_distinguishes_failure_from_duplicate(tmp_path, surfa
     """
     card = _empty_queue_card(tmp_path)
     # 先跑一次，制造「已生成过」
-    adv.run_advance(card, 1, runner=FakeRunner(), emit=lambda *a, **k: None,
+    adv.advance(card, 1, runner=FakeRunner(), emit=lambda *a, **k: None,
                     forge_mode=True, forge_module=_FakeForge(), forge_sweep=2)
     # 把 overlay 里的候选标成非 pending：这样 plan 又空了，forge 才会再次触发。
     # （第一次跑完之后队列里有候选，forge 根本不会出场 —— 这是对的，
@@ -590,11 +590,112 @@ def test_forge_sweep_reason_distinguishes_failure_from_duplicate(tmp_path, surfa
         c["status"] = "done"
     ov.write_text(_y.safe_dump(d, allow_unicode=True), encoding="utf-8")
     fk2 = _FakeForge()
-    r = adv.run_advance(card, 1, runner=FakeRunner(), emit=lambda *a, **k: None,
+    r = adv.advance(card, 1, runner=FakeRunner(), emit=lambda *a, **k: None,
                         forge_mode=True, forge_module=fk2, forge_sweep=2)
     assert r["forge"]["forged"] is False
     assert "已生成过" in r["forge"]["reason"]
     assert "体检" not in r["forge"]["reason"]
+
+
+# ---------------------------------------------------------------- forge 适用性 / 方向
+
+def test_forge_direction_never_picks_non_surface_status_direction(tmp_path, surfaces_file):
+    """**核心反向**：第一个 open 方向是 `baseline` 时，不许拿它去挂变体。
+
+    实测坑：MoE 卡第一个 open 是 `baseline`（校准方向，不在 surfaces.yaml 里），
+    旧实现直接取 first-open ⇒ forge 100% 报「方向 'baseline' 不在 surfaces.yaml」。
+    方向该按 attack surface 挑（occupancy/grid-tail…），而不是按 yaml 顺序。
+    """
+    set_surfaces(tmp_path, [
+        {"id": "occupancy", "expected_gain": "≤15%"},
+        {"id": "layout-pack", "expected_gain": "15~40%"},
+    ])
+    card = _empty_queue_card(tmp_path)
+    _write(card / "candidates.yaml", json.dumps({
+        "directions": [{"id": "baseline", "status": "open", "refutes": 0},
+                       {"id": "occupancy", "status": "open", "refutes": 0}],
+        "candidates": [], "refuted": []}))
+    _write(card / "shapes.yaml", "prefill-8k:\n  params:\n    M: 8192\n    H: 4096\n")
+    fk = _FakeForge()
+    r = adv.advance(card, 1, runner=FakeRunner(), emit=lambda *a, **k: None,
+                        forge_mode=True, forge_module=fk)
+    assert r["forge"]["forged"] is True, r["forge"]
+    # overlay 里的方向必须是有 attack surface 的那个，不是 baseline
+    import yaml
+    d = yaml.safe_load((card / "runs" / "advance" / "overlay.yaml").read_text())
+    assert d["candidates"][0]["direction"] == "occupancy", d["candidates"][0]
+
+
+def test_forge_direction_none_available_reports_why(tmp_path, surfaces_file):
+    """**反向**：卡上只有 baseline/swap-library 这种非 surface 方向时，明确拒绝。"""
+    # 一张**真的** surfaces 表：只有 occupancy；卡上的方向全是非 surface 的。
+    set_surfaces(tmp_path, [
+        {"id": "occupancy", "expected_gain": "≤15%"},
+        {"id": "layout-pack", "expected_gain": "15~40%"},
+    ])
+    card = _empty_queue_card(tmp_path)
+    _write(card / "candidates.yaml", json.dumps({
+        "directions": [{"id": "baseline", "status": "open", "refutes": 0},
+                       {"id": "swap-library", "status": "open", "refutes": 0}],
+        "candidates": [], "refuted": []}))
+    _write(card / "shapes.yaml", "prefill-8k:\n  params:\n    M: 8192\n    H: 4096\n")
+    fk = _FakeForge()
+    r = adv.advance(card, 1, runner=FakeRunner(), emit=lambda *a, **k: None,
+                        forge_mode=True, forge_module=fk)
+    assert r["forge"]["forged"] is False
+    assert fk.calls == [], "没有合法方向却仍调用了 forge"
+    assert "surfaces" in r["forge"]["reason"]
+
+
+def test_forge_refuses_operator_template_cannot_express(tmp_path, surfaces_file):
+    """**核心反向**：模板表达不了的算子（MoE）不许硬套，否则产出算错的 kernel。
+
+    反向意义：forge 的模板是融合残差行内归约（math 含 mean/sqrt）。MoE 的
+    contract math 是 `moe`，套上模板能编译、能过体检、能登记 —— 但算的是另一件事。
+    这种错只会在 loop.py 的 correctness 门才暴露，等于先烧一轮方向预算。
+    """
+    card = _empty_queue_card(tmp_path)
+    _write(card / "shapes.yaml", "s:\n  params:\n    M: 2048\n    H: 1024\n")
+    _write(card / "contract.yaml", 'op: x\nmath: "moe"\n')
+    fk = _FakeForge()
+    r = adv.advance(card, 1, runner=FakeRunner(), emit=lambda *a, **k: None,
+                        forge_mode=True, forge_module=fk)
+    assert r["forge"]["forged"] is False
+    assert fk.calls == [], "模板表达不了却仍然造了变体"
+    assert "模板" in r["forge"]["reason"] or "math" in r["forge"]["reason"]
+
+
+def test_forge_accepts_inline_reduction_math(tmp_path, surfaces_file):
+    """正向：行内归约类 math 必须放行（否则上面那条是假绿）。"""
+    card = _empty_queue_card(tmp_path)
+    _write(card / "shapes.yaml", "prefill-8k:\n  params:\n    M: 8192\n    H: 4096\n")
+    _write(card / "contract.yaml",
+           'op: x\nmath: "y = w * (x / sqrt(mean(x^2, -1) + eps))"\n')
+    fk = _FakeForge()
+    r = adv.advance(card, 1, runner=FakeRunner(), emit=lambda *a, **k: None,
+                        forge_mode=True, forge_module=fk)
+    assert r["forge"]["forged"] is True, r["forge"]
+
+
+def test_forge_dry_run_reports_preview_not_null(tmp_path, surfaces_file):
+    """**核心**：`--forge --dry-run` 必须回答「会不会产出」，不能返回 null。
+
+    旧实现整段被 `not dry_run` 跳过 ⇒ 报告里 forge 恒为 null，看起来像没接上。
+    dry-run 只做到「能套模板 / 有合法方向 / 枚举几组」，不编译、不落盘。
+    """
+    card = _empty_queue_card(tmp_path)
+    _write(card / "shapes.yaml", "prefill-8k:\n  params:\n    M: 8192\n    H: 4096\n")
+    _write(card / "contract.yaml", 'op: x\nmath: "sqrt(mean(x^2))"\n')
+    rep = adv.advance(card, 1, runner=FakeRunner(), dry_run=True,
+                          emit=lambda *a, **k: None, forge_mode=True,
+                          forge_module=_FakeForge(), forge_sweep=2)
+    fg = rep["forge"]
+    assert fg is not None, "dry-run 下 forge 仍是 null —— 无法回答会不会产出"
+    assert fg.get("dry_run") is True
+    assert fg.get("applicable") is True
+    assert fg.get("would_forge") == 2
+    # dry-run 不落盘：不许写 overlay / forged 产物
+    assert not (card / "runs" / "advance" / "overlay.yaml").exists()
 
 
 def test_round_runs_whole_batch_not_just_top1(tmp_path, surfaces_file):
@@ -685,7 +786,7 @@ def test_route_runs_before_plan(tmp_path, surfaces_file):
         roofline={"bound": "memory", "t_floor_us": 116.4, "t_actual_us": 140.0,
                   "remaining": 0.203})
     seen = []
-    adv.run_advance(card, 1, runner=FakeRunner(), dry_run=True,
+    adv.advance(card, 1, runner=FakeRunner(), dry_run=True,
                     emit=lambda s, *a, **k: seen.append(str(s)))
     joined = "\n".join(seen)
     assert "路线" in joined, "没有输出语言路线：\n%s" % joined
@@ -720,7 +821,7 @@ def test_route_is_recorded_in_report(tmp_path, surfaces_file):
         "candidates": [], "refuted": []},
         roofline={"bound": "memory", "t_floor_us": 116.4, "t_actual_us": 140.0,
                   "remaining": 0.203})   # 必须 > AT_FLOOR(0.10)，否则提前退出
-    rep = adv.run_advance(card, 1, runner=FakeRunner(), dry_run=True,
+    rep = adv.advance(card, 1, runner=FakeRunner(), dry_run=True,
                           emit=lambda *a, **k: None)
     assert rep.get("route"), "报告里没有 route 字段"
     assert rep["route"]["rule"] == "memory-bound-large-gap", rep["route"]

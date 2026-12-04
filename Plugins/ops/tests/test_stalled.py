@@ -70,7 +70,7 @@ class TestStalledVsRefuted(unittest.TestCase):
     # ---- A：stalled 不计方向预算
     def test_stalled_does_not_consume_direction_budget(self):
         card = self._card()
-        a = type("A", (), {"card": card, "tag": "cand-b", "why": "LDS 双缓冲更慢",
+        a = type("A", (), {"card": card, "tag": "cand-b", "reason": "LDS 双缓冲更慢",
                            "what_changed": "buffer 从 1 份变 2 份", "ratio": "1.18",
                            "direction": None})()
         with redirect_stdout(io.StringIO()):
@@ -90,7 +90,7 @@ class TestStalledVsRefuted(unittest.TestCase):
     def test_refuted_still_consumes_budget_and_can_exhaust(self):
         card = self._card()
         a = type("A", (), {"card": card, "tag": "cand-b", "direction": None,
-                           "why": "同引擎双流叠两 GEMM，物理上不可能",
+                           "reason": "同引擎双流叠两 GEMM，物理上不可能",
                            # 证否两证据门（§10.8.1）：两条独立口径
                            "evidence": ["kernel:单 kernel −0.84%",
                                         "e2e:端到端 +3.2%"]})()
@@ -106,7 +106,7 @@ class TestStalledVsRefuted(unittest.TestCase):
     # ---- B：what_changed 必填
     def test_stalled_requires_what_changed(self):
         card = self._card()
-        a = type("A", (), {"card": card, "tag": "cand-b", "why": "更慢",
+        a = type("A", (), {"card": card, "tag": "cand-b", "reason": "更慢",
                            "what_changed": "", "ratio": None, "direction": None})()
         with redirect_stdout(io.StringIO()):
             rc = self.loop.cmd_stalled(a)
@@ -139,7 +139,7 @@ class TestStalledVsRefuted(unittest.TestCase):
     def test_stalled_must_be_used_as_parent(self):
         import yaml
         d = yaml.safe_load(BASE_YAML)
-        d["stalled"] = [{"id": "cand-b", "what_changed": "buffer 2 份", "why": "更慢"}]
+        d["stalled"] = [{"id": "cand-b", "what_changed": "buffer 2 份", "reason": "更慢"}]
 
         # 没有任何候选把它当 parent ⇒ 必须报出来
         probs = self.loop.stalled_parent_problems(copy_of(d))

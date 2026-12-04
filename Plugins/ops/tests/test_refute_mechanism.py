@@ -68,7 +68,7 @@ def _refute_problems(name, entry):
     """一条证伪记录的失败项（返回模板渲染后的字符串列表，空 = 合格）。"""
     ref = entry.get("id", "?")
     mech = str(entry.get("mechanism") or "")
-    text = str(entry.get("why") or "") + mech
+    text = str(entry.get("reason") or "") + mech
     if not mech and not PMC_HINT.search(text):
         return [_render("no_mechanism", name=name, ref=ref)]
     out = []

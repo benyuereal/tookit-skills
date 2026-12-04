@@ -52,8 +52,13 @@ def _declares_itself_the_only_loop(text):
 def _py_files():
     for p in REPO.rglob("*.py"):
         # 运行时目录里可能有整仓副本（driver 工作区），不是仓库实现
+        # ★ 2026-12-04 补 `.claude`：并发 agent 会在 `.claude/worktrees/<name>/`
+        # 下建**整仓副本**。不排除的话，`test_only_one_full_implementation`
+        # 会把副本里的 loop.py 也数一遍 → 报「有 2 份完整实现」→ 6 条测试假红。
+        # 实测：worktree 存在时 6 failed，删掉后 45 passed。
         if (".git" in p.parts or "__pycache__" in p.parts
-                or ".artifacts" in p.parts or "runs" in p.parts):
+                or ".artifacts" in p.parts or "runs" in p.parts
+                or ".claude" in p.parts):
             continue
         yield p
 

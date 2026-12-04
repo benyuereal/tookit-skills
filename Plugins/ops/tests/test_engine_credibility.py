@@ -261,8 +261,8 @@ def test_base_shape_exact_match(tmp_path):
     res = loop._resolve_run_base(card2, _defaults(card2))
     assert res["base"] == "impl-a"
     assert res["unknown_shapes"] == ["pub-4096"]
-    assert "没有已知最强" in res["why"], \
-        "未测档没被显式说明（静默复用最强）：%r" % res["why"]
+    assert "没有已知最强" in res["reason"], \
+        "未测档没被显式说明（静默复用最强）：%r" % res["reason"]
 
 
 def test_base_source_hash_recorded(tmp_path):

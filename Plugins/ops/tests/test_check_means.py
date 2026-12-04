@@ -61,19 +61,19 @@ class TestCheckMeans(unittest.TestCase):
         probs, _ = self.m.check_card(_card([c]))
         self.assertTrue(probs)
         self.assertEqual(probs[0]["field"], "means")
-        self.assertIn("缺 means", probs[0]["why"])
+        self.assertIn("缺 means", probs[0]["reason"])
 
     def test_placeholder_means_rejected(self):
         """占位符不是「写了」—— TODO 进队列，跑完仍然无法归因。"""
         for bad in ("TODO", "待定", "略"):
             probs, _ = self.m.check_card(_card([dict(FULL, means=bad)]))
             self.assertTrue(probs, bad)
-            self.assertIn("占位符", probs[0]["why"])
+            self.assertIn("占位符", probs[0]["reason"])
 
     def test_short_means_rejected(self):
         probs, _ = self.m.check_card(_card([dict(FULL, means="调参")]))
         self.assertTrue(probs)
-        self.assertIn("字符", probs[0]["why"])
+        self.assertIn("字符", probs[0]["reason"])
 
     def test_prose_predicted_effect_rejected(self):
         """散文预期无法证伪，必须拒。"""
@@ -81,7 +81,7 @@ class TestCheckMeans(unittest.TestCase):
             _card([dict(FULL, predicted_effect="省一次写回")]))
         self.assertTrue(probs)
         self.assertEqual(probs[0]["field"], "predicted_effect")
-        self.assertIn("可机检", probs[0]["why"])
+        self.assertIn("可机检", probs[0]["reason"])
 
     def test_invalid_bottleneck_rejected(self):
         """自造词对不上 loop.py 的天花板约束。"""
@@ -89,7 +89,7 @@ class TestCheckMeans(unittest.TestCase):
             _card([dict(FULL, expected_bottleneck="gpu-bound")]))
         self.assertTrue(probs)
         self.assertEqual(probs[0]["field"], "expected_bottleneck")
-        self.assertIn("不在 surfaces.yaml", probs[0]["why"])
+        self.assertIn("不在 surfaces.yaml", probs[0]["reason"])
 
     def test_surfaces_class_is_accepted_as_bottleneck(self):
         """surfaces.yaml 的 class（如 memory-path）也是合法词表。"""

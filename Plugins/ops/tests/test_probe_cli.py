@@ -70,7 +70,7 @@ out = {
     "runs": [{"skv": 0, "base_ms": 0.2, "base_mad": 0.002,
               "variants": [{"tag": t, "ms": 0.16 + 0.01 * i, "mad": 0.001,
                             "delta_pct": -20.0, "significant": True,
-                            "why": "fake"} for i, t in enumerate(tags)]}],
+                            "reason": "fake"} for i, t in enumerate(tags)]}],
 }
 open(a.json, "w", encoding="utf-8").write(json.dumps(out))
 sys.exit(0 if tags else 1)

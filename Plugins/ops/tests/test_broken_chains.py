@@ -75,7 +75,7 @@ def _ablate_record(card, tag, *, contributed=True, status="ok"):
     delta = 0.05 if contributed else -0.02
     return {
         "ts": "2026-12-02T10:00:00", "card": card.name,
-        "ok": True, "status": status, "why": "",
+        "ok": True, "status": status, "reason": "",
         "champion": tag, "champion_ms": 1.0, "baseline": "base", "gain_ms": 0.1,
         "changes": [{
             "id": "tile-config", "tag": "%s-no-tile-config" % tag,
@@ -292,7 +292,7 @@ def _run_one_round(tmp_path, ms_by_tag):
                        for i, t in enumerate(sorted(ms_by_tag))],
         "refuted": [],
     })
-    return card, adv.run_advance(card, 1, runner=FakeRunner(ms_by_tag),
+    return card, adv.advance(card, 1, runner=FakeRunner(ms_by_tag),
                                  emit=lambda *a, **k: None)
 
 
@@ -307,7 +307,7 @@ def test_frontier_written_for_losers(tmp_path, surfaces_file):
     """批跑后 frontier.jsonl 被创建，条目数 = 非冠军 ACCEPTED 数（断链2 验收）。
 
     防回归：败者再次「不留痕迹」——批跑 K=3 全是 ACCEPTED，只留冠军就说明
-    frontier 落盘没接进 run_advance。
+    frontier 落盘没接进 advance。
     """
     card, rep = _run_one_round(tmp_path, {"c1": 0.95, "c2": 0.97, "c3": 1.00})
     fp = adv.frontier_path(card)
@@ -317,17 +317,17 @@ def test_frontier_written_for_losers(tmp_path, surfaces_file):
     assert rep["frontier"]["written"] == 2
     assert rep["frontier"]["status"] == "champion"
     for e in rows:
-        for key in ("ts", "tag", "ms", "ratio", "decision", "why"):  # 任务要求的字段
+        for key in ("ts", "tag", "ms", "ratio", "decision", "reason"):  # 任务要求的字段
             assert key in e, (key, e)
         assert e["decision"].startswith("ACCEPTED")
         assert e["tag"] in {"c2", "c3"}
         assert e["candidate"] == e["tag"]        # 无 variant 声明时 tag=候选 id
         assert e["ratio"] > 1.0                  # ratio>1 = 比冠军慢
-        assert e["why"]                          # 淘汰原因必须写出来
+        assert e["reason"]                          # 淘汰原因必须写出来
         assert e["champion_tag"] == "c1"
     # 重跑 append-only：再跑一轮不清空旧条目（追加而不是覆盖）
     n_before = len(rows)
-    adv.run_advance(card, 1, runner=FakeRunner({"c1": 0.95, "c2": 0.97, "c3": 1.00}),
+    adv.advance(card, 1, runner=FakeRunner({"c1": 0.95, "c2": 0.97, "c3": 1.00}),
                     emit=lambda *a, **k: None)
     assert len(_read_frontier(card)) == n_before + 2, "frontier 不是 append-only"
 

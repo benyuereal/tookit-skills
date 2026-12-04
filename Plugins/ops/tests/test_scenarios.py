@@ -70,7 +70,7 @@ class TestScenarios(unittest.TestCase):
                 if not isinstance(item, dict):
                     bad.append("%s: surface 必须是带 why/check 的 mapping" % s.get("id"))
                     continue
-                if not item.get("why"):
+                if not item.get("reason"):
                     bad.append("%s/%s 缺 why（凭什么排这个位置）"
                                % (s.get("id"), item.get("id")))
                 if not item.get("check"):
@@ -142,7 +142,7 @@ class TestScenarios(unittest.TestCase):
         """场景可能同时匹配；必须有冲突规则，否则攻击面优先序会用反。"""
         bs = self.data.get("boundaries") or []
         self.assertGreaterEqual(len(bs), 2, "boundaries 至少 2 条冲突规则")
-        bad = [b for b in bs if not b.get("rule") or not b.get("why")]
+        bad = [b for b in bs if not b.get("rule") or not b.get("reason")]
         self.assertEqual(bad, [], "boundaries 每条都要有 rule 与 why")
 
 

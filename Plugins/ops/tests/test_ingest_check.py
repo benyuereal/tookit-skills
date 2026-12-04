@@ -261,7 +261,7 @@ def test_absorption_true_requires_target_and_action():
     顶层 absorption 数组整个漏检 —— rc=0 放过了不一致。
     """
     doc = _base_doc()
-    doc["absorption"] = [{"item": "某结论", "absorb": True, "why": "有道理"}]
+    doc["absorption"] = [{"item": "某结论", "absorb": True, "reason": "有道理"}]
     probs = chk.check_verification(doc)
     assert any("缺 absorb_target" in p for p in probs), probs
     assert any("缺 absorb_action" in p for p in probs), probs
@@ -272,13 +272,13 @@ def test_absorption_false_requires_reason():
     doc = _base_doc()
     doc["absorption"] = [{"item": "某结论", "absorb": False}]
     probs = chk.check_verification(doc)
-    assert any("没说 why" in p for p in probs), probs
+    assert any("没说 reason" in p for p in probs), probs
 
 
 def test_absorption_missing_flag_rejected():
     """**反向**：不带 absorb 字段不许默认吸收。"""
     doc = _base_doc()
-    doc["absorption"] = [{"item": "某结论", "why": "看起来不错"}]
+    doc["absorption"] = [{"item": "某结论", "reason": "看起来不错"}]
     probs = chk.check_verification(doc)
     assert any("缺 absorb" in p for p in probs), probs
 
@@ -289,7 +289,7 @@ def test_absorption_complete_passes():
     doc["absorption"] = [
         {"item": "A", "absorb": True, "absorb_target": "surfaces.yaml",
          "absorb_action": "补 evidence"},
-        {"item": "B", "absorb": False, "why": "别人的成果，不进卡"},
+        {"item": "B", "absorb": False, "reason": "别人的成果，不进卡"},
     ]
     probs = chk.check_verification(doc)
     assert probs == [], probs

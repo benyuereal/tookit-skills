@@ -14,6 +14,7 @@ import importlib.util
 import json
 import os
 import subprocess
+import shutil
 import sys
 from pathlib import Path
 
@@ -79,11 +80,26 @@ def test_hint_points_at_explore_when_totally_empty(loop):
 
 # --------------------------------------------------------------- explore
 @pytest.fixture(scope="module")
-def flash_mla():
-    p = REPO / "Plugins/ops/skills/op-flash-mla"
-    if not (p / "shapes.yaml").is_file():
+def flash_mla(tmp_path_factory):
+    """`op-flash-mla` 的**临时副本**（不碰真实卡）。
+
+    ★ 2026-12-04 修：原来直接返回真实卡目录，而 `explore` 会**真的写**
+    `roofline.json`（derive 的落盘副作用）。后果有两个：
+
+      ① `test_explore_derives_roofline_without_roofline_json` 的
+         `assert not (... / "roofline.json").is_file()` 被**前一个测试**
+         写出的文件搞红（单跑绿、全量红 —— 典型测试间污染）；
+      ② 全量跑会把 `roofline.json` 留进仓库（实测出现未跟踪文件）。
+
+    临时副本让每个用例从干净状态开始，且不污染业主资产。
+    """
+    src = REPO / "Plugins" / "ops" / "skills" / "op-flash-mla"
+    if not (src / "shapes.yaml").is_file():
         pytest.skip("没有 op-flash-mla 卡")
-    return p
+    dst = tmp_path_factory.mktemp("flash-mla") / "op-flash-mla"
+    shutil.copytree(src, dst, ignore=shutil.ignore_patterns(
+        "runs", "results", "__pycache__", "*.pyc", "roofline.json"))
+    return dst
 
 
 def _explore_json(card, shape=None):

@@ -350,4 +350,4 @@ def test_layer_floor_without_segments_is_null_not_zero(tmp_path):
                    t["inputs_text"], t["outputs_text"], "layer",
                    write=False, do_register=False, shapes=t["shapes"])
     assert r["layer_floor"]["floor_us"] is None
-    assert "why" in r["layer_floor"]
+    assert "reason" in r["layer_floor"]

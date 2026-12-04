@@ -169,13 +169,13 @@ class TestJsonContract(unittest.TestCase):
         self.assertEqual(rc, 2)
         doc = self._last(out)
         self.assertFalse(doc["ok"])
-        self.assertIn("command", doc["why"])
+        self.assertIn("command", doc["reason"])
 
     # ---------------------------------------------------------------- 写命令
     def test_write_commands_emit_structured_last_line(self):
         cases = [
-            (("impl-broken", "c1", "--why", "算错"), "impl-broken", True),
-            (("stalled", "c1", "--why", "慢", "--what-changed", "换了 tile"),
+            (("impl-broken", "c1", "--reason", "算错"), "impl-broken", True),
+            (("stalled", "c1", "--reason", "慢", "--what-changed", "换了 tile"),
              "stalled", True),
             (("refute", "c1"), "refute", False),
             (("verify", "--tag", "c1"), "verify", False),
@@ -189,7 +189,7 @@ class TestJsonContract(unittest.TestCase):
                 self.assertEqual(doc["action"], action)
                 self.assertEqual(doc["tag"], "c1")
                 self.assertEqual(doc["ok"], ok)
-                self.assertIsInstance(doc["why"], str)
+                self.assertIsInstance(doc["reason"], str)
                 self.assertEqual(rc == 0, ok)
                 # 纯净性：日志在 stderr，stdout 只有一行契约。
                 self.assertTrue(out.splitlines()[0].startswith("{"))
@@ -240,7 +240,7 @@ class TestJsonContract(unittest.TestCase):
     def test_direction_refuted_emits_structured_last_line(self):
         card = self._fresh_card()
         rc, out, _err = self._main(
-            "direction-refuted", "c1", "--why", "不行", "--json",
+            "direction-refuted", "c1", "--reason", "不行", "--json",
             "--evidence", "kernel:单 kernel −0.84%",
             "--evidence", "e2e:端到端 +3.2%", card=card)
         self.assertEqual(rc, 0)

@@ -114,3 +114,30 @@ def test_out_parent_dir_is_created(tmp_path, co):
     p = _run(co, _EXPECT_HIT, out)
     assert p.returncode == 0, (p.returncode, p.stdout[-400:])
     assert out.is_file(), "--out 的父目录没被自动创建"
+
+
+def test_tag_makes_evidence_claimable(tmp_path, co):
+    """`--tag` 让落盘物能被 `escalation.load_isa_evidence` 按候选认领。
+
+    断链（2026-12-04，真实复现）：`--expect ds_read --out ...` 落盘的 JSON 只有
+    `claims`，没有 `tag`；而 `load_isa_evidence` 按 `tag` 建 key、按
+    `patterns`/`counts` 读计数 → 证据落到空 key 且 patterns={}，
+    E5「SASS 未验证」**永远**成立（证据写了却没人能认领，isa 死循环）。
+
+    判据：带 `--tag <候选>` 时，落盘物必须让消费方能按该 tag 读到非空计数。
+    """
+    out = tmp_path / "runs" / "isa" / "isa_check.json"
+    cmd = [sys.executable, "-I", str(ISA), str(co), "--kernel", _SYM_HIT,
+           "--expect", _EXPECT_HIT, "--tag", "p2-barrier-width",
+           "--out", str(out), "--json"]
+    p = subprocess.run(cmd, capture_output=True, text=True, timeout=300)
+    assert p.returncode == 0, (p.returncode, p.stdout[-400:], p.stderr[-400:])
+
+    sys.path.insert(0, str(REPO / "Plugins/ops/engine"))
+    import escalation as E
+    ev = E.load_isa_evidence(tmp_path)
+    assert "p2-barrier-width" in ev, (
+        "落盘物没有被 tag 认领 —— E5 会永远判未验证：%r" % (ev,))
+    assert ev["p2-barrier-width"]["patterns"], (
+        "认领到了 tag 但计数为空（claims 没映射成 counts）：%r"
+        % (ev["p2-barrier-width"],))

@@ -150,7 +150,7 @@ def _disassemble(so, workdir):
 
 def _kernel_rows(isa_text, kernel):
     block = isa_probe.symbol_block(isa_text, kernel)
-    assert block.get("found"), block.get("why")
+    assert block.get("found"), block.get("reason")
     return block, isa_probe.instruction_rows(block["block"])
 
 

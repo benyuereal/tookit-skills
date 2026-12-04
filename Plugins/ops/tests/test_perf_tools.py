@@ -323,7 +323,7 @@ def test_xcompute_evidence_written(pmc_tools):
     else:
         assert doc["status"] == "explicit_unavailable", doc["status"]
         assert doc["tool"] is None, "不可用时 tool 必须是 null，不许冒充"
-        assert "why" in doc and "不可用" in doc["why"]
+        assert "reason" in doc and "不可用" in doc["reason"]
         assert set(doc["probe"]["tools"]) == {"xprof", "xcompute", "xcu"}
         for name, info in doc["probe"]["tools"].items():
             assert info["available"] is False, (name, info["path"])

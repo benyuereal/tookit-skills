@@ -958,7 +958,7 @@ def test_scenarios_reach_expected_type():
         got = plans[key].get("task_type")
         if got != expect:
             wrong[key] = {"expect": expect, "got": got,
-                          "why": (plans[key].get("why") or "")[:120]}
+                          "reason": (plans[key].get("reason") or "")[:120]}
     assert not wrong, ("场景没走到预期分支（夹具失效或判定逻辑变了）：\n"
                        + json.dumps(wrong, ensure_ascii=False, indent=1))
 

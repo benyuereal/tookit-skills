@@ -269,16 +269,30 @@ def test_each_task_type(tmp_path, tt):
     assert plan["task_type"] == tt, (tt, plan)
     # 老字段向后兼容：action 是 task_type 的兼容别名（新类同名）。
     assert plan["action"] == ns.ACTION_ALIAS.get(tt, tt), plan
-    assert plan["why"], "没有 why 的判定等于没判"
+    assert plan["reason"], "没有 why 的判定等于没判"
     # 每类都要声明上下游（ARCH §3 的核心：产物关联要机器可检）。
     assert plan["upstream"], "%s 没声明 upstream" % tt
     assert plan["downstream"], "%s 没声明 downstream" % tt
     # 2026-12-03：direction / paired 在「引擎出不了题」时是 **fail-closed**
     # （cmd="" + blocked_by 写明缺什么），不再是硬给一条必败命令。
     # 真臂实测：那两条命令分别 rc=1「没有候选可写」/ rc=2「配对没有对象」。
-    # 允许这两类带 blocked_by；其余 10 类仍必须为空（不许跳步掩码）。
-    if tt in ("direction", "paired"):
+    #
+    # 2026-12-04 扩到 analyze：`3a8ed49` 给 analyze 加了上游校验 ——
+    # roofline 的 `layer` 不可用 / 自洽门 mismatch 时，**必须**写 blocked_by
+    # 告诉调用方「下游不可达，先补分析」。这不是掩码，恰恰是反掩码
+    # （原来会带着坏数据分析往下走）。
+    #
+    # **注意 blocked_by 的两种语义**（这一点最初写错过，记在这里防复发）：
+    #   · direction/paired：`blocked_by` = 「**本任务做不了**」→ cmd 必须为空
+    #   · analyze：`blocked_by` = 「**当前产物不可用**」→ cmd 恰恰是**修复状态**
+    #     的那条命令（重跑 derive）。两者不矛盾：前者是终态，后者是修复入口。
+    if tt in ("direction", "paired", "analyze"):
         assert isinstance(plan["blocked_by"], list), plan
+        if tt in ("direction", "paired") and plan["blocked_by"]:
+            assert not (plan.get("cmd") or "").strip(), (
+                "%s 声明了做不了（blocked_by=%r）却又给了 cmd —— "
+                "fail-closed 的语义就是不给必败命令"
+                % (tt, plan["blocked_by"]))
     else:
         assert plan["blocked_by"] == [], (tt, plan["blocked_by"])
 
@@ -335,7 +349,7 @@ def test_analyze_refuses_measured_layer(tmp_path):
 def test_legacy_fields_kept(tmp_path):
     card = fix_ab_test(tmp_path)
     plan = ns.plan_next(card)
-    for k in ("action", "why", "cmd", "detail", "n_records", "n_claimable",
+    for k in ("action", "reason", "cmd", "detail", "n_records", "n_claimable",
               "n_pending", "n_proposed", "n_refuted"):
         assert k in plan, "老字段 %r 被删了" % k
     assert plan["action"] == "run"          # ab_test 的老名字
@@ -769,7 +783,7 @@ def test_stop_branch_is_parameterized(tmp_path):
     assert plan["task_type"] == "stop", plan
     assert plan["downstream"] == [], (
         "stop 不该声称有下游产物：%r" % plan["downstream"])
-    assert plan["why"], "没有 why 的判定等于没判"
+    assert plan["reason"], "没有 why 的判定等于没判"
     assert_L1(plan["cmd"])
     assert_L2(plan["cmd"])
     assert_L3(card, plan["cmd"], tmp_path)
@@ -860,7 +874,7 @@ loop = _load("_t12_loop", LOOP_PATH)
 
 def _fake_plan(cmd, task_type="ab_test", action="run"):
     return {"card": "op-fake", "task_type": task_type, "action": action,
-            "why": "夹具判定", "cmd": cmd, "upstream": ["op-fake/_common.py"],
+            "reason": "夹具判定", "cmd": cmd, "upstream": ["op-fake/_common.py"],
             "downstream": ["op-fake/runs/loop/*.jsonl"], "blocked_by": [],
             "n_records": 0, "n_claimable": 0, "n_pending": 1, "n_proposed": 0,
             "n_refuted": 0, "detail": {}}
@@ -978,3 +992,43 @@ def test_do_cli_runs_on_real_card(tmp_path):
     doc = json.loads(lines[-1])
     assert doc["action"] == "do" and doc["task_type"], doc
     assert doc["executed"] is False, doc
+
+
+# =====================================================================
+# 4. isa 可达性：候选 id ≠ 变体名（真卡常态）
+# =====================================================================
+
+def test_isa_reachable_when_candidate_id_differs_from_variant(tmp_path):
+    """账本 `tag` 是**变体名**，候选 id 常常不同 —— isa_expect 不许因此被丢掉。
+
+    真卡实测（2026-12-04）：15 张卡里 11 张有 `id != variant` 的候选
+    （例：`p1-layout-pack` → `impl-x`）。`loop.py cmd_run` 把 `v["tag"]`（变体名）
+    写进记录，而冠军链用 `_candidate_of(cands, tag)` 找候选 —— 原来只按 id 比，
+    于是 `cand=None`，候选上声明的 `isa_expect` **被静默丢弃**，
+    `isa` 分支结构性不可达（拿不到 declared 就永远 applicable=False）。
+
+    这条钉住：id 与变体名不同、声明了 isa_expect、有 target/kernel 时，
+    必须判成 isa 且 cmd 可执行。
+    """
+    cand = dict(_cand("p-layout", "v-impl"), isa_expect="ds_read_b128",
+                isa_target="build/v-impl.so", isa_kernel="gemm_kernel")
+    card = make_card(tmp_path, candidates=[cand], variants=("v-impl",),
+                     # 记录 tag = 变体名（与 loop.py cmd_run 一致）
+                     records=[_record("v-impl")], ablate="v-impl")
+    plan = ns.plan_next(card)
+    assert plan["task_type"] == "isa", (plan["task_type"], plan["detail"])
+    assert (plan["detail"] or {}).get("declared") == "ds_read_b128", plan["detail"]
+    assert "isa_probe.py" in plan["cmd"] and "--kernel gemm_kernel" in plan["cmd"], \
+        plan["cmd"]
+
+
+def test_isa_not_claimed_when_candidate_id_differs_and_no_isa_expect(tmp_path):
+    """反向：id ≠ 变体名但**没有**声明 isa_expect → 不许凭空要求 ISA 证据。
+
+    否则上一个修复会把「所有 id≠variant 的卡」都硬拉去反汇编（造假数据）。
+    """
+    cand = _cand("p-layout", "v-impl")          # 无 isa_expect
+    card = make_card(tmp_path, candidates=[cand], variants=("v-impl",),
+                     records=[_record("v-impl")], ablate="v-impl")
+    plan = ns.plan_next(card)
+    assert plan["task_type"] != "isa", (plan["task_type"], plan["detail"])

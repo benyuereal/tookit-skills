@@ -108,7 +108,7 @@ refuted:
   - id: merge
     kind: impl
     direction: split-k
-    why: "慢 2.12×，VGPR 256 / spill 30：4 路切分是寄存器生命周期分段，合并后生命周期全程重叠。"
+    reason: "慢 2.12×，VGPR 256 / spill 30：4 路切分是寄存器生命周期分段，合并后生命周期全程重叠。"
 """
 
 
@@ -119,7 +119,7 @@ def _record(tag="maxn32", skv=32768, cand_ms=0.69, base_ms=0.78, decision="ACCEP
         "fm_ms": 0.40, "fm_ratio": 0.58, "cand_ms": cand_ms, "mad": 0.003,
         "delta_pct": -11.7, "ratio_vs_base": cand_ms / base_ms,
         "maxdiff": 0.0, "rel": 0.0, "acc": {}, "tolerance": 2e-3,
-        "decision": decision, "why": "显著", "forced": False,
+        "decision": decision, "reason": "显著", "forced": False,
         # P1 之后 verify/report 也要求证据种类；夹具给独立核验
         "evidence_kind": "vendor_library",
     }
@@ -416,7 +416,7 @@ class TestCandidatesFile(unittest.TestCase):
     def test_impl_broken_counts_without_touching_direction(self):
         before = loop.direction_table(self._cands())["split-k"]["refutes"]
         rc, out = self._quiet(loop.cmd_impl_broken,
-                              SimpleNamespace(card=self.card, tag="kv4", evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], why="锚点没落上，算错"))
+                              SimpleNamespace(card=self.card, tag="kv4", evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="锚点没落上，算错"))
         self.assertEqual(rc, 0, out)
         d = self._cands()
         kv4 = {c["id"]: c for c in d["candidates"]}["kv4"]
@@ -430,26 +430,26 @@ class TestCandidatesFile(unittest.TestCase):
     def test_impl_broken_three_times_kills_only_the_impl(self):
         for i in range(loop.MAX_IMPL_FAILS):
             rc, out = self._quiet(loop.cmd_impl_broken,
-                                  SimpleNamespace(card=self.card, tag="kv4", evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], why="第 %d 次" % (i + 1)))
+                                  SimpleNamespace(card=self.card, tag="kv4", evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="第 %d 次" % (i + 1)))
             self.assertEqual(rc, 0, out)
         d = self._cands()
         self.assertNotIn("kv4", [c["id"] for c in d["candidates"]])
         entry = {r["id"]: r for r in d["refuted"]}["kv4"]
         self.assertEqual(entry["kind"], "impl")
-        self.assertIn("连挂 3 次", entry["why"])
-        self.assertIn("第 3 次", entry["why"])
+        self.assertIn("连挂 3 次", entry["reason"])
+        self.assertIn("第 3 次", entry["reason"])
         # 方向依旧开着
         self.assertEqual(loop.direction_table(d)["split-k"]["refutes"], 0)
         self.assertEqual(loop.budget_problems(d), [])
 
     def test_impl_broken_undeclared_tag_refused(self):
         rc, out = self._quiet(loop.cmd_impl_broken,
-                              SimpleNamespace(card=self.card, tag="nope", evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], why="x"))
+                              SimpleNamespace(card=self.card, tag="nope", evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="x"))
         self.assertEqual(rc, 2)
         self.assertIn("不在 candidates 段里", out)
 
     def test_impl_broken_is_logged(self):
-        self._quiet(loop.cmd_impl_broken, SimpleNamespace(card=self.card, tag="kv4", evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], why="算错"))
+        self._quiet(loop.cmd_impl_broken, SimpleNamespace(card=self.card, tag="kv4", evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="算错"))
         recs = [r for r in loop.read_records(self.card) if r["decision"] == "IMPL_BROKEN"]
         self.assertEqual(len(recs), 1)
         self.assertEqual(recs[0]["tag"], "kv4")
@@ -461,7 +461,7 @@ class TestCandidatesFile(unittest.TestCase):
     def test_direction_refuted_increments_and_kills_the_candidate(self):
         rc, out = self._quiet(loop.cmd_direction_refuted,
                               SimpleNamespace(card=self.card, tag="kv4", direction=None,
-                                              evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], why="机制：合并 buffer ⇒ 生命周期重叠 ⇒ 溢出"))
+                                              evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="机制：合并 buffer ⇒ 生命周期重叠 ⇒ 溢出"))
         self.assertEqual(rc, 0, out)
         d = self._cands()
         self.assertEqual(loop.direction_table(d)["split-k"]["refutes"], 1)
@@ -473,10 +473,10 @@ class TestCandidatesFile(unittest.TestCase):
 
     def test_direction_refuted_twice_seals_the_direction(self):
         self._quiet(loop.cmd_direction_refuted,
-                    SimpleNamespace(card=self.card, tag="kv4", direction=None, evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], why="第一次"))
+                    SimpleNamespace(card=self.card, tag="kv4", direction=None, evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="第一次"))
         self._quiet(loop.cmd_direction_refuted,
                     SimpleNamespace(card=self.card, tag="maxn32", direction="split-k",
-                                    evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], why="第二次（直接点名方向）"))
+                                    evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="第二次（直接点名方向）"))
         d = self._cands()
         info = loop.direction_table(d)["split-k"]
         self.assertEqual(info["refutes"], loop.MAX_DIRECTION_REFUTES)
@@ -485,10 +485,10 @@ class TestCandidatesFile(unittest.TestCase):
 
     def test_sealed_direction_refuses_new_candidate(self):
         self._quiet(loop.cmd_direction_refuted,
-                    SimpleNamespace(card=self.card, tag="kv4", direction=None, evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], why="第一次"))
+                    SimpleNamespace(card=self.card, tag="kv4", direction=None, evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="第一次"))
         self._quiet(loop.cmd_direction_refuted,
                     SimpleNamespace(card=self.card, tag=None, direction="split-k",
-                                    evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], why="第二次"))
+                                    evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="第二次"))
         # 模型又在已封方向上生成了一个候选
         self._write((self.card / "candidates.yaml").read_text().replace(
             "\nrefuted:\n",
@@ -505,7 +505,7 @@ class TestCandidatesFile(unittest.TestCase):
 
     def test_one_refute_still_allows_a_new_candidate(self):
         self._quiet(loop.cmd_direction_refuted,
-                    SimpleNamespace(card=self.card, tag="kv4", direction=None, evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], why="第一次"))
+                    SimpleNamespace(card=self.card, tag="kv4", direction=None, evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="第一次"))
         self._write((self.card / "candidates.yaml").read_text().replace(
             "\nrefuted:\n",
             "\n  - id: kv4_v2\n    direction: split-k\n    status: pending\n"
@@ -516,7 +516,7 @@ class TestCandidatesFile(unittest.TestCase):
     def test_direction_refuted_creates_missing_direction(self):
         rc, out = self._quiet(loop.cmd_direction_refuted,
                               SimpleNamespace(card=self.card, tag=None, direction="brand_new",
-                                              evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], why="结构上不可能"))
+                                              evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="结构上不可能"))
         self.assertEqual(rc, 0, out)
         d = self._cands()
         self.assertEqual(loop.direction_table(d)["brand_new"]["refutes"], 1)
@@ -526,13 +526,13 @@ class TestCandidatesFile(unittest.TestCase):
         self._write(CARD_YAML.replace("    direction: split-k\n    priority: 2\n",
                                       "    priority: 2\n"))
         rc, out = self._quiet(loop.cmd_direction_refuted,
-                              SimpleNamespace(card=self.card, tag="kv4", direction=None, evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], why="x"))
+                              SimpleNamespace(card=self.card, tag="kv4", direction=None, evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="x"))
         self.assertEqual(rc, 2)
         self.assertIn("没声明 direction", out)
 
     def test_direction_refuted_unknown_tag_needs_direction(self):
         rc, out = self._quiet(loop.cmd_direction_refuted,
-                              SimpleNamespace(card=self.card, tag="ghost", direction=None, evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], why="x"))
+                              SimpleNamespace(card=self.card, tag="ghost", direction=None, evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="x"))
         self.assertEqual(rc, 2)
         self.assertIn("不在 candidates 段里", out)
 
@@ -562,7 +562,7 @@ class TestCandidatesFile(unittest.TestCase):
         self.assertIn("没声明 direction", out)
 
     def test_legacy_refute_explains_the_split(self):
-        rc, out = self._quiet(loop.cmd_refute, SimpleNamespace(card=self.card, tag="kv4", evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], why="x"))
+        rc, out = self._quiet(loop.cmd_refute, SimpleNamespace(card=self.card, tag="kv4", evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="x"))
         self.assertEqual(rc, 2)
         self.assertIn("impl-broken", out)
         self.assertIn("direction-refuted", out)
@@ -600,7 +600,7 @@ class TestCandidatesFile(unittest.TestCase):
         self.assertIn("方向预算", out)
 
     def test_queue_shows_impl_fails(self):
-        self._quiet(loop.cmd_impl_broken, SimpleNamespace(card=self.card, tag="kv4", evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], why="算错"))
+        self._quiet(loop.cmd_impl_broken, SimpleNamespace(card=self.card, tag="kv4", evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="算错"))
         rc, out = self._quiet(loop.cmd_queue, SimpleNamespace(card=self.card))
         self.assertEqual(rc, 0, out)
         self.assertIn("1/3 次实现失败", out)
@@ -617,9 +617,9 @@ class TestCandidatesFile(unittest.TestCase):
 
     def test_status_hides_candidates_blocked_by_budget(self):
         self._quiet(loop.cmd_direction_refuted,
-                    SimpleNamespace(card=self.card, tag="kv4", direction=None, evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], why="一"))
+                    SimpleNamespace(card=self.card, tag="kv4", direction=None, evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="一"))
         self._quiet(loop.cmd_direction_refuted,
-                    SimpleNamespace(card=self.card, tag=None, direction="split-k", evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], why="二"))
+                    SimpleNamespace(card=self.card, tag=None, direction="split-k", evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="二"))
         self._write((self.card / "candidates.yaml").read_text().replace(
             "\nrefuted:\n",
             "\n  - id: kv4_v2\n    direction: split-k\n    status: pending\n"
@@ -675,7 +675,7 @@ class TestCandidatesFile(unittest.TestCase):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf), \
                 mock.patch("sys.argv", ["loop.py", "-C", str(self.card),
-                                        "impl-broken", "kv4", "--why", "算错"]):
+                                        "impl-broken", "kv4", "--reason", "算错"]):
             rc = loop.main()
         self.assertEqual(rc, 0)
         self.assertIn("1/3", buf.getvalue())
@@ -879,7 +879,7 @@ class TestRealCard(unittest.TestCase):
         self.assertTrue(d["refuted"], "已判死清单不该是空的")
         for r in d["refuted"]:
             self.assertIn(r.get("kind", "impl"), ("impl", "direction", "claim"), r.get("id"))
-            why = (r.get("why") or "").strip()
+            why = (r.get("reason") or "").strip()
             # 「试过，慢」这类结论挡不住下一个同类想法；机制至少要有说明长度
             self.assertGreater(len(why), 20, "%s 的 why 太短，像结论不像机制" % r.get("id"))
 
@@ -931,7 +931,7 @@ class TestNoiseRecordsNotKept(unittest.TestCase):
         tmp.mkdir(parents=True)
 
         noisy = dict(_record(tag="noisy", decision="INCONCLUSIVE"),
-                     why="baseline MAD/median=7.8% > 5%，本轮不可信（重跑而不是决策）")
+                     reason="baseline MAD/median=7.8% > 5%，本轮不可信（重跑而不是决策）")
         loop.append_record(tmp, noisy)
         loop.append_record(tmp, _record(tag="clean", decision="REJECTED_NO_GAIN"))
 
@@ -961,8 +961,8 @@ class TestNoiseRecordsNotKept(unittest.TestCase):
                     continue
                 if (r.get("decision") == "INCONCLUSIVE"
                         and str(r.get("measure_mode")) == "event_isolated"
-                        and "不可信" in str(r.get("why") or "")):
-                    bad.append((str(f.relative_to(skills)), r.get("ts"), r.get("why")[:50]))
+                        and "不可信" in str(r.get("reason") or "")):
+                    bad.append((str(f.relative_to(skills)), r.get("ts"), r.get("reason")[:50]))
         self.assertEqual(bad, [],
                          "以下记录是噪声过大且不可 claim 的，不该留在权威流水里：%s" % bad)
 

@@ -214,7 +214,7 @@ def test_idempotent_repeat_persist(P, attempt, repo):
                              "base": False, "history": 0, "overlay": False}
     # 幂等跳过的必须"看得见"（skipped 非空且每项有 what/why）
     assert r2["skipped"], "重复写回没有任何 skipped 记录，看不出跳过原因"
-    assert all(set(x) == {"what", "why"} for x in r2["skipped"])
+    assert all(set(x) == {"what", "reason"} for x in r2["skipped"])
     # 同一 attempt 的读回证据覆盖同一文件，不累积
     assert len(list((_repo_card(repo) / "runs/persist").glob("readback_*.json"))) == 1
 
@@ -282,7 +282,7 @@ def test_failure_missing_card_is_explicit(P, attempt, repo):
     r = P.persist_attempt(attempt, "zz-no-such-card", repo_root=repo)
     assert r["ok"] is False
     assert r["errors"], "目标卡不存在却没报错"
-    assert all(set(x) == {"what", "why"} for x in r["errors"])
+    assert all(set(x) == {"what", "reason"} for x in r["errors"])
     # 失败返回也必须带齐调用方要的键（不因失败而缺字段）
     assert r["written"] == {"ledger": 0, "receipts": 0, "knowledge": False,
                             "base": False, "history": 0, "overlay": False}

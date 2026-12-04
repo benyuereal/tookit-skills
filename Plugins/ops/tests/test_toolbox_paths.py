@@ -150,7 +150,7 @@ def test_selfcheck_passes():
     r = tb.selfcheck()
     assert r["n"] >= 13
     assert r["ok"], "selfcheck 有 %d 条不通：\n%s" % (
-        len(r["bad"]), "\n".join("  ✗ %s: %s" % (b.get("id"), b.get("why"))
+        len(r["bad"]), "\n".join("  ✗ %s: %s" % (b.get("id"), b.get("reason"))
                                  for b in r["bad"]))
 
 
