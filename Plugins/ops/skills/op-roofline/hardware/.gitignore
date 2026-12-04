@@ -1,0 +1,3 @@
+# 硬件卡是**每台机器**的运行时数据（sclk 会漂、卡型不同），不入库。
+# 由 tools/hw_card.py 在本机生成；roofline/perf_targets 缺卡时照常工作。
+*.json

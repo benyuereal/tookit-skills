@@ -115,6 +115,53 @@ def _read_yaml(p) -> dict:
     return d if isinstance(d, dict) else {}
 
 
+#: 硬件卡目录（per-host 数据，**不入库**；由 `op-roofline/tools/hw_card.py` 生成）。
+HW_DIR = (Path(__file__).resolve().parents[1] / "skills" / "op-roofline"
+          / "hardware")
+
+
+def hardware_context(base=None) -> dict:
+    """本机硬件卡（`op-roofline/hardware/*.json`）→ 精简上下文；读不到返回 {}。
+
+    ## 为什么（2026-12-05 的真冲突）
+
+    同一天出现过三个「bf16 峰值」：constants 279（1.35 GHz 实测）、由 fp8 560÷2
+    推的 280（被标成 nominal）、业主口径「300 多」。根因：常数手抄、**没记时钟档**。
+    硬件卡由 `skills/op-roofline/tools/hw_card.py` 从本机读出（sclk、峰值档、
+    推导 nominal、实测 achievable、冲突并列），这里只取来当**上下文展示**。
+
+    **不改判据**：达成率仍用 achievable 口径；`nominal` 只用来回答「离硬件上限多远」。
+    """
+    import glob as _glob
+    base = Path(base) if base is not None else HW_DIR
+    try:
+        files = sorted(_glob.glob(str(base / "*.json")),
+                       key=lambda p: Path(p).stat().st_mtime, reverse=True)
+    except OSError:
+        return {}
+    for p in files:
+        try:
+            d = _read_json(p)
+        except Exception:                                # noqa: BLE001
+            continue
+        if isinstance(d, dict) and d.get("kind") == "hardware_card":
+            c = d.get("compute_tiers") or {}
+            return {
+                "card_file": str(Path(p).name),
+                "device": d.get("device") or {},
+                "clock": d.get("clock") or {},
+                "nominal_tf": (c.get("nominal_matrix_peak") or {}).get("tf"),
+                "nominal_clock_ghz": (c.get("nominal_matrix_peak") or {}).get(
+                    "at_clock_ghz"),
+                "at_current_tf": (c.get("at_current_clock") or {}).get("tf"),
+                "achievable_tf": (c.get("achievable_measured") or {}).get("tf"),
+                "achievable_clock_ghz": (c.get("achievable_measured") or {}).get(
+                    "at_clock_ghz"),
+                "conflicts": d.get("conflicts") or [],
+            }
+    return {}
+
+
 def _f(x):
     """转 float；None/bool/非数/NaN/inf → None（**不把坏值当 0**）。"""
     if isinstance(x, bool) or x is None:
@@ -371,6 +418,7 @@ def evaluate(card) -> dict:
         "ceiling_tf": max_tf, "ceiling_kind": ckind,
         "upgrade_path": upgrade, "ceiling_note": cnote,
         "ceiling": {"hit": bool(hit), "why": why},
+        "hardware": hardware_context(),
         "verdict": verdict,
         "unknown": unknown,
         "note": _note(verdict, metrics, unknown),
@@ -462,6 +510,18 @@ def notes(ev: dict) -> list:
                        "→ 只按达成率计数，不重复算一项")
         elif m["key"] == "latency_tail" and m["target"] is not None:
             out.append("尾部开销来自 roofline.gaps（卡片自述 advisory）→ 只显示，不判收工")
+    _hw = ev.get("hardware") or {}
+    if _hw.get("nominal_tf"):
+        _line = ("硬件上下文：BF16 matrix nominal %s TF@%s GHz"
+                 % (_hw["nominal_tf"], _hw.get("nominal_clock_ghz")))
+        if _hw.get("at_current_tf"):
+            _line += ("（当前 DPM %s GHz 折算 %s TF）"
+                      % ((_hw.get("clock") or {}).get("sclk_ghz_current"),
+                         _hw["at_current_tf"]))
+        if _hw.get("achievable_tf"):
+            _line += ("；实测 achievable %s TF@%s GHz（达成率口径不变）"
+                      % (_hw["achievable_tf"], _hw.get("achievable_clock_ghz")))
+        out.append(_line)
     if ev.get("verdict") == "short" and ev.get("ceiling_tf"):
         _meas = ev.get("achieved_tf")
         out.append("roofline 当前结构上限 %s TF（%s，实测 %s TF）→ 要再上必须**换结构**：%s"

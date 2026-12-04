@@ -2698,11 +2698,38 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
     _champ_pool = _run_recs if _run_recs else recs
     champ = champion_of(_champ_pool)
     # ★ 死锁 C（C1）：没有真正冠军时，给冠军链一个**合法起步点**。
-    # 只在「卡里根本没有当前最强可比」时启用；有当前最强却输了 ⇒ 不许当冠军
-    #（那正是 `_downgrade_decision` 要防的假胜利，不能从冠军层漏回来）。
+    #
+    # 2026-12-05 修（**死锁 E**：sediment 之后冠军链永久不可达）：
+    #
+    # 原条件是 `not has_current_best(card)` —— 只在「卡里根本没有当前最强」时
+    # 允许起步。可 `nextstep` 自己又规定「队列空 + 有记录 + 没沉淀 → sediment」，
+    # 于是：
+    #   ① 新卡跑出 ACCEPTED_VS_TASK_BASELINE → 自动当冠军 ✅
+    #   ② 队列空 → 推 sediment → knowledge 里有了当前最强
+    #   ③ 再回来：has_current_best 为真 → 自动晋升**被禁用**
+    #   ④ 而账本里那条记录**正是** knowledge 里那个变体（它就是被沉淀的那条）
+    #   ⇒ 冠军恒为 None，ablate/claim/promote/deliver 全部不可达。
+    # 实测 op-silu-mul：3 条 ACCEPTED_VS_TASK_BASELINE，distill 之后彻底卡死。
+    #
+    # 判据修正：**「本轮复现了 knowledge 的已知最优」也是合法起步点**。
+    # 它与被禁的那类假胜利有本质区别 —— 假胜利是「比当前最强慢却自称 ACCEPTED」，
+    # 这里要求 `cand_ms <= 当前最强`（含等号，允许测量噪声内的复现）。
+    # 仍然要求 `is_first_champion()` 的四条（判定名/五元组/显著/精度），
+    # 不放宽任何一条。
     first_champ = None
-    if champ is None and not has_current_best(card, know):
-        first_champ = first_champion_of(_champ_pool)
+    if champ is None:
+        _cur_best = current_best_card(card, know)
+        if _cur_best is None:
+            first_champ = first_champion_of(_champ_pool)
+        else:
+            _bms = _cur_best.get("ms")
+            _repro = [r for r in (_champ_pool or [])
+                      if is_first_champion(r)
+                      and _num(r.get("cand_ms"))
+                      and _num(_bms)
+                      and float(r["cand_ms"]) <= float(_bms)]
+            if _repro:
+                first_champ = min(_repro, key=lambda r: float(r["cand_ms"]))
         if first_champ is not None:
             champ = first_champ
     # C3：账本里有弱基线记录、但它**不满足**首轮冠军判据（缺五元组/不显著/无精度）
@@ -4408,6 +4435,23 @@ def _attach_required_actions(card, plan: dict) -> dict:
             acts.append({"kind": "evidence",
                          "tools": ["kernel_trace", "pmc_counters"],
                          "why": "瓶颈归因证据缺失：性能未达标前至少采一次"})
+        # 结构杠杆：已经贴住**当前结构上限**，再调参没有意义 → 方向是换结构。
+        #
+        # 真臂 attempt-12 实测：agent 自己算出「achieved 89.67 TF vs 结构上限
+        # 90 TF」，然后停在冠军交付上。它其实想对了（当前 grid 已满），但引擎
+        # 从来没把「这一步的杠杆是结构（grid/驻留/语言），不是参数」说清楚 ——
+        # 只能靠 agent 自己推。这里把它变成一条明确方向。
+        _ceil = ev.get("ceiling_tf")
+        _ach = ev.get("achieved_tf")
+        if (isinstance(_ceil, (int, float)) and isinstance(_ach, (int, float))
+                and _ceil > 0 and _ach >= 0.95 * _ceil):
+            acts.append({
+                "kind": "structure",
+                "why": ("当前实现已达**当前结构上限**（achieved %.1f / ceiling %.1f TF）。"
+                        "再调参与换参数档位无效 —— 要再升必须**换结构**：%s"
+                        % (_ach, _ceil, ev.get("upgrade_path") or "抬 grid/驻留（提高 CTA/CU），或换实现语言")),
+                "upgrade_path": str(ev.get("upgrade_path") or ""),
+            })
         acts.append({"kind": "perf", "why": str(ev.get("note") or "")})
         det["perf_target"] = {k: ev.get(k) for k in
                               ("verdict", "short", "unknown", "note")}

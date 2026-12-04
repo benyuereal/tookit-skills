@@ -42,7 +42,8 @@ Stop 闸不该二次惩罚。
 
 ## 防自锁
 
-- `stop_hook_active` 为真 → 直接放行（已在 Stop 循环里）
+- **计数式防自锁**：同一 attempt 最多拦 `MAX_BLOCKS_PER_ATTEMPT`(=3) 次，
+  超过才放行（不再因 `stop_hook_active` 早退 —— 实测那样整轮只拦 1 次）
 - 同一 cwd 拦过 3 次 → 放行（让轮次带着 fail 结束，别无限循环）
 """
 from __future__ import annotations
@@ -143,6 +144,8 @@ def _perf_gate_reason(card) -> str:
             elif kind == "evidence":
                 lines.append("  · [evidence ] 采 %s —— %s"
                              % (" / ".join(a.get("tools") or []), a.get("why") or ""))
+            elif kind == "structure":
+                lines.append("  · [structure] %s" % (a.get("why") or ""))
             else:
                 lines.append("  · [%s] %s" % (kind, a.get("why") or ""))
         lines.append("")
@@ -403,9 +406,14 @@ def main() -> int:
         return ALLOW                                    # Stop 闸坏不锁死 agent
     if (payload.get("hook_event_name") or "") != "Stop":
         return ALLOW
-    # 防自锁：已经在 Stop 循环里 → 放行
-    if payload.get("stop_hook_active"):
-        return ALLOW
+    # 防自锁：**用自己的计数**，不再因 `stop_hook_active` 直接放行。
+    #
+    # 真臂 attempt-12 实测：旧实现看到 `stop_hook_active` 就放行，于是整轮
+    # **只拦了 1 次**（`.claude/ops_stop_blocks`=1）—— agent 被拦后做了一轮
+    # 实验，第二次收工就被静默放过，仍然在 `short` 状态交付。
+    # 官方语义里 `stop_hook_active` 是「当前是否处在 Stop 钩子触发的续跑里」，
+    # 用来防死循环；我们的 `MAX_BLOCKS_PER_ATTEMPT` 已经能防死循环，
+    # 所以这里只记录、不早退：同一 attempt 最多拦 3 次，超过才放行。
     cwd = str(payload.get("cwd") or "")
     if not cwd:
         return ALLOW

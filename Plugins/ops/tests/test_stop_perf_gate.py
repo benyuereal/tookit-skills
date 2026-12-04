@@ -164,3 +164,66 @@ def test_declared_card_missing_falls_back_to_newest(tmp_path):
     got = stop._find_card(str(cwd))
     assert got is not None
     assert got.name == "op-zzz-new", got
+
+
+# ══════════════════════════════════════════════════════════════════
+# ⑤ 计数式防自锁：不许因 stop_hook_active 只拦一次
+# ══════════════════════════════════════════════════════════════════
+#
+# 真臂 attempt-12 实测：旧实现看到 `stop_hook_active` 就放行 → 整轮只拦 1 次
+# （`.claude/ops_stop_blocks`=1），agent 第二次收工被静默放行，仍在 short 交付。
+
+class _In:
+    def __init__(self, payload):
+        self.payload = json.dumps(payload)
+
+    def read(self):
+        return self.payload
+
+
+def _run_main(monkeypatch, payload):
+    import io as _io
+    import sys as _sys
+    buf = _io.StringIO()
+    monkeypatch.setattr(_sys, "stdin", _In(payload))
+    import contextlib
+    with contextlib.redirect_stdout(buf), contextlib.redirect_stderr(_io.StringIO()):
+        rc = stop.main()
+    return rc, buf.getvalue()
+
+
+def test_stop_blocks_even_when_stop_hook_active(tmp_path, monkeypatch):
+    cwd = tmp_path / "attempt"
+    cwd.mkdir()
+    monkeypatch.setattr(stop, "check", lambda c: (stop.BLOCK, "x 不许收工"))
+    monkeypatch.setattr(stop, "_read_blocks", lambda c: 0)
+    monkeypatch.setattr(stop, "_bump_blocks", lambda c: None)
+    rc, out = _run_main(monkeypatch, {
+        "hook_event_name": "Stop", "cwd": str(cwd),
+        "stop_hook_active": True})
+    assert rc == stop.BLOCK, (rc, out)
+    assert '"decision": "block"' in out
+
+
+def test_stop_allows_after_max_blocks(tmp_path, monkeypatch):
+    cwd = tmp_path / "attempt"
+    cwd.mkdir()
+    monkeypatch.setattr(stop, "check", lambda c: (stop.BLOCK, "x"))
+    monkeypatch.setattr(stop, "_read_blocks", lambda c: stop.MAX_BLOCKS_PER_ATTEMPT)
+    rc, out = _run_main(monkeypatch, {
+        "hook_event_name": "Stop", "cwd": str(cwd),
+        "stop_hook_active": False})
+    assert rc == stop.ALLOW, (rc, out)
+
+
+def test_stop_counter_increments_across_stops(tmp_path, monkeypatch):
+    """连续两次 Stop 都要拦，且计数真的 +2（不再是一次性门）。"""
+    cwd = tmp_path / "attempt"
+    cwd.mkdir()
+    monkeypatch.setattr(stop, "check", lambda c: (stop.BLOCK, "x"))
+    for _ in range(2):
+        rc, _out = _run_main(monkeypatch, {
+            "hook_event_name": "Stop", "cwd": str(cwd),
+            "stop_hook_active": True})
+        assert rc == stop.BLOCK
+    assert stop._read_blocks(str(cwd)) == 2

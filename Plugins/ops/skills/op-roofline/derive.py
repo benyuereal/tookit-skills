@@ -12,6 +12,7 @@
 这个脚本只读 constants.yaml 里的常数，不内置任何魔数。
 """
 import argparse
+import glob
 import importlib.util
 import json
 import os
@@ -34,6 +35,59 @@ def _fp8_peak(const):
             "constants.yaml 缺 compute.fp8_peak_layers.achievable_tf —— "
             "分母不可猜。旧版静默用 540 导致天花板算低 4~7%。")
     return float(v)
+
+
+HW_DIR = os.path.join(HERE, "hardware")
+
+
+def _load_hardware_card():
+    """读 `<roofline>/hardware/*.json` 里最新的一张硬件卡；读不到返回 None。
+
+    ## 为什么（2026-12-05 的真冲突）
+
+    同一天出现过三个「bf16 峰值」：constants 的 279（1.35 GHz 实测）、
+    由 fp8 560÷2 推的 280（被标成 nominal）、业主口径「300 多」。
+    根因是常数**手抄且没记时钟档**。硬件卡由 `tools/hw_card.py` 从本机读出
+    （CU / sclk / 峰值档 / 推导 nominal / 实测 achievable + 冲突并列），
+    roofline 生成时读它当**上下文**。
+
+    **不猜**：没有卡就返回 None，roofline 照常生成（只是没有 hardware 段）。
+    """
+    try:
+        files = sorted(glob.glob(os.path.join(HW_DIR, "*.json")),
+                       key=os.path.getmtime, reverse=True)
+    except OSError:
+        return None
+    for p in files:
+        try:
+            with open(p, encoding="utf-8") as f:
+                card = json.load(f)
+        except (OSError, ValueError):
+            continue
+        if isinstance(card, dict) and card.get("kind") == "hardware_card":
+            card["_file"] = os.path.relpath(p, os.path.dirname(HERE))
+            return card
+    return None
+
+
+def _hardware_context(card):
+    """硬件卡 → roofline 的 `hardware` 段（纯函数，可单测）。
+
+    v1 **只记录、不参与判据**：峰值分母仍按 constants/模型口径。
+    等核对完数值再决定是否切换（避免未经确认就改判定）。
+    """
+    if not card:
+        return None
+    return {
+        "card_file": card.get("_file"),
+        "device": card.get("device"),
+        "clock": card.get("clock"),
+        "compute_tiers": card.get("compute_tiers"),
+        "conflicts": card.get("conflicts") or [],
+        "note": ("硬件上下文（tools/hw_card.py 从本机读出）。"
+                 "v1 只记录，不参与判据 —— 峰值分母仍按 constants/模型口径；"
+                 "核对后再决定是否切换。"),
+    }
 
 
 def _load_constants():
@@ -326,6 +380,13 @@ def _roofline_dispatch(a, model, spec_):
 
     if dropped:
         obj.setdefault("input_provenance", {}).update(dropped)
+    # 硬件上下文（本机读出的硬件卡；v1 只记录，不改判据）
+    try:
+        _hw = _hardware_context(_load_hardware_card())
+        if _hw:
+            obj["hardware"] = _hw
+    except Exception:                                    # noqa: BLE001
+        pass
     out_path = a.out
     if out_path is None and a.card:
         out_path = os.path.join(a.card, "roofline.json")
@@ -338,6 +399,20 @@ def _roofline_dispatch(a, model, spec_):
             f.write(text + "\n")
         print(text)
         print("\nroofline.json 已写出: %s" % os.path.abspath(out_path))
+        _hw = obj.get("hardware") or {}
+        if _hw:
+            _c = _hw.get("compute_tiers") or {}
+            _clk = _hw.get("clock") or {}
+            print("硬件上下文: %s %s｜sclk %s/%s GHz｜bf16 matrix nominal %s TF@%s GHz"
+                  "（当前档折算 %s TF）｜实测 achievable %s TF@%s GHz"
+                  % ((_hw.get("device") or {}).get("product_torch"),
+                     (_hw.get("device") or {}).get("arch"),
+                     _clk.get("sclk_ghz_current"), _clk.get("sclk_peak_ghz"),
+                     (_c.get("nominal_matrix_peak") or {}).get("tf"),
+                     (_c.get("nominal_matrix_peak") or {}).get("at_clock_ghz"),
+                     (_c.get("at_current_clock") or {}).get("tf"),
+                     (_c.get("achievable_measured") or {}).get("tf"),
+                     (_c.get("achievable_measured") or {}).get("at_clock_ghz")))
     else:
         print(text)
     return 0
