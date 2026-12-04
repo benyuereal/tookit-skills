@@ -48,7 +48,7 @@ bottleneck:
     挡路的是依赖链/占用率（2 CTA/CU，1 CTA/CU 实测慢 67~69%）。
 directions:
 - id: grid-tail
-  statement: ''
+  statement: grid 是否为 CU 数的整数倍；尾波占比多少（本卡实测 grid 均 %64==0，无尾波 → 已证伪）
   status: open
   refutes: 1
 - id: raise-heads-per-wave

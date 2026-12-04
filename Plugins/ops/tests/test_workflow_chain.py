@@ -172,7 +172,10 @@ def _repo_card_copy(prefix: str):
     dst = SKILLS / name
     assert not dst.exists(), "夹具卡名冲突（uuid 重复？）：%s" % dst
     shutil.copytree(REAL_CARD, dst, ignore=shutil.ignore_patterns(
-        "__pycache__", "*.pyc", "runs", ".artifacts"))
+        "__pycache__", "*.pyc", "runs", ".artifacts",
+        # per-host 运行态：真实卡的冠军基线（会被 persist 改）不能带进夹具，
+        # 否则夹具卡的 bench/ab.py 里没有那个变体 → A/B rc=1（2026-12-05 实测）。
+        "base.json", "baseline_history.jsonl"))
     try:
         yield dst
     finally:

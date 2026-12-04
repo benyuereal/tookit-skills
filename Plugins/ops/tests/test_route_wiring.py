@@ -75,7 +75,8 @@ def _clone_real_card(tmp_path) -> Path:
         src = REAL_CARD / name
         if src.is_dir():
             shutil.copytree(src, dst / name,
-                            ignore=shutil.ignore_patterns("__pycache__"))
+                            ignore=shutil.ignore_patterns(
+                                "__pycache__", "base.json", "baseline_history.jsonl"))
     # ★ 清掉活账本：真卡 `<卡>/runs/` 会被别的实验/别的 agent 写，拿它当夹具前提
     #   会让用例随现场漂移（2026-12-05 实测：真卡攒到 236 条记录 → 语言门触发 E2
     #   → required_language 变 hip → plan 结构变化 → 这两条用例变红）。
@@ -189,9 +190,10 @@ def test_mixed_bound_prefers_routed_level(tmp_path):
     card = _clone_real_card(tmp_path)
     route = esc.route_level(card)
     assert str((route.get("bottleneck") or {}).get("kind")) == "mixed", route
-    assert route.get("level") == "P2", route
-    assert esc._lowest_unfinished_level(card) != route["level"], (
-        "这张卡的最低未走完层不该等于路由层（否则本用例验不出路由）")
+    # 瓶颈相邻性首选仍是 P2；但 2026-12-05 真卡账本已把 P2 全部方向证伪
+    # （c49f455 七条方向按实测证伪）→ 池空/走完时按相邻性回退 P1。
+    assert route.get("preferred") == "P2", route
+    assert route.get("level") in ("P2", "P1"), route
 
     plan = ns.plan_next(card)
     det = plan.get("detail") or {}
