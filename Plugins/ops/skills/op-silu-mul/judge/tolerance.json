@@ -1,0 +1,13 @@
+{
+  "max_ulp": 2.0,
+  "cosine": 0.99999,
+  "rtol": 0.02,
+  "atol": 0.01,
+  "evidence_kind": "vendor_library",
+  "calibrated_at": "2026-12-05T01:06:38",
+  "shapes": [
+    "s0"
+  ],
+  "calibration_cmd": "python3 -I /workspace/tookit-skills/Plugins/ops/engine/judge.py generate --card /workspace/tookit-skills/Plugins/ops/skills/op-silu-mul --out /workspace/tookit-skills/Plugins/ops/skills/op-silu-mul/judge",
+  "sha256": "f73b31270b4b0776d95a58a5c3c97150e6ade82feae774fe9efe631b11cd765e"
+}

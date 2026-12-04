@@ -20,7 +20,17 @@
 import torch
 
 # TODO(必填)：填真实实现名
-VARIANTS = ("ref-heavy",)
+#: 2026-12-04：把**真跑过的** triton 变体登记成可跑实现。
+#:
+#: 它们写在同目录的 `_variants.py`，是 2026-12-04 消融实验的四个对照刀
+#: （vec4/vec2/vec0 三个向量宽度 + split-2 两趟融合边界）。当时两窗口实测：
+#:   ref-heavy 926.6us / vec0 224.6us / split-2 319.2us，max_ulp 0.5-1.1
+#: 归因记录在 `runs/attribution/2026-12-04.json`。
+#:
+#: 登记它们的目的是让引擎能自己走 run → ablate → claim 的后段链路；
+#: 三个 HIP 变体（silu-vec4/lds/approx）仍是**未实现**状态，`kernels/*.so`
+#: 不存在时引擎会判「不可跑」。
+VARIANTS = ("ref-heavy", "torch-native", "vec0", "vec4", "vec2", "split-2")
 
 #: 已**登记**、尚未实现的 HIP 变体（DISPATCH-9 §1.3）。
 #: 注册 ≠ 实现：`kernels/<so>` 不存在时引擎认为还没实现，候选仍可派；
@@ -93,9 +103,37 @@ def runner_kwargs(params):
     return dict(params)
 
 
+#: `_variants.py` 里的 triton 变体（按需 import：没装 triton 时只有 ref-heavy）
+_TRITON_VARIANTS = ("vec0", "vec4", "vec2", "split-2")
+
+
+def _triton_runner(name):
+    import importlib.util
+    import sys as _sys
+    from pathlib import Path as _P
+    mod_name = "_silu_variants"
+    if mod_name not in _sys.modules:
+        p = _P(__file__).resolve().parent / "_variants.py"
+        spec = importlib.util.spec_from_file_location(mod_name, str(p))
+        mod = importlib.util.module_from_spec(spec)
+        _sys.modules[mod_name] = mod
+        spec.loader.exec_module(mod)
+    mod = _sys.modules[mod_name]
+    return lambda x1, x2, **kw: mod.run(name, x1, x2, kw)
+
+
 def get_runner(name, **kwargs):
     if name not in VARIANTS:
         raise ValueError("未知变体 %r（可选 %s）" % (name, " / ".join(VARIANTS)))
     if name == "ref-heavy":
         return lambda *a, **kw: reference(*a, params=kw)
+    if name == "torch-native":
+        # 独立核验者：框架原生算子组合，与 reference() 的手写 sigmoid 不同源。
+        def _torch_native(x1, x2, **kw):
+            import torch
+            import torch.nn.functional as F
+            return F.silu(x1.float()).to(x1.dtype) * x2
+        return _torch_native
+    if name in _TRITON_VARIANTS:
+        return _triton_runner(name)
     raise RuntimeError("变体 %r 的 adapter 尚未实现" % name)

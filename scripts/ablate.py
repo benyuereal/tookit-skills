@@ -50,6 +50,14 @@ def read_records(card):
                 continue
             if isinstance(r, dict) and r.get("tag") and r.get("cand_ms") is not None:
                 out[str(r["tag"])] = r
+                # ★ 2026-12-05：**候选 id 也建索引**（与 engine/ablate.py 同口径）。
+                # `loop.py run` 的 `tag` 是变体名，而消融件要按候选 id 找
+                # （`<冠军>-no-<方法>`）。两者不同时（真卡常见：候选
+                # `vec0-no-fusion.single_pass` → 变体 `split-2`），消融件跑过
+                # 也会被判「账本里没有它的记录」。
+                _cid = str(r.get("candidate") or "").strip()
+                if _cid and _cid != str(r["tag"]):
+                    out[_cid] = r
     return out
 def load_spec(path):
     """读并校验 spec；缺项 → SpecError，不猜默认值。"""

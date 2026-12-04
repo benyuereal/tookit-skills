@@ -1,0 +1,28 @@
+{
+  "schema": 1,
+  "card": "op-silu-mul",
+  "updated": "2026-12-04T23:38:52",
+  "source": "card-authored",
+  "note": "从 runs/loop 蒸馏 + 人工校订；**不是本轮证据** —— loop-evidence 门 / claim / D4 轮次统计都不认它。",
+  "generated_by": "scripts/distill_knowledge.py（账本蒸馏；人工核定字段保留）",
+  "best": {
+    "s0": {
+      "ms": 0.221359,
+      "variant": "vec0",
+      "sclk_mhz": 1200,
+      "contention": "clean",
+      "caliber_sha256": "5c5c9e87d914e0fcf4a2e5ecf465836868b1f8873fd4e1c19cfdb7039006b37f",
+      "impl_sha256": "f2f2fc1163ac8d18fbc1ba0afdf5de41fbb81b6e8f4a04f86676e31514696df2",
+      "iters": 56,
+      "provenance": {
+        "file": "runs/loop/20261204.jsonl",
+        "line": 4,
+        "ts": "2026-12-04T23:27:57",
+        "tag": "vec0",
+        "field": "cand_ms",
+        "decision": "ACCEPTED_VS_TASK_BASELINE"
+      }
+    }
+  },
+  "refuted_directions": []
+}

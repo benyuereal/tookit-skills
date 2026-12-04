@@ -129,6 +129,20 @@ def read_records(card: Path) -> dict[str, dict]:
             tag = str(r["tag"])
             if tag not in best or key >= best[tag][0]:
                 best[tag] = (key, r)
+            # ★ 2026-12-05：**同一条记录也按候选 id 建一份索引**。
+            #
+            # `loop.py run` 写记录时 `tag` 是**变体名**（`v["tag"]`），而
+            # `ablate` 找的是候选 id（`ablation_tags()` 产出 `<冠军>-no-<方法>`）。
+            # 两者不同时（真卡里常见：候选 `vec0-no-fusion.single_pass`
+            # 指向变体 `split-2`），消融件明明跑过、却报
+            # 「账本里没有 'vec0-no-fusion.single_pass' 的记录」。
+            # 实测 op-silu-mul：split-2 的 A/B 出来了 -65.3%，ablate 仍 all_missing。
+            #
+            # 记录里 now 带 `candidate` 字段（本次一并补写），有就也建索引。
+            cid = str(r.get("candidate") or "").strip()
+            if cid and cid != tag:
+                if cid not in best or key >= best[cid][0]:
+                    best[cid] = (key, r)
     return {tag: rec for tag, (_k, rec) in best.items()}
 
 
