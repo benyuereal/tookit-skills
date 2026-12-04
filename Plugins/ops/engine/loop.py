@@ -2450,6 +2450,32 @@ def cmd_next(a):
         if _b:
             print(_b)
         print(ns.render(plan))
+        # ★ 强制晋升状态（2026-12-04）：把硬标准挂到 `next` 第一屏。
+        #
+        # 为什么必须印在这里：`gate_problems` 只在 `run` 时拒绝，agent 读
+        # `next` 时并不知道规则与原因。真臂实测它连读 8 次 next 都没意识到
+        # 「P0 是强制的」——规则只写在文档/代码里等于没写。
+        _esc = _engine("escalation")
+        if _esc is not None:
+            try:
+                _rep = _esc.escalation_report(a.card)
+            except Exception:                                # noqa: BLE001
+                _rep = {}
+            _esc_lines = []
+            _rl = str(_rep.get("required_level") or "")
+            _la = str(_rep.get("required_language") or "")
+            if _rl:
+                _esc_lines.append("最低可做层 **%s** —— 更低层的候选 `run` 会被拒绝"
+                                  % _rl)
+            if _la and _la != "triton":
+                _esc_lines.append("要求实现语言 **%s** —— 候选需声明 `language: %s`"
+                                  % (_la, _la))
+            for _r in (_rep.get("reasons") or [])[:3]:
+                _esc_lines.append("· " + str(_r))
+            if _esc_lines:
+                print("\n强制晋升（**硬标准，不是建议**）：")
+                for _l in _esc_lines:
+                    print("  " + _l)
         # 单步命令之外，明确告诉 agent 还有多轮编排入口（REVIEW-3-ADVANCE）：
         # 少了这一行，next 的语义就是「跑一条 / 停」，它会以为引擎只有单轮。
         print("\n多轮编排  想一次跑完整多轮（含队列空时自动 forge）→ "
