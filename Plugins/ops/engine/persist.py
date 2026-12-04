@@ -1679,6 +1679,24 @@ def _step_accepted_variants(ctx: dict) -> dict:
     #   （记录 sha=ec20b3…），仓库里是 attempt-22 版（eae89a…），但名字已注册 →
     #   跳过 → 被测量的新版本没写回（只能手工恢复）。
     #   现在按 **sha 是否变化**判断：找不到源码的先跳过（管线自己会 skipped）。
+    # ★ 2026-12-05 attempt-25 事故：attempt 里 agent 又改了 impl-kpack.py
+    #   （新 sha f6c658…）但**本轮没有测它**；原逻辑按「sha 不同就写回」把仓库
+    #   冠军实现覆盖成未测量版本（base 记录仍是 ec20b3…）→ 文件与证据不一致。
+    #   判据收紧：只有当**某个 ACCEPTED 记录的 five_tuple/code impl_sha256
+    #   正好等于该源码 sha**（= 这份代码真的被测量过）才允许写回。
+    measured = {}
+    for r in recs:
+        dec = str(r.get("decision") or "")
+        if not dec.startswith("ACCEPTED"):
+            continue
+        sha = ((r.get("five_tuple") or {}).get("impl_sha256")
+               or (r.get("code") or {}).get("impl_sha256"))
+        if not sha:
+            continue
+        ok, _w = _record_certifiable(r)
+        if not ok:
+            continue
+        measured[str(sha)] = r
     ordered = sorted(newest.items(),
                      key=lambda x: float(x[1].get("cand_ms") or 9e9))
     todo = []
@@ -1687,6 +1705,12 @@ def _step_accepted_variants(ctx: dict) -> dict:
         if not src_sha:
             continue
         if _repo_variant_sha(ctx, tag) == src_sha:
+            continue
+        if src_sha not in measured:
+            ctx["skipped"].append({
+                "what": "accepted_variant",
+                "reason": "%s 的 attempt 源码 sha=%s… 没有被测过的记录（不写回，防覆盖已认证实现）"
+                          % (tag, str(src_sha)[:12])})
             continue
         todo.append((tag, r, src_sha))
     done = {}
@@ -1883,6 +1907,30 @@ def _overlay_updated_at(path: Path, *, required: bool = True):
 # ════════════════════════════════════════════════════════ 读回验证
 
 
+def _ts_at_least(actual, expected) -> bool:
+    """`actual` 是否**不早于** `expected`（ISO 字符串比较；解析失败按严格相等）。
+
+    ## 为什么允许「更新」（真臂 attempt-25 实测，2026-12-05）
+
+    仓库卡同时被两个 agent 写（本项目就是双 agent 并行）：
+    本轮 persist 写入 base.ts=21:54:01，另一个 agent 随后写了 21:57:05 →
+    读回校验拿到更新的 ts → 判失败 → **整轮 invalid:persist**（其实写回成功、
+    还被推进了）。并发环境下「更新」是正常结果，不是错误；只有「更旧/没写」
+    才说明本轮写回丢了。
+    """
+    a = str(actual or "")
+    b = str(expected or "")
+    if a == b:
+        return True
+    try:
+        import datetime as _dt
+        da = _dt.datetime.fromisoformat(a.replace("Z", "+00:00"))
+        db = _dt.datetime.fromisoformat(b.replace("Z", "+00:00"))
+        return da >= db
+    except (ValueError, TypeError):
+        return a == b
+
+
 def verify_readback(card_dir, *, expected) -> dict:
     """读回验证：**直接从仓库卡**读回账本 / receipts / knowledge / base / overlay。
 
@@ -1975,10 +2023,10 @@ def verify_readback(card_dir, *, expected) -> dict:
     else:
         read["knowledge"] = {"present": False, "updated": None}
     if expected.get("knowledge_updated") is not None:
-        if read["knowledge"].get("updated") != expected["knowledge_updated"]:
+        _act = read["knowledge"].get("updated")
+        if not _ts_at_least(_act, expected["knowledge_updated"]):
             missing.append("knowledge.updated=%r ≠ 期望 %r"
-                           % (read["knowledge"].get("updated"),
-                              expected["knowledge_updated"]))
+                           % (_act, expected["knowledge_updated"]))
 
     # ── base + baseline_history
     bp = card / BASELINES_REL / "base.json"
@@ -1993,9 +2041,10 @@ def verify_readback(card_dir, *, expected) -> dict:
     else:
         read["base"] = {"present": False, "base": None, "ts": None}
     if expected.get("base_ts") is not None:
-        if read["base"].get("ts") != expected["base_ts"]:
-            missing.append("base.ts=%r ≠ 期望 %r"
-                           % (read["base"].get("ts"), expected["base_ts"]))
+        _act = read["base"].get("ts")
+        if not _ts_at_least(_act, expected["base_ts"]):
+            missing.append("base.ts=%r 早于期望 %r"
+                           % (_act, expected["base_ts"]))
 
     hp = card / BASELINES_REL / "baseline_history.jsonl"
     hist_n = 0

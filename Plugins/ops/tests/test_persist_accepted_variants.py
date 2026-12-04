@@ -59,9 +59,20 @@ def _mk(tmp_path, records):
         (c / "_common.py").write_text(COMMON, encoding="utf-8")
         (c / "candidates.yaml").write_text(
             "directions: []\ncandidates: []\nrefuted: []\n", encoding="utf-8")
-    (ac / "baselines" / "impl-x.py").write_text(
-        '"""impl-x: 测试用实现。"""\n\n\ndef moe_layer(*a, **k):\n    return None\n',
-        encoding="utf-8")
+    impl_text = '"""impl-x: 测试用实现。"""\n\n\ndef moe_layer(*a, **k):\n    return None\n'
+    (ac / "baselines" / "impl-x.py").write_text(impl_text, encoding="utf-8")
+    import hashlib as _h
+    _sha = _h.sha256(impl_text.encode("utf-8")).hexdigest()
+    # 记录必须带「被测量源码 sha」：accepted_variants 只写被测量过的版本
+    for _r in records:
+        if str(_r.get("tag")) == "impl-x":
+            _r.setdefault("five_tuple", {})["impl_sha256"] = _sha
+            _r["acc_ok"] = True
+            _r["significant"] = True
+            _r["evidence_kind"] = "vendor_library"
+            _r.setdefault("caliber", {"what": "op_call", "alloc": False,
+                                      "state": "hot", "shape": "pub-2048",
+                                      "device": "gpu0"})
     ld = (attempt / "skill" / ".artifacts" / "C"
           / ("%s_attempt-1" % CARD) / "runs" / "loop")
     ld.mkdir(parents=True)
@@ -137,3 +148,41 @@ def test_registered_variant_with_changed_sha_is_updated(tmp_path):
     import hashlib
     want = hashlib.sha256(new_src.encode("utf-8")).hexdigest()
     assert var["sha256"] == want, (var.get("sha256"), want)
+
+
+
+def test_unmeasured_source_not_written(tmp_path):
+    """attempt 里源码 sha ≠ 任何被测记录 sha → **不许写回**。
+
+    attempt-25 事故：agent 又改了 impl-kpack.py（f6c658…）但本轮没测它，
+    旧逻辑把仓库已认证实现覆盖成未测量版本（base 记录仍是 ec20b3…）。
+    """
+    ctx, rc = _mk(tmp_path, [LEDGER])
+    # 篡改记录里的 measured sha（模拟"源码没被这份记录测过"）
+    rec = _rec_entries(ctx)
+    bad = dict(rec[0])
+    bad_ft = dict(bad.get("five_tuple") or {})
+    bad_ft["impl_sha256"] = "f" * 64
+    bad["five_tuple"] = bad_ft
+    _write_ledger(ctx, [bad])
+    r = P._step_accepted_variants(ctx)
+    assert r["status"] == "no-op", r
+    assert not (rc / "baselines" / "impl-x.py").exists()
+
+
+def _write_ledger(ctx, records):
+    import json as _json
+    d = ctx["artifact_dirs"][0] / "runs" / "loop"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "20261205.jsonl").write_text(
+        "".join(_json.dumps(r, ensure_ascii=False) + "\n" for r in records),
+        encoding="utf-8")
+
+
+def _rec_entries(ctx):
+    import json as _json
+    d = ctx["artifact_dirs"][0] / "runs" / "loop"
+    out = []
+    for f in sorted(d.glob("*.jsonl")):
+        out += [_json.loads(x) for x in f.read_text(encoding="utf-8").splitlines() if x.strip()]
+    return out
