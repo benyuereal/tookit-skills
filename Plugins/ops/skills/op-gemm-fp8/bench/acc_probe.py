@@ -39,13 +39,14 @@ bf16 只有 7 位尾数，ULP 随量级变（[0.5,1) 2^-8 / [1,2) 2^-7 / [2,4) 2
 它只依赖 `_common.py` 的三个约定：`build_inputs` / `reference` / `get_runner`。
 """
 import argparse
+import os
 import json
 import sys
 from pathlib import Path
 
 CARD = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CARD))
-_root = next((q for q in CARD.parents if (q / "scripts" / "opverify.py").is_file()),
+_root = next((q for q in CARD.parents if os.path.isfile(os.path.join(str(q), "scripts", "opverify.py"))),
              CARD.parents[4])
 sys.path.insert(0, str(_root / "scripts"))
 

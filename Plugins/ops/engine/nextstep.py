@@ -56,6 +56,7 @@ sediment，agent 自然不会做。
 from __future__ import annotations
 
 import json
+import os
 import time
 import re
 import shlex
@@ -2321,7 +2322,7 @@ def deliver_target(card) -> Path:
     cwd = Path.cwd()
     try:
         _rc = cwd.resolve()
-        _is_any_repo_root = ((_rc / "scripts" / "opverify.py").is_file()
+        _is_any_repo_root = (os.path.isfile(os.path.join(str(_rc), "scripts", "opverify.py"))
                              or (_rc / ".git").exists()
                              or _rc == _REPO.resolve()
                              or _rc == card.resolve())

@@ -52,6 +52,7 @@
   写错模式会让分母错，而分母错 → 结论方向反（本仓已复现多次）。
 """
 import argparse
+import os
 import importlib.util
 import json
 import re
@@ -494,10 +495,11 @@ def load_shape(arg=None):
     bootstrap 以前不生成这个函数，新卡第一次 `loop.py run` 就报
     `module '_common' has no attribute 'load_shape'`（实测 2026-11-27）。
     """
+    import os as _os
     import sys as _sys
     from pathlib import Path as _P
     _root = next((q for q in _P(__file__).resolve().parents
-                  if (q / "scripts" / "opverify.py").is_file()), None)
+                  if _os.path.isfile(_os.path.join(str(q), "scripts", "opverify.py"))), None)
     if _root is None:
         raise RuntimeError(
             "卡必须在仓库树内（找不到 <repo>/scripts/opverify.py）：%%s" %% __file__)

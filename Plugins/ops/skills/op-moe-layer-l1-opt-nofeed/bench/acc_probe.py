@@ -39,6 +39,7 @@ bf16 只有 7 位尾数，ULP 随量级变（[0.5,1) 2^-8 / [1,2) 2^-7 / [2,4) 2
 它只依赖 `_common.py` 的三个约定：`build_inputs` / `reference` / `get_runner`。
 """
 import argparse
+import os
 import json
 import sys
 from pathlib import Path
@@ -48,7 +49,7 @@ sys.path.insert(0, str(CARD))
 # 卡必须落在仓库树里：往外找 `<repo>/scripts/opverify.py`。
 # 找不到时**说清楚**，不要用 parents[4] 兜底 —— 树浅一层就抛 IndexError，
 # 复现的人只看到 "IndexError: 4"，不知道该把卡放回仓库（2026-12-02 实测）。
-_root = next((q for q in CARD.parents if (q / "scripts" / "opverify.py").is_file()), None)
+_root = next((q for q in CARD.parents if os.path.isfile(os.path.join(str(q), "scripts", "opverify.py"))), None)
 if _root is None:
     raise RuntimeError(
         "卡必须在仓库树内（找不到 <repo>/scripts/opverify.py）：%s —— "

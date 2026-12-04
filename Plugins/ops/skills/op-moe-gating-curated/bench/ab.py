@@ -16,13 +16,14 @@ get_runner / load_shape），所以对任何算子都成立。
 synchronize）；`back_to_back` 只用来筛方向。base **每轮重测**。
 """
 import argparse
+import os
 import json
 import sys
 from pathlib import Path
 
 CARD = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CARD))
-_root = next((q for q in CARD.parents if (q / "scripts" / "opverify.py").is_file()),
+_root = next((q for q in CARD.parents if os.path.isfile(os.path.join(str(q), "scripts", "opverify.py"))),
              CARD.parents[4])
 sys.path.insert(0, str(_root / "scripts"))
 

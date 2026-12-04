@@ -18,6 +18,7 @@
 所以这里留占位符 + 让门禁拦住，而不是写一个能跑但不可信的版本。
 """
 import torch
+import os
 
 # TODO(必填)：填真实实现名
 VARIANTS = ("impl-f", "ref-heavy",)
@@ -54,7 +55,7 @@ def load_shape(arg=None):
     import sys as _sys
     from pathlib import Path as _P
     _root = next((q for q in _P(__file__).resolve().parents
-                  if (q / "scripts" / "opverify.py").is_file()), None)
+                  if os.path.isfile(os.path.join(str(q), "scripts", "opverify.py"))), None)
     if _root is None:
         raise RuntimeError(
             "卡必须在仓库树内（找不到 <repo>/scripts/opverify.py）：%s" % __file__)

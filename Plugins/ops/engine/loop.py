@@ -732,7 +732,7 @@ def artifact_dir(card):
     _card_root = None
     try:
         for _q in Path(str(card)).resolve().parents:
-            if (_q / "scripts" / "opverify.py").is_file():
+            if os.path.isfile(os.path.join(str(_q), "scripts", "opverify.py")):
                 _card_root = _q
                 break
     except (OSError, ValueError):

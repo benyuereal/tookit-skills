@@ -25,6 +25,7 @@
 expert_ids=-1（跳过的 block）。
 """
 import torch
+import os
 
 import lightop
 from lightop import op as _op
@@ -245,7 +246,7 @@ def load_shape(arg=None):
     from pathlib import Path as _P
 
     _root = next((q for q in _P(__file__).resolve().parents
-                  if (q / "scripts" / "opverify.py").is_file()),
+                  if os.path.isfile(os.path.join(str(q), "scripts", "opverify.py"))),
                  _P(__file__).resolve().parents[4])
     _sys.path.insert(0, str(_root / "scripts"))
     from opverify import parse_yaml
@@ -264,7 +265,7 @@ def load_shapes(arg=None):
     from pathlib import Path as _P
 
     _root = next((q for q in _P(__file__).resolve().parents
-                  if (q / "scripts" / "opverify.py").is_file()),
+                  if os.path.isfile(os.path.join(str(q), "scripts", "opverify.py"))),
                  _P(__file__).resolve().parents[4])
     _sys.path.insert(0, str(_root / "scripts"))
     from opverify import parse_yaml
