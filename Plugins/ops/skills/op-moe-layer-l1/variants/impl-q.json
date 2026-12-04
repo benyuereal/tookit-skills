@@ -1,0 +1,9 @@
+{
+  "tag": "impl-q",
+  "impl_path": "baselines/impl-q.py",
+  "entry": "moe_layer",
+  "sha256": "eb18ba8596713c0be43b3c0d464941ffd96a4568b8c135507aad05bbcc698215",
+  "ms": 0.17632000148296356,
+  "source": "persisted-by-persist",
+  "ts": "2026-12-04T05:39:38"
+}

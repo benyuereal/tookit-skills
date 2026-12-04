@@ -36,6 +36,7 @@ TOP_K = 2
 
 VARIANTS = (
     "impl-hip",
+    "impl-q",
     "ref-heavy",
     "impl-a",
     "lightop-1000-128",
@@ -214,6 +215,8 @@ def get_runner(name, **kwargs):
     p = dict(kwargs or {})
     if name == "impl-hip":
         return _load_impl_hip()
+    if name == "impl-q":
+        return _load_impl_q()
     if name == "ref-heavy":
         return lambda *a, **kw: reference(*a, params=p)
     if name == "impl-a":
@@ -307,5 +310,21 @@ def _load_impl_hip():
     spec = _ilu.spec_from_file_location("_impl_hip", base / "impl-hip.py")
     m = _ilu.module_from_spec(spec)
     _s.modules["_impl_hip"] = m
+    spec.loader.exec_module(m)
+    return lambda *a, **kw: m.moe_layer(*a)
+
+
+def _load_impl_q():
+    """冠军前身变体 impl-q：由 persist 从 attempt 源码持久化（baselines/impl-q.py）。"""
+    import importlib.util as _ilu
+    import sys as _s
+    from pathlib import Path as _P
+
+    base = _P(__file__).resolve().parent / "baselines"
+    if str(base) not in _s.path:
+        _s.path.insert(0, str(base))
+    spec = _ilu.spec_from_file_location("_impl_q", base / "impl-q.py")
+    m = _ilu.module_from_spec(spec)
+    _s.modules["_impl_q"] = m
     spec.loader.exec_module(m)
     return lambda *a, **kw: m.moe_layer(*a)
