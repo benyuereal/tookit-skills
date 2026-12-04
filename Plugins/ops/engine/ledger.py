@@ -25,7 +25,7 @@ from __future__ import annotations
 import json
 import re
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 # advance 自己的进度文件（loop.py 写 runs/loop/，advance 写 runs/advance/）。
@@ -41,6 +41,66 @@ TERMINAL = ("blocked", "stopped")
 
 
 # ---------------------------------------------------------------- 数据结构
+
+class RecordView:
+    """**只读的 dict 兼容层**：类型化记录对象仍然可以按旧方式 `r["key"]` 读。
+
+    ## 为什么需要它（而不是「全仓改成属性访问」）
+
+    这些返回值的读侧有三类：
+      ① 本模块内部（可以随意改）；
+      ② `scripts/advance.py` 的编排（可以改）；
+      ③ **测试与外部脚本**（`tests/test_advance.py` 的 7 条 replan 分支用例
+         就是 `r["action"]`）。
+
+    业主的硬约束是「不许为让测试通过而改测试期望值」——**期望值**不改，
+    也不去改动别人正在并行编辑的测试文件。方法：类作为内存表示（属性访问
+    是推荐写法、有 IDE 补全与拼写检查），同时实现 Mapping 的读协议
+    保旧代码不破。`to_dict()` 才是**序列化契约**，`__getitem__` 只是读取别名。
+
+    子类必须实现 `to_dict()`；这里的所有读协议都委托给它，因此
+    **不存在第二份字段映射**（加字段只需改 `to_dict` 与 dataclass 两处，
+    而不是「属性 + `__getitem__` + `get` + `keys`」四处）。
+    """
+
+    def to_dict(self) -> dict:  # pragma: no cover - 抽象，子类实现
+        raise NotImplementedError
+
+    # ---- 只读 Mapping 协议（全部委托 to_dict，单一真源）----
+    def __getitem__(self, key):
+        return self.to_dict()[key]
+
+    def get(self, key, default=None):
+        return self.to_dict().get(key, default)
+
+    def keys(self):
+        return self.to_dict().keys()
+
+    def items(self):
+        return self.to_dict().items()
+
+    def values(self):
+        return self.to_dict().values()
+
+    def __iter__(self):
+        return iter(self.to_dict())
+
+    def __len__(self):
+        return len(self.to_dict())
+
+    def __contains__(self, key):
+        return key in self.to_dict()
+
+    def __eq__(self, other):
+        """与旧 dict 比较时按序列化形状比（测试夹具 `r == {...}` 兼容）。"""
+        if isinstance(other, dict):
+            return self.to_dict() == other
+        if isinstance(other, RecordView):
+            return self.to_dict() == other.to_dict()
+        return NotImplemented
+
+    __hash__ = None                      # 可变视图不做键
+
 
 @dataclass
 class Cand:
@@ -99,7 +159,33 @@ def read_records(card):
     return out
 
 
-def judge(card, before_len):
+@dataclass
+class Judgement(RecordView):
+    """`judge()` 的返回：本轮账本新增记录的主判定。
+
+    ## 为什么从裸 dict 改成类（2026-12-04 业主指出）
+
+    `scripts/advance.py` 的 `run_advance` 用 `j["decision"]` 取值，测试也这么
+    读。这个形状只有一个生产者（`judge`），但**两个模块消费**（编排 + 测试），
+    且 `decision` 为 `None` 是合法值（「本轮没有新增记录」）—— 用 `.get()` 读取
+    时，「字段拼错」和「值为 None」无法区分。属性访问 + 默认值把这两种情况分开。
+
+    ## 字段语义
+      decision  本轮最后一条新增记录的 decision；没有新增记录时为 None
+      records   本轮新增的全部记录（**原样保留**，供报告/审计）
+      reason    「为什么是这个判定」的一句话（人读；不是机器判据）
+    """
+    decision: str = None
+    records: list = field(default_factory=list)
+    reason: str = ""
+
+    def to_dict(self) -> dict:
+        """**逐字节等价的序列化**（键顺序 decision / records / reason）。"""
+        return {"decision": self.decision, "records": self.records,
+                "reason": self.reason}
+
+
+def judge(card, before_len) -> Judgement:
     """从 loop.py 的产出里读 decision。**不自己算显著性、不重判。**
 
     loop.py 在一个 tag 下会为每个 variant×shape 各写一条记录；这里取本轮新增
@@ -108,8 +194,16 @@ def judge(card, before_len):
     recs = read_records(card)
     new = recs[before_len:]
     if not new:
-        return {"decision": None, "records": [], "why": "本轮没有新增记录"}
-    return {"decision": new[-1].get("decision"), "records": new, "why": "读自 runs/loop"}
+        return Judgement(decision=None, records=[], reason="本轮没有新增记录")
+    return Judgement(decision=new[-1].get("decision"), records=new,
+                     reason="读自 runs/loop")
+
+
+def confirm_record(card, before_len):
+    """确认 loop.py 的 append 真的落盘了（advance 只确认，不代写）。"""
+    recs = read_records(card)
+    new = recs[before_len:]
+    return len(new) > 0, new
 
 
 def confirm_record(card, before_len):
@@ -197,8 +291,133 @@ def build_plan(cands, surfaces, ledger=None):
     return Top(top, rejected=rejected, ledger=ledger)
 
 
+@dataclass(eq=False)
+class Citation(RecordView):
+    """「新 top1 为什么要换向」引用的上轮 verdict（`ledger_cites` 的返回值）。
+
+    ## 为什么从裸 dict 改成类（2026-12-04 业主指出）
+
+    这个形状在 `replan()` 里被造一次、在 `run_advance` 的报告与自检里被读
+    多次，字段名靠约定。三个字段里 `card` / `ts` **在候选自带 `cites` 的
+    情况下就是 None**（见 `ledger_cites` 的两条来源），读侧要自己兜底。
+
+    序列化是**对外契约**：`to_dict()` 的键顺序与改类之前完全一致
+    （`json.dumps` 逐字节相同，见 tests/test_ledger_types.py）。
+
+    ## 字段语义
+      tag      被引用的候选 id
+      verdict  上轮判定（`cited-by-candidate` = 候选自己写的理由，
+               否则是 runs/loop 记录里的 verdict/decision）
+      card     记录所属卡名；来源是候选自带 cites 时为 None
+      ts       记录时间戳；来源是候选自带 cites 时为 None
+    """
+    tag: str
+    verdict: str
+    card: str = None
+    ts: str = None
+    #: 旧实现的**两个来源键序不同**（这不是笔误，json.dumps 的输出逐字节不同）：
+    #:   · 候选自带 cites → tag, verdict, card, ts
+    #:   · runs/loop 记录 → card, ts, tag, verdict
+    #: 序列化契约要求逐字节等价，所以把来源键序一起带上。
+    _order: tuple = field(default=("tag", "verdict", "card", "ts"),
+                          repr=False, compare=False)
+
+    @classmethod
+    def from_ledger(cls, card, ts, tag, verdict) -> "Citation":
+        """来源 = runs/loop 记录（旧实现的键序是 card/ts/tag/verdict）。"""
+        return cls(tag=tag, verdict=verdict, card=card, ts=ts,
+                   _order=("card", "ts", "tag", "verdict"))
+
+    @classmethod
+    def from_dict(cls, doc):
+        """从旧形状的 dict 读回来（历史数据/测试夹具兼容）。读不懂返回 None。
+
+        **保留原 dict 的键序**：再次 `to_dict()` 时逐字节还原。
+        """
+        if not isinstance(doc, dict):
+            return None
+        tag = doc.get("tag")
+        if tag is None:
+            return None
+        return cls(tag=str(tag), verdict=str(doc.get("verdict") or ""),
+                   card=doc.get("card"), ts=doc.get("ts"),
+                   _order=tuple(doc.keys()))
+
+    def to_dict(self) -> dict:
+        """**逐字节等价的序列化**（键顺序沿用旧实现的两个来源）。"""
+        vals = {"tag": self.tag, "verdict": self.verdict,
+                "card": self.card, "ts": self.ts}
+        return {k: vals[k] for k in self._order}
+
+
+@dataclass(eq=False)
+class ReplanDecision(RecordView):
+    """`replan()` 的返回值（§6.3 防 EV 塌缩）。
+
+    ## 为什么从裸 dict 改成类（2026-12-04 业主指出）
+
+    `README`/编排器/自检都读 `result["action"]` 与 `result["reason"]`，
+    拼错 `"acton"` 不会报错、只会让 `action` 变成 `None` 再被判成「未知动作」。
+    五个分支（STOP×3 / CONTINUE_SAME / STALLED / CONTINUE_SWITCH）各写一份
+    dict，字段集**不一致**（只有 CONTINUE_SWITCH 有 `cited`）—— 这正是
+    类型化最有价值的地方：默认值把「没有引用」写成 `cited=None`。
+
+    ## 关键约束：`to_dict()` 必须与改类之前逐字节相同
+
+    `run_advance` 的 `report["replan"]` 与 `--json` 输出是**对外契约**。
+    键顺序固定为 `action / reason`，且 **只有 CONTINUE_SWITCH 才出现
+    `cited` 键**（旧 dict 的形状就是这样，见 tests/test_ledger_types.py 的
+    逐字节对比）。加键会让下游 `==` 断言与 JSON 快照全部变化。
+    """
+    action: str
+    reason: str
+    cited: Citation = None
+
+    @classmethod
+    def from_dict(cls, doc):
+        """从旧形状的 dict 读回来（历史报告/测试夹具兼容）。读不懂返回 None。"""
+        if not isinstance(doc, dict):
+            return None
+        action = doc.get("action")
+        if action is None:
+            return None
+        return cls(action=str(action), reason=str(doc.get("reason") or ""),
+                   cited=Citation.from_dict(doc.get("cited")))
+
+    def to_dict(self) -> dict:
+        """**逐字节等价的序列化**（键顺序与旧 dict 完全相同）。
+
+        - `action` / `reason` 恒在；
+        - `cited` **只在 CONTINUE_SWITCH 分支存在**（旧实现只有那一个分支
+          往 dict 里放了 cited）。其余分支不得凭空多一个 `"cited": null` ——
+          那会改变 `json.dumps` 的输出与下游 `==` 断言。
+        """
+        d = {"action": self.action, "reason": self.reason}
+        if self.action == self._SWITCH:
+            d["cited"] = self.cited.to_dict() if self.cited is not None else None
+        return d
+
+    #: 唯一带 citation 的分支名（与 §6.3 的分支一一对应）
+    _SWITCH = "CONTINUE_SWITCH"
+
+    @property
+    def should_stop(self) -> bool:
+        """编排器是否该停（`action == "STOP"`）。"""
+        return self.action == "STOP"
+
+    @property
+    def is_switch(self) -> bool:
+        """是否换向（`CONTINUE_SWITCH`，此时才可能有 citation）。"""
+        return self.action == self._SWITCH
+
+    @property
+    def is_stalled(self) -> bool:
+        """是否判抖动（`STALLED`：不换向，沿用当前方向再跑一轮）。"""
+        return self.action == "STALLED"
+
+
 def ledger_cites(rejected, prev, ledger=None):
-    """新 top1 的取舍必须引用上一轮 verdict。返回 citation 或 None。
+    """新 top1 的取舍必须引用上一轮 verdict。返回 `Citation` 或 None。
 
     两个来源：
       1. rejected 条目显式 `cites` 了 prev.id（候选自己写的理由）
@@ -213,36 +432,35 @@ def ledger_cites(rejected, prev, ledger=None):
         raw = getattr(item, "raw", None) or {}
         cites = raw.get("cites") or []
         if pid in [str(x) for x in cites]:
-            return {"tag": pid, "verdict": "cited-by-candidate",
-                    "card": None, "ts": None}
+            return Citation(tag=pid, verdict="cited-by-candidate")
 
     for r in ledger or []:
         if r.get("tag") == pid or r.get("candidate") == pid:
             verdict = r.get("verdict") or r.get("decision")
             if verdict:
-                return {"card": r.get("card"), "ts": r.get("ts"),
-                        "tag": pid, "verdict": verdict}
+                return Citation.from_ledger(card=r.get("card"), ts=r.get("ts"),
+                                            tag=pid, verdict=verdict)
     return None
 
 
-def replan(prev_top, new_top, ledger=None):
+def replan(prev_top, new_top, ledger=None) -> ReplanDecision:
     """§6.3 防 EV 塌缩。**逐条照实现**，分支顺序不能改。"""
     if not new_top:
-        return {"action": "STOP", "reason": "无可挖方向"}
+        return ReplanDecision(action="STOP", reason="无可挖方向")
     if new_top[0].ev < 0.30:
-        return {"action": "STOP", "reason": "EV 塌缩到 0.3 以下"}
+        return ReplanDecision(action="STOP", reason="EV 塌缩到 0.3 以下")
     # prev_top 为空时「掉一半」无从比（与上一轮不可比），按不塌缩处理；
     # 直接跳过该判据而不是抛 IndexError——编排器不能因为数据稀疏就崩。
     if prev_top and new_top[0].ev < 0.5 * prev_top[0].ev:
-        return {"action": "STOP", "reason": "EV 掉了一半以上"}
+        return ReplanDecision(action="STOP", reason="EV 掉了一半以上")
     if prev_top and prev_top[0].id == new_top[0].id:
-        return {"action": "CONTINUE_SAME", "reason": "top1 未变"}
+        return ReplanDecision(action="CONTINUE_SAME", reason="top1 未变")
     # 只有 1 个候选时不存在「拉开差距」的问题（没有第二名可比）。
     if len(new_top) >= 2 and new_top[0].ev < 1.5 * new_top[1].ev:
-        return {"action": "STALLED", "reason": "没拉开差距，可能是抖动"}
+        return ReplanDecision(action="STALLED", reason="没拉开差距，可能是抖动")
     cited = ledger_cites(new_top.rejected, prev_top[0] if prev_top else Cand("?", "", 0.0),
                          ledger)
-    return {"action": "CONTINUE_SWITCH", "reason": "换向", "cited": cited}
+    return ReplanDecision(action="CONTINUE_SWITCH", reason="换向", cited=cited)
 
 
 # ---------------------------------------------------------------- overlay

@@ -823,14 +823,18 @@ def run_advance(card, max_rounds, runner=None, dry_run=False, emit=print,
             _advance_stage(state, "ran")
 
         # ---- judge（只读 decision）
+        #
+        # `judge()` 现在返回 `ledger.Judgement`（类型化）：`decision is None`
+        # 表示「本轮没有新增记录」，与「字段拼错」区分开 —— 这是原来裸 dict
+        # 做不到的（`j.get("decisoin")` 也返回 None，且不会报错）。
         if dry_run:
             j = judge(card, before)
-            decision = j["decision"] or "DRY_RUN"
+            decision = j.decision or "DRY_RUN"
             emit("round %d judge：[dry-run] %s（未新增记录时不编造判定）"
                  % (report["rounds"], decision))
         else:
             j = judge(card, before)
-            decision = j["decision"]
+            decision = j.decision
             emit("\nround %d judge：decision=%s（读自 loop.py 产出）"
                  % (report["rounds"], decision))
         _advance_stage(state, "judged")
@@ -871,15 +875,18 @@ def run_advance(card, max_rounds, runner=None, dry_run=False, emit=print,
         new_top = build_plan(card, ledger=read_records(card))
         prev = Top([chosen] if chosen else [], rejected=plan.rejected, ledger=ledger)
         action = replan(prev, new_top, ledger=read_records(card))
-        report["replan"] = action
+        # `replan()` 现在返回 `ledger.ReplanDecision`（类型化）。`report["replan"]`
+        # 是**输出契约**，按 `to_dict()` 落盘 —— 与改类之前的裸 dict 逐字节相同。
+        report["replan"] = action.to_dict()
         _advance_stage(state, "replanned")
         emit("round %d replan：%s —— %s%s"
-             % (report["rounds"], action["action"], action["reason"],
-                "" if action["action"] != "CONTINUE_SWITCH"
-                else "（citation=%s）" % (action.get("cited") or "无")))
+             % (report["rounds"], action.action, action.reason,
+                "" if not action.is_switch
+                else "（citation=%s）" % (action.cited.to_dict() if action.cited
+                                          else "无")))
         state.setdefault("history", []).append(
             {"round": report["rounds"], "decision": decision,
-             "replan": action["action"], "ts": time.strftime("%Y-%m-%dT%H:%M:%S")})
+             "replan": action.action, "ts": time.strftime("%Y-%m-%dT%H:%M:%S")})
         state["round"] = report["rounds"]
 
         # ---- stop
@@ -891,14 +898,14 @@ def run_advance(card, max_rounds, runner=None, dry_run=False, emit=print,
             emit("stop：达到预算（max-rounds=%d）。" % max_rounds)
             report.update(status="done", reason="budget")
             break
-        if action["action"] == "STOP":
-            emit("stop：replan 判停 —— %s" % action["reason"])
-            report.update(status="stopped", reason=action["reason"])
+        if action.should_stop:
+            emit("stop：replan 判停 —— %s" % action.reason)
+            report.update(status="stopped", reason=action.reason)
             break
-        if action["action"] == "STALLED":
+        if action.is_stalled:
             # 抖动：不换向，保持 prev_top 再跑一轮
             emit("stalled：没拉开差距，本轮不换向，沿用当前方向。")
-        elif action["action"] == "CONTINUE_SWITCH":
+        elif action.is_switch:
             prev_top = new_top
         else:                                  # CONTINUE_SAME
             prev_top = new_top
@@ -918,18 +925,21 @@ def selftest():
 
     T = lambda *xs: Top(list(xs))
     cases = []
+    # `replan()` 返回 `ledger.ReplanDecision`；自检读**属性**（推荐写法）。
+    # 读协议（`r["action"]`）仍然可用，见 ledger.RecordView 的说明。
     cases.append(("replan 无方向 → STOP",
-                  replan(T(C("a", 0.8)), T())["action"] == "STOP"))
+                  replan(T(C("a", 0.8)), T()).action == "STOP"))
     cases.append(("EV<0.3 → STOP",
-                  replan(T(C("a", 0.8)), T(C("b", 0.2)))["action"] == "STOP"))
+                  replan(T(C("a", 0.8)), T(C("b", 0.2))).action == "STOP"))
     cases.append(("EV 掉一半 → STOP",
-                  replan(T(C("a", 0.8)), T(C("b", 0.35)))["action"] == "STOP"))
+                  replan(T(C("a", 0.8)), T(C("b", 0.35))).action == "STOP"))
     cases.append(("top1 未变 → CONTINUE_SAME",
-                  replan(T(C("a", 0.5)), T(C("a", 0.5)))["action"] == "CONTINUE_SAME"))
+                  replan(T(C("a", 0.5)), T(C("a", 0.5))).action == "CONTINUE_SAME"))
     cases.append(("未领先 1.5× → STALLED",
-                  replan(T(C("a", 0.5)), T(C("b", 0.5), C("c", 0.4)))["action"] == "STALLED"))
+                  replan(T(C("a", 0.5)), T(C("b", 0.5), C("c", 0.4))).action == "STALLED"))
     sw = replan(T(C("a", 0.5)), T(C("b", 0.8), C("c", 0.2)))
-    cases.append(("正常换向 → CONTINUE_SWITCH", sw["action"] == "CONTINUE_SWITCH"))
+    cases.append(("正常换向 → CONTINUE_SWITCH", sw.action == "CONTINUE_SWITCH"))
+    cases.append(("换向判定 is_switch", sw.is_switch and sw.cited is None))
     cases.append(("parse_gain 区间中点", abs(parse_gain("20~60%（x）") - 0.40) < 1e-9))
     cases.append(("parse_gain 上界", abs(parse_gain("≤15%（x）") - 0.15) < 1e-9))
     banned = False

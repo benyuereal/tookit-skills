@@ -254,6 +254,62 @@ def iterate(backend: Backend, rounds: int, card: str = "",
     return records
 
 
+#: workspace 拷贝时**必须**排除的顶层条目。
+#:
+#: `.git`       —— 工作区会 `git init` 自己的仓库，带过去会变成"另一个仓库的分支"
+#: `.artifacts` —— 引擎运行态。**这是递归嵌套的根源**：工作区里再跑一次
+#:                 driver 就会在里面生成新的 `.artifacts`，再被下一次拷贝继承
+#:                 → 指数增长（实测 105 个 workspace 副本、最深 26 层、单目录 1.4GB）
+#: `runs`       —— 账本数据，不该进工作区快照
+#: `__pycache__` / `.pytest_cache` —— 无意义且让拷贝变慢
+WS_COPY_IGNORE = (".git", ".artifacts", "runs", "__pycache__", ".pytest_cache")
+
+
+def ws_copy_ignore():
+    """`shutil.copytree(ignore=...)` 用的忽略器。**单点定义**，别处不许再写一份。"""
+    import shutil as _sh
+    return _sh.ignore_patterns(*WS_COPY_IGNORE)
+
+
+def is_workspace_copy(src) -> bool:
+    """这个目录是不是**别人的工作区副本**（而不是真仓库）？
+
+    判据：**没有 `.git` 却有 `.artifacts`**。
+      · 真仓库根：有 `.git`（clone 出来的）
+      · 工作区副本：`copytree` 时排除了 `.git`，但跑过 driver 后会有 `.artifacts`
+
+    为什么要判：拿工作区副本当 `--init-workspace` 的源 = 在工作区里再造工作区，
+    而副本里可能已经带着 `.artifacts` → **层层套娃**（实测最深 26 层）。
+    """
+    from pathlib import Path as _P
+    src = _P(src)
+    return (not (src / ".git").exists()) and (src / ".artifacts").exists()
+
+
+def assert_clean_workspace(dst) -> list:
+    """拷完后的硬断言：工作区里不许有运行态/仓库目录/嵌套工作区。
+
+    返回问题清单（空 = 干净）。调用方在非空时要**删掉 dst 并报错** ——
+    宁可这一轮 driver 失败，也不能让 `.artifacts` 在工作区里生根：
+    生根后每轮拷贝都会放大，直到磁盘满，而且没人会发现（实测就是这么涨到 5G 的）。
+    """
+    from pathlib import Path as _P
+    dst = _P(dst)
+    bad = []
+    for name in (".artifacts", ".git", "runs"):
+        if (dst / name).exists():
+            bad.append("工作区里出现了 %r（拷贝忽略规则失效或被继承）" % name)
+    try:
+        for ws in dst.rglob("workspace"):
+            if ws.is_dir() and (ws / ".artifacts").exists():
+                bad.append("嵌套工作区：%s（内含 .artifacts，会继续放大）"
+                           % ws.relative_to(dst))
+                break
+    except OSError:
+        pass
+    return bad
+
+
 def _selfcheck() -> int:
     problems = []
     fields = set(IterationRecord.__dataclass_fields__)
@@ -308,9 +364,22 @@ def main(argv=None) -> int:
         if dst.exists():
             print("✗ 目标已存在：%s" % dst)
             return 2
+        src = Path(__file__).resolve().parents[3]
+        # 拒绝把「别人的工作区副本」当源：真仓库根一定有 .git。
+        # 没有 .git 却有 .artifacts ⇒ 这是工作区快照，再拷就是套娃。
+        if is_workspace_copy(src):
+            print("✗ 源目录 %s 看起来是**工作区副本**（无 .git 但含 .artifacts）"
+                  "—— 拒绝在副本上再造工作区（会指数放大）。"
+                  "请用真正的仓库根运行。" % src, file=sys.stderr)
+            return 2
         dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(Path(__file__).resolve().parents[3], dst,
-                        ignore=shutil.ignore_patterns(".git", ".artifacts", "__pycache__"))
+        shutil.copytree(src, dst, ignore=ws_copy_ignore())
+        bad = assert_clean_workspace(dst)
+        if bad:
+            shutil.rmtree(dst, ignore_errors=True)
+            print("✗ 工作区不干净，已删除 %s：\n  %s"
+                  % (dst, "\n  ".join(bad)), file=sys.stderr)
+            return 2
         print("✓ 工作区：%s" % dst)
         return 0
     if a.real:
