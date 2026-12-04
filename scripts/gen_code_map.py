@@ -175,6 +175,7 @@ GROUPS = [
         ("Plugins/ops/prompts/stages/has_champion.md", "stage 模板：已有冠军"),
         ("Plugins/ops/prompts/stages/blocked.md", "stage 模板：卡住"),
         ("Plugins/ops/prompts/stages/stop.md", "stage 模板：停止"),
+        ("scripts/check_reachability.py", "可达性检查：构造最小状态问 plan_next，替代「真臂碰不碰得到」"),
     ]),
 ]
 

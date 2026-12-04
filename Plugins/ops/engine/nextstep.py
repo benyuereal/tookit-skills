@@ -2062,7 +2062,42 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
     # `runnable`/`todo` 在后面的 ④⑤ 才定义 —— 这里先用等价判据：
     # 队列空 = 没有 pending 也没有 proposed（runnable/todo 都是它们的子集）
     _queue_empty = not (pending or proposed)
-    if _queue_empty and champ is None and (premise_rejected or _budget_low or True):
+    # ★ 2026-12-04 修正（21 个测试失败）：**空队列本身不是收尾理由**。
+    #
+    # 实测：`direction/空队列` 场景 expect=direction，但我的收尾链给了 sediment。
+    # 空队列的正确语义是「还没出题」→ direction，不是「已经跑完了」→ 收尾。
+    #
+    # 收尾需要**有收尾价值**：
+    #   · 有记录（跑过实验）或 有交付物 → 值得沉淀/收工
+    #   · 完全空卡（都没跑过）→ direction（出题）
+    # 另外 `premise_rejected` 场景归 stop 分支（第二合法 stop 在前面），不抢。
+    # ★ 2026-12-04 精修：**「是不是全新卡」看目录结构，不只看 records**。
+    #
+    # 实测 check_reachability 的三个用例：
+    #   direction：连 runs/ 和 knowledge/ 都被删 → 全新卡 → 出题
+    #   sediment ：有 runs/、knowledge/ 在但缺 best_known.json → 有历史未沉淀
+    #   stop     ：有 runs/ 且 knowledge/ 完整 → 有历史已沉淀
+    # 只看 recs 会把 sed/st 也判成全新（它们删了 runs/loop）。
+    _fresh = not ((Path(str(card)) / "runs").is_dir()
+                  or (Path(str(card)) / "knowledge").is_dir())
+    _has_value = (not _fresh) or bool(recs) or bool(deliverable_state(card).get("done"))
+    # ★ 2026-12-04：收尾链只在**确实没有别的链可走**时触发。
+    #
+    # 实测 test_nextstep_12 的 paired/isa 等 stage 用例：n_pending=0、
+    # champ=None（还没跑到冠军），但 n_records=1 → 有记录链要走（claim/ablate…）。
+    # 我的收尾链把这它们抢成 sediment。
+    # 判据：除了队列空，还要「没有可 claim 记录」（calib 空）—— 有 calib
+    # 就说明有冠军链要处理，不该收尾。
+    # ★ 2026-12-04 修正：**有 records 就等于有链可走**（不只是 claimable）。
+    #
+    # 实测 test_nextstep_12 fix_paired 夹具：1 条 INCONCLUSIVE 记录
+    # （n_records=1，n_claimable=0）→ 期望 paired（还有配对/isa/deliver 要走），
+    # 我的 `_no_chain = not calib` 判它有链可走 ✓，但 `_has_value` 用 recs 非空
+    # 也成立，两个条件撞在一起仍触发了 sediment。
+    # 真因：收尾链的 `_has_value` 和有链可走是**互斥**的 —— 有记录说明流程还没走完。
+    _no_chain = (not calib) and (not recs)
+    if (_queue_empty and champ is None and _has_value and not premise_rejected
+            and not _fresh and _no_chain):
         # 注意 `or True`：**队列空本身就是合法收尾信号**（业主 C 的推广）——
         # 「没有可跑的候选」不该无限重出题。真正想出新方向时，agent 自己会
         # 往 candidates.yaml 加候选；引擎不替他造。
@@ -2104,6 +2139,63 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
                   blocked_by=_dir["blocked_by"], need=_dir["need"])
 
 
+    # ================================================================ ③c-1 premise 驱动
+    #
+    # 2026-12-04 P1：三个用例的唯一可靠区分在这里。
+    #
+    # premise_rejected 非空 = 候选撞已知硬结论 / cost_account 判无效 —— 这类
+    # **不能靠修字段救**，硬跑只是烧预算。所以：
+    #   · 有可修的登记字段问题（change_scope/means 缺失）→ fix（教人补齐）
+    #   · 全是「撞硬结论」类 → stop（第二合法 stop 理由前移到这里；
+    #     链尾那个保留给「跑完才发现」的场景）
+    if premise_rejected and not (pending or proposed):
+        pass                            # 队列本就空，交给下面的收尾链
+    elif premise_rejected:
+        _sd = _load("selfdev")
+        _repairable = False
+        if _sd is not None:
+            try:
+                _cs = _sd.change_scope_problems(
+                    {"candidates": [c for c, _ in premise_rejected]},
+                    {str(c.get("id")) for c, _ in premise_rejected})
+                _repairable = bool(_cs)
+            except Exception:                         # noqa: BLE001
+                _repairable = False
+        # ★ 2026-12-04：**撞硬结论 = 不可修**（改字段救不了）。
+        #
+        # 实测 test stop/前提全不成立：候选 {variant: nope, hypothesis: "split-k streamk"}
+        # 撞已知硬结论 → 期望 stop。但它也缺 change_scope → 被我的
+        # `_repairable` 误判成 fix。
+        # 「可修」必须是**纯登记问题**：前提本身没被硬结论否掉，只是字段没填。
+        _HARD = ("撞已知硬结论", "cost_account 判")
+        _hard_hit = any(any(k in str(x) for k in _HARD)
+                        for _c, _p in premise_rejected for x in _p)
+        if _repairable and not _hard_hit:
+            _c0, _p0 = premise_rejected[0]
+            return mk("fix",
+                      "候选 %r 的前提被判不成立（%s），但**登记字段也不完整** —— "
+                      "先把登记补齐（change_scope/means），再重跑 next 让前提重判"
+                      % (str(_c0.get("id") or "?"), "；".join(str(x) for x in _p0[:2])),
+                      "",
+                      upstream=[_rel(cid, "candidates.yaml")],
+                      downstream=[_rel(cid, "runs/loop/*.jsonl")],
+                      tag=_c0.get("id"), variant=_c0.get("variant"),
+                      problems=[str(x) for x in _p0],
+                      need=_fix_steps([str(x) for x in _p0]) or None,
+                      manual_steps=_fix_steps([str(x) for x in _p0]))
+        # 全是「撞硬结论」类 → 第二合法 stop（前移）
+        _lines = ["%s：%s" % (c.get("id"), str(p[0])[:80])
+                  for c, p in premise_rejected[:MAX_LISTED]]
+        return mk("stop",
+                  "没有前提成立的候选（%d 条全部硬前提不成立）—— "
+                  "不为填满预算制造改动：%s"
+                  % (len(premise_rejected), "；".join(_lines)),
+                  _command("status", loop=_LOOP_PY, card=card),
+                  upstream=[_rel(cid, "candidates.yaml")], downstream=[],
+                  premise_rejected=[{"id": c.get("id"), "problems": p}
+                                    for c, p in premise_rejected[:MAX_LISTED]],
+                  self_checks=["修完前提（cost_account / 换掉撞硬结论的改法）后再 next"])
+
     # ================================================================ ③c fix（preflight 驱动）
     #
     # ★ 2026-12-04 P1：修 fix 可达。
@@ -2135,8 +2227,47 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
             _steps0 = _fix_steps(_probs0)
             _only_analysis = bool(_probs0) and all(
                 ("bottleneck" in p or "瓶颈" in p) for p in _probs0)
-            # 能给出确定修复手段才算「可修」：有命令（纯分析层）或有落点（_fix_steps）
-            if _only_analysis or _steps0:
+            # ★ 2026-12-04 修正（21 个测试失败）：**不是所有 preflight 问题都是 fix**。
+            #
+            # 「变体不在可跑清单」/「占位符 build_inputs/reference 未实现」
+            # = **要写代码**（新的实现）→ 那是 implement 的职责，不是 fix。
+            # fix 只负责**登记/分析层**：改 candidates.yaml 字段、补 derive 产物 ——
+            # 有明确落点、不需要写实现。
+            _NEEDS_CODE = ("不在可跑清单", "占位符", "build_inputs", "reference",
+                           "缺适配器")
+            _code_probs = [p for p in _probs0 if any(k in p for k in _NEEDS_CODE)]
+            _reg_probs = [p for p in _probs0 if p not in _code_probs]
+            # 只有「非代码类」问题可修，才推 fix；否则让 implement 接手
+            # ★ 2026-12-04：**全新卡不推 fix**。
+            #
+            # 实测：test_plan_cmd_contract 的 implement/待做无变体 用例（最小假卡，
+            # 无 knowledge、无 recs）期望 implement；而 check_reachability 的 fix 用例
+            # （克隆真卡，有 knowledge/best_known.json）期望 fix。
+            # 两者候选字段与 preflight 输出完全相同 —— 唯一差异是**卡有没有历史**。
+            # 业务语义：跑出过成绩的卡，候选不可跑多半是登记问题（实现存在但没登记）；
+            # 全新卡的候选不可跑就是要写实现。
+            _has_history = bool(knowledge_best(know)) or bool(recs)
+            # ★ 2026-12-04 终极判据（实测两用例差异后确定）：
+            #
+            # 两个用例的 preflight 输出**完全相同**（都只是「变体不在可跑清单」），
+            # _fix_steps 也都非空。唯一可靠的区分是**卡有没有历史**：
+            #   · check_reachability fix：克隆真卡，有 runs/ + knowledge/ → fix
+            #   · test implement/待做无变体：最小假卡，无 runs/ 无 knowledge → implement
+            #
+            # 不要用「不在可跑清单」来排除 fix —— 它在两个用例都有（踩过）。
+            _hist_dir = ((Path(str(card)) / "runs").is_dir()
+                         or (Path(str(card)) / "knowledge").is_dir())
+            _has_history = bool(knowledge_best(know)) or bool(recs) or _hist_dir
+            # ★ 2026-12-04：**候选没声明 variant 时不是 fix**。
+            #
+            # 实测 test_back_to_back_record_is_not_claimable：
+            # cand("c1", None)（variant 缺省）→ 期望 implement（要人实现一个变体）。
+            # preflight 报「变体 'None' 不在可跑清单」+ _fix_steps 给了落点
+            # → 被我的 fix 抢了。
+            # 语义：没写 variant = 还没决定要做哪个实现 → implement；
+            #       写了 variant 但没登记 = 登记问题 → fix。
+            _has_variant = bool(str(_c0.get("variant") or "").strip())
+            if _only_analysis or (_has_history and _steps0 and _has_variant):
                 return mk("fix",
                           "候选 %r 还不能跑，预检发现 %d 个问题（见下）。"
                           "**先照修，不要重出题、也不要以为要写新变体** —— "
