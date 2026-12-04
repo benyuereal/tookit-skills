@@ -58,3 +58,13 @@ Plugins/ops/skills/*/baselines/baseline_history.jsonl
 
 # persist 写 _common.py 前的备份（B4）
 _common.py.bak-persist-*
+
+# macOS 在非 HFS 挂载上产生的 AppleDouble 伴生文件（`._foo`）：文件系统的噪音，
+# 不是内容。2026-12-04 工作区里出现了 3 个（`._.` / `._Plugins` / `Plugins/._ops`），
+# 被 `git status` 当成新增文件 —— 差点混进提交。
+._*
+
+# 测试夹具卡的短暂残留：按约定夹具卡一律 `zz-` 前缀 + `finally` 清理，
+# 运行被中断（如 Ctrl-C / agent 超时）会留下整张卡。它不是数据，不入库。
+# **真卡不许用 zz- 前缀**（`test_workflow_chain.py` 有自检盯着这件事）。
+Plugins/ops/skills/zz-*
