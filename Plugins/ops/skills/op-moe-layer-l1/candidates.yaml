@@ -711,5 +711,10 @@ candidates:
   - 累加器索引必须是编译期常量；否则 spill bytes > 0
   cost: S
   source: surfaces.yaml
-refuted: []
 note: 由 op_bootstrap 生成。真实候选请按 auto-iteration 的方向预算补进 candidates；baseline-ref 只用于校准。
+refuted:
+  - id: p4-precision-drop
+    kind: direction
+    direction: precision-drop
+    reason: "契约直接排除，不需要跑实验：本卡 contract.yaml 的 vs_fp32_ref 是 rtol=0.02 + max_abs=0.05 + cosine=0.999（取自题面 definition.json）。fp8-e4m3 只有 3 位尾数，本机实测仅权重侧量化（正态度量、未做任何 scale 搜索）相对误差中位数就有 2.18%、最大 99.9%（下溢档），绝对误差 0.25 —— 已分别越过 rtol 与 max_abs 两个门。MoE 整层要走两条 GEMM + 两次分组归约，量化误差是累积的，不是单次访问。⇒ 任何 fp8/int8 变体在本契约下必判 REJECTED_ACCURACY，跑实验只会白烧一次 GPU 轮次。"
+    on: 2026-12-05
