@@ -54,8 +54,8 @@ roofline.json 178 / contract+best_known 100）。
 | `runs/loop/*.jsonl` | summary 的「账本/轮次/最近一次/本账本最速」、rounds |
 | `knowledge/strategy_memory.json` | tried（ineffective / failed） |
 | `roofline.json` | summary 的瓶颈与地板 |
-| `candidates.yaml` | summary 的候选数 / 默认 base / 口径 |
-| `_common.py::VARIANTS` | summary 的变体清单；reusable 的「已注册」判定 |
+| `candidates.yaml` | summary 的候选数 / 默认 base / 口径；reusable 的「候选 id ↔ 变体」映射 |
+| `_common.py::VARIANTS` | summary 的变体清单；reusable 的「实现是否存在」判定 |
 | `variants/*.json` | reusable 的「上一轮成果」表（tag / ms / impl_path / entry）|
 | `tasks/<task>/definition.json::must_beat` | reusable 的「起点不是终点」阈值（需 `--tasks-root` 指向题面根；见「用法」）|
 
@@ -180,7 +180,10 @@ def _load_yaml(path):
     except Exception:                                 # noqa: BLE001
         pass
     try:
-        # 极简：只处理 `candidates:` 下的 `- id: xxx`
+        # 极简：处理 `candidates:` 段里的 `- id:` 与同条目的 `variant:`。
+        # `variant` 必须一起扫 —— `loop.py run` 要的是候选 id，brief 反查
+        # 「变体 → 候选 id」全靠这个字段；只扫 id 的话，id≠variant 的候选
+        # 会被误判成「队列里没有」（假阴性，正好是真臂踩的那个坑）。
         out = {"candidates": []}
         cur = None
         with open(path, encoding="utf-8") as f:
@@ -189,9 +192,16 @@ def _load_yaml(path):
                 if st.startswith("- id:"):
                     cur = {"id": st.split(":", 1)[1].strip().strip(chr(34) + chr(39))}
                     out["candidates"].append(cur)
+                elif st.startswith("variant:") and cur is not None:
+                    cur["variant"] = st.split(":", 1)[1].strip().strip(
+                        chr(34) + chr(39))
+                elif st.startswith("refuted:"):
+                    cur = None          # refuted 段的条目不是候选
         return out
     except OSError:
         return None
+
+
 def _lines(path: Path):
     return _read_text(path).splitlines() if path.is_file() else []
 
@@ -225,7 +235,20 @@ def _read_records(card: Path):
 
 
 def _rounds(records):
-    """与 `engine/loop.py::round_stats` **同一规则**：同 key 首次出现算一轮。"""
+    """与 `engine/loop.py::round_stats` **同一规则**：同 key 首次出现算一轮。
+
+    TODO（2026-12-04，已知问题，**故意不改**）：去重键里的 `shape` 是**原始值**
+    `json.dumps(rec.get("shape") or {})`，不是归一后的档位名。所以**混合格式**
+    的卡（旧记录 dict + 新记录 str，实测 `op-moe-layer-l1-opt-nofeed`
+    10 dict + 43 str）里同一档位会产生两个键 → 轮次多算 1（26 → 27）。
+
+    **为什么不能单边修**：`engine/loop.py::round_stats`（2289-2309）用的是
+    同款原始键，brief 与 `status` 目前**两边一致**（都多算）；只改 brief
+    就会出现「简报 26 轮 / status 27 轮」，违反本文件开头「与 round_stats
+    完全一致」的契约。要修必须两处同时改成 `_rec_shape_name` 归一——
+    `loop.py` 现在被另一个 agent 占用（A2/A3 promote 硬门），故这里**只记录、
+    不半修**（半修比不修更糟，见 §「失败必须显式」）。
+    """
     seen, rounds, reruns = {}, [], []
     for item in records:
         rec = item[0]
@@ -339,30 +362,70 @@ def _fastest_accepted(records, only=None):
     return best
 
 
+def _candidate_ids_by_variant(card: Path):
+    """`candidates.yaml` → `{变体名: 候选 id}`（以及 `{id: id}` 兜底映射）。
+
+    **为什么需要**：`loop.py run <X>` 里的 `X` 是**候选 id**，不是变体名。
+    核实位置 `engine/loop.py:4716`：
+
+        declared = {c.get("id"): c for c in cands["candidates"] ...}
+        ...
+        elif tag not in declared:
+            print("拒绝跑 %s：不在 candidates.yaml 的队列里 …")
+
+    `tag`（即命令行参数）只拿 `id` 去比对。而 `variants/*.json` 里的 `tag` 是
+    **变体名**（`impl-d`、`ref-heavy`）—— 两者不是一回事：本卡就有 5 条
+    lightop 候选的 `id != variant`（如 `baseline-ref` vs `ref-heavy`），
+    直接拿变体名去 run 会被拒（真臂实测的 4 连败）。
+
+    反查规则与 `loop.py::_cid_of` 同向：先按 `variant == 变体名`，再按
+    `id == 变体名`（有些卡两者同名）。同一个变体被多个候选指向时取**文件顺序
+    第一个**（与 `loop.py` 的 vmap 后写覆盖不同，但这里只影响"推荐哪一条"，
+    两条都能跑；顺序稳定才能保证 brief 幂等）。
+    """
+    by_variant, by_id = {}, {}
+    try:
+        doc = _load_yaml(card / "candidates.yaml") or {}
+    except Exception:                                 # noqa: BLE001
+        doc = {}
+    for c in (doc.get("candidates") or []):
+        if not isinstance(c, dict):
+            continue
+        cid = str(c.get("id") or "").strip()
+        if not cid:
+            continue
+        by_id.setdefault(cid, cid)
+        v = str(c.get("variant") or "").strip()
+        if v:
+            by_variant.setdefault(v, cid)
+    return by_variant, by_id
+
+
 def read_persisted_variants(card: Path) -> list:
     """`variants/*.json` → 已持久化的冠军变体（persist 写的，不是人手抄的）。
 
-    每条：`{tag, ms, impl_path, entry, registered, line}`。
-    `registered` = 该 tag 在 `_common.py::VARIANTS` 里（不在就要提示 agent 去注册，
-    这正是真臂里 agent 花 14 分钟搞不清的那件事）。
+    每条：`{tag, ms, impl_path, entry, candidate_id, state, registered, ts}`。
+
+    `state` **三态**（决定 brief 里给不给可复制命令）：
+
+    * `"runnable"`     —— `tag` 在 `_common.py::VARIANTS` **且** `candidates.yaml`
+                          里有 `variant == tag`（或 `id == tag`）的候选。
+                          两个条件缺一不可：`loop.py run` 只看候选 id
+                          （`engine/loop.py:4716`），变体注册了但队列没登记照样被拒。
+    * `"no_candidate"` —— 实现能跑（在 VARIANTS），但队列里没有对应候选
+                          → `run` 必被拒，**不能给命令**，要提示先补候选。
+    * `"no_variant"`   —— `tag` 根本不在 VARIANTS → `run` 前先要写实现并注册。
+
+    `registered` **保留**（早先的调用方/读者依赖它），由 `state` 推出：
+    `registered = (state == "runnable")`。注意它比旧语义（`tag in VARIANTS`）
+    **更严** —— 旧值把「注册了但不在队列」也算 registered，那正是命令必败的
+    来源（2026-12-03 A4 的半修）。
     """
     d = card / "variants"
     if not d.is_dir():
         return []
     registered = set(_variants(card))
-    # ★ 2026-12-03 A4：`registered` 光看 VARIANTS 不够 —— VARIANTS 里有，
-    # 但 candidates.yaml 队列里没有的 tag，跑了也会被 `loop.py run` 拒（rc=2
-    # 「不在队列里」）。真臂实测：impl-d 曾同时在 VARIANTS 与 variants/ 里，
-    # 但账本记录不可信（impl=bench/ab.py:_measure），brief 却把它写成「直接用」。
-    # 所以要求**双注册**：VARIANTS 有 + candidates 队列有。
-    _qids = set()
-    try:
-        _cd = _load_yaml(card / "candidates.yaml") or {}
-        for _c in (_cd.get("candidates") or []):
-            if isinstance(_c, dict) and _c.get("id"):
-                _qids.add(str(_c["id"]))
-    except Exception:                                 # noqa: BLE001
-        _qids = set()
+    by_variant, by_id = _candidate_ids_by_variant(card)
     out = []
     for p in sorted(d.glob("*.json")):
         doc = _load_json(p)
@@ -370,13 +433,22 @@ def read_persisted_variants(card: Path) -> list:
             continue
         tag = str(doc.get("tag") or p.stem)
         ms = doc.get("ms")
+        candidate_id = by_variant.get(tag) or by_id.get(tag) or None
+        if tag not in registered:
+            state = "no_variant"
+        elif candidate_id is None:
+            state = "no_candidate"
+        else:
+            state = "runnable"
         out.append({
             "tag": tag,
             "ms": float(ms) if isinstance(ms, (int, float))
             and not isinstance(ms, bool) else None,
             "impl_path": str(doc.get("impl_path") or ""),
             "entry": str(doc.get("entry") or ""),
-            "registered": tag in registered and (not _qids or tag in _qids),
+            "candidate_id": candidate_id,
+            "state": state,
+            "registered": state == "runnable",
             "ts": str(doc.get("ts") or ""),
         })
     # 最快的排前面；ms 缺失的排最后（稳定排序，保证幂等）
@@ -768,15 +840,41 @@ def _fmt_ms(v):
     return "%.4f" % v if isinstance(v, (int, float)) else "-"
 
 
-def _run_cmd_hint(card: Path, tag: str) -> str:
+def _rec_shape_name(rec):
+    """账本记录的 `shape` → 形状档位名（与 `engine/nextstep.py::rec_shape_name` 同语义）。
+
+    账本里 `shape` 有**两种历史形态**：
+
+    * 旧 dict：`{"_name": "pub-2048", "shape": "pub-2048"}`（ab.py 原始输出）；
+    * 2026-12-03 之后的字符串：`"pub-2048"`（`loop.py` 写侧已改成 `_run_shape`，
+      见 `engine/loop.py:5213`）。
+
+    只认 dict 就会 `AttributeError: 'str' object has no attribute 'get'` —— 而
+    `persist._step_brief` 捕 `Exception` 静默降级 ⇒ 简报永远不再更新、还不报错
+    （真卡实测 2026-12-04）。brief 不 import nextstep（那会拖起 torch），
+    所以这份实现必须与 `nextstep.rec_shape_name` 同步维护，改一处必须改两处。
+    """
+    s = (rec or {}).get("shape")
+    if isinstance(s, dict):
+        return str(s.get("_name") or s.get("shape") or "")
+    return str(s or "")
+
+
+def _run_cmd_hint(card: Path, candidate_id) -> str:
     """「怎么用」的完整命令（真臂里 agent 就是不知道这个才花 14 分钟）。
 
-    写成相对仓库根的路径：brief.md 会被 staging 成 `<cwd>/BRIEF.md`，
-    cwd 是题目工作目录、卡在 `skill/...` 下，绝对路径在那里不一定对得上。
+    **参数是候选 id，不是变体名** —— `loop.py run` 用 `declared = {c["id"]: ...}`
+    判队列（`engine/loop.py:4716`），传变体名会被拒「不在 candidates.yaml 的队列里」。
+    函数名/参数名原先叫 `tag`，把「候选 id ≠ 变体名」这个错配藏了起来
+    （真臂 C 臂连续 4 轮照抄必败命令的直接原因）。
+
+    `candidate_id` 为空（None/""）时**返回空串**：没有合法 id 就绝不给命令 ——
+    给一条必败的命令比不给更糟（agent 会照抄，然后卡在拒绝信息上）。
     """
-    loop = Path("Plugins") / "ops" / "engine" / "loop.py"
-    card_ref = card.name if not str(card).startswith("/") else card.name
-    return ("loop.py run %s --bench-std results/bench_std.json" % tag)
+    if not candidate_id:
+        return ""
+    return ("loop.py run %s --bench-std results/bench_std.json"
+            % str(candidate_id))
 
 # ════════════════════════════════════════════════════════ 渲染（四个 auto 区）
 
@@ -806,7 +904,7 @@ def render_summary(ctx: dict) -> list:
             rel = "，比 base 快 %.1f%%" % ((1.0 - float(rec["cand_ms"]) / float(base)) * 100.0)
         out.append("- **当前最强（%s 口径）**：%s **%s ms**（`%s`%s）— runs/loop/%s:%d"
                    % (rec.get("measure_mode") or "口径未记",
-                      (rec.get("shape") or {}).get("_name") or "?", _fmt_ms(
+                      _rec_shape_name(rec) or "?", _fmt_ms(
                           rec.get("cand_ms")), rec.get("tag"), rel, ff, fi))
         if ms is not None:
             out.append("- 参考（旧口径 event_isolated，**不可混比**）：%s ms（%s）"
@@ -940,7 +1038,7 @@ def render_rounds(ctx: dict) -> list:
             rel = "，%+.1f%% vs base %s ms" % (delta, _fmt_ms(rec.get("base_ms")))
         out.append("- %s `%s` %s → **%s**，cand %s ms%s（%s）— runs/loop/%s:%d"
                    % (rec.get("ts"), rec.get("tag"),
-                      (rec.get("shape") or {}).get("_name") or "?",
+                      _rec_shape_name(rec) or "?",
                       rec.get("decision"), _fmt_ms(rec.get("cand_ms")), rel,
                       rec.get("measure_mode") or "口径未记", f, i))
     return out
@@ -991,24 +1089,48 @@ def render_reusable(ctx: dict) -> list:
     n_cand, cbase, _mode = ctx["candidates"]
     base_tag = str(cbase) if cbase else None
 
+    # 表格的「怎么用」列**只给能跑的命令**。三种状态的文案：
+    #   runnable     → `loop.py run <候选 id> …`（候选 id，不是变体名 —— 见
+    #                  `_run_cmd_hint` 的注释；传变体名会被引擎拒）
+    #   no_candidate → 短标记 `❌无候选`，表格下方一行说明怎么补
+    #   no_variant   → 短标记 `❌未实现`，表格下方一行说明怎么注册
+    # 为什么不全塞进表格：BRIEF 总行数上限 80（`LINE_LIMIT`），一行说明比
+    # 每行重复长文案省得多；短标记 + 逐状态说明仍是"一行能读懂"。
+    shown = pv[:MAX_REUSABLE]
     out = ["| 变体 | 耗时（当前口径） | 相对基线 | 怎么用 |",
            "|---|---|---|---|"]
-    for e in pv[:MAX_REUSABLE]:
+    for e in shown:
         ms = e["ms"]
         rel = "-"
         if ms is not None and base_ms:
             rel = "%+.1f%%" % ((ms / base_ms - 1.0) * 100.0)
-        cmd = _run_cmd_hint(ctx["card"], e["tag"])
-        out.append("| `%s` | %s ms | %s | `%s` |"
-                   % (e["tag"], _fmt_ms(ms), rel, cmd))
+        if e["state"] == "runnable":
+            cmd_cell = "`%s`" % _run_cmd_hint(ctx["card"], e["candidate_id"])
+        elif e["state"] == "no_candidate":
+            cmd_cell = "❌无候选"
+        else:                                          # no_variant
+            cmd_cell = "❌未实现"
+        out.append("| `%s` | %s ms | %s | %s |"
+                   % (e["tag"], _fmt_ms(ms), rel, cmd_cell))
 
     out.append("")
     top = pv[0]
-    reg = ("**已注册**：`_common.py::VARIANTS` 里有，**不用改 `_common.py`**"
-           if top["registered"] else
-           "⚠️ **未注册**：`%s` 不在 `_common.py::VARIANTS` —— "
-           "要先注册（`get_runner` 加一个分支）才能 run" % top["tag"])
-    out.append("- " + reg)
+    if top["state"] == "runnable":
+        out.append("- **已注册**：`_common.py::VARIANTS` 里有、队列里也有候选"
+                   "（`%s`），**不用改 `_common.py`**" % top["candidate_id"])
+    elif top["state"] == "no_candidate":
+        out.append("- ⚠️ **队列里没有对应候选**：`%s` 在 `_common.py::VARIANTS` 里，"
+                   "但 `candidates.yaml` 没有 `variant: %s` 的候选 —— 先补一条"
+                   "（带 direction + expect）再 run" % (top["tag"], top["tag"]))
+    else:                                              # no_variant
+        out.append("- ⚠️ **未实现**：`%s` 不在 `_common.py::VARIANTS` —— "
+                   "先写实现并注册（`get_runner` 加一个分支）才能 run" % top["tag"])
+    # 非首行还有 ❌ 的，用一行汇总（避免每行重复长文案撑破 80 行上限）
+    _bad = [e for e in shown[1:] if e["state"] != "runnable"]
+    if _bad:
+        _why = "、".join("`%s` %s" % (e["tag"], "无候选" if e["state"] == "no_candidate"
+                                     else "未实现") for e in _bad)
+        out.append("- ⚠️ 上表另有 %s：**这些不能直接 run**（原因见上）" % _why)
     if top.get("impl_path"):
         out.append("- 源码：`%s`%s" % (top["impl_path"],
                                        ("（入口 `%s`）" % top["entry"])
@@ -1046,7 +1168,7 @@ def render_reusable(ctx: dict) -> list:
     if ctx["rounds"]:
         rec, f, i = ctx["rounds"][-1]
         out.append("- 上一轮：`%s` %s → **%s**，cand %s ms — runs/loop/%s:%d"
-                   % (rec.get("tag"), (rec.get("shape") or {}).get("_name") or "?",
+                   % (rec.get("tag"), _rec_shape_name(rec) or "?",
                       rec.get("decision"), _fmt_ms(rec.get("cand_ms")), f, i))
     # 去掉开头的空行（表格与列表之间的分隔在中间，不在首尾）
     while out and not out[0].strip():
@@ -1056,6 +1178,38 @@ def render_reusable(ctx: dict) -> list:
 
 RENDERERS = {"summary": render_summary, "reusable": render_reusable,
              "tried": render_tried, "rounds": render_rounds}
+
+
+_RUN_CMD_RE = re.compile(r"loop\.py\s+run\s+([^\s`|]+)")
+
+
+def validate_reusable(ctx: dict) -> list:
+    """reusable auto 区里每条 `loop.py run X` 的 `X` 必须是**合法候选 id**。
+
+    返回违规列表（空 = 合规），每条一句中文 + 证据位置。**不解析磁盘上的
+    brief.md**，而是重新渲染本 ctx 的 reusable 区再扫 —— 这样它验证的是
+    「渲染器会写出什么」，与真正落盘的规则同源（同一个 `render_reusable`）。
+
+    判据（与 `engine/loop.py::cmd_run` 一致，核实于 `loop.py:4716`）：
+    `X` 命中 `candidates.yaml` 的候选 `id` 才可能被 `run` 接受；变体名、
+    不存在的名字都会被拒「不在 candidates.yaml 的队列里」。
+
+    另外守一条：`X` 不能是变体名（哪怕该变体名恰好等于某个候选 id 也不行？
+    —— 那种情况是合法 id，放行）。三态里只有 `runnable` 行会带命令，所以
+    `no_candidate` / `no_variant` 的卡自然返回 `[]`（零命令零违规）。
+    """
+    card = ctx["card"]
+    by_variant, by_id = _candidate_ids_by_variant(card)
+    legal = set(by_id) | set(by_variant.values())
+    probs = []
+    for line in render_reusable(ctx):
+        for m in _RUN_CMD_RE.finditer(line):
+            x = m.group(1).rstrip(".,;:)")
+            if x not in legal:
+                probs.append(
+                    "reusable 区给了 `loop.py run %s`，但 %s 不是 candidates.yaml "
+                    "的候选 id（合法：%s）" % (x, x, ", ".join(sorted(legal)) or "无"))
+    return probs
 
 
 # ════════════════════════════════════════════════════════ 拼接（只动 auto 区）
@@ -1316,6 +1470,14 @@ def main(argv=None) -> int:
                   % (len(pick["with_must_beat"]), pick["with_must_beat"]),
                   file=sys.stderr)
 
+    _rp = validate_reusable(ctx)
+    if _rp:
+        # 渲染出了必败命令 = P0（agent 会照抄，然后卡在引擎的拒绝信息上）。
+        # dry-run 也照样打，方便人工核对；**不拦写盘**（简报是辅助材料，
+        # 而且修复入口在渲染器本身，不是让人手改 brief.md）。
+        for _p in _rp:
+            print("WARN reusable 命令门禁：%s" % _p, file=sys.stderr)
+
     miss = ctx.get("must_beat_miss")
     if miss:
         # **显式说清**读了几条搜索链、都没找到（便于排查；不崩、不静默）。
@@ -1342,6 +1504,13 @@ def main(argv=None) -> int:
                        "reruns": len(ctx["reruns"]),
                        "tried": len(ctx["strategy_entries"]),
                        "variants": len(ctx["variants"])},
+            # 命令门禁：reusable 区里每条 `loop.py run X` 的 X 都必须是候选 id。
+            # 空列表 = 合规；非空 = 渲染出了必败命令（P0，agent 会照抄）。
+            "reusable_problems": validate_reusable(ctx),
+            "persisted_variants": [
+                {"tag": e["tag"], "state": e["state"],
+                 "candidate_id": e["candidate_id"]}
+                for e in ctx["persisted_variants"]],
         }, ensure_ascii=False))
     elif a.dry_run:
         sys.stdout.write(after)
