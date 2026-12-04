@@ -19,8 +19,8 @@
 | # | 判据 | 反例 |
 |---|---|---|
 | ① | 性能 `short` → claim **FAIL** | attempt-8：41.9% 也 PASS |
-| ② | `--allow-short` 必须配 `--short-reason` | 门被一个开关静默绕过 |
-| ③ | 显式接受要**留痕**（`reasons`） | 接受了但账本里查不到为什么 |
+| ② | **没有例外开关**：旧 `--allow-short` 参数传进来也必须 FAIL | attempt-11：agent 读源码翻出后门自写理由绕过 |
+| ③ | CLI 不再接受 `--allow-short` / `--short-reason` | 参数还在就等于门还在 |
 | ④ | `unknown` / 模块不可用 → **不阻断** | 把缺数据的卡永久锁死 |
 
 外加一条契约：**不许新增 check 行**。`checks` 的 key 集合是既有契约
@@ -31,6 +31,7 @@ import importlib.util
 import io
 import json
 import shutil
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -140,31 +141,37 @@ class TestClaimPerfGate(unittest.TestCase):
         # 契约：checks 的 key 集合仍是五项 + stamp（**不许加新行**）
         self.assertEqual({c["key"] for c in out["checks"]} - {"stamp"}, CHECK_KEYS)
 
-    # ── ② allow-short 必须配理由 ─────────────────────────────────────
-    def test_allow_short_without_reason_still_fails(self):
-        tmp = Path(tempfile.mkdtemp(prefix="claimperf-"))
-        try:
-            card = _card(tmp, SHORT_ROOF)
-            rc, out = self._claim(card, allow_short=True, short_reason=None)
-        finally:
-            shutil.rmtree(tmp, ignore_errors=True)
-        self.assertEqual(out["verdict"], "FAIL")
-        self.assertIn("perf_short_requires_reason", out["reasons"])
-        self.assertNotIn("perf_target_not_met", out["reasons"])
+    # ── ② 没有例外通道：旧参数传进来也必须 FAIL ─────────────────────
+    def test_short_cannot_be_bypassed_by_legacy_allow_attrs(self):
+        """旧调用方若还传 allow_short/short_reason，**必须**照样 FAIL。
 
-    # ── ③ 显式接受 → 留痕放行 ────────────────────────────────────────
-    def test_allow_short_with_reason_passes_and_leaves_trace(self):
+        真臂 attempt-11 实测：agent 读 `loop.py` 源码翻出 `--allow-short`，
+        自写一句理由就绕过性能门 → 业主裁定删掉该通道。这条用例是**回归锁**：
+        即使有人把旧参数塞进 Namespace，也不能让 `short` 变 PASS。
+        """
         tmp = Path(tempfile.mkdtemp(prefix="claimperf-"))
         try:
             card = _card(tmp, SHORT_ROOF)
             rc, out = self._claim(card, allow_short=True,
-                                  short_reason="该形状 achievable_tf 来源缺失，参考值可疑")
+                                  short_reason="我赶时间，先交了")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
-        self.assertEqual(out["verdict"], "PASS", out)
-        trace = [r for r in out["reasons"] if str(r).startswith("perf_short_accepted:")]
-        self.assertTrue(trace, out["reasons"])
-        self.assertIn("achievable_tf", trace[0])
+        self.assertEqual(out["verdict"], "FAIL", out)
+        self.assertNotEqual(rc, 0)
+        self.assertIn("perf_target_not_met", out["reasons"])
+        self.assertEqual(
+            [r for r in out["reasons"] if "perf_short" in str(r)], [],
+            "不许再出现 perf_short_accepted / perf_short_requires_reason")
+
+    # ── ③ CLI 层面也必须没有这两个参数 ──────────────────────────────
+    def test_claim_cli_rejects_allow_short(self):
+        """`claim --allow-short` 必须 argparse 直接拒绝（rc=2）。"""
+        p = subprocess.run(
+            [sys.executable, "-I", str(LOOP), "-C", "/tmp",
+             "claim", "--tag", "x", "--allow-short"],
+            capture_output=True, text=True, timeout=120)
+        self.assertEqual(p.returncode, 2, p.stdout + p.stderr)
+        self.assertIn("unrecognized arguments", p.stderr + p.stdout)
 
     # ── ④ met / unknown / 模块不可用 → 不阻断 ────────────────────────
     def test_met_perf_passes_without_perf_reason(self):

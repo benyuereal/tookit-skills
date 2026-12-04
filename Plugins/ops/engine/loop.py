@@ -6376,6 +6376,11 @@ def cmd_claim(a):
     #                          也不拿它当达标（next 首屏文案已写明缺什么）；
     #   · `perf_targets` 不可用 → 不阻断（保持原行为，别把流程锁死）。
     #
+    # ★ **没有例外开关**（业主 2026-12-05 裁定）：真臂 attempt-11 实测 agent 会
+    #   读源码翻出 `--allow-short` 自己写理由绕过。我们做性能优化，交付判据就是
+    #   达标/触顶；认为目标本身不可达 → 修卡内 roofline/contract（数据错就修数据），
+    #   不在 claim 层开口子。
+    #
     # **不新增 check 行**：`checks` 的 key 集合是既有契约（五项 + stamp，
     # test_claim_gate.py::test_json_shape 钉死）。性能结论走 `reasons`，
     # 与 claim_gate 失败的机制一致 —— verdict 由门决定，reasons 说明为什么。
@@ -6390,22 +6395,12 @@ def cmd_claim(a):
         except Exception as _e:                      # noqa: BLE001
             _perf_blocked, _perf_why, _perf_ev = (
                 False, "性能目标评估失败(%s)" % _e, {})
-    _allow_short = bool(getattr(a, "allow_short", False))
-    _short_reason = str(getattr(a, "short_reason", "") or "").strip()
     _perf_note = ""
-    if _perf_blocked and not _allow_short:
+    if _perf_blocked:
+        # **没有例外开关**：short 一律 FAIL。见上方注释（attempt-11 实证）。
         ok = False
         if "perf_target_not_met" not in reasons:
             reasons.append("perf_target_not_met")
-        _perf_note = str(_perf_why)
-    elif _perf_blocked and not _short_reason:
-        ok = False
-        if "perf_short_requires_reason" not in reasons:
-            reasons.append("perf_short_requires_reason")
-        _perf_note = str(_perf_why)
-    elif _perf_blocked:
-        # 显式接受未达标交付：**数字和理由都要留痕**，否则等于把门删掉。
-        reasons.append("perf_short_accepted:%s" % _short_reason[:120])
         _perf_note = str(_perf_why)
     if want_json:
         _json_line(json.dumps({"tag": a.tag, "found": True,
@@ -6421,17 +6416,12 @@ def cmd_claim(a):
     print("")
     if _perf_note:
         print("  " + _c("性能交付门：%s" % _perf_note, WARN))
-        if _allow_short and _short_reason:
-            print("  已按 `--short-reason` 接受未达标交付（记进 reasons，可审计）：")
-            print("    %s" % _short_reason[:300])
-        else:
-            print("  交付目标是 roofline 指标（带宽 / 算力 / 达成率），不是「跑赢基线」：")
-            print("    · 把 next 首屏标 `short` 的项压到目标，或压到物理触顶；")
-            print("    · 确实到不了，才可 `--allow-short --short-reason \"<可核理由>\"`"
-                  "（记进 reasons，供审计）。")
+        print("  交付判据是 roofline 指标（带宽 / 算力 / 达成率），不是「跑赢基线」：")
+        print("    · 把 next 首屏标 `short` 的项压到目标，或压到物理触顶（ceiling）；")
+        print("    · **没有例外开关**：认为目标本身不可达 → 修卡内 roofline/contract"
+              "（数据错就修数据），不要在 claim 层绕。")
     if ok:
-        print("结论：**PASS** —— 这条结论可以进报告（五项性质齐全%s）"
-              % ("；性能目标未达标但已显式接受" if (_perf_note and _allow_short) else ""))
+        print("结论：**PASS** —— 这条结论可以进报告（五项性质齐全）")
         return 0
     print(_c("结论：**FAIL** —— 缺项不能靠文字补，补完重新 record", WARN))
     return 1
@@ -7117,11 +7107,6 @@ def main():
     cl.add_argument("--tag", default=None)
     cl.add_argument("--json", action="store_true", dest="json_out",
                     help="机器可读输出（{tag,found,verdict,exit_code,checks,reasons}）")
-    cl.add_argument("--allow-short", action="store_true", dest="allow_short",
-                    help="允许性能未达标也 claim（必须同时给 --short-reason；"
-                         "会记进 reasons 供审计）")
-    cl.add_argument("--short-reason", default=None, dest="short_reason",
-                    help="为什么性能未达标也要交付（可核理由，配合 --allow-short）")
 
     nx = sub.add_parser("next", help="下一步做什么（给 agent 的决策参考，不是命令）")
     nx.add_argument("--json", action="store_true", dest="json_out", help="机器可读输出")

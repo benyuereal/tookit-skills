@@ -60,6 +60,102 @@ BLOCK = 2
 MAX_BLOCKS_PER_ATTEMPT = 3
 
 
+def _engine_dir(card) -> Path | None:
+    """从卡目录往上找 `<repo>/Plugins/ops/engine`（找不到返回 None，不猜）。"""
+    try:
+        p = Path(card).resolve()
+    except (OSError, ValueError):
+        return None
+    for q in [p] + list(p.parents):
+        cand = q / "Plugins" / "ops" / "engine" / "perf_targets.py"
+        try:
+            if os.path.isfile(str(cand)):
+                return cand.parent
+        except OSError:
+            continue
+    return None
+
+
+def _load_module_by_path(name: str, path: Path):
+    """按路径加载 engine 模块（hook 里没有包上下文，不能裸 import）。"""
+    import importlib.util as _ilu
+    spec = _ilu.spec_from_file_location(name, str(path))
+    mod = _ilu.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _perf_gate_reason(card) -> str:
+    """性能目标未达标 → 返回 Stop 拦截文案；空串 = 不拦。
+
+    ## 判据来源（唯一真源，不另写一套）
+
+    `engine/perf_targets.py::gate(card)` → `(blocked, why, ev)`；
+    只有 `verdict == "short"` 才 blocked。`unknown`（缺数据）**不拦** ——
+    那是「判不出」，不是「已达标」；报告的 `unknown` 段已经写明缺什么。
+
+    ## 为什么 Stop 侧也要拦（真臂 attempt-11，2026-12-05）
+
+    性能门原来只在 `claim` 里执法。agent 读源码发现 `--allow-short` 后自写理由
+    绕过，然后收工；`nextstep` 给的三条方向（换语言 / 实现 p2-occupancy /
+    换 base 重测）它一条没做。**方向不配强制 = 等于没给。**
+    """
+    eng = _engine_dir(card)
+    if eng is None:
+        return ""
+    try:
+        pt = _load_module_by_path("_ops_stop_perf_targets", eng / "perf_targets.py")
+        blocked, why, ev = pt.gate(card)
+    except Exception:                                    # noqa: BLE001
+        return ""                                        # 钩子自身坏了不锁死 agent
+    if not blocked:
+        return ""
+    lines = [
+        "交付闸（性能目标）：**本轮目标未达到，不许收工。**",
+        "",
+        "  %s" % (why or "性能目标未达标"),
+        "",
+    ]
+    # 把引擎给的方向也列出来（best effort：调 plan_next 拿 required_actions）
+    acts = []
+    try:
+        import contextlib
+        import io as _io
+        ns = _load_module_by_path("_ops_stop_nextstep", eng / "nextstep.py")
+        # Stop 钩子的 stdout **只能有 JSON**（Claude Code 解析它）。
+        # `plan_next` 内部会 print 进度到 stdout（如 `[route] ...`），必须吞掉，
+        # 否则 hook 输出不是合法 JSON → 官方行为是静默失效（比报错更危险）。
+        with contextlib.redirect_stdout(_io.StringIO()):
+            plan = ns.plan_next(card) or {}
+        acts = list(((plan.get("detail") or {}).get("required_actions")) or [])
+    except Exception:                                    # noqa: BLE001
+        acts = []
+    if acts:
+        lines.append("引擎给你的方向（结构化，逐条做）：")
+        for a in acts[:6]:
+            kind = str(a.get("kind") or "")
+            if kind == "implement":
+                lines.append("  · [implement] 候选 `%s` —— %s"
+                             % (a.get("tag"), a.get("why") or ""))
+            elif kind == "language":
+                lines.append("  · [language ] 换到 `%s` —— %s"
+                             % (a.get("to"), a.get("why") or ""))
+            elif kind == "evidence":
+                lines.append("  · [evidence ] 采 %s —— %s"
+                             % (" / ".join(a.get("tools") or []), a.get("why") or ""))
+            else:
+                lines.append("  · [%s] %s" % (kind, a.get("why") or ""))
+        lines.append("")
+    lines += [
+        "判据（业主口径）：交付 = 达到 roofline 指标（带宽 / 算力 / 达成率），"
+        "不是跑赢基线。",
+        "  · `met` / `ceiling`（物理触顶）可以停；`short` 不行；",
+        "  · 认为目标本身不可达 → 修卡内 roofline/contract（数据错就修数据），"
+        "不要绕过门。",
+    ]
+    return "\n".join(lines)
+
+
 def _find_card(cwd: str):
     """找 cwd 这次跑用的卡。
 
@@ -246,6 +342,11 @@ def check(cwd: str) -> tuple:
             "重跑一条：\n"
             "  loop.py -C <卡> run <tag> --deliver results/bench_std.json --report report.md"
         )
+
+    # ④ 性能目标门：`short` 不许收工（真臂 attempt-11 实证）
+    perf_why = _perf_gate_reason(card)
+    if perf_why:
+        return BLOCK, perf_why
 
     return ALLOW, ""
 

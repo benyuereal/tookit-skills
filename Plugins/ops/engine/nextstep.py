@@ -2596,7 +2596,7 @@ def _tools_hint(task_type: str) -> str:
     return "\n".join(lines)
 
 
-def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
+def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
     """算出下一步（12 类 task_type 判定器，ARCH-COORDINATOR §3）。
 
     返回顶层字段（**老字段 `action`/`why`/`cmd` 全部保留**）：
@@ -4351,6 +4351,79 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
               downstream=[_rel(cid, "candidates.yaml")],
               blocked_by=_dir["blocked_by"] + _champ_blocked,
               need=_dir["need"] + (need_current_best(card) if _champ_blocked else []))
+
+
+def _attach_required_actions(card, plan: dict) -> dict:
+    """给 plan 的 `detail` 补 `required_actions` —— **本轮必做的动作清单**。
+
+    ## 为什么（真臂 attempt-11 实测，2026-12-05）
+
+    引擎当时已经把方向写进 `reason` 文案：「强制换语言 …」「候选 p2-occupancy
+    已登记但变体不可用 → 实现它」「这个赢只相对于题目基线，先换 base 重测」。
+    但那是**散文** —— agent 无视后照样用 `--allow-short` 收工。
+    方向要能被 Stop 钩子逐条对账，就必须机器可读；否则「给方向」在流程上
+    等于没做。
+
+    只在 `perf_targets.verdict == "short"` 时填充（达标/触顶/不可判定都不需要
+    额外「必做」）。动作种类：
+      · implement —— 路由层已选定的候选，先实现/测掉；
+      · language  —— 语言门要求换实现语言（Triton 在该层已到结构性天花板）；
+      · evidence  —— 瓶颈归因证据缺失（PMC / kernel_trace 没采过）；
+      · perf      —— 性能目标的缺口说明（永远最后一条，给 Stop 钩子写 reason）。
+    """
+    plan = dict(plan)
+    det = dict(plan.get("detail") or {})
+    ev = {}
+    try:
+        ev = perf_targets_state(card) or {}
+    except Exception:                                    # noqa: BLE001
+        ev = {}
+    acts = []
+    if str(ev.get("verdict") or "") == "short":
+        tag = str(det.get("tag") or "").strip()
+        if plan.get("task_type") in ("implement", "ab_test") and tag:
+            acts.append({"kind": "implement", "tag": tag,
+                         "why": "性能未达标：先把这条路由层候选做出来并测掉"})
+        _esc = None
+        try:
+            _esc = _load("escalation")
+        except Exception:                                # noqa: BLE001
+            _esc = None
+        _lang = ""
+        if _esc is not None:
+            try:
+                _lang, _lwhy = _esc.required_language(card)
+            except Exception:                            # noqa: BLE001
+                _lang, _lwhy = "", ""
+            if _lang and _lang != "triton":
+                acts.append({"kind": "language", "to": _lang,
+                             "why": _lwhy or "Triton 在该层已到结构性天花板"})
+        _has_isa = True
+        if _esc is not None:
+            try:
+                _has_isa = bool(_esc.load_isa_evidence(card))
+            except Exception:                            # noqa: BLE001
+                _has_isa = True
+        if not _has_isa:
+            acts.append({"kind": "evidence",
+                         "tools": ["kernel_trace", "pmc_counters"],
+                         "why": "瓶颈归因证据缺失：性能未达标前至少采一次"})
+        acts.append({"kind": "perf", "why": str(ev.get("note") or "")})
+        det["perf_target"] = {k: ev.get(k) for k in
+                              ("verdict", "short", "unknown", "note")}
+    det["required_actions"] = acts
+    plan["detail"] = det
+    return plan
+
+
+def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
+    """公开入口：12 类判定（实现见 `_plan_next_impl`）+ 结构化「本轮必做动作」。
+
+    比原实现只多两个 detail 字段（**不改 task_type/cmd 等对外契约**）：
+      · `detail.required_actions` —— Stop 钩子对账用的机器清单；
+      · `detail.perf_target`      —— 性能目标快照（仅 short 时给）。
+    """
+    return _attach_required_actions(card_dir, _plan_next_impl(card_dir, limit))
 
 
 def _knowledge_note(card, know, calib) -> str:
