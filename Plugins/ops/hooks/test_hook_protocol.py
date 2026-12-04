@@ -21,6 +21,7 @@
 测的就是 Claude Code 实际触发 hook 的那条调用路径。
 """
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -44,10 +45,13 @@ def _pre_tool_use(command, tool_name="Bash", event_name="PreToolUse"):
 
 def _run_payload(payload, cwd):
     """把原始 stdin 文本喂给 hook 真进程。"""
+    # 同上：本文件测的是**协议**（退出码 + block decision 形状），
+    # 调用型门另测。不关会把每条 baseline 放行用例都拦成 exit 2。
     return subprocess.run(
         [sys.executable, "-I", str(HOOK)],
         input=payload, capture_output=True, text=True,
         cwd=str(cwd), timeout=60,
+        env={**os.environ, "OPS_GATE_TOOL_GATE": "off"},
     )
 
 

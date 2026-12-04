@@ -83,7 +83,7 @@ candidates:
 - id: vec4-single-pass
   variant: silu-vec4
   direction: fusion-boundary
-  status: deferred
+  status: pending
   priority: 3
   action_class: reduce-bytes
   means: 在 fused-single-pass 的单趟 kernel 上把标量 bf16 访问换成 128-bit 向量访问：每线程一次 load 8 个
@@ -103,7 +103,7 @@ candidates:
 - id: lds-tile
   variant: silu-lds
   direction: fusion-boundary
-  status: deferred
+  status: pending
   priority: 4
   action_class: improve-locality
   means: 把 x1/x2 按行分块（如 64 行）先搬到 LDS，再在块内做 silu*mul；目标是用块内复用减少 L2/HBM 往返， 小 M 档位块数填不满、LDS
@@ -123,7 +123,7 @@ candidates:
 - id: approx-exp
   variant: silu-approx
   direction: fusion-boundary
-  status: deferred
+  status: pending
   priority: 5
   action_class: reduce-flops
   means: 把 sigmoid 里的精确 exp 换成硬件 __expf 或分段多项式，silu=x*sigmoid(x) 仍在 fp32 里算； 精度必须用
@@ -149,8 +149,10 @@ candidates:
   action_class: reduce-bytes
   means: 消融件：去掉单趟融合，silu 与乘拆成两个 kernel（多 2 趟中间张量 HBM 往返）
   hypothesis: 若单趟融合真的有效，去掉它应该显著变慢
-  expect: +40%
-  expect_confidence: medium
+  expect: "未实测：融合版 vs 非融合版 的同批 A/B 尚未做（+42% 是 split-2 对照，不是融合收益）"
+  expect_basis: "2026-12-04 实测：单趟 224.6us vs split-2 319.2us（+42%）—— 该数来自 split-2 对照，不是融合版同语义对照，故 expect 本身不给数"
+  expect_confidence: low
+  expect_confidence: low
   expect_basis: 2026-12-04 实测：单趟 224.6us vs split-2 319.2us（+42%）
   cost_account:
     saves: （消融件）不省任何东西：它是对照组，用于量化 fusion.single_pass 的贡献

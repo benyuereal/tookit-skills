@@ -477,10 +477,14 @@ class TestAssembledHookEndToEnd:
         command = _expand_plugin_root(str(entries[0][1].get("command") or ""),
                                       assembled.plugin_root)
         argv = shlex.split(command)
+        # 装配链路测的是「配置→脚本→行为」通不通，不是调用型门本身；
+        # 后者只看 transcript 里的 mcp__* 调用，夹具里没有 ⇒ 每条
+        # baseline 放行用例都会被拦一次。调用型门另有专门用例。
         return subprocess.run(
             argv,
             input=json.dumps(event, ensure_ascii=False),
             capture_output=True, text=True, cwd=str(assembled.cwd), timeout=120,
+            env={**os.environ, "OPS_GATE_TOOL_GATE": "off"},
         )
 
     def test_staged_hook_blocks_direct_bench(self, assembled):

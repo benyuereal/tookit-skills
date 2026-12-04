@@ -129,6 +129,12 @@ candidates:
     done_when（correctness + 端到端质量门两段）。结论本身（−11.7%、非逐位）不变，变的只是「能不能被外部裁决」。
   expect_confidence: low
   expect_basis: 本条预期是**判据型**（多条件同时成立）或端到端指标，不是单一的"快了百分之几"。calibrate.py 无法把它折成数值比值，因此标 low —— 保留原文，不强行改成一个数（那会丢掉判据含义）。
+  done_when: >-
+    python3 -I bench/acc_probe.py hip-glm-maxn32 --json /tmp/acc_maxn32.json --s 32
+    && python3 -c "import json;d=json.load(open('/tmp/acc_maxn32.json'))['qscale']['1']['rows'][0];
+    assert d['max_abs'] is not None and d['max_abs']<=1.0e-2 and d['cosine']>=0.9999,
+    'maxn32 精度门不过: %r'%d"
+
 - id: bm64_vgpr_squeeze
   variant: mla-bm64-vgpr-squeeze
   direction: raise-heads-per-wave

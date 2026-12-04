@@ -110,10 +110,15 @@ def _allowed(probs, where=""):
 
 def _run_hook(payload, cwd):
     """真子进程跑 hook：stdin 喂事件，拿退出码 + stdout/stderr。"""
+    # OPS_GATE_TOOL_GATE=off：本文件测的是**硬门**（契约/重建/写权/roofline）。
+    # 「先调工具再 run」那条调用型门只看 transcript 里有没有 mcp__*，
+    # 夹具里永远没有 ⇒ 必然拦一次 ⇒ 硬门用例全红。它的行为另由
+    # tests/test_ops_gate.py 覆盖（那里本来也设了这个开关）。
     return subprocess.run(
         [sys.executable, "-I", str(HOOK)],
         input=payload, capture_output=True, text=True,
         cwd=str(cwd), timeout=120,
+        env={**os.environ, "OPS_GATE_TOOL_GATE": "off"},
     )
 
 

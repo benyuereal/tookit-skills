@@ -79,7 +79,7 @@ directions:
   class: precision
   level: P4
   status: open
-  refutes: 0
+  refutes: 1
 - id: split-k
   statement: split-K 切片数是否按 shape 单独搜过
   class: residency
@@ -173,6 +173,8 @@ candidates:
   source: "persist:champion"
   counts_as_optimization: false
   expect: "certify：persist 回写的冠军变体（不声称新收益）"
+  expect_confidence: low
+  expect_basis: "calibration-only：persist 回写的冠军变体只复测，不声称新收益，故不给数"
   cost_account:
     saves: "不声称收益（certify 用途）"
     adds: "无：直接跑已持久化变体，不改代码"
@@ -717,4 +719,10 @@ refuted:
     kind: direction
     direction: precision-drop
     reason: "契约直接排除，不需要跑实验：本卡 contract.yaml 的 vs_fp32_ref 是 rtol=0.02 + max_abs=0.05 + cosine=0.999（取自题面 definition.json）。fp8-e4m3 只有 3 位尾数，本机实测仅权重侧量化（正态度量、未做任何 scale 搜索）相对误差中位数就有 2.18%、最大 99.9%（下溢档），绝对误差 0.25 —— 已分别越过 rtol 与 max_abs 两个门。MoE 整层要走两条 GEMM + 两次分组归约，量化误差是累积的，不是单次访问。⇒ 任何 fp8/int8 变体在本契约下必判 REJECTED_ACCURACY，跑实验只会白烧一次 GPU 轮次。"
+    mechanism: "精度档不是性能杠杆：契约容差落在「fp8 单次量化的相对误差」量级之下时，
+      降精度在任何实现上都不可能过精度门，收益是 0 而不是「打折」。判据可迁移 ——
+      先算 quant_rel_err（e4m3 中位 2.18%）对比 contract rtol，越界就不用立项。
+      本卡 rtol=0.02 ⇒ 2.18% > 2%，且整层叠两条 GEMM + 两次归约，误差还会累积。"
+    pmc_evidence: "无 PMC 需求：这是契约层面的排除，与 kernel 指令/访存无关，
+      见 contract.yaml:26-28 与 fp8 e4m3 尾数宽度（3 位）。"
     on: 2026-12-05
