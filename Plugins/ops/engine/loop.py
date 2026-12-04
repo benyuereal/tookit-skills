@@ -1699,6 +1699,28 @@ def _synth_calibration_candidate(card, cands, tag) -> dict:
     }
 
 
+def _backfill_calibration_classes(cands, declared, tags) -> list:
+    """给**老卡上已存在的** calibration 候选补 `class`（归因门需要）。
+
+    为什么：persist 早期版本（&lt; ad02a33）写进卡的 calibration 条目没有 `class`，
+    而 direction=baseline 不在 surfaces.yaml → `bottleneck_problems` 会拒跑
+    （试真臂 attempt-16：手补 class 才跑通）。这里运行时兜底，幂等、只补不改别的字段。
+    """
+    bound = str((cands.get("bottleneck") or {}).get("bound") or "")
+    classes = ((_bound_map().get(bound) or {}).get("classes") or []) if bound else []
+    cls = sorted(classes)[0] if classes else "residency"
+    fixed = []
+    for tag in tags:
+        c = declared.get(str(tag))
+        if not isinstance(c, dict) or c.get("class"):
+            continue
+        if str(c.get("purpose") or "") != "calibration":
+            continue
+        c["class"] = cls
+        fixed.append(str(tag))
+    return fixed
+
+
 def _autosynth_known_variants(card, cands, declared, tags, refuted=()) -> list:
     """把 tags 里「已知变体但未登记」的补进 `cands`/`declared`；返回补上的列表。
 
@@ -5236,6 +5258,11 @@ def cmd_run(a):
     cands = load_candidates(card)
     refuted = {r["id"]: r for r in cands["refuted"]}
     declared = {c.get("id"): c for c in cands["candidates"] if isinstance(c, dict)}
+    # 老卡兜底：已存在的 calibration 候选缺 class → 运行时回填（归因门需要）
+    _bf = _backfill_calibration_classes(cands, declared, a.tags)
+    if _bf:
+        print("[calibration] 已为老条目补 class（归因门需要）：%s" % "、".join(_bf),
+              flush=True)
     forced = set()
     for tag in a.tags:
         if tag in refuted:

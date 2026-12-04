@@ -143,3 +143,35 @@ def test_synth_candidate_passes_surface_attribution(tmp_path):
     loop._autosynth_known_variants(card, cands, declared, ["impl-x"])
     probs = loop.bottleneck_problems(cands, tags={"impl-x"}, card=card)
     assert probs == [], probs
+
+
+def test_backfill_class_for_existing_calibration_candidate(tmp_path):
+    """老卡上已存在的 calibration 候选缺 class → run 时回填（归因门需要）。
+
+    真臂 attempt-16 实测：persist 早期版本写进卡的条目没 class，
+    `run impl-hip` 被归因门拒（手补才跑通）。这里守运行时兜底。
+    """
+    card = _card(tmp_path)
+    cands = _cands()
+    cands["bottleneck"] = {"bound": "mixed"}
+    existing = {"id": "impl-hip", "purpose": "calibration",
+                "direction": "baseline"}
+    cands["candidates"].append(existing)
+    declared = {"impl-hip": existing}
+    fixed = loop._backfill_calibration_classes(cands, declared, ["impl-hip"])
+    assert fixed == ["impl-hip"]
+    cls = existing.get("class")
+    assert cls in set((loop._bound_map().get("mixed") or {}).get("classes") or [])
+    # 幂等
+    assert loop._backfill_calibration_classes(cands, declared, ["impl-hip"]) == []
+
+
+def test_backfill_skips_non_calibration(tmp_path):
+    card = _card(tmp_path)
+    cands = _cands()
+    cands["bottleneck"] = {"bound": "mixed"}
+    c = {"id": "impl-opt", "purpose": "performance", "direction": "baseline"}
+    cands["candidates"].append(c)
+    declared = {"impl-opt": c}
+    assert loop._backfill_calibration_classes(cands, declared, ["impl-opt"]) == []
+    assert "class" not in c

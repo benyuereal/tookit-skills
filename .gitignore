@@ -68,3 +68,4 @@ _common.py.bak-persist-*
 # 运行被中断（如 Ctrl-C / agent 超时）会留下整张卡。它不是数据，不入库。
 # **真卡不许用 zz- 前缀**（`test_workflow_chain.py` 有自检盯着这件事）。
 Plugins/ops/skills/zz-*
+\n# persist 写回前的备份（时间戳命名，不入户）\n*.bak-persist-*\n

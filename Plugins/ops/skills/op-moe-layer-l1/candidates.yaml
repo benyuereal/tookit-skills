@@ -140,6 +140,7 @@ candidates:
   status: pending
   priority: 1
   direction: "baseline"
+  class: residency          # 归因门：baseline 不在 surfaces.yaml，必须自带 class（ad02a33 起 persist 会写）
   purpose: calibration
   source: "persist:champion"
   counts_as_optimization: false
