@@ -56,6 +56,7 @@ candidates:
   expect_confidence: low
   expect_basis: 2026-12-04 实测 231.5us
   level: P1
+
 - id: baseline-ref
   direction: baseline
   status: pending
@@ -128,4 +129,8 @@ refuted:
   kind: direction
   direction: fusion-boundary
   reason: "与本次 vmem-vector-width 证伪同一机制：向量宽度已到硬件上限，本卡 Triton 1322 GB/s、HIP 1300 GB/s 都贴着 16B/线程；这条候选要的「换个向量宽度写法」不会改变任何字节数或调度，所以不成立。"
+  mechanism: "纯带宽算子一旦贴到硬件单条访存上限（16B/线程），改变向量宽度的写法
+    就不再改变任何字节数 —— 收益恒为 0，与实现语言无关。判据可迁移：先算
+    gap = 实测/R2W1峰值；若已 >70% 且宽度已满，此类方向直接关。"
+  pmc_evidence: "Triton 1322 GB/s、HIP 1300 GB/s 都贴着 16B/线程；R2W1 分母 1730。"
   on: 2026-12-05

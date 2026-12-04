@@ -6061,10 +6061,16 @@ def cmd_run(a):
             # 防的是 2026-12-02 的假胜利：判 ACCEPTED −68%，实际比当前最强慢 2.4%。
             # 维度是 shape：knowledge 按档存最好成绩，pub-2048 的最强不能给
             # pub-4096 的结论背书（不在场的档一律不能声称「打赢最强」）。
-            _run_shape = str(
-                run.get("shape")
-                or (ab.get("shape") or {}).get("shape")
-                or (ab.get("shape") or {}).get("_name") or "")
+            # `run.shape` 可能是 dict（部分 ab.py 直接回 dict），也可能空串。
+            # 原实现 `str(run.get("shape") or ...)` 遇到空串会**短路**掉后面的
+            # `_name` —— 实测 flash-mla 的 ab.py 顶层 shape 带 `_name` 但
+            # runs[].shape 是 ''，于是记录里 shape 恒为空，distill 认不出形状，
+            # best_known 永远「未测」⇒ promote 不可达（2026-12-05）。
+            _rs = run.get("shape")
+            _rs = (_rs.get("_name") or _rs.get("shape")) if isinstance(_rs, dict) else _rs
+            _as = ab.get("shape")
+            _as = (_as.get("_name") or _as.get("shape")) if isinstance(_as, dict) else _as
+            _run_shape = str(_rs or _as or "")
             _base_meta = _base_record_fields(_base_res, _run_shape)
             _dec0 = decision
             if not _cal and _should_downgrade(_dec0, _base_meta, v.get("ms")):
@@ -7228,8 +7234,12 @@ def _drop_item(text, section, tag):
 
 def _add_direction(text, dir_id):
     """direction-refuted --direction X 遇到未声明的方向：建条目（证伪事件本身就是事实）。"""
-    entry = ("  - id: %s\n    statement: ''\n    status: open\n    refutes: 0\n"
-             % _scalar(dir_id))
+    # 缩进按该段现有条目的实际写法推（顶格 `- id:` / 两格 `  - id:`），
+    # 写死两格在顶格卡上会生成坏 YAML（实测 flash-mla 的 grid-tail 证伪）。
+    _di = _section_item_indent(text, "directions")
+    _dp, _dq = " " * _di, " " * (_di + 2)
+    entry = ("%s- id: %s\n%sstatement: ''\n%sstatus: open\n%srefutes: 0\n"
+             % (_dp, _scalar(dir_id), _dq, _dq, _dq))
     sp = _section_span(text, "directions")
     if sp is not None:
         m = re.search(r"(?m)^directions:[ \t]*$", text)

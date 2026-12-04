@@ -47,6 +47,10 @@ bottleneck:
     = 202 µs，只占实耗 693 µs 的 29%（MBU 26.9%，无单元打满）；两个地板都没顶到，
     挡路的是依赖链/占用率（2 CTA/CU，1 CTA/CU 实测慢 67~69%）。
 directions:
+- id: grid-tail
+  statement: ''
+  status: open
+  refutes: 1
 - id: raise-heads-per-wave
   statement: 抬 heads/wave 到 16（bm64）稀释「每 wave 重读整块 KV」，只被 VGPR 预算挡住
   status: open
