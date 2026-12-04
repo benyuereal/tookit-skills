@@ -949,6 +949,47 @@ _ATLAS_OK_DECISIONS = ("CALIBRATION_ONLY", "ACCEPTED_BITEXACT",
                        "ACCEPTED_NUMERICS", "ACCEPTED_NUMERICS_PENDING_E2E")
 
 
+#: 可 claim 的口径缓存（`scripts/measure_mode.py::claimable` 是唯一真源）
+_MM_MOD = None
+
+
+def _claimable_mode(mode) -> bool:
+    """某个 `measure_mode` 能不能当「可 claim 的结论」。
+
+    ## 为什么要有它（2026-12-04）
+
+    全仓原来有 **10+ 处** 硬编码 `measure_mode != "event_isolated"`，
+    而本卡 `defaults.bench_args` 实际用的是 `event_batched`（历史记录
+    150 条 batched vs 38 条 isolated）。后果是一整条链上的数据静默作废：
+
+      · atlas `floor_inputs.t_actual_us` 恒 null → 地板算不出 → explore 出不了题
+      · atlas `D3 comparison` 永不写
+      · `report.md` 把 event_batched 记录渲染成「不可 claim」（与判定相反）
+      · `signals.achieved_us` 忽略 150 条记录 → 达成率失真
+
+    **判据必须只有一个**：`scripts/measure_mode.py::claimable()`。
+    本函数是它在 loop.py 里的薄封装（带模块缓存，避免热路径反复 import）。
+
+    import 失败时**保守退化**为只认 event_isolated（fail-closed）——
+    与 `nextstep._claimable_mode` / `ablate._measure_mode_claimable` 同策略。
+    """
+    global _MM_MOD
+    m = str(mode or "")
+    try:
+        if _MM_MOD is None:
+            import importlib.util as _ilu
+            p = Path(__file__).resolve().parents[3] / "scripts" / "measure_mode.py"
+            if not p.is_file():
+                raise FileNotFoundError(str(p))
+            spec = _ilu.spec_from_file_location("_mm_for_loop", str(p))
+            mod = _ilu.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            _MM_MOD = mod
+        return bool(_MM_MOD.claimable(m))
+    except Exception:                                 # noqa: BLE001
+        return m == "event_isolated"
+
+
 def sync_atlas_measurement(card, rec):
     """把一条实测写回 atlas 卡的 `floor_inputs`，返回 (是否写了, 说明)。
 
@@ -963,7 +1004,10 @@ def sync_atlas_measurement(card, rec):
         return False, "--skip-preflight：前置检查未过，数字不进 atlas"
     if "pytest" in sys.modules:
         return False, "pytest 环境不写真实卡"
-    if str(rec.get("measure_mode")) != "event_isolated":
+    # ★ 2026-12-04 修：口径判据调 measure_mode.claimable()（唯一真源）。
+    # 原来硬编码 event_isolated，于是 event_batched 记录（本卡实际口径，150 条）
+    # 永远进不了 atlas → floor_inputs.t_actual_us 恒为 null → 地板算不出。
+    if not _claimable_mode(str(rec.get("measure_mode") or "")):
         return False, "口径 %r 不可 claim" % rec.get("measure_mode")
     if str(rec.get("decision")) not in _ATLAS_OK_DECISIONS:
         return False, "判定 %r 不写回" % rec.get("decision")
@@ -1063,7 +1107,8 @@ def sync_atlas_comparison(card, rec, atlas_dir=None):
         return False, "OPS_NO_ATLAS_SYNC=1"
     if atlas_dir is None and "pytest" in sys.modules:
         return False, "pytest 环境不写真实卡"
-    if str(rec.get("measure_mode")) != "event_isolated":
+    # ★ 2026-12-04 修：同上（comparison 门）。
+    if not _claimable_mode(str(rec.get("measure_mode") or "")):
         return False, "口径 %r 不可 claim" % rec.get("measure_mode")
     base_ms, cand_ms = rec.get("base_ms"), rec.get("cand_ms")
     if not (isinstance(base_ms, (int, float)) and isinstance(cand_ms, (int, float))):
@@ -2476,6 +2521,39 @@ def cmd_next(a):
                 print("\n强制晋升（**硬标准，不是建议**）：")
                 for _l in _esc_lines:
                     print("  " + _l)
+        # ★ 传统优化矩阵阶段（2026-12-04）：让 agent 知道「这层该做什么、什么条件下必须停」。
+        # 只印结论行，不印整张矩阵（会淹没问题本身）。
+        _om = _engine("opt_matrix")
+        if _om is not None:
+            try:
+                _plan = _om.traditional_plan(a.card)
+            except Exception:                                # noqa: BLE001
+                _plan = {}
+            if _plan.get("stage"):
+                if _plan.get("ceiling"):
+                    print("\n传统矩阵  **物理触顶**：%s" % str(_plan.get("reason"))[:120])
+                else:
+                    # 层门优先：传统矩阵给的是「该层内用什么技术」，
+                    # 而「先做哪一层」由强制晋升门决定 —— 两行并排时必须说清，
+                    # 否则 agent 会读成「一个让做 P0、一个让做 P1」。
+                    _rl = ""
+                    try:
+                        _esc2 = _engine("escalation")
+                        if _esc2 is not None:
+                            _rl = str((_esc2.escalation_report(
+                                a.card) or {}).get("required_level") or "")
+                    except Exception:                        # noqa: BLE001
+                        _rl = ""
+                    _note = ("（**先做哪层由强制晋升门定**：当前最低可做 %s；"
+                             "本行说的是该层内用什么技术）" % _rl) if _rl else ""
+                    print("\n传统矩阵  技术上该做 **%s**（%s）%s"
+                          % (_plan["stage"], str(_plan.get("reason"))[:90], _note))
+                    if _plan.get("skipped"):
+                        print("           已跳过：%s" % ", ".join(_plan["skipped"]))
+                    _m = _plan.get("m")
+                    if _m is not None:
+                        print("           M=%s → 带宽触顶阈值 %.1f%%"
+                              % (_m, (_plan.get("bw_ceiling") or 0) * 100))
         # 单步命令之外，明确告诉 agent 还有多轮编排入口（REVIEW-3-ADVANCE）：
         # 少了这一行，next 的语义就是「跑一条 / 停」，它会以为引擎只有单轮。
         print("\n多轮编排  想一次跑完整多轮（含队列空时自动 forge）→ "
@@ -6918,8 +6996,12 @@ def main():
     rd.add_argument("--ms", type=float, required=True, help="实测中位耗时（毫秒）")
     rd.add_argument("--base-ms", type=float, default=None, dest="base_ms")
     rd.add_argument("--mad", type=float, default=None)
+    # ★ 2026-12-04 修：choices 缺 event_batched → `record --mode event_batched`
+    # 被 argparse 直接拒（而 6086 行的校验却允许它）。CLAUDE.md 明确叫 agent
+    # 用它，等于「文档说能用、命令跑不了」。
     rd.add_argument("--mode", default="event_isolated",
-                    choices=["event_isolated", "end_to_end", "back_to_back"])
+                    choices=["event_isolated", "event_batched",
+                             "end_to_end", "back_to_back"])
     rd.add_argument("--command", required=True, help="完整复跑命令")
     rd.add_argument("--max-ulp", type=float, default=None, dest="max_ulp")
     rd.add_argument("--tol-ulp", type=float, default=2.0, dest="tol_ulp")
