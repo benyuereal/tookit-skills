@@ -312,14 +312,39 @@ def test_gate_refuses_skip_level_without_reason(tmp_path):
     assert esc.gate_problems(card, "p0-a") == [], "P0 本身必须放行"
 
 
-def test_gate_allows_skip_with_explicit_reason(tmp_path):
-    """写了 `skip_level_reason` 就放行 —— 逃生口要存在，但理由必须显式。"""
+def test_gate_allows_skip_with_reason_and_evidence(tmp_path):
+    """`skip_level_reason` + **卡内持久证据**才放行（真臂加固）。"""
     cands = [_cand("p0-a", "P0", direction="swap-library", library="aiter",
                    coverage={"binding_hit": True}),
              _cand("p2-b", "P2",
-                   skip_level_reason="aiter-ck-moe 在本机没有可用的整层入口（registry 已证）")]
+                   skip_level_reason="aiter-ck-moe 的 traits 只注册 fp16，bf16 直调数值错",
+                   skip_level_evidence="runs/p0-attempt/aiter.md")]
     card = _card(tmp_path, cands, recs=[])
+    d = card / "runs" / "p0-attempt"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "aiter.md").write_text("max_abs=5.375 > 容差 0.05", encoding="utf-8")
     assert esc.gate_problems(card, "p2-b") == []
+
+
+def test_gate_refuses_skip_reason_without_evidence(tmp_path):
+    """只有理由、没证据 → 仍拒（实测 agent 把复现脚本写 /tmp，会被清掉）。"""
+    cands = [_cand("p0-a", "P0", direction="swap-library", library="aiter",
+                   coverage={"binding_hit": True}),
+             _cand("p2-b", "P2", skip_level_reason="P0 不可行（口述）")]
+    card = _card(tmp_path, cands, recs=[])
+    probs = esc.gate_problems(card, "p2-b")
+    assert any("跳级证据缺失" in p for p in probs), probs
+
+
+def test_gate_refuses_skip_evidence_path_missing(tmp_path):
+    """证据路径写了但文件不存在 → 仍拒。"""
+    cands = [_cand("p0-a", "P0", direction="swap-library", library="aiter",
+                   coverage={"binding_hit": True}),
+             _cand("p2-b", "P2", skip_level_reason="P0 不可行",
+                   skip_level_evidence="runs/p0-attempt/not-there.md")]
+    card = _card(tmp_path, cands, recs=[])
+    probs = esc.gate_problems(card, "p2-b")
+    assert any("跳级证据不存在" in p for p in probs), probs
 
 
 def test_gate_skip_allowed_after_low_level_exhausted(tmp_path):

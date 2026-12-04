@@ -533,13 +533,29 @@ def gate_problems(card, tag: str) -> list:
     # 层晋升门只拦「走完了还回头」，拦不住「跳过没走完的层」。
     # 逃生口：候选显式写 `skip_level_reason`（理由要可核，不是散文）。
     _low = _lowest_unfinished_level(card)
-    if (_low and lv and LEVEL_ORDER.index(lv) > LEVEL_ORDER.index(_low)
-            and not str(cand.get("skip_level_reason") or "").strip()):
-        probs.append(
-            "跳级未授权：最低未走完层是 %s，候选 %s 是 %s —— "
-            "先做 %s（低层更便宜且未被证伪），或在候选里写 `skip_level_reason` "
-            "说明为什么必须跳过（理由要能被 run 的判据核）"
-            % (_low, tag, lv, _low))
+    if _low and lv and LEVEL_ORDER.index(lv) > LEVEL_ORDER.index(_low):
+        _why = str(cand.get("skip_level_reason") or "").strip()
+        _ev = str(cand.get("skip_level_evidence") or "").strip()
+        if not _why:
+            probs.append(
+                "跳级未授权：最低未走完层是 %s，候选 %s 是 %s —— "
+                "先做 %s（低层更便宜且未被证伪），或写 `skip_level_reason` + "
+                "`skip_level_evidence` 证明 %s 不可行"
+                % (_low, tag, lv, _low, _low))
+        elif not _ev:
+            # ★ 2026-12-04 真臂加固：光有理由不够，必须有**卡内持久证据**。
+            # 实测 agent 把复现脚本写到 /tmp（会被清掉），理由硬但证据会消失。
+            probs.append(
+                "跳级证据缺失：候选 %s 写了 skip_level_reason 但没写 "
+                "`skip_level_evidence` —— 证据必须落在卡内（相对路径，如 "
+                "`runs/p0-attempt/aiter.md` 或 `runs/loop/20261204.jsonl`），"
+                "不许写 /tmp（会被清理，下次没人能复核）"
+                % tag)
+        elif not (Path(str(card)) / _ev).exists():
+            probs.append(
+                "跳级证据不存在：候选 %s 的 skip_level_evidence=%r 在卡里找不到 —— "
+                "先把 %s 的失败现场落到这个路径（日志/源码/账本摘录都行），再跑"
+                % (tag, _ev, _low))
 
     lang, why = required_language(card, req or lv)
     cur = str(cand.get("language") or "").strip().lower()
