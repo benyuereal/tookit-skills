@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""op-optimize/loop.py 单测：队列推进 + 失败分类/预算 + 机器判定（纯逻辑）。
+"""auto-iteration/loop.py 单测：队列推进 + 失败分类/预算 + 机器判定（纯逻辑）。
 
-被测脚本：<repo>/Plugins/ops/skills/op-optimize/loop.py
+被测脚本：<repo>/Plugins/ops/auto-iteration/loop.py
 GPU 无关：判定（decide / _significant）、YAML 文本改写（_item_block / _set_field /
 _drop_refuted / _to_refuted）、失败预算（budget_problems / impl-broken /
 direction-refuted）、落盘记录、队列/状态/报告渲染，以及所有「拒绝跑」路径

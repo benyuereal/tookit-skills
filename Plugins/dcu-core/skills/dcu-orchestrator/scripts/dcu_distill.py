@@ -2,7 +2,7 @@
 """dcu_distill.py — 把一次算子优化 run 的产物转成用户知识库条目（确定性变换，不编数字）。
 
 用法：
-  python3 dcu_distill.py --run runs/op-optimize/validate/result.json \
+  python3 dcu_distill.py --run runs/auto-iteration/validate/result.json \
       [--kb ~/.config/dcu-toolkit/kb] [--op <算子名>]
 
 产出：

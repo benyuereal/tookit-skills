@@ -50,7 +50,7 @@ prefill-8k（M=8192, H=4096）不融合：2*8192*4096*2 = 134 MB
 
 ## 八、S3 迭代记录：SwiGLU 的 46% 缺口（Case 001 后续）
 
-> 承接 `op-optimize/cases/001-swiglu-fused-vs-split`：那里测得融合版
+> 承接 `auto-iteration/cases/001-swiglu-fused-vs-split`：那里测得融合版
 > 达成率 46%（copy 峰值口径）。这里按场景表往下追两轮。
 
 ### 轮 1：vectorize-width（layout-pack）—— **证伪**

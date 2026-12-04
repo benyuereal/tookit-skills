@@ -46,7 +46,7 @@ card = _engine("card")
 floor = _engine("floor")
 
 SKILLS = REPO_ROOT / "Plugins/ops/skills"
-SURFACES = SKILLS / "op-optimize/references/surfaces.yaml"
+SURFACES = SKILLS / "auto-iteration/references/surfaces.yaml"
 
 # 方向白名单兜底：surfaces.yaml 读不到时用这份（与 2026-11-27 的仓库内容一致）。
 # 为什么需要兜底而不是直接报错：这张表是**知识**，卡片的正确性不该依赖它是否

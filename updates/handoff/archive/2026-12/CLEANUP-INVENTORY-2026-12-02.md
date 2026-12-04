@@ -304,7 +304,7 @@ $ grep -rn "_driver_test" Plugins/ops/tests/test_driver_fake.py
 |---|---|---|---|---|
 | `Plugins/ops/skills/*/bench/ab.py` | **16 份 / 3,009 行**，其中 4 份字节完全相同、2 份字节完全相同 | `sha256sum` 分组：4× `087fc50…`（gemm-bf16 / fused-add-rmsnorm / fusion-rmsnorm-rope / fusion-add-rmsnorm-quant，各 232 行）；2× `743d8ab…`（gated-add / silu-mul，各 167 行） | `保留`（业主 2026-11-24 裁决「不许再新建第 9 份」；本清单不改代码） | **`docs/judgment/DEBT.md` D1 已过期**（写「7 份且没有两份相同」）。实际 16 份且已出现字节相同副本 → D1 的护栏事实上被突破。建议把 D1 数字与实际清单更新，并把「6 份可归并」记为待决 |
 | `updates/handoff/moe-layer-l1-opt-opt/kernels.py` | 215 行，与 `Plugins/ops/skills/op-moe-layer-l1/baselines/kernels.py` **字节相同** | `sha256sum` 两者均 `5d27146…` | `保留`（它是 12-02 opt 跑批的交付证据副本） | 只是重复一份实现；若清理 docs，需保留 REPORT.md 的引用完整性 |
-| `Plugins/ops/skills/op-optimize/loop.py` | 30 行 shim（`[deprecated] 已迁到 engine/loop.py`） | 与 `engine/loop.py` diff 不同（首选即 shim）；`test_loop_uniqueness.py` 守它 | `保留`（有意保留 3 个迁移周期，且被测试锁住） | 删了 `test_loop_uniqueness` 红；且外部旧命令失效 |
+| `Plugins/ops/auto-iteration/loop.py` | 30 行 shim（`[deprecated] 已迁到 engine/loop.py`） | 与 `engine/loop.py` diff 不同（首选即 shim）；`test_loop_uniqueness.py` 守它 | `保留`（有意保留 3 个迁移周期，且被测试锁住） | 删了 `test_loop_uniqueness` 红；且外部旧命令失效 |
 | `scripts/` 中「同名能力重复」 | `advance.py` / `coordinate.py` / `self_evolve.py` 三个编排器并存；`iterate.py` / `orchestrator.py` 两套控制流 | 见 §2 | 见 §6（接入口/标记，不是删） | 架构歧义 C-1，删除风险高 |
 
 ### 4.4 大文件健康度（任务点名关注的 loop.py / iterate.py）

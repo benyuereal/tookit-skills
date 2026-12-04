@@ -4,7 +4,7 @@
 #
 # P4 在仓库里已经有定义：docs/ladder/ESCALATION.md:49 与 docs/ladder/P4-ALGORITHMS.md:30
 # 写的是「P3 之后的第四层 = 创新性算法：重定义计算的物化边界」，候选目录在
-# Plugins/ops/skills/op-optimize/references/p4-algorithmic.yaml（14 个 pattern）。
+# Plugins/ops/auto-iteration/references/p4-algorithmic.yaml（14 个 pattern）。
 # 那份目录回答「P4 可以做什么」；**本文件回答「什么时候不许做、做过为什么没用、做完怎么验」**。
 #
 # 本文件把 MegaMoE / mHC 两个案例里的**设计思想**（不是产品条目）抽成 8 条结构级重写。
@@ -26,7 +26,7 @@
 
 version: 1
 updated: '2026-12-04'
-owner: op-optimize
+owner: auto-iteration
 name: structural-rewrites
 layer: P4
 priority_after: P3
@@ -40,20 +40,20 @@ p4_integration:
   level_definition: docs/ladder/ESCALATION.md:49-63
   level_order_single_source: Plugins/ops/engine/escalation.py:76
   design_doc: docs/ladder/P4-ALGORITHMS.md:30-58
-  pattern_catalog: Plugins/ops/skills/op-optimize/references/p4-algorithmic.yaml
+  pattern_catalog: Plugins/ops/auto-iteration/references/p4-algorithmic.yaml
   relation: >-
     p4-algorithmic.yaml 是「P4 可做什么」（pattern 目录）；
     本文件是「P4 候选的硬前提 / 否决证据 / 验证协议」（准入层）。
     两者按 pattern id 挂钩，不重复定义 pattern。
 
 sources:
-  megamoe_case: Plugins/ops/skills/op-optimize/cases/002-moe-pipeline
-  megamoe_results: Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results
-  mhc_surface: Plugins/ops/skills/op-optimize/references/surfaces.yaml:46-51,129-131
+  megamoe_case: Plugins/ops/auto-iteration/cases/002-moe-pipeline
+  megamoe_results: Plugins/ops/auto-iteration/cases/002-moe-pipeline/results
+  mhc_surface: Plugins/ops/auto-iteration/references/surfaces.yaml:46-51,129-131
   mhc_ingest: Plugins/ops/ingest/mhc
   moe_family: Plugins/ops/op-atlas/families/moe.md
   sop_ladder: docs/workflow/OPTIMIZATION-SOP.md:109-119
-  overlap_admission: Plugins/ops/skills/op-optimize/references/overlap-admissibility.md:19-56
+  overlap_admission: Plugins/ops/auto-iteration/references/overlap-admissibility.md:19-56
   structural_transforms: Plugins/ops/op-atlas/optimization-rules.yaml:79-95
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -64,15 +64,15 @@ red_lines:
     rule: 同属算力引擎的两段（GEMM vs GEMM）禁止用「挪独立 stream」声称重叠收益
     metric: 重叠度 0.0%
     evidence:
-      - Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/README.md:292-320（0.0% 行 = :303，对照 100.0% = :304）
-      - Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage4-shared.json（shared_vs_routed.overlap_pct=0.0；并且 par 0.4674 ms > seq 0.4496 ms —— 并行更慢）
-      - Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage3-overlap.json（GEMM+GEMM 5.8%；D2D copy 11.9%）
+      - Plugins/ops/auto-iteration/cases/002-moe-pipeline/README.md:292-320（0.0% 行 = :303，对照 100.0% = :304）
+      - Plugins/ops/auto-iteration/cases/002-moe-pipeline/results/stage4-shared.json（shared_vs_routed.overlap_pct=0.0；并且 par 0.4674 ms > seq 0.4496 ms —— 并行更慢）
+      - Plugins/ops/auto-iteration/cases/002-moe-pipeline/results/stage3-overlap.json（GEMM+GEMM 5.8%；D2D copy 11.9%）
     status: 做了也没用（有实测）
   - id: cta-granularity-compat
     rule: 融合前两半的最优 CTA 粒度必须相容；不相容禁止融合
     metric: mHC 融合实测慢 1.7×
     evidence:
-      - Plugins/ops/skills/op-optimize/references/surfaces.yaml:129-131（post 最优点 1-token CTA，proj 半边 128-token CTA，融合后流碎裂，实测比不融合慢 1.7 倍）
+      - Plugins/ops/auto-iteration/references/surfaces.yaml:129-131（post 最优点 1-token CTA，proj 半边 128-token CTA，融合后流碎裂，实测比不融合慢 1.7 倍）
       - Plugins/ops/ingest/mhc/records.jsonl:17（RESULTS.md:154：mhc_pp2 v2 1.7x slower，falsified=true，has_control=true）；:16（RESULTS.md:153：v1 1.9x slower）；:48（RESULTS.md:432：Step-3 fusion measured 1.7x slower）
       - Plugins/ops/ingest/mhc/verification.json:42-45（ingest 侧 step3_fusion = not_reverified；源树 /workspace/mhc_kernels 于 2026-12-01 不在本机 ⇒ 引用以 surfaces.yaml 为准，不当本轮新测数）
     status: 做了也没用（有实测）
@@ -80,9 +80,9 @@ red_lines:
     rule: 有 RAW 依赖的两段，任何「重叠收益」不许作为结论
     metric: mHC 跨层 post||pre 的 1.08–1.10x 是无效数
     evidence:
-      - Plugins/ops/skills/op-optimize/references/surfaces.yaml:46-51（跨层 post||pre 实测 1.08-1.10x，但 pre(L+1) 读的正是 post(L) 写的（RAW 依赖）⇒ 无效数）
-      - Plugins/ops/skills/op-optimize/references/candidates.md:90-97（concurrency_real：双 stream 只测竞争倾向，不算证据）
-      - Plugins/ops/skills/op-optimize/references/overlap-admissibility.md:19-56（A1 窗口比 / A2 对照组 / A3 min 分母 / A4 三档判定）
+      - Plugins/ops/auto-iteration/references/surfaces.yaml:46-51（跨层 post||pre 实测 1.08-1.10x，但 pre(L+1) 读的正是 post(L) 写的（RAW 依赖）⇒ 无效数）
+      - Plugins/ops/auto-iteration/references/candidates.md:90-97（concurrency_real：双 stream 只测竞争倾向，不算证据）
+      - Plugins/ops/auto-iteration/references/overlap-admissibility.md:19-56（A1 窗口比 / A2 对照组 / A3 min 分母 / A4 三档判定）
     status: 做了也没用（数是真的，但归因无效）
 
 # 已知死路（做了也没用，但只是"这条路在本卡"的死，不是通用红线）
@@ -91,7 +91,7 @@ known_dead_routes:
     metric: 本卡 MoE 实测 +18.6% 慢
     evidence:
       - Plugins/ops/references/method_catalog.md:98,158
-      - Plugins/ops/skills/op-optimize/references/implementations/registry.yaml:117,349-351（hbird bf16 的 persistent 记录）
+      - Plugins/ops/auto-iteration/references/implementations/registry.yaml:117,349-351（hbird bf16 的 persistent 记录）
       - Plugins/ops/skills/op-moe-layer-l1/knowledge/refuted_methods.json:9,50-53（method_id=latency.persistent_scheduler，evidence="慢 18.6%"）
 
 # 待修文档冲突（本轮只登记，不改文件）
@@ -104,7 +104,7 @@ doc_conflicts_todo:
     resolution: 按 REPORT.md:113-131 的口径纪律（分段必须 graph replay，不能用 event_isolated）以 REPORT 为准；SKILL.md 那条待修（todo）。
   - id: registry-lds-stale
     conflict: >-
-      Plugins/ops/skills/op-optimize/references/implementations/registry.yaml:168-170 仍写
+      Plugins/ops/auto-iteration/references/implementations/registry.yaml:168-170 仍写
       「1 CTA/CU 是 LDS 结构限制（64 KB）」；但 Plugins/ops/skills/op-moe-layer-l1/roofline.json:10,127-137
       的 PMC crosscheck 已改成「真因 VGPR：arch_vgpr=80 → residency_by_vgpr=1，LDS 实测 32768 B 本可驻 2（模型估 65536 高估 2×）」。
     resolution: 以 PMC 为准（likely_limiter=vgpr）；registry 那条标 todo，本轮不擅自改（不是本任务的写范围）。
@@ -133,29 +133,29 @@ entries:
       - id: HP-WLF-1
         claim: 必须先有逐段计时（形状/口径/每段 median+MAD），否则不许谈整层融合
         check: >-
-          python3 -I -c "import json;d=json.load(open('Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage0-4096.json'));s={x['stage'] for x in d['stages']};assert s=={'dispatch','gate_up_gemm','swiglu','down_gemm','combine'} and d['caliber']['timer']=='cuda_event' and d['caliber']['rounds']>=5"
+          python3 -I -c "import json;d=json.load(open('Plugins/ops/auto-iteration/cases/002-moe-pipeline/results/stage0-4096.json'));s={x['stage'] for x in d['stages']};assert s=={'dispatch','gate_up_gemm','swiglu','down_gemm','combine'} and d['caliber']['timer']=='cuda_event' and d['caliber']['rounds']>=5"
         snapshot_verdict: PASS（仅 002 的 M=4096 形状；本卡形状还没有自己的 stage0，对本卡仍是 FAIL）
         fail_action: block
       - id: HP-WLF-2
         claim: 融合上限（非 GEMM 段耗时）必须超过 3×段计时噪声，否则收益不可分辨
         check: >-
-          python3 -I -c "import json;d=json.load(open('Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage0-4096.json'));g=sum(x['median_ms'] for x in d['stages'] if x['stage'].endswith('gemm'));c=d['total_ms']-g;n=3*max(x['mad_ms'] for x in d['stages']);assert c>n,'融合上限 %.4f ms 未超过噪声 %.4f ms'%(c,n)"
+          python3 -I -c "import json;d=json.load(open('Plugins/ops/auto-iteration/cases/002-moe-pipeline/results/stage0-4096.json'));g=sum(x['median_ms'] for x in d['stages'] if x['stage'].endswith('gemm'));c=d['total_ms']-g;n=3*max(x['mad_ms'] for x in d['stages']);assert c>n,'融合上限 %.4f ms 未超过噪声 %.4f ms'%(c,n)"
         snapshot_verdict: PASS（1.6155 ms > 0.036 ms；即非 GEMM 段 10.9% 是收益上界，见 README.md:41-61）
         fail_action: block
       - id: HP-WLF-3
         claim: 融合侧必须存在可跑的整层入口（M* 可测）；没有入口时整层融合是"没做"，不许写成收益
         check: >-
-          python3 -I -c "import json;d=json.load(open('Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage2-crossover.json'));assert d['crossover']['m_star'] is not None,'M* 未测定：融合侧无可用入口（asm 后端在 gfx938 被 dtype 拒绝）'"
+          python3 -I -c "import json;d=json.load(open('Plugins/ops/auto-iteration/cases/002-moe-pipeline/results/stage2-crossover.json'));assert d['crossover']['m_star'] is not None,'M* 未测定：融合侧无可用入口（asm 后端在 gfx938 被 dtype 拒绝）'"
         snapshot_verdict: FAIL（crossover.m_star=null）→ 本卡整层融合被这条挡住
         fail_action: block
     refuted_evidence: []
     unavailable_evidence:
       - claim: aiter.asm_fmoe_stage1/2 在本卡（gfx938）对 bf16 与 fp8 都被拒（unsupport current input type）
-        evidence: Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/README.md:182-206；results/stage2-crossover.json（crossover.attempts）
+        evidence: Plugins/ops/auto-iteration/cases/002-moe-pipeline/README.md:182-206；results/stage2-crossover.json（crossover.attempts）
       - claim: lightop.fuse_groupgemm_permute_quant 只融 permute+quant 两段，不是五段合一
-        evidence: Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/README.md:188；results/stage2-crossover.json
+        evidence: Plugins/ops/auto-iteration/cases/002-moe-pipeline/README.md:188；results/stage2-crossover.json
       - claim: 全融合 L2 级不可用（failure-modes hard），架构上不等于"慢"
-        evidence: Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/README.md:254-262
+        evidence: Plugins/ops/auto-iteration/cases/002-moe-pipeline/README.md:254-262
     verification:
       - protocol: 逐段计时（stage_timing.py 同口径：CUDA event、段间 synchronize、每段 warmup、median+MAD）
         artifact: results/stage0-<M>.json
@@ -189,31 +189,31 @@ entries:
       - id: HP-FKB-1
         claim: 目标 token 数必须落在已测区间内；区间外禁止外推（要么补测，要么不融）
         check: >-
-          python3 -I -c "import json;d=json.load(open('Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage2b-ladder.json'));ms=[p['m_per_expert'] for p in d['points']];m=64;assert min(ms)<=m<=max(ms),'M/exp=%d 超出实测区间 [%d,%d]：禁止外推'%(m,min(ms),max(ms))"
+          python3 -I -c "import json;d=json.load(open('Plugins/ops/auto-iteration/cases/002-moe-pipeline/results/stage2b-ladder.json'));ms=[p['m_per_expert'] for p in d['points']];m=64;assert min(ms)<=m<=max(ms),'M/exp=%d 超出实测区间 [%d,%d]：禁止外推'%(m,min(ms),max(ms))"
         snapshot_verdict: PASS（实测区间 M/exp∈[16,256]）
         fail_action: block
       - id: HP-FKB-2
         claim: 候选融合级必须有可跑实现；L2 不可用，不许拿它当对照
         check: >-
-          python3 -I -c "import json;d=json.load(open('Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage2b-ladder.json'));p=[x for x in d['points'] if x['m_per_expert']==64][0];assert p['l1_partial_ms'] is not None,'该 M 上没有可跑的 L1 融合入口'"
+          python3 -I -c "import json;d=json.load(open('Plugins/ops/auto-iteration/cases/002-moe-pipeline/results/stage2b-ladder.json'));p=[x for x in d['points'] if x['m_per_expert']==64][0];assert p['l1_partial_ms'] is not None,'该 M 上没有可跑的 L1 融合入口'"
         snapshot_verdict: PASS（L1 可跑；L2 = asm_fmoe_a8 不可用，README.md:254-262）
         fail_action: block
       - id: HP-FKB-3
         claim: 宣布「大 M 不融」之前，大 M 侧的负收益必须已实测（不许拿小 M 的收益外推）
         check: >-
-          python3 -I -c "import json;d=json.load(open('Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage2b-ladder.json'));bad=[p['m_per_expert'] for p in d['points'] if p['m_per_expert']>=64 and p['ratio_l1_over_l0']>1];assert bad,'大 M 融合负收益还没测出来，不许结论'"
+          python3 -I -c "import json;d=json.load(open('Plugins/ops/auto-iteration/cases/002-moe-pipeline/results/stage2b-ladder.json'));bad=[p['m_per_expert'] for p in d['points'] if p['m_per_expert']>=64 and p['ratio_l1_over_l0']>1];assert bad,'大 M 融合负收益还没测出来，不许结论'"
         snapshot_verdict: PASS（64/128/256 上 L1/L0 = 1.239/2.041/3.721）
         fail_action: block
     refuted_evidence:
       - claim: 大 M 融合反而慢——L1 部分融合在 M/exp≥64 全面输给 L0 全拆分
         evidence: >-
-          Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/README.md:264-280；
+          Plugins/ops/auto-iteration/cases/002-moe-pipeline/README.md:264-280；
           results/stage2b-ladder.json（points[].ratio_l1_over_l0 = 0.588/0.824/1.239/2.041/3.721；
           crossover_ms_per_expert=[32,64]）
 
     unavailable_evidence:
       - claim: 二元"全融合 vs 全拆分"的 M* 测不出来（融合侧无入口）——这是「没做」，不是「做了没用」
-        evidence: Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/README.md:161-206,254-290；results/stage2-crossover.json
+        evidence: Plugins/ops/auto-iteration/cases/002-moe-pipeline/README.md:161-206,254-290；results/stage2-crossover.json
     verification:
       - protocol: 用 stage2b_ladder.py 同口径（pipeline / cuda_event / rounds=9）在目标 shape 上重测 L0 vs L1
         artifact: results/stage2b-ladder.json（或卡内同名产物）
@@ -260,14 +260,14 @@ entries:
       - id: HP-SEC-3
         claim: 同引擎历史对照已在账时，不许再花一轮重测同组合
         check: >-
-          python3 -I -c "import json;d=json.load(open('Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage4-shared.json'));assert d['shared_vs_routed']['overlap_pct']==0.0"
+          python3 -I -c "import json;d=json.load(open('Plugins/ops/auto-iteration/cases/002-moe-pipeline/results/stage4-shared.json'));assert d['shared_vs_routed']['overlap_pct']==0.0"
         snapshot_verdict: PASS（0.0% 在账）⇒ 同组合再测 = 重复劳动
         fail_action: block
     refuted_evidence:
       - claim: shared(GEMM) + routed(GEMM) 双流重叠 0.0%，且并行 0.4674 ms > 串行 0.4496 ms（并发反而更慢）
         evidence: >-
           results/stage4-shared.json（shared_vs_routed.overlap_pct=0、seq_ms=0.4496、par_ms=0.4674）；
-          Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/README.md:292-320
+          Plugins/ops/auto-iteration/cases/002-moe-pipeline/README.md:292-320
       - claim: 对照组 D2H(pinned) + routed 重叠 100.0% —— 证明测量方法有效，不是测不准
         evidence: results/stage4-shared.json（control_d2h.overlap_pct=100.0）；README.md:304
       - claim: 同引擎两段 GEMM 并发只有 5.8%；D2D copy + GEMM 11.9%
@@ -320,13 +320,13 @@ entries:
     refuted_evidence:
       - claim: mHC Step-3 融合：post 最优点 1-token CTA、proj 128-token CTA，融合后流碎裂，实测比不融合慢 1.7×
         evidence: >-
-          Plugins/ops/skills/op-optimize/references/surfaces.yaml:129-131；
+          Plugins/ops/auto-iteration/references/surfaces.yaml:129-131；
           Plugins/ops/ingest/mhc/records.jsonl:17（RESULTS.md:154，1.7x slower，falsified=true，有对照）；
           :16（v1 16 B chunks 4 thr/token 1.9x slower）；:48（RESULTS.md:432 Step-3 fusion measured 1.7x slower）
       - claim: ingest 侧对 Step-3 没有复跑（not_reverified），源树已不在本机 ⇒ 引用以 surfaces.yaml 的复现记录为准，不冒充本轮新测
         evidence: Plugins/ops/ingest/mhc/verification.json:42-45；records.jsonl:2（stale_reason）
       - claim: 本族通用反例：pre_big_fuse 把独立 kernel 串成依赖链并多占 smem，实测慢 1.7x
-        evidence: Plugins/ops/skills/op-optimize/references/surfaces.yaml:124-128
+        evidence: Plugins/ops/auto-iteration/references/surfaces.yaml:124-128
     verification:
       - protocol: 两半各扫 ≥3 档 CTA 粒度（token/CTA 从 1 到 128 两端都要有），记每档 median+MAD；再用融合版同口径 A/B
         artifact: <card>/runs/p4/cta-granularity-<tag>.json + fused-<tag>.json
@@ -378,11 +378,11 @@ entries:
         fail_action: block
     refuted_evidence:
       - claim: mHC 跨层 post||pre 「1.08–1.10x」是无效数——两段有 RAW 依赖，不能重叠
-        evidence: Plugins/ops/skills/op-optimize/references/surfaces.yaml:46-51
+        evidence: Plugins/ops/auto-iteration/references/surfaces.yaml:46-51
       - claim: 双 stream 测试只说明竞争倾向，不算并发证据
-        evidence: Plugins/ops/skills/op-optimize/references/candidates.md:90-97（concurrency_real 字段）
+        evidence: Plugins/ops/auto-iteration/references/candidates.md:90-97（concurrency_real 字段）
       - claim: 重叠结论不许靠"总时间下降"判定，必须三量对照
-        evidence: Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/README.md:216-250（判别法）
+        evidence: Plugins/ops/auto-iteration/cases/002-moe-pipeline/README.md:216-250（判别法）
     verification:
       - protocol: 段间读写集合表（每段 reads/writes）→ 依赖检查 → 若无 RAW 才做三量重叠测量
         artifact: <card>/runs/p4/raw-check-<tag>.json
@@ -419,7 +419,7 @@ entries:
       - id: HP-PLC-2
         claim: pack 函数必须存在且 smoke test 通过（rank/shape/alignment 断言）；缺 pack 函数 = 这条路没做，不许当已验
         check: >-
-          python3 -I -c "import json;d=json.load(open('Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage1-gemm.json'));p=d['ll_path'];assert p['status']!='unmeasured','6D packed 布局缺 pack 函数：pack5 是「没做」，不是「做了没用」——不许假装能测'"
+          python3 -I -c "import json;d=json.load(open('Plugins/ops/auto-iteration/cases/002-moe-pipeline/results/stage1-gemm.json'));p=d['ll_path'];assert p['status']!='unmeasured','6D packed 布局缺 pack 函数：pack5 是「没做」，不是「做了没用」——不许假装能测'"
         snapshot_verdict: FAIL（ll_path.status=unmeasured）→ 6D packed 路径整体被挡
         fail_action: block
       - id: HP-PLC-3
@@ -432,13 +432,13 @@ entries:
     unavailable_evidence:
       - claim: m_grouped_fp8_gemm_nt_masked_ll 要求 b 是 6D packed layout；deepgemm 没有公开的 6D pack 函数 → ll 路径拐点未测定
         evidence: >-
-          Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/README.md:143-157；
+          Plugins/ops/auto-iteration/cases/002-moe-pipeline/README.md:143-157；
           results/stage1-gemm.json（ll_path.status=unmeasured；what_we_tried）
       - claim: 真实形状 N=1408 被 masked 形态直接拒绝（N 必须被 256 整除）——布局/形状契约不匹配时是拒跑，不是慢
         evidence: results/stage1-gemm.json（constraints_found）；README.md:134-141
     supporting_evidence:
       - claim: 不按打包布局走会显著变慢（A 行主序直读比打包慢 20.5–44.1%，hbird 上游口径）
-        evidence: Plugins/ops/skills/op-optimize/references/implementations/registry.yaml:327-328
+        evidence: Plugins/ops/auto-iteration/references/implementations/registry.yaml:327-328
       - claim: pre-shuffle 是硬契约：ck_moe 要求权重先 shuffle 成 [e,nr,kr,w]，不是通用 (E,N,K)
         evidence: registry.yaml:386-389
       - claim: 布局选错导致"默认参数数值错"（max_abs 1.0/263）而不是慢
@@ -545,7 +545,7 @@ entries:
       - claim: 本卡 MoE persistent kernel 实测 +18.6% 慢，路线已删
         evidence: >-
           Plugins/ops/references/method_catalog.md:98,158；
-          Plugins/ops/skills/op-optimize/references/implementations/registry.yaml:117,349-351；
+          Plugins/ops/auto-iteration/references/implementations/registry.yaml:117,349-351；
           Plugins/ops/skills/op-moe-layer-l1/knowledge/refuted_methods.json:9,50-53
 
     supporting_evidence:

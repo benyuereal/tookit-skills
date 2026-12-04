@@ -153,7 +153,7 @@ dir/file/module name (`ls -d <glob>`, `ls <parent> | grep -i <prefix>`) and have
   only fail at runtime. Run the new script once on synthetic input, and exercise both branches of any
   tool-availability fallback before declaring it verified.
 - **A search-replace family pattern over-reaches; bound it and re-grep.** A rule for the token
-  `op-optimize` rewrote the longer *skill name* that shares the stem and turned a run path into
+  `auto-iteration` rewrote the longer *skill name* that shares the stem and turned a run path into
   `<path>.yaml/<subpath>`. Add boundaries / negative look-ahead (`(?<![-A-Za-z])tok(?!ization)`), then
   grep the touched files for the intended token; a zero-hit or a mangled path proves the over-reach.
 - **Re-read the changed hunks once the automations finish** (the tool reports its diff) — a

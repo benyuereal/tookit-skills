@@ -23,7 +23,7 @@
 
 ## 沉淀 / 知识库（用户态，重要）
 
-- 沉淀写**用户知识库** `~/.config/dcu-toolkit/kb/`：`op-opt/` 算子优化台账由 `op-optimize` 工作流收尾的
+- 沉淀写**用户知识库** `~/.config/dcu-toolkit/kb/`：`op-opt/` 算子优化台账由 `auto-iteration` 工作流收尾的
   `op-distill` 节点自动写入（`dcu_distill.py` 生成台账 + 证据 JSON）；`issue/` 故障记录、`solution/` 部署方案卡片
   **暂无自动节点**，链路收尾时按包内 `data/kb/README.md` 的约定人工补写（模板见 `data/kb/templates/`）。
 - **不要往 skill 树里写沉淀**：`<skills根>/` 与 `<skills根>/_dcu-toolkit-shared/` 是厂商内容，重装/升级以包内版本为准。
@@ -44,8 +44,8 @@
 | CUDA→HIP 移植 / kernel 开发 / Triton | dcu-cuda-hip-port、dcu-kernel-dev、dcu-triton-kernels、dcu-kernelwiki | operators |
 | 故障排查 / 精度 / crash / hang | dcu-vmfault-coredump、debug-cuda-crash、debug-distributed-hang、dcu-vllm-precision、dcu-train-precision | troubleshooting |
 | 工程实践 / CI / 代码规范 / cookbook | ci-workflow-guide、env-var-conventions、cookbook-*、model-pr-* | engineering |
-| **算子优化（做优化、跑实验、写候选）** | **`op-optimize`（唯一入口，见下）** | ops |
-| 算子卡查询 / 某算子有几种实现 / 哪个档位用哪个 | op-sparse-mla、op-moe-w8a8、op-gemm-fp8、op-moe-align-permute、op-moe-topk-gating（先取卡内事实 → 再回 op-optimize 跑闭环，卡不替代入口） | ops |
+| **算子优化（做优化、跑实验、写候选）** | **`auto-iteration`（唯一入口，见下）** | ops |
+| 算子卡查询 / 某算子有几种实现 / 哪个档位用哪个 | op-sparse-mla、op-moe-w8a8、op-gemm-fp8、op-moe-align-permute、op-moe-topk-gating（先取卡内事实 → 再回 auto-iteration 跑闭环，卡不替代入口） | ops |
 | **引擎级源码改动** / indexer 打分精度降级 / fp8 KV 直读删 gather / sglang 换 kernel / FlashMLA 加布局实例 | **`op-source-patch`**（两条已落地配方见 `op-source-patch:references/engine-recipes.yaml`）；算子选型回 op-sparse-mla | ops |
 | 契约与门禁 / 计时口径 / PMC 归因 / 天花板推算 | op-contract、op-bench、op-gate、op-profiling、op-roofline | ops |
 | HIP 编译调优 / 手写 HIP 慢但数值对 | op-hip-compile | ops |
@@ -53,10 +53,10 @@
 
 ### 算子优化怎么起手（唯一入口）
 
-**做算子优化只需记一个名字：`op-optimize`。** 其它 op-* 都是它内部会调的零件。
+**做算子优化只需记一个名字：`auto-iteration`。** 其它 op-* 都是它内部会调的零件。
 
 ```
-op-optimize（入口：定口径 → 复现基线 → 定位瓶颈 → 列候选 → 单实验 → 记账）
+auto-iteration（入口：定口径 → 复现基线 → 定位瓶颈 → 列候选 → 单实验 → 记账）
    ├─ 这个算子有现成卡吗？  → 先读 op-<算子名> 卡取形状/流量事实，再回本循环执行
    ├─ 该用什么语言？        → scripts/lang_select.py（读 roofline 数字，不靠习惯）
    ├─ 天花板/地板在哪？      → op-roofline / scripts/floor.py

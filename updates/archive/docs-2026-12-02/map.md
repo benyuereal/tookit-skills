@@ -42,7 +42,7 @@ flowchart TD
     subgraph L4["共享层"]
         D1["data/ops/"]
         D2["scripts/ ×16"]
-        D3["Plugins/ops/skills/op-optimize/references/"]
+        D3["Plugins/ops/auto-iteration/references/"]
         D4["docs/"]
     end
 
@@ -112,7 +112,7 @@ flowchart TD
 | 共享 | `data/ops/registry.json` | 7 条实现卡状态 |
 | 共享 | `data/ops/libraries-registry.yaml` | 21 个库（20 canonical + 2 removed） |
 | 共享 | `scripts/` | 16 个 .py |
-| 共享 | `Plugins/ops/skills/op-optimize/references/` | surfaces（11）/ scenarios（6）/ failure-taxonomy / overlap-admissibility |
+| 共享 | `Plugins/ops/auto-iteration/references/` | surfaces（11）/ scenarios（6）/ failure-taxonomy / overlap-admissibility |
 | 共享 | `docs/` | 6 个 .md |
 | 门禁 | `skill_lint.py` | SK001–SK010 |
 | 门禁 | `Plugins/ops/op-atlas/validate.py` | E0–E26（**E20 未使用，见 §四**） |
@@ -187,12 +187,12 @@ flowchart TD
 | 2 | 按 `Plugins/ops/skills/op-contract/SKILL.md` 写 `contract.yaml` | 判据与容差 |
 | 3 | `python3 -I scripts/opbench.py` | median / MAD / clock_mhz / ts |
 | 4 | `python3 -I scripts/opverify.py` | 四道门（身份/正确性/不变量/A-B） |
-| 5 | `python3 -I Plugins/ops/skills/op-optimize/loop.py -C <卡> enumerate --scenario <s>` | 攻击面清单 |
+| 5 | `python3 -I Plugins/ops/auto-iteration/loop.py -C <卡> enumerate --scenario <s>` | 攻击面清单 |
 | 6 | `loop.py run` | `runs/loop/*.jsonl` |
 | 7 | `loop.py verify --tag <id>` | 跑 `done_when`，rc=0 才 adopted |
 | 8 | `loop.py direction-refuted` / `loop.py stalled` | refuted 计方向预算；stalled 不计、可作父代 |
 | 9 | `<卡>/ledger.md` | 证据叙述 |
-| 10 | `Plugins/ops/skills/op-optimize/cases/<n>-<name>/results/*.json` | 可复跑证据 |
+| 10 | `Plugins/ops/auto-iteration/cases/<n>-<name>/results/*.json` | 可复跑证据 |
 | 11 | 卡片 `last_verdict.evidence` | sha256 指纹，E25 校验 |
 
 ### 2.3 编排：5 个 workflow 的主链

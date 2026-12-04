@@ -270,7 +270,7 @@ class Checks:
     def __init__(self, root):
         self.root = pathlib.Path(root).resolve()
         self.skills = self.root / "Plugins" / "ops" / "skills"
-        self.runs = self.root / "runs" / "op-optimize"
+        self.runs = self.root / "runs" / "auto-iteration"
         self.scripts = self.root / "scripts"
 
     # ------------------------------------------------------------ 基础设施
@@ -375,7 +375,7 @@ class Checks:
 
     def check_budget(self, card_list):
         probs = []
-        loop = self.skills / "op-optimize" / "loop.py"
+        loop = self.skills / "auto-iteration" / "loop.py"
         for card in card_list:
             if not (card / "candidates.yaml").exists():
                 continue
@@ -387,7 +387,7 @@ class Checks:
         return probs
 
     def check_result_shape(self):
-        """节点交付件 runs/op-optimize/<run>/<node>/result.json 至少能回溯 node/op/fingerprint。"""
+        """节点交付件 runs/auto-iteration/<run>/<node>/result.json 至少能回溯 node/op/fingerprint。"""
         probs = []
         for rj in sorted(self.runs.glob("*/*/result.json")):
             rel = self._rel(rj)

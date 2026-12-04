@@ -3,7 +3,7 @@
 """诊断终点 → 决策起点的映射必须存在且完整。
 
 背景（v5.1 §五）：attribution.md 的五个 dominant（hbm / l2-miss / lds-conflict /
-vgpr-spill / issue-stall）在 op-optimize/ 和 scripts/ 全目录 grep **零命中**。
+vgpr-spill / issue-stall）在 auto-iteration/ 和 scripts/ 全目录 grep **零命中**。
 也就是说 agent 得出「主导瓶颈是 L2 miss」之后，**没有任何机检路径**把它翻译成
 「该试哪条 surface」——它只能靠 LLM 自由发挥，而方向预算、refuted 拒跑、
 动作类约束**全挂在 surface id 上**。这一步一自由发挥，后面所有约束都绕过。
@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-REF = REPO / "Plugins/ops/skills/op-optimize/references"
+REF = REPO / "Plugins/ops/auto-iteration/references"
 
 DOMINANTS = {"hbm", "l2-miss", "lds-conflict", "vgpr-spill", "issue-stall"}
 

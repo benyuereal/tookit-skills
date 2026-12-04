@@ -64,7 +64,7 @@ agent 只能靠试 —— 试错成本是分钟级，而它的时间盒是 20 �
 `t_actual_us: 320.5` —— 数字是真的，但**你没法在今天重跑它**，因为 `skills/` 下没有这个目录。
 
 `moe-pipeline-fusion` 更典型：它的证据在
-`Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage2b-ladder.json` ——
+`Plugins/ops/auto-iteration/cases/002-moe-pipeline/results/stage2b-ladder.json` ——
 那是**一份人工实验记录**，不是一张能跑 20 分钟出数的卡。
 
 **⇒ `measured` 应该拆成 `evidence`（量过没）与 `runnable`（能跑没）两个字段。**

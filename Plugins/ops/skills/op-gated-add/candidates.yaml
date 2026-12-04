@@ -37,4 +37,4 @@ candidates:
   expect_confidence: low
   expect_basis: calibration-only：baseline 是 correctness_only 的参考实现，loop.py 只接受它作校准（CALIBRATION_ONLY），不计收益；未实测，给不出数值
 refuted: []
-note: 由 op_bootstrap 生成。真实候选请按 op-optimize 的方向预算补进 candidates；baseline-ref 只用于校准。
+note: 由 op_bootstrap 生成。真实候选请按 auto-iteration 的方向预算补进 candidates；baseline-ref 只用于校准。

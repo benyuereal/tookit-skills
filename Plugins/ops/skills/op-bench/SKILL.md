@@ -37,7 +37,7 @@ kind: knowledge
 > 否则两个"kernel 一样快"的实现会差 2×。
 >
 > **做法**：① 输出 buffer 按 (M, device) 缓存复用（调用方约定好）；② Triton 用预绑定 launcher；
-> ③ 小 M 时先量 `launch_us / t_actual`，> 0.3 就别再优化 kernel（见 `op-optimize` §5.1 第 4 步）。
+> ③ 小 M 时先量 `launch_us / t_actual`，> 0.3 就别再优化 kernel（见 `auto-iteration` §5.1 第 4 步）。
 > 细节与三臂完整数据：[`references/launch-bound.md`](references/launch-bound.md)。
 
 ## 二、六条判据（每条都对应一次真实误判）

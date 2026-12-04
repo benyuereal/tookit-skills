@@ -68,7 +68,7 @@ REPO = Path(__file__).resolve().parents[1]
 SKILLS = REPO / "Plugins" / "ops" / "skills"
 ENGINE = REPO / "Plugins" / "ops" / "engine"
 LOOP = ENGINE / "loop.py"
-SURFACES = SKILLS / "op-optimize" / "references" / "surfaces.yaml"
+SURFACES = SKILLS / "auto-iteration" / "references" / "surfaces.yaml"
 
 #: 「新账本记录」的时间界。取审计成文日 2026-12-04（`dcb2ab8`，07:49 +08:00）。
 #: 用日期而不是精确时刻：当天 00:37 起的 5 条记录也算「契约之后的新记录」，
@@ -625,7 +625,7 @@ def check_surfaces_and_source() -> Result:
     return Result("缺失3-4", "surfaces level + 候选 source", "PASS" if ok else "FAIL",
                   detail, crit,
                   "原文两条判据合并成一行输出。检查对象：\n"
-                  "     · `surfaces.yaml` 取 `Plugins/ops/skills/op-optimize/references/surfaces.yaml`\n"
+                  "     · `surfaces.yaml` 取 `Plugins/ops/auto-iteration/references/surfaces.yaml`\n"
                   "       （17 条；op-atlas 的 `bottleneck-surfaces.yaml` 是瓶颈表，不是手法表，\n"
                   "       不在本判据范围内）；\n"
                   "     · 候选取 `Plugins/ops/skills/*/candidates.yaml` 的 `candidates`，\n"

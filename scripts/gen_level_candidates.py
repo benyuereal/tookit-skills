@@ -39,7 +39,7 @@ from pathlib import Path
 import yaml
 
 _REPO = Path(__file__).resolve().parents[1]
-_SURFACES = _REPO / "Plugins/ops/skills/op-optimize/references/surfaces.yaml"
+_SURFACES = _REPO / "Plugins/ops/auto-iteration/references/surfaces.yaml"
 
 LEVELS = ("P1", "P2", "P3", "P4")
 
@@ -142,7 +142,7 @@ def _candidate_of(surface: dict) -> dict:
     }
 
 
-_P4_CATALOG = _REPO / "Plugins/ops/skills/op-optimize/references/p4-algorithmic.yaml"
+_P4_CATALOG = _REPO / "Plugins/ops/auto-iteration/references/p4-algorithmic.yaml"
 
 #: 算子族 → 适用哪些 P4 pattern（`applies_to` 里出现该族就适用）。
 _OP_FAMILY_HINTS = {

@@ -12,7 +12,7 @@ kind: card
 ## 闭环（必读）
 
 本卡只提供该算子的形状、字节数与既有事实，**不承担实验流程**。
-做优化请回到入口 skill `op-optimize`，实验只经：
+做优化请回到入口 skill `auto-iteration`，实验只经：
 
     python3 -I <skill根>/Plugins/ops/engine/loop.py -C <卡目录> run <tag>
 
@@ -173,7 +173,7 @@ python3 <repo>/scripts/opcheck.py correctness --contract contract.yaml --shape d
 python3 <repo>/scripts/opcheck.py invariants  --contract contract.yaml --shape decode-m32 --variant tilelang --tilelang-root <repo>/tilelang-hygon
 python3 <repo>/scripts/opcheck.py padding     --contract contract.yaml --shape decode-s128
 # 推进一轮 + 判定（本卡没有 tag 级 A/B 适配器 ⇒ loop.py run 会明确拒绝；候选用上面命令跑完再记账）
-python3 ../op-optimize/loop.py -C . status && python3 ../op-optimize/loop.py -C . queue
+python3 ../auto-iteration/loop.py -C . status && python3 ../auto-iteration/loop.py -C . queue
 python3 ../../../../scripts/opverify.py --contract contract.yaml --run <run目录> --json   # 安装态 scripts/ 在 <skills根>/_dcu-toolkit-shared/scripts/
 # PMC（取 GRBM 最小行做稳态；`hip` 分支驱动裸 .so）；解析照 op-profiling/SKILL.md §六
 HIP_VISIBLE_DEVICES=<idle> hipprof --pmc --pmc-type 3 -o /tmp/x python3 bench/pmc_collect.py hip dev/libsparse_mla_hip_glm.so 128 2048 327680 2

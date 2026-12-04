@@ -17,7 +17,7 @@
 #      不写具体倍数 / 年份 / 作者。需要数字时去本机实测（但本模块默认不跑基准）。
 #
 # 机器可读的消费方：scripts/innovate.py --card <卡>
-# 人读版：Plugins/ops/skills/op-optimize/references/innovation-catalog.md
+# 人读版：Plugins/ops/auto-iteration/references/innovation-catalog.md
 
 version: 1
 updated: '2026-12-03'
@@ -505,7 +505,7 @@ innovations:
     refuted:
       - case: 把 activation checkpointing 套到无反向的推理 kernel 上
         mechanism: "没有可省的激活生命周期，重算只会多算；本仓算子是前向 kernel（layer=kernel）"
-        source: Plugins/ops/op-atlas/cards（layer 字段）+ op-optimize 经验
+        source: Plugins/ops/op-atlas/cards（layer 字段）+ auto-iteration 经验
     exemplars:
       - name: Activation checkpointing（Chen et al. 2016 一类工作）
         note: 经典重计算换显存；本仓无原文
@@ -728,7 +728,7 @@ innovations:
         mechanism: >
           h_q=64 时 NMB=4，字节比 bf16 还多——慢是分块重复读，不是 dtype；
           h16（NMB=1）才反转。
-        source: Plugins/ops/skills/op-optimize/references/candidates.md 反直觉清单
+        source: Plugins/ops/auto-iteration/references/candidates.md 反直觉清单
       - case: Triton 无法把 VGPR 压到 <64（waves_per_eu 恒 79、maxnreg 不支持）
         mechanism: 低精度/资源目标在工具链里不可达时，参数层怎么调都没用
         source: Plugins/ops/skills/op-moe-layer-l1/knowledge/strategy_memory.json

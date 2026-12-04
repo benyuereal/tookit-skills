@@ -6,7 +6,7 @@
 **目录**
 
 - [零、一句话记住这个](#零一句话记住这个)
-- [一、从哪进 —— 唯一入口是 `Plugins/ops/skills/op-optimize`](#一从哪进--唯一入口是-pluginsopsskillsop-optimize)
+- [一、从哪进 —— 唯一入口是 `Plugins/ops/auto-iteration`](#一从哪进--唯一入口是-pluginsopsauto-iteration)
 - [二、怎么驱动 —— 三种用法，按 token 成本排](#二怎么驱动--三种用法按-token-成本排)
 - [三、一个算子从零到有结论 —— 六步](#三一个算子从零到有结论--六步)
 - [四、什么时候该找别的东西](#四什么时候该找别的东西)
@@ -20,13 +20,13 @@
 
 ## 零、一句话记住这个
 
-> **做算子优化，只需要记住一个名字：`op-optimize`。**
+> **做算子优化，只需要记住一个名字：`auto-iteration`。**
 > 其它 `op-*` 都是它内部会调的零件。
 
 如果你的 agent 不知道从哪进，把你的需求这样说就行：
 
 ```
-用 op-optimize 优化 <算子名>
+用 auto-iteration 优化 <算子名>
 ```
 
 它会自己往下走。其它入口（`lang_select` / `advance` / `op_bootstrap`）
@@ -38,20 +38,20 @@
 
 ---
 
-## 一、从哪进 —— 唯一入口是 `Plugins/ops/skills/op-optimize`
+## 一、从哪进 —— 唯一入口是 `Plugins/ops/auto-iteration`
 
 仓库有两个看起来都像「算子优化入口」的东西，**别搞混**：
 
 | | 是什么 | 什么时候用 |
 |---|---|---|
-| `Plugins/ops/skills/op-optimize` | **执行层**：真的跑实验、判显著、落账 | 你要**真的优化一个算子** |
-| `Plugins/dcu-core/skills/dcu-orchestrator/workflows/op-optimize.yaml` | **编排层**：六节点工作流的定义（profile→roofline→constrain→optimize→validate→distill） | 你要**规划一次完整的优化项目** |
+| `Plugins/ops/auto-iteration` | **执行层**：真的跑实验、判显著、落账 | 你要**真的优化一个算子** |
+| `Plugins/dcu-core/skills/dcu-orchestrator/workflows/auto-iteration.yaml` | **编排层**：六节点工作流的定义（profile→roofline→constrain→optimize→validate→distill） | 你要**规划一次完整的优化项目** |
 
-**关系**：orchestrator 的 `op-optimize` 节点里，实际执行的是 `Plugins/ops/skills/op-optimize` 那套。
+**关系**：orchestrator 的 `auto-iteration` 节点里，实际执行的是 `Plugins/ops/auto-iteration` 那套。
 前者管「先做什么后做什么」，后者管「这一步具体怎么跑」。
 
 **别做的事**：不要绕过 orchestrator 直接改 `workflows/*.yaml` 来找新路径；
-也不要绕过 `op-optimize` 直接调 `bench/ab.py`——那样六道门全被跳过。
+也不要绕过 `auto-iteration` 直接调 `bench/ab.py`——那样六道门全被跳过。
 
 ---
 
@@ -63,7 +63,7 @@
 优化 op-norm-act-swiglu，目标 beat lightop
 ```
 
-Claude 会读 `op-optimize` 的 SKILL.md，自己走完六步。**问题是没有退出条件**——
+Claude 会读 `auto-iteration` 的 SKILL.md，自己走完六步。**问题是没有退出条件**——
 它可能一直跑下去，也可能在一轮之后就停。
 
 ### 用法 B · 带退出条件（推荐）
@@ -238,7 +238,7 @@ python3 -I scripts/card_sync.py --check           # 只查（CI 用）
 ### 8.1 子工具速查
 
 ```
-op-optimize（定口径 → 复现基线 → 定位瓶颈 → 列候选 → 单实验 → 记账）
+auto-iteration（定口径 → 复现基线 → 定位瓶颈 → 列候选 → 单实验 → 记账）
    ├─ 该用什么语言？        → python3 -I scripts/lang_select.py --card <卡名>
    ├─ 天花板/地板在哪？      → op-roofline / python3 -I scripts/floor.py
    ├─ PMC 怎么归因？        → op-profiling
@@ -249,9 +249,9 @@ op-optimize（定口径 → 复现基线 → 定位瓶颈 → 列候选 → 单�
 
 ### 8.2 与 `dcu-orchestrator` 的区别
 
-**不要用 `dcu-orchestrator` 的 `op-optimize` 工作流代替它。**
+**不要用 `dcu-orchestrator` 的 `auto-iteration` 工作流代替它。**
 那个是「项目级编排」（profile→roofline→constrain→optimize→validate→distill），
-管的是「先做什么后做什么」；本仓库的 `op-optimize` 是**执行层**，
+管的是「先做什么后做什么」；本仓库的 `auto-iteration` 是**执行层**，
 管「这一步具体怎么跑」。两者不是同一条链，跑起来会各算各的账。
 
 ### 8.3 三条硬规矩的「为什么」
@@ -308,7 +308,7 @@ python3 -I scripts/check_schema_fields.py <文件> --field <新字段名>
 
 | 我要… | 去哪 |
 |---|---|
-| 用这套东西做优化 | **本文件 + `Plugins/ops/skills/op-optimize/SKILL.md`** |
+| 用这套东西做优化 | **本文件 + `Plugins/ops/auto-iteration/SKILL.md`** |
 | 完整用法（三种驱动方式、常见坑） | `docs/operations/HOW-TO-USE.md` |
 | 架构边界（哪些代码属于引擎） | `docs/architecture/ENGINE.md` |
 | 技术债（D1–D11，每条都有机器判据） | `docs/judgment/DEBT.md` |

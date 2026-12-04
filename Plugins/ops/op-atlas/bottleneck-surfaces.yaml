@@ -9,7 +9,7 @@
 #   - 每类至少 1 条 dead_end。**死路比手法值钱**——它是踩过的坑，手法是猜的。
 #   - dead_end 必须写机制（为什么不成立），不能只写「没用」。
 #
-# surfaces 的 id 引用 op-optimize/references/surfaces.yaml 的 11 条，不重复定义。
+# surfaces 的 id 引用 auto-iteration/references/surfaces.yaml 的 11 条，不重复定义。
 
 version: 1
 updated: '2026-11-23'

@@ -2,13 +2,13 @@
 # -*- coding: utf-8 -*-
 """闭环实现唯一性守卫（engine-check 的一条）。
 
-背景：仓库里曾经有三份「算子优化闭环」——ops/op-optimize 的 loop.py、
-dcu-core/dcu-orchestrator 的 op-optimize 工作流、dcu-perf/dcu-op-optimization
+背景：仓库里曾经有三份「算子优化闭环」——ops/auto-iteration 的 loop.py、
+dcu-core/dcu-orchestrator 的 auto-iteration 工作流、dcu-perf/dcu-op-optimization
 的 5 步闭环。三份互相矛盾，用户从任一入口进来看到不同的判定口径。
 
 收敛后的约定：
   - 判定与状态只有一处实现：Plugins/ops/engine/loop.py（M2/M3 迁移后）
-  - 旧路径 Plugins/ops/skills/op-optimize/loop.py 只做 shim 转发，不含实现
+  - 旧路径 Plugins/ops/auto-iteration/loop.py 只做 shim 转发，不含实现
   - 方向预算常量（MAX_DIRECTION_REFUTES / MAX_IMPL_FAILS）只允许在 engine 版定义
   - 其他位置只能「路由到它」，不能自己定义一套
 
@@ -20,12 +20,12 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-LOOP_DIR = REPO / "Plugins/ops/skills/op-optimize"
+LOOP_DIR = REPO / "Plugins/ops/auto-iteration"
 
 # 冻结的存量重复：{相对路径: 迁移说明}。
 # 清掉一处就从这里删一行；不要往里加新条目。
 KNOWN_DUPLICATES = {
-    "Plugins/dcu-core/skills/dcu-orchestrator/workflows/op-optimize.yaml":
+    "Plugins/dcu-core/skills/dcu-orchestrator/workflows/auto-iteration.yaml":
         "六节点闭环；应收敛为 profile→roofline→op-loop→distill 四节点",
     "Plugins/dcu-perf/skills/dcu-op-optimization/SKILL.md":
         "自带「标准 5 步闭环」；应降为纯路由 + references/casebook.md",
@@ -45,8 +45,8 @@ LOOP_DEFINITION_RE = re.compile(
 
 
 def _declares_itself_the_only_loop(text):
-    """该文档是否明确声明「闭环以 ops/op-optimize 为准」——若是，它只是路由。"""
-    return bool(re.search(r"ops/op-optimize|op-optimize/loop\.py", text))
+    """该文档是否明确声明「闭环以 ops/auto-iteration 为准」——若是，它只是路由。"""
+    return bool(re.search(r"ops/auto-iteration|auto-iteration/loop\.py", text))
 
 
 def _py_files():
@@ -94,7 +94,7 @@ def _shim_impl_violations(text):
 
 class TestLoopUniqueness(unittest.TestCase):
     def test_budget_constants_defined_in_exactly_one_place(self):
-        """方向预算常量只允许在 engine/loop.py 定义（原 op-optimize/loop.py 已迁走）。"""
+        """方向预算常量只允许在 engine/loop.py 定义（原 auto-iteration/loop.py 已迁走）。"""
         hits = []
         for p in _py_files():
             try:
@@ -127,7 +127,7 @@ class TestLoopUniqueness(unittest.TestCase):
                 found.append(rel)
         self.assertEqual(
             found, [],
-            "出现了新的闭环定义（应改为路由到 ops/op-optimize）：\n" + "\n".join(found))
+            "出现了新的闭环定义（应改为路由到 ops/auto-iteration）：\n" + "\n".join(found))
 
     def test_frozen_duplicates_still_exist(self):
         """冻结清单必须指向真实文件；文件被删就该把条目也删掉。"""
@@ -142,8 +142,8 @@ class TestEngineMigration(unittest.TestCase):
     """ENGINE 迁移（M2+M3）的守卫。
 
     背景：loop.py 有 1942 行、12 个子命令，被另一个插件
-    （dcu-core/dcu-orchestrator/tasks/op-optimize.yaml）引用。
-    它已经是「调度引擎」而不是 op-optimize 这个 skill 的实现细节，
+    （dcu-core/dcu-orchestrator/tasks/auto-iteration.yaml）引用。
+    它已经是「调度引擎」而不是 auto-iteration 这个 skill 的实现细节，
     物理位置迁到 Plugins/ops/engine/，旧路径保留 shim。
 
     本测试守四条：
@@ -156,7 +156,7 @@ class TestEngineMigration(unittest.TestCase):
     # parents[1] = Plugins/ops（parents[3] 是仓库根，会算错）
     _OPS = Path(__file__).resolve().parents[1]
     ENGINE = _OPS / "engine" / "loop.py"
-    SHIM = _OPS / "skills" / "op-optimize" / "loop.py"
+    SHIM = _OPS / "auto-iteration" / "loop.py"
 
     def test_shim_has_no_implementation(self):
         txt = self.SHIM.read_text(encoding="utf-8")

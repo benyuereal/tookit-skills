@@ -9,7 +9,7 @@
          → 不跑 surfaces 的 check（没有证据）
          → 直接列候选 → 改代码 → 凭感觉说「快了」
 
-这正是 op-optimize/SKILL.md 自己批评的「把闭环换成手搓」。
+这正是 auto-iteration/SKILL.md 自己批评的「把闭环换成手搓」。
 
 本测试守三件事：
   A. 缺 bottleneck 块 → 拒跑
@@ -94,10 +94,10 @@ class TestBottleneckGate(unittest.TestCase):
     def test_bound_map_covers_all_six_classes(self):
         """bound-to-class.yaml 必须覆盖 surfaces.yaml 里的全部 6 个 class。"""
         import yaml
-        b2c = yaml.safe_load((REPO / "Plugins/ops/skills/op-optimize/references"
+        b2c = yaml.safe_load((REPO / "Plugins/ops/auto-iteration/references"
                               / "bound-to-class.yaml").read_text(encoding="utf-8"))
         declared = set((b2c.get("class_members") or {}).keys())
-        sur = yaml.safe_load((REPO / "Plugins/ops/skills/op-optimize/references"
+        sur = yaml.safe_load((REPO / "Plugins/ops/auto-iteration/references"
                               / "surfaces.yaml").read_text(encoding="utf-8"))
         real = {s.get("class") for s in sur if isinstance(s, dict)}
         self.assertEqual(declared, real,
@@ -127,7 +127,7 @@ class TestIsaPolicySurfaces(unittest.TestCase):
 
     def test_dead_end_isa_surfaces_exist(self):
         import yaml
-        p = REPO / "Plugins/ops/skills/op-optimize/references/surfaces.yaml"
+        p = REPO / "Plugins/ops/auto-iteration/references/surfaces.yaml"
         sur = yaml.safe_load(p.read_text(encoding="utf-8"))
         by_id = {s["id"]: s for s in sur if isinstance(s, dict)}
         # verdict 有两种合法值：
@@ -154,7 +154,7 @@ class TestIsaPolicySurfaces(unittest.TestCase):
         import re
         import yaml
         repo = REPO
-        sur = yaml.safe_load((repo / "Plugins/ops/skills/op-optimize/references"
+        sur = yaml.safe_load((repo / "Plugins/ops/auto-iteration/references"
                               / "surfaces.yaml").read_text(encoding="utf-8"))
         bad = []
         for s in sur:

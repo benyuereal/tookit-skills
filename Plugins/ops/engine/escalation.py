@@ -58,7 +58,7 @@ from __future__ import annotations
 #        · FlashAttention —— 流式分块，不物化 N×N，边算边归约
 #        · Mega / MegaMoE —— mega-kernel 融合 + 异步拷贝双缓冲 + expert 流水
 #        · mHC —— 混合融进相邻算子 epilogue，消掉一次残差往返
-#      目录：`skills/op-optimize/references/p4-algorithmic.yaml`
+#      目录：`auto-iteration/references/p4-algorithmic.yaml`
 #
 #   ② **语言轴**（实现层）：triton → tilelang → hip → asm
 #      目录：`skills/op-hip-compile/references/build-recipes.md`
@@ -479,7 +479,7 @@ def _surfaces() -> list:
     global _SURFACES_CACHE
     if _SURFACES_CACHE is not None:
         return _SURFACES_CACHE
-    p = (Path(__file__).resolve().parents[1] / "skills" / "op-optimize"
+    p = (Path(__file__).resolve().parents[1] / "auto-iteration"
          / "references" / "surfaces.yaml")
     try:
         import yaml
@@ -541,7 +541,7 @@ def _bound_to_class() -> dict:
     global _BOUND_TO_CLASS_CACHE
     if _BOUND_TO_CLASS_CACHE is not None:
         return _BOUND_TO_CLASS_CACHE
-    p = (Path(__file__).resolve().parents[1] / "skills" / "op-optimize"
+    p = (Path(__file__).resolve().parents[1] / "auto-iteration"
          / "references" / "bound-to-class.yaml")
     try:
         import yaml

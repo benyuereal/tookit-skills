@@ -14,7 +14,7 @@ install.sh 的清单式同步已保证「用户新增的文件不会被删、本
 
 | 目录 | 内容 | 谁写入 |
 |---|---|---|
-| `kb/op-opt/` | 算子优化台账：算子 / shape / 前后数字 / 加速比 / 正确性 / 环境指纹 / 证据路径 | 自动：`op-optimize` 工作流收尾 `op-distill` 节点（`dcu_distill.py` 生成台账 + 证据 JSON） |
+| `kb/op-opt/` | 算子优化台账：算子 / shape / 前后数字 / 加速比 / 正确性 / 环境指纹 / 证据路径 | 自动：`auto-iteration` 工作流收尾 `op-distill` 节点（`dcu_distill.py` 生成台账 + 证据 JSON） |
 | `kb/issue/` | 故障排查记录（现象、环境、过程、根因、解法、复现条件） | 人工：`fault-triage` 链路收尾（`fault-fix` 通过后）按 `templates/issue-record-template.md` 补写；暂无自动节点 |
 | `kb/solution/` | 部署方案卡片（硬件/软件栈/调优参数/性能/适用边界/已知问题） | 人工：`model-deploy` 链路收尾（`deploy-verify` 通过后）按 `templates/product-card-template.md` 补写；暂无自动节点 |
 
@@ -25,7 +25,7 @@ install.sh 的清单式同步已保证「用户新增的文件不会被删、本
 1. 每条事实带来源：`source`（命令/产物路径）+ `verified_on`（日期 + 设备 + gfx + DTK）。
    不确定的标 `status: unverified`，不得写成结论腔。
 2. 数字必须可回溯：写进台账的每个数字要能回到 evidence 文件（如
-   `runs/op-optimize/validate/result.json`）的字段或命名的 profiling 证据。
+   `runs/auto-iteration/validate/result.json`）的字段或命名的 profiling 证据。
 3. 性能数字标 `[历史数据，随硬件/DTK/版本变化]`，优先给相对倍数/百分比；
    **数字不进可复用事实条目**（事实条目只留方法与架构结论）。
 4. 脱敏红线见 `docs/judgment/STANDARDS.md`：零内网地址、零真实凭证、设备号占位化。

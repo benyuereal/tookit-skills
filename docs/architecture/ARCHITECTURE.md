@@ -28,7 +28,7 @@
 
 | 层 | 职责 | 我们对应什么 | 不变量 |
 |---|---|---|---|
-| **Skill**（聪明地做）| 流程知识、判断规则、步骤依赖 | 169 个 `SKILL.md`（`op-optimize` 主入口）+ `CLAUDE.md` | `name` 必须 == 目录名；`description` 写用户口语 |
+| **Skill**（聪明地做）| 流程知识、判断规则、步骤依赖 | 169 个 `SKILL.md`（`auto-iteration` 主入口）+ `CLAUDE.md` | `name` 必须 == 目录名；`description` 写用户口语 |
 | **脚本**（可信地做）| 输入输出确定、结果必须可信 | `engine/loop.py`（六道门）+ 88 个 `scripts/` | 测量只能走 `loop.py run`；判定只有一份实现 |
 | **Hook**（必须做）| 生命周期触发，100% 确定性 | `Plugins/ops/hooks/`（SessionStart + PreToolUse）| 提示词是请求，Hook 才是保证 |
 
@@ -56,7 +56,7 @@
 
 | 入口 | 谁用 | 怎么进 | 它负责什么 |
 |---|---|---|---|
-| **`op-optimize`** | 人 / Agent | `Plugins/ops/skills/op-optimize/SKILL.md`（`CLAUDE.md` 指定的唯一入口） | 六步循环：定口径 → 复现基线 → 定位瓶颈 → 列候选 → 单实验 → 记账 |
+| **`auto-iteration`** | 人 / Agent | `Plugins/ops/auto-iteration/SKILL.md`（`CLAUDE.md` 指定的唯一入口） | 六步循环：定口径 → 复现基线 → 定位瓶颈 → 列候选 → 单实验 → 记账 |
 | **opbench 三臂** | 评测方 | `toolkit-opbench/harness/arms/{a,c,skillhub}.py`（评测仓，与本仓同级） | 在题面逐字相同的前提下，比较 A 裸 CC / C toolkit-skills / D SkillHub 的增益 |
 | **引擎 CLI** | 人 / 脚本 / CI | `Plugins/ops/engine/loop.py`、`iterate.py`、`scripts/advance.py` | 真正跑实验、判显著、落账、晋升基线与评分 |
 
@@ -91,7 +91,7 @@ python3 -I scripts/card_sync.py --check
 ```mermaid
 flowchart TB
   subgraph ENTRY["使用入口"]
-    OP["op-optimize / SKILL.md<br/>唯一入口：六步循环"]
+    OP["auto-iteration / SKILL.md<br/>唯一入口：六步循环"]
     OB["opbench 三臂 A / C / D<br/>A 裸 CC · C toolkit-skills<br/>D SkillHub（opb_d）"]
     LAUNCH["harness/launch_arms.sh<br/>并行起臂 · 挑空闲卡<br/>默认 --arms A,C,D"]
     CLI["引擎 CLI<br/>loop.py · iterate.py"]
@@ -285,7 +285,7 @@ tookit-skills/
 | 7 | `measure_mode` 是独立前置门，不能折进显著性检验 | `judge()` 只判噪声（MAD），判不了偏差；`measure_mode` 单独拦 | `scripts/measure_mode.py` 文件头 |
 | 8 | 缺五元组 = 不可比较 = 拒收 | `caliber.py` 只认指纹；`compare_bench.py` 非零退出 | `engine/caliber.py`；`scripts/compare_bench.py` |
 | 9 | `claim` 五项：口径可 claim / 可复现 / 实现可定位 / 环境已冻结 / 有精度证据 | `loop.py::CLAIM_CHECKS`，任一项 FAIL 即 FAIL | `engine/loop.py` §claim |
-| 10 | 完成判定由外部命令裁决，不由模型口述 | `done_when` 返回 0 才允许 `adopted`；否则 rc=2 | `Plugins/ops/skills/op-optimize/SKILL.md` §七；`loop.py::cmd_verify` |
+| 10 | 完成判定由外部命令裁决，不由模型口述 | `done_when` 返回 0 才允许 `adopted`；否则 rc=2 | `Plugins/ops/auto-iteration/SKILL.md` §七；`loop.py::cmd_verify` |
 | 11 | judge 生成/校准失败必须 fail-closed | `judge.py` 生成不出 → `rc=2`，且不写 `tolerance.json` | `engine/judge.py` 文件头；`engine/JUDGE-CONTRACT.md` |
 | 12 | `run` 永不拒绝，`claim` 才拦 | 约束面是断言面：探索实验可跑，但没过的记录不能升级成结论 | `loop.py::claim_gate` 注释 |
 | 13 | 索引必须与真相源一致 | `op-atlas/validate.py` E1–E8；CI 里 `sync_index.py --check` + `gen_gaps.py --check` | `docs/architecture/ENGINE.md`；`.github/workflows/ci.yml` |

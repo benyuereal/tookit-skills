@@ -456,7 +456,7 @@ python3 -m pytest Plugins/ops -q -p no:cacheprovider
 cd /tmp && dccobjdump --inputs=extop_gfx938.co --target=gfx938 --recompile
 /opt/dtk/llvm/bin/llvm-readelf --notes /opt/dtk/lib/hipblaslt/library_bw_nmz/Kernels.so-000-gfx938.hsaco
 hipcc --save-temps --offload-arch=gfx938 --genco k.hip -o k.hsaco
-python3 -I Plugins/ops/skills/op-optimize/loop.py -C Plugins/ops/skills/op-rmsnorm-fused status
+python3 -I Plugins/ops/auto-iteration/loop.py -C Plugins/ops/skills/op-rmsnorm-fused status
 python3 -I Plugins/ops/skills/op-roofline/derive.py --list   # 只有 2 个模型
 ```
 

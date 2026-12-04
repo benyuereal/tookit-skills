@@ -10,7 +10,7 @@ Claude Code 只自动读取 **cwd 及其祖先目录** 的 CLAUDE.md / AGENTS.md
 只读了算子卡、直接手搓测量，`engine/loop.py` 一次没跑：**入口没暴露**。
 
 SessionStart 是官方机制：插件加载时执行本脚本，把 additionalContext
-塞进模型上下文。这样无论模型从哪个文件开始读，"必须走 op-optimize →
+塞进模型上下文。这样无论模型从哪个文件开始读，"必须走 auto-iteration →
 engine/loop.py" 这条规则都在它的上下文里。
 
 ## 输出协议

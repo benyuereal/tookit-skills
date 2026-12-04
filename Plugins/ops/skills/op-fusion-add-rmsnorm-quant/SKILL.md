@@ -1,6 +1,6 @@
 ---
 name: op-fusion-add-rmsnorm-quant
-description: "残差相加 + RMSNorm + 动态 int8 量化三合一。输入 x/residual [M,H] 与 w[H]，输出 y(int8)/y_scale/res_out。用途：省掉 norm 输出先写出去再读回来量化的中间态。触发场景：MLP 前段残差+归一化后紧接量化。不适用：per-channel 量化。闭环：本卡只给知识与形状事实，做优化必须走 op-optimize 的 loop.py。"
+description: "残差相加 + RMSNorm + 动态 int8 量化三合一。输入 x/residual [M,H] 与 w[H]，输出 y(int8)/y_scale/res_out。用途：省掉 norm 输出先写出去再读回来量化的中间态。触发场景：MLP 前段残差+归一化后紧接量化。不适用：per-channel 量化。闭环：本卡只给知识与形状事实，做优化必须走 auto-iteration 的 loop.py。"
 ---
 
 # op-fusion-add-rmsnorm-quant
@@ -8,7 +8,7 @@ description: "残差相加 + RMSNorm + 动态 int8 量化三合一。输入 x/re
 ## 闭环（必读）
 
 本卡只提供该算子的形状、字节数与既有事实，**不承担实验流程**。
-做优化请回到入口 skill `op-optimize`，实验只经 `loop.py run`。
+做优化请回到入口 skill `auto-iteration`，实验只经 `loop.py run`。
 
 ## 关键语义不变量（都写进 contract.yaml）
 

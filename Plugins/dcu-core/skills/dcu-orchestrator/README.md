@@ -14,7 +14,7 @@
 | `scripts/dcu_distill.py` | 把 run 产物转成知识库台账 / 证据 JSON / 晋升提案（确定性，不推断数字）；仅标准库 |
 | `scripts/kbq.py` | 用户知识库（`kb/`）的索引与检索：`index` 列条目 + 五段合规性，`search <kw>` 按段标注命中；只读不建索引文件；仅标准库 |
 | `scripts/workflow_state.py` | 工作流状态文件：`init` / `mark` / `inspect` / **`resume`** / `verify` / `finish`。`resume` 算断点续跑计划（哪些不重跑、哪些要重做、下一个是谁），只读不改 |
-| `workflows/*.yaml` | 内置 5 条工作流：fault-triage / infer-optimize / model-deploy / op-optimize / research-baseline（详见 SKILL.md 第五节） |
+| `workflows/*.yaml` | 内置 5 条工作流：fault-triage / infer-optimize / model-deploy / auto-iteration / research-baseline（详见 SKILL.md 第五节） |
 | `tasks/env-check.yaml` | 任务：环境指纹探测（probe） |
 | `tasks/baseline.yaml` | 任务：基准测量（normal，serving 指纹） |
 | `tasks/quantize.yaml` | 任务：量化/精度写回（gate，需审批） |
@@ -27,7 +27,7 @@
 | `tasks/op-profile.yaml` | 任务：profile 热点采集（probe） |
 | `tasks/op-roofline.yaml` | 任务：瓶颈判定与理论天花板（normal，ceiling + 地板达成率） |
 | `tasks/op-constrain.yaml` | 任务：合法改动集合与硬件约束（normal，允许动作 + 可否证候选） |
-| `tasks/op-optimize.yaml` | 任务：算子/kernel 优化改动（gate，需审批） |
+| `tasks/auto-iteration.yaml` | 任务：算子/kernel 优化改动（gate，需审批） |
 | `tasks/op-validate.yaml` | 任务：端到端 A/B 判定（normal，opverify 三闸四档） |
 | `tasks/op-distill.yaml` | 任务：优化成果沉淀到用户知识库（gate，需审批：台账 + 候选事实 + 晋升提案） |
 | `README.md` | 本文件：契约文档与用法 |
@@ -69,12 +69,12 @@
 | fault-collect | fault-triage | probe | + fault_type/key_error | auto | continue |
 | fault-locate | fault-triage | normal | + root_cause/confidence | auto | continue |
 | fault-fix | fault-triage | gate | + fix_action/retest | ask | rollback |
-| op-profile | op-optimize | probe | + profiler/top_kernel/top_ratio | auto | continue |
-| op-roofline | op-optimize | normal | + op/shapes/cost_bound/ceiling_us/floor_attainment | auto | exit |
-| op-constrain | op-optimize | normal | + op/shapes/verdict/allowed_actions/candidates | auto | continue |
-| op-optimize | op-optimize | gate | + change_path/diff_summary/correctness | ask | rollback |
-| op-validate | op-optimize | normal | + measured_ms/baseline_ms/gain/floor_attainment/verdict/invariants/accuracy | auto | exit |
-| op-distill | op-optimize | gate | + op/gfx/source_run/gain/status | ask | continue |
+| op-profile | auto-iteration | probe | + profiler/top_kernel/top_ratio | auto | continue |
+| op-roofline | auto-iteration | normal | + op/shapes/cost_bound/ceiling_us/floor_attainment | auto | exit |
+| op-constrain | auto-iteration | normal | + op/shapes/verdict/allowed_actions/candidates | auto | continue |
+| auto-iteration | auto-iteration | gate | + change_path/diff_summary/correctness | ask | rollback |
+| op-validate | auto-iteration | normal | + measured_ms/baseline_ms/gain/floor_attainment/verdict/invariants/accuracy | auto | exit |
+| op-distill | auto-iteration | gate | + op/gfx/source_run/gain/status | ask | continue |
 ## 工作流契约（workflows/*.yaml）
 
 顶层：
@@ -115,7 +115,7 @@ python3 scripts/kbq.py search 口径 频率档          # 检索，命中处标�
 python3 scripts/kbq.py search barrier --json       # 机器可读（--json 前后都能写）
 
 # 断点续跑：中断（kill / 关机 / 换会话）之后先跑这个，再决定做什么
-python3 scripts/workflow_state.py resume --run-dir runs/op-optimize/2026-10-28-xxx
+python3 scripts/workflow_state.py resume --run-dir runs/auto-iteration/2026-10-28-xxx
 python3 scripts/workflow_state.py resume --run-dir ... --json   # 机器可读，无活可干时 rc=1
 ```
 

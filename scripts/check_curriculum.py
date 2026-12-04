@@ -31,8 +31,8 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-SURFACES = REPO / "Plugins/ops/skills/op-optimize/references/surfaces.yaml"
-CURRICULUM = REPO / "Plugins/ops/skills/op-optimize/references/curriculum.yaml"
+SURFACES = REPO / "Plugins/ops/auto-iteration/references/surfaces.yaml"
+CURRICULUM = REPO / "Plugins/ops/auto-iteration/references/curriculum.yaml"
 
 LAYER_ORDER = ["M0", "M1", "M2", "M3"]
 

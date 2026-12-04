@@ -1,6 +1,6 @@
 ---
 name: op-gate
-description: "算子改动的判定门：五道门（执行身份 / 正确性 / 不变量 / 鲁棒性 / 端到端 A-B）+ 四档决策（ACCEPTED / REJECTED / INCONCLUSIVE / DIAGNOSTIC-ONLY）+ 回退与留痕。与 scripts/opverify.py 输出对齐，是 dcu-orchestrator 的 op-validate 节点依据。触发场景：改完 kernel 要判「能不能进生产」、A/B 结果有噪声拿不定、微基准快但端到端没收益该算哪种结论、精度对比过了还要不要跑不变量、要把结论写进台账或回退补丁。不适用：候选排序与中断后续跑走 op-optimize；PMC 瓶颈定位走 op-profiling。"
+description: "算子改动的判定门：五道门（执行身份 / 正确性 / 不变量 / 鲁棒性 / 端到端 A-B）+ 四档决策（ACCEPTED / REJECTED / INCONCLUSIVE / DIAGNOSTIC-ONLY）+ 回退与留痕。与 scripts/opverify.py 输出对齐，是 dcu-orchestrator 的 op-validate 节点依据。触发场景：改完 kernel 要判「能不能进生产」、A/B 结果有噪声拿不定、微基准快但端到端没收益该算哪种结论、精度对比过了还要不要跑不变量、要把结论写进台账或回退补丁。不适用：候选排序与中断后续跑走 auto-iteration；PMC 瓶颈定位走 op-profiling。"
 version: 1.0.1
 author: DCU Toolkit Contributors
 license: MIT

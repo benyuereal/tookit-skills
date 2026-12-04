@@ -28,7 +28,7 @@
 
 卡片需要提供（其余由本脚本负责）：
   candidates.yaml      方向（directions）+ 候选队列（candidates）+ 已判死清单（refuted）
-                       （见 op-optimize/SKILL.md §三 的 schema）
+                       （见 auto-iteration/SKILL.md §三 的 schema）
   bench/ab.py          卡**自带**的 A/B 适配器（可选）：同进程交替 A/B，支持 --json，输出见
                        ADAPTER_AB。卡片没提供时 `run` 明确拒绝（fail-closed），`status`/`queue` 照常
   bench/acc_probe.py   卡自带的精度适配器（可选；没有就跳过精度门）
@@ -82,7 +82,7 @@ VERIFY_TIMEOUT_S = 3600     # done_when 是外部命令，最长给 1 小时（�
 VERIFY_TAIL_LINES = 20      # 失败时只回显输出尾部 20 行，别把整份日志灌进上下文
 
 # 仓库根。engine/loop.py 在 Plugins/ops/engine/ 下，向上 3 层是仓库根；
-# 原 skills/op-optimize/loop.py 在 Plugins/ops/skills/op-optimize/ 下，需要 4 层。
+# 原 auto-iteration/loop.py 在 Plugins/ops/auto-iteration/ 下，需要 4 层。
 # 用「找到 .git 为止」的方式，避免这种硬编码层级再出错。
 # memory 写入开关。**测试必须把它关掉** —— 否则每次跑 pytest 都会往真实
 # memory/ledger.jsonl 里灌临时卡记录（实测一次灌了 147 条 tmpXXXX）。
@@ -399,10 +399,10 @@ def _bound_map():
     global BOUND_TO_CLASS
     if BOUND_TO_CLASS is not None:
         return BOUND_TO_CLASS
-    # references/ 是**知识**，留在 skills/op-optimize/ 下（见 docs/architecture/ENGINE.md 模块表）；
+    # references/ 是**知识**，留在 auto-iteration/ 下（见 docs/architecture/ENGINE.md 模块表）；
     # engine 只读它。原先写 Path(__file__).parent 是因为实现和知识同目录，
     # 迁移后 engine 在 Plugins/ops/engine/，必须显式跨目录。
-    p = Path(__file__).resolve().parents[1] / "skills" / "op-optimize" / "references" / "bound-to-class.yaml"
+    p = Path(__file__).resolve().parents[1] / "auto-iteration" / "references" / "bound-to-class.yaml"
     # 走 card.read_yaml：读 YAML 的容错口径（缺文件 / 坏 YAML / 无 PyYAML）
     # 只该有一份。这张表是**知识**不是卡，但从「怎么读一个 yaml 文件」的角度
     # 它与读卡没有区别，所以复用同一个入口而不是再写一个 try/except。
@@ -429,7 +429,7 @@ def _class_of(direction):
     （其实在，只是反查表没收录），**P3/P4 阶梯直接断在这里**。
     现在以 surfaces.yaml 为准，`class_members` 补全并当派生视图（有测试守着一致）。
     """
-    base = Path(__file__).resolve().parents[1] / "skills" / "op-optimize" / "references"
+    base = Path(__file__).resolve().parents[1] / "auto-iteration" / "references"
     # ① 权威：surfaces.yaml 自带 class
     try:
         sd = _CARD.read_yaml(base / "surfaces.yaml", {})
@@ -2007,9 +2007,9 @@ def _significant(base, cand, k=3.0):
 
 # ---------------------------------------------------------------- 子命令
 
-# references/ 是**知识**，留在 skills/op-optimize/ 下（见 docs/architecture/ENGINE.md 模块表）。
+# references/ 是**知识**，留在 auto-iteration/ 下（见 docs/architecture/ENGINE.md 模块表）。
 # 实现迁到 engine/ 后，这里必须显式跨目录 —— 原先是同目录，迁移时漏了这一处。
-_REFS = Path(__file__).resolve().parents[1] / "skills" / "op-optimize" / "references"
+_REFS = Path(__file__).resolve().parents[1] / "auto-iteration" / "references"
 SURFACES_PATH = _REFS / "surfaces.yaml"
 SCENARIOS_PATH = _REFS / "scenarios.yaml"
 
@@ -6903,7 +6903,7 @@ def cmd_verify(a):
     cmd = str(cand.get("done_when") or "").strip()
     if not cmd:
         print(_c("拒绝：%s 没有 done_when —— 完成判定不能由模型口述。先在 candidates.yaml "
-                 "给它写一条命令（写法见 op-optimize/SKILL.md §七）" % a.tag, WARN))
+                 "给它写一条命令（写法见 auto-iteration/SKILL.md §七）" % a.tag, WARN))
         return 2
 
     # 主张门：adopted 是在主张「这个改动可交付」，必须有够格的记录支撑

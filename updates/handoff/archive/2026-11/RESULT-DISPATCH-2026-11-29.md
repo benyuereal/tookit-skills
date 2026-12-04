@@ -47,7 +47,7 @@ change = 无可派候选：队列里没有未实现的 pending 候选
 | `test_ingest_check` | 4 | `Plugins/ops/ingest/**` | 补 `ingest/mhc/RESULTS.md`；`schema.yaml` 的 mapping 指向已删除的 `op-rmsnorm-fused/runs/loop/20261124.jsonl` |
 | `test_ops_gate` | 2 | 仓库根 `.claude/settings.json` **不存在** | 补该文件，或把 `op-gate/SKILL.md` 的引用改到 `Plugins/ops/hooks/hooks.json` |
 | `test_evidence` | 2 | `Plugins/ops/op-atlas/gaps.md`（生成物，11-27 09:29） | `python3 -I scripts/gen_gaps.py` |
-| `test_doc_links` | 2 | `skills/op-optimize/SKILL.md` 244>240 行；`skills/op-gate/SKILL.md` 死链 | 拆 4 行到 `references/`；修引用 |
+| `test_doc_links` | 2 | `auto-iteration/SKILL.md` 244>240 行；`skills/op-gate/SKILL.md` 死链 | 拆 4 行到 `references/`；修引用 |
 | `test_refute_mechanism` | 1 | `candidates.yaml` 的 refuted 缺 `mechanism`（48 条） | 补字段（逐条判断） |
 | `test_check_expect` | 1 | `op-flash-mla` 两条候选 expect 是散文且未标 `expect_confidence: low` | 改数值或标 low |
 | `test_card_index` | 1 | `op-gate`/`op-profiling`/`op-roofline` 的 references 指向已不存在的 `op-sparse-mla/*` | 改指向 `op-flash-mla` 或恢复该卡 |

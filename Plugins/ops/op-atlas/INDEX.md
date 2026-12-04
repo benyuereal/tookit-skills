@@ -1,6 +1,6 @@
 # 算子图谱索引（op-atlas）
 
-> **要做算子优化？本图谱不是入口。** 先走 `skills/op-optimize/SKILL.md`，
+> **要做算子优化？本图谱不是入口。** 先走 `auto-iteration/SKILL.md`，
 > 实验只经 `engine/loop.py -C <卡> run <tag>`，流水留 `<卡>/runs/loop/*.jsonl`。
 > 图谱只用于认算子、查首选实现与上次结论。
 
@@ -16,7 +16,7 @@
 1. 按家族或名字定位到卡 → 读 `impls` 看谁在这个档位结构上赢（含 `best_for` / `not_for`）
 2. 读 `ceiling` 看上限在哪（`kind: missing` 是合法状态，表示天花板未知）
 3. 读 `last_verdict` 看上次结论（`ratio` 必须带 `vs`，裸倍数不许写）
-4. 要优化它 → 进 `op-optimize` 闭环；要查库的脾气 → 读 `libraries.md` 对应 §
+4. 要优化它 → 进 `auto-iteration` 闭环；要查库的脾气 → 读 `libraries.md` 对应 §
 
 ## 算子一览
 

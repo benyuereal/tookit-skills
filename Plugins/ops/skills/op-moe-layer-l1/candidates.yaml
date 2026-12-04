@@ -665,4 +665,4 @@ candidates:
   cost: S
   source: surfaces.yaml
 refuted: []
-note: 由 op_bootstrap 生成。真实候选请按 op-optimize 的方向预算补进 candidates；baseline-ref 只用于校准。
+note: 由 op_bootstrap 生成。真实候选请按 auto-iteration 的方向预算补进 candidates；baseline-ref 只用于校准。

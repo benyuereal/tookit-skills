@@ -87,7 +87,7 @@ python3 scripts/skill_eval.py --skill dcu-ssh --jobs 2
 python3 scripts/skill_eval.py --case op-gate-t2 --case op-gate-t3 --jobs 2
 
 # ④b 同一例跑 3 次看抖动（报 k/N：全过 PASS、部分过 FLAKY、全败 FAIL）
-python3 scripts/skill_eval.py --case op-optimize-t2 --repeat 3 --jobs 3
+python3 scripts/skill_eval.py --case auto-iteration-t2 --repeat 3 --jobs 3
 
 # ⑤ 连内容一起判（成本翻倍：true 用例再加一次评分调用）
 python3 scripts/skill_eval.py --skill op-bench --judge
@@ -117,7 +117,7 @@ python3 scripts/skill_eval.py --domain ops --dry-run
 
 **同一个用例连红三次，先怀疑用例，不是描述。** 改动顺序：① 加产物抓手（`TA_* 跨 SE 求和`、
 `首次 launch 虚高`、`candidates.yaml`、`四闸`）让问题只有一处答得对；② 换掉名字命中的词；
-③ 最后才动 description。前两轮我们连续改了 6 个描述才让 `op-optimize-t2` 转绿，
+③ 最后才动 description。前两轮我们连续改了 6 个描述才让 `auto-iteration-t2` 转绿，
 而 `op-gate-t3`/`op-profiling-t1` 是改成产物抓手后才有确定答案的。
 
 ## 五、隔离与坑
@@ -171,12 +171,12 @@ python3 scripts/skill_eval.py --domain ops --dry-run
 dcu-troubleshooting 1、ops 10）。ops 的 5 张算子卡（op-gemm-fp8 / op-hip-compile /
 op-moe-w8a8 / op-roofline / op-sparse-mla）于 2026-11-13 补齐 3+2 例。最近一次整批
 （2026-10-30，`--jobs 5`）：`dcu-ssh` 5/5、ops 21/25。
-飘的 4 条逐条复跑后 3 条转绿；`op-optimize-t2`（`loop.py status` 续跑）用 `--repeat 3` 实测
+飘的 4 条逐条复跑后 3 条转绿；`auto-iteration-t2`（`loop.py status` 续跑）用 `--repeat 3` 实测
 **1/3**，两次是 `未拉起`——模型认为通用知识够答，属内容问题而非描述问题，留作待办
 （修法是给 `SKILL.md` 补 `loop.py` 的硬机制，不是继续改描述）。
 扩面顺序按「误路由代价」排：
 
-1. **ops 方法论**（已完成）：op-contract / op-bench / op-gate / op-optimize / op-profiling——
+1. **ops 方法论**（已完成）：op-contract / op-bench / op-gate / auto-iteration / op-profiling——
    这五个互相抢活最严重（「怎么量」「怎么判」「怎么持续优化」边界很近）。2026-11-13 起
    5 张算子卡（op-gemm-fp8 / op-hip-compile / op-moe-w8a8 / op-roofline / op-sparse-mla）也补齐。
 2. **路由入口**：dcu-skill-router / dcu-orchestrator（已有）——它们是所有误路由的第一现场。

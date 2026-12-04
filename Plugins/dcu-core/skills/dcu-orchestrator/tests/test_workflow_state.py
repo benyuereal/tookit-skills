@@ -53,7 +53,7 @@ class WorkflowStateTest(unittest.TestCase):
     # ---- 辅助 ----
     def init(self, nodes='a,b,c', *extra):
         return run('init', '--run-dir', self.run_dir,
-                   '--workflow', 'op-optimize', '--nodes', nodes, *extra)
+                   '--workflow', 'auto-iteration', '--nodes', nodes, *extra)
 
     def artifact(self, name, content):
         path = os.path.join(self.tmp, name)
@@ -103,7 +103,7 @@ class WorkflowStateTest(unittest.TestCase):
         result = self.init()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         state = self.state()
-        self.assertEqual(state['workflow'], 'op-optimize')
+        self.assertEqual(state['workflow'], 'auto-iteration')
         self.assertEqual(sorted(state['nodes']), ['a', 'b', 'c'])
         self.assertEqual({n['status'] for n in state['nodes'].values()}, {'pending'})
 
@@ -479,11 +479,11 @@ class ContractAutoLookupTest(unittest.TestCase):
         path = os.path.join(self.tmp, 'result.json')   # 契约里 evidence.path 的文件名
         # verify_evidence 硬性要求 evidence.path 存在（真实交付件都带），补上再写。
         if isinstance(payload, dict) and 'path' not in payload:
-            payload = dict(payload, path='runs/op-optimize/<run>/roofline/result.json')
+            payload = dict(payload, path='runs/auto-iteration/<run>/roofline/result.json')
         with open(path, 'w', encoding='utf-8') as stream:
             stream.write(payload if isinstance(payload, str) else json.dumps(payload))
         if not os.path.exists(os.path.join(self.run_dir, 'workflow-state.json')):
-            run('init', '--run-dir', self.run_dir, '--workflow', 'op-optimize',
+            run('init', '--run-dir', self.run_dir, '--workflow', 'auto-iteration',
                 '--nodes', self.NODE)
         return run('mark', '--run-dir', self.run_dir, '--node', self.NODE,
                    '--status', 'done', '--artifact', path, *extra)
@@ -542,7 +542,7 @@ class ResumeTest(unittest.TestCase):
         self._tmp.cleanup()
 
     def init(self, nodes='op-profile,op-roofline,op-constrain',
-             workflow='op-optimize'):
+             workflow='auto-iteration'):
         return run('init', '--run-dir', self.run_dir,
                    '--workflow', workflow, '--nodes', nodes)
 

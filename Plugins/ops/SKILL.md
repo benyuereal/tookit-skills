@@ -8,10 +8,10 @@ license: MIT
 
 # 算子卡域（ops）
 
-## 要做算子优化？先加载 `op-optimize`
+## 要做算子优化？先加载 `auto-iteration`
 
 **任何「改实现 / 提速 / 换语言 / 建新卡」的任务都从这里进**：
-`skills/op-optimize/SKILL.md`；执行层入口是 `engine/loop.py`。
+`auto-iteration/SKILL.md`；执行层入口是 `engine/loop.py`。
 算子卡（`op-*`）只回答「这个算子是什么、有哪些实现、判据是什么」，
 **不是优化的执行入口**——查到卡不等于完成任务；要改实现就必须走闭环：
 `python3 -I <skill根>/Plugins/ops/engine/loop.py -C <卡目录> run <tag>`，
@@ -59,7 +59,7 @@ Plugins/ops/skills/op-<算子名>/
 
 - `bench/`：只在需要**消融**（workset / config / split 这类只改一个变量的实验）时写。
   常规计时与正确性走包根 `scripts/opbench.py` + `scripts/opcheck.py`，不要每卡复制一套。
-- `ledger.md` + `candidates.yaml`：进入优化闭环（`op-optimize/loop.py`）后才需要。
+- `ledger.md` + `candidates.yaml`：进入优化闭环（`auto-iteration/loop.py`）后才需要。
   绝对数字进 `~/.config/dcu-toolkit/kb/`，卡里只留相对倍数与结论。
 - `references/`：深引用（源码位置表、知识卡 `cards.md`）。
 - `dev/`：手写实现的 `.hip` 源码；`.so` 等编译产物不入库、也不随包分发。
@@ -141,7 +141,7 @@ query 之间**没有复用** ⇒ K 被整份读 `ceil(S/q_per_ktile)` 遍 ⇒ `A
 | 天花板是多少 | `ops/op-roofline` 的 `derive.py` | 任何别处写的达成率都必须引用它 |
 | 这个算子是什么 / 上次结论 | `ops/op-<算子>` 卡 + `data/ops/registry.json` | — |
 | 引擎级改动怎么落（精度路径 / 布局 / dispatch） | `ops/op-source-patch` 的 `Plugins/ops/skills/op-source-patch/references/engine-recipes.yaml` | 算子卡只记结论，不重复配方 |
-| 候选队列 / 中断续跑 | `ops/op-optimize` 的 `loop.py` | `dcu-op-optimization` 的 `candidates.jsonl` 是历史格式，**已被 `loop.py` 取代** |
+| 候选队列 / 中断续跑 | `ops/auto-iteration` 的 `loop.py` | `dcu-op-optimization` 的 `candidates.jsonl` 是历史格式，**已被 `loop.py` 取代** |
 | PMC 怎么读 | `ops/op-profiling` + `scripts/pmc.py` | — |
 | 实测流式带宽 / 访问模式上限 | `scripts/probe_stream.py` / `scripts/probe_pattern.py` | 达成率分母的唯一来源：前者给 read/copy/write 流式峰值，后者给「行内连续 X 字节」的 pattern ceiling |
 | 选哪个库 / 流水线怎么排 | `ops/op-stack-design` | `dcu-operators/*` 只讲源码地图 |
@@ -160,7 +160,7 @@ query 之间**没有复用** ⇒ K 被整份读 `ceil(S/q_per_ktile)` 遍 ⇒ `A
 | `op-bench` | — | 怎么量：口径三问、六条铁律、MAD 显著性、地板判定、跨卡 ratio |
 | `op-profiling` | — | 实测卡在哪：PMC 硬件计数器怎么读→三级证据 + 口径陷阱表 + 可执行解析器 `scripts/pmc.py`（唯一权威实现）；**和 op-bench 是两套口径，别混** |
 | `op-gate` | — | 怎么判：四道门（执行身份→正确性→不变量→A-B）、四档决策、回退与留痕 |
-| `op-optimize` | — | 怎么找下一个改动：候选队列→单实验→机器判定→落盘记账；**单模型、可中断、不重复劳动**（配 `loop.py`） |
+| `auto-iteration` | — | 怎么找下一个改动：候选队列→单实验→机器判定→落盘记账；**单模型、可中断、不重复劳动**（配 `loop.py`） |
 | `op-stack-design` | — | 选哪个库、流水线怎么排：十一库画像（结构定律/可调面/已知遗留税/何时选它）+ 十条流水线定律，**写代码前排掉结构性不可行的设计**；单算子突破换成整库选型 |
 | `op-roofline` | — | 改动从哪来：物理常数→推导规则→算子模型，**先出预测与绑定约束再写代码**（配 `derive.py` / `hipbudget.py`）；写不出预测说明还没理解为什么慢 |
 | `op-source-patch` | — | **源码级改动**：定位→取源→编译→改(patch)→回归→留痕六步。把「卡片说哪个实现好」和「源码怎么改掉编出来验回去」接上；本地已有源码不重拉；只允许 patch 不直接改树。**含两条已落地的引擎级配方**（indexer 打分降精度 / fp8 KV 直读删 gather，见 `references/engine-recipes.yaml`） |
@@ -196,7 +196,7 @@ query 之间**没有复用** ⇒ K 被整份读 `ceil(S/q_per_ktile)` 遍 ⇒ `A
 ## 七、与兄弟域的关系
 
 - 方法学闭环（profile→定位→改→验证→沉淀）→ `dcu-perf/dcu-op-optimization`；本域提供它缺的「算子对象」与「契约」。
-- 多步编排（gate / 审批 / 回滚 / 证据）→ `dcu-core/dcu-orchestrator` 的 `op-optimize` 工作流；本域的 `contract.yaml` 就是该工作流 `op-validate` 节点的验收依据。
+- 多步编排（gate / 审批 / 回滚 / 证据）→ `dcu-core/dcu-orchestrator` 的 `auto-iteration` 工作流；本域的 `contract.yaml` 就是该工作流 `op-validate` 节点的验收依据。
 - 框架/源码细节 → `dcu-operators/*`；本域 `references/` 只放指针，不复制源码索引。
 - 故障（VM fault / hang / 精度）→ `dcu-troubleshooting/*`。
 

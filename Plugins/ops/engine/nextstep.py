@@ -488,7 +488,7 @@ def smoke_adapter(card: Path, variant: str) -> tuple[list, list]:
         checks.append("build_inputs() 可执行（形状 %s，CPU）" % (_key or "?"))
     except NotImplementedError:
         return checks, ["`build_inputs()` 还是 bootstrap 的占位符 —— "
-                        "这是 op-optimize 六步的第 2 步，必须先按真实分布实现"]
+                        "这是 auto-iteration 六步的第 2 步，必须先按真实分布实现"]
     except Exception as e:                                   # noqa: BLE001
         return checks, ["build_inputs() 跑不起来：%s: %s" % (type(e).__name__, e)]
     if not variant or variant == "ref-heavy":
@@ -3324,7 +3324,7 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
                 # cmd 空：补 `build_inputs()` / `reference()` 是写代码，
                 # 不是命令（同上一条的理由）。
                 return mk("implement",
-                          "这张卡还没完成 op-optimize 的**第 2 步**："
+                          "这张卡还没完成 auto-iteration 的**第 2 步**："
                           "`build_inputs()` / `reference()` 还是 bootstrap 的占位符。"
                           "把它们补成真实实现，引擎才有可信的测量与判据。",
                           "",

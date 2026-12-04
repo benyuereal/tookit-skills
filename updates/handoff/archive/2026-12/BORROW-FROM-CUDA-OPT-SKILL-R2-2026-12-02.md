@@ -122,7 +122,7 @@
 | 19 | 四视角工作量分层（necessary/interface/implementation/measured） | `references/performance-limits-and-fusion.md:18-27` | **已有**（`models/grouped_gemm.py:100` 明写借用；`engine/selfdev.py:59` 四值 LAYERS） | 无 | 已抄（上一轮） |
 | 20 | 轻量时间模型 `t_est ≈ max(F/P, B/BW, ...)`，未知项不当 0 | `performance-limits-and-fusion.md:31-46` | **部分**（`derive.py:103-105` ceiling=max(内存,算力)；`grouped_gemm.py:110-112` `withheld_bound`） | 无显式「省略项列表」机制；我们靠 `not_accounted` 字段，粒度不同 | 已抄（部分） |
 | 21 | 诊断探针不混入标准消融/交付候选 | `performance-limits-and-fusion.md:81`；`hcu-workflow-contract.md:140` | **无明确门** | 我们的候选可能把「删工作的探针」当候选登记 | 直接抄（文档+检查，1h） |
-| 22 | 失败阶段分离（编译/ABI/数值/有效不快/环境） | `references/assembly-guided-optimization.md:81-88` | **已有**（`Plugins/ops/skills/op-optimize/references/failure-taxonomy.md:1-35` impl vs direction；`:36-81` M-1..M-8） | 无 | 已抄 |
+| 22 | 失败阶段分离（编译/ABI/数值/有效不快/环境） | `references/assembly-guided-optimization.md:81-88` | **已有**（`Plugins/ops/auto-iteration/references/failure-taxonomy.md:1-35` impl vs direction；`:36-81` M-1..M-8） | 无 | 已抄 |
 | 23 | 组合后复验 / 候选谱系 / 去重 | `assembly-guided-optimization.md:81-88`；`architecture-search-and-experience.md:48-64` | **部分**（`advance.py` forge + `engine/ledger.py:228` replan 有谱系语义） | 无「两个各自有效的改动合并后不许累加收益」的机检 | 直接抄（检查规则，1h） |
 | 24 | 四轮确认 + workload 矩阵 + 逐例回退 | `hcu-workflow-contract.md:96-99` | **已有**（`engine/paired.py:184-297`；`scripts/geomean.py:50-97`） | 无矩阵一次跑；这是形态差异不是缺口 | 不抄（已有） |
 
@@ -165,7 +165,7 @@
 ### A. 直接可抄
 
 #### A1. 方法→ISA 签名判据表（结构 + DCU 内容）
-- **落点**：新建 `Plugins/ops/op-atlas/isa-signatures.yaml`（与 `bw-ladder.yaml`、`optimization-rules.yaml` 同层，进 `op-atlas/validate.py` 校验）；内容以 `skills/hygon-hip-kernel-optimizer/references/dcu_isa_signatures.json:1-258` 为第一批（MIT，注明来源 commit `5e4d1a7`）；把我们的 11–17 条 surfaces（`Plugins/ops/skills/op-optimize/references/surfaces.yaml`）映射到 method id，映射不上的写 `isa_patterns: []` + `note`（= not_applicable，不是 pass）。匹配器改 `scripts/isa_probe.py`（新增 `--method <id>`，`require_any` 语义，未知 id exit 2），`PATTERNS`（`:59-80`）降级为 fallback。
+- **落点**：新建 `Plugins/ops/op-atlas/isa-signatures.yaml`（与 `bw-ladder.yaml`、`optimization-rules.yaml` 同层，进 `op-atlas/validate.py` 校验）；内容以 `skills/hygon-hip-kernel-optimizer/references/dcu_isa_signatures.json:1-258` 为第一批（MIT，注明来源 commit `5e4d1a7`）；把我们的 11–17 条 surfaces（`Plugins/ops/auto-iteration/references/surfaces.yaml`）映射到 method id，映射不上的写 `isa_patterns: []` + `note`（= not_applicable，不是 pass）。匹配器改 `scripts/isa_probe.py`（新增 `--method <id>`，`require_any` 语义，未知 id exit 2），`PATTERNS`（`:59-80`）降级为 fallback。
 - **改动量**：半天（表 20 条起步 + 匹配器约 100 行 + 3 条 selftest）。
 - **验收（可机检）**：
   1. `python3 -I scripts/isa_probe.py --selftest` 新增 3 例（命中 / 未命中 / 空 pattern→not_applicable）全绿；

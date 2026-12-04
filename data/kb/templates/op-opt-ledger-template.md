@@ -62,7 +62,7 @@
 |---|---|---|---|
 |  |  |  |  |
 
-- 证据路径（必须能回溯）：`runs/op-optimize/validate/result.json`、profiling 产物：
+- 证据路径（必须能回溯）：`runs/auto-iteration/validate/result.json`、profiling 产物：
 
 ## 候选事实（跨项目可复用）
 

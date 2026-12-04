@@ -19,7 +19,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 SCRIPT = REPO / "scripts/check_transform.py"
-SURFACES = REPO / "Plugins/ops/skills/op-optimize/references/surfaces.yaml"
+SURFACES = REPO / "Plugins/ops/auto-iteration/references/surfaces.yaml"
 
 
 def _load():

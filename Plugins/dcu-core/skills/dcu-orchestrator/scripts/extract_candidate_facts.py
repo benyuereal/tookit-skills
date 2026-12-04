@@ -10,7 +10,7 @@
 仅依赖 Python 3 标准库；确定性变换，不推断、不补全、不美化（缺字段标 MISSING）。
 
 用法：
-  python3 extract_candidate_facts.py --run runs/op-optimize/validate/result.json \
+  python3 extract_candidate_facts.py --run runs/auto-iteration/validate/result.json \
       [--notes runs/.../notes.md] [-domain op|fault|deploy|research] [--out <md>]
       产出：候选事实 markdown 块（含 scope/status/依据 + 明确不并入清单），打印或写 --out。
 """

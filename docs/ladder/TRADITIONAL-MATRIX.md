@@ -7,7 +7,7 @@
 > 「带宽利用率在 M 不同阶段也不同：M=1 要求 ≥95%，M≥160 在 ≥70% 左右」
 >
 > **代码**：`Plugins/ops/engine/opt_matrix.py`
-> **M 分档数据**：`Plugins/ops/skills/op-optimize/references/ceiling-by-m.yaml`
+> **M 分档数据**：`Plugins/ops/auto-iteration/references/ceiling-by-m.yaml`
 > **测试**：`Plugins/ops/tests/test_opt_matrix.py`
 
 **目录**

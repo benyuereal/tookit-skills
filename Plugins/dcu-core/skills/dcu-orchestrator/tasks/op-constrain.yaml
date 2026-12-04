@@ -19,7 +19,7 @@ task:
 
   # 产物契约：path + fingerprint[]
   evidence:
-    path: "runs/op-optimize/constrain/result.json"
+    path: "runs/auto-iteration/constrain/result.json"
     fingerprint:
       device: "<device-model>"
       dtk: "<dtk-version>"
@@ -41,7 +41,7 @@ task:
     - "hipbudget 的绝对数值结论已标明是否与编译产物对齐；未对齐时只作为相对比较使用。"
 
   out_of_scope:
-    - "不实施改动（那是 op-optimize 节点）。"
+    - "不实施改动（那是 auto-iteration 节点）。"
     - "不引入允许动作集合之外的优化方向。"
     - "不用手抄常数下结论而不标注来源。"
 

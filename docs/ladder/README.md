@@ -35,7 +35,7 @@ P4 创新算法（重定义物化边界）
 | **知道「跑赢了」算不算交付** | [`PERF-TARGETS.md`](PERF-TARGETS.md) | `engine/perf_targets.py` | 达标线由 roofline 推（带宽按 M 分档、达成率 ≥0.70）；未达标不许 stop，触顶/达标才许停 |
 | **P4 创新算法怎么做** | [`p4-algorithms.md`](P4-ALGORITHMS.md) | `references/p4-algorithmic.yaml` | 统一逻辑「重定义物化边界」；五层边界 L1–L5；推导四角色（定义性/约束性/验证性/指导性） |
 
-配套数据（都在 `Plugins/ops/skills/op-optimize/references/`）：
+配套数据（都在 `Plugins/ops/auto-iteration/references/`）：
 
 | 文件 | 内容 |
 |---|---|

@@ -30,6 +30,10 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 SKILLS = REPO / "Plugins" / "ops" / "skills"
+#: 非 skills/ 下的编排入口（2026-12-05 从 skills/op-optimize 搬成 ops/auto-iteration）。
+#: 它对外仍是入口文档，所以**照样要过文档真值门** —— 不放进这个集合，它的链接
+#: 就没人验了（搬家本身最容易留下的就是死链）。
+ENTRY = REPO / "Plugins" / "ops" / "auto-iteration"
 OPS_ENTRY = REPO / "Plugins" / "ops" / "SKILL.md"
 REGISTRY = REPO / "data" / "ops" / "registry.json"
 
@@ -73,7 +77,7 @@ CARD_RELATIVE_DIRS = ("bench/", "dev/", "references/", "models/", "runs/", "test
 def _index_names():
     """仓内所有可用文件名 → 路径列表（用于「同名文件是否存在于别处」判定）。"""
     out = {}
-    for base in (SKILLS, REPO / "scripts", REPO / "data"):
+    for base in (SKILLS, ENTRY, REPO / "scripts", REPO / "data"):
         for dp, dn, fn in os.walk(base):
             dn[:] = [d for d in dn if d != "__pycache__"]
             for f in fn:
@@ -86,8 +90,9 @@ NAMES = _index_names()
 
 def _skill_dirs():
     # 夹具卡/夹具 skill 按约定用 zz- 前缀（测试并发时可能尚未 cleanup）
-    return sorted(p for p in SKILLS.iterdir()
-                  if (p / "SKILL.md").is_file() and not p.name.startswith("zz-"))
+    out = [p for base in (SKILLS, ENTRY) for p in base.iterdir()
+           if (p / "SKILL.md").is_file() and not p.name.startswith("zz-")]
+    return sorted(out)
 
 
 def _path_tokens(text):

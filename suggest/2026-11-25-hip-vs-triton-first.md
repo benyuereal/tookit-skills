@@ -60,12 +60,12 @@ HIP 这条路在本机是通的、而且有现成可用的产出**，三臂却�
 
 ```
 题目（性能优化）
-  → op-optimize（选实现 / 调参 / 候选队列）
+  → auto-iteration（选实现 / 调参 / 候选队列）
   → op-bench（计时口径）
   → op-hip-compile（编译调优：**只在已经写了 HIP 之后**才被用到）
 ```
 
-**缺了最前面一环**：`op-optimize` 在枚举候选时，默认从「已装的库」里找，
+**缺了最前面一环**：`auto-iteration` 在枚举候选时，默认从「已装的库」里找，
 找不到就退到 Triton，**从不把「手写 HIP」列为候选方向**。
 
 `op-rmsnorm-fused/candidates.yaml` 里三个方向的 `expect` 全是负的：
@@ -80,9 +80,9 @@ hidden-non-pow2      -3%
 
 ## 三、建议的改动
 
-### 3.1 在 `op-optimize` 的候选枚举里加一条判据（核心建议）
+### 3.1 在 `auto-iteration` 的候选枚举里加一条判据（核心建议）
 
-建议在 `op-optimize/SKILL.md` 的「方向枚举」一节加：
+建议在 `auto-iteration/SKILL.md` 的「方向枚举」一节加：
 
 ```
 ## 何时把「手写 HIP」列为候选
@@ -105,7 +105,7 @@ hidden-non-pow2      -3%
 **判据要能被机器判**，建议写成可执行形式：
 
 ```python
-# op-optimize 候选枚举时
+# auto-iteration 候选枚举时
 if best_ratio_vs_baseline < 1.2 or current_util < 0.9:
     candidates.append({"kind": "hip", "reason": "..."})
 ```
@@ -183,7 +183,7 @@ if best_ratio_vs_baseline < 1.2 or current_util < 0.9:
 
 | # | 改动 | 成本 | 收益 |
 |---|---|---|---|
-| 1 | `op-optimize` 加「何时考虑 HIP」判据（3.1） | 低 | **高**——直接改变 agent 的路线选择 |
+| 1 | `auto-iteration` 加「何时考虑 HIP」判据（3.1） | 低 | **高**——直接改变 agent 的路线选择 |
 | 2 | 把 `runs/forged/*.hip` 挪到卡内正式位置并登记（3.2） | 低 | 高——现成资产从隐藏变可见 |
 | 3 | CLAUDE.md 加路线分流（3.3） | 低 | 中——给第一次接触的 agent 一个明确顺序 |
 | 4 | 补 HIP 最小模板（3.4） | 中 | 中——降低首次尝试门槛 |

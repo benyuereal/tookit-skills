@@ -1,6 +1,6 @@
 ---
 name: op-mqa-logits
-description: "DSA indexer 打分 logits[i,j]=Σ_h relu(q·k)·w，H=32/D=128 固定。用途：sparse attention 选块前的打分。触发场景：prefill 或 decode 里 DSA 的 top-k 选块阶段。不适用：不是注意力本身。闭环：本卡只给知识与形状事实，做优化必须走 op-optimize 的 loop.py。"
+description: "DSA indexer 打分 logits[i,j]=Σ_h relu(q·k)·w，H=32/D=128 固定。用途：sparse attention 选块前的打分。触发场景：prefill 或 decode 里 DSA 的 top-k 选块阶段。不适用：不是注意力本身。闭环：本卡只给知识与形状事实，做优化必须走 auto-iteration 的 loop.py。"
 ---
 
 # op-mqa-logits
@@ -8,7 +8,7 @@ description: "DSA indexer 打分 logits[i,j]=Σ_h relu(q·k)·w，H=32/D=128 固
 ## 闭环（必读）
 
 本卡只提供该算子的形状、字节数与既有事实，**不承担实验流程**。
-做优化请回到入口 skill `op-optimize`，实验只经 `loop.py run`。
+做优化请回到入口 skill `auto-iteration`，实验只经 `loop.py run`。
 
 ## 生产占比（实测 trace）
 

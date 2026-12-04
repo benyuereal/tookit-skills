@@ -169,4 +169,4 @@
 - 机器可读：[`method_registry.json`](method_registry.json)（31 方法 / 8 耦合组 / 5 跳过码 / 4 反作弊假设）
 - 上游：<https://github.com/yuguo-Jack/cuda-optimized-skill>（MIT，Copyright (c) 2026 aa24aa）
 - 我们的分析方法：[`../skills/op-roofline/SKILL.md`](../skills/op-roofline/SKILL.md)
-- 我们的候选纪律：[`../skills/op-optimize/references/candidates.md`](../skills/op-optimize/references/candidates.md)
+- 我们的候选纪律：[`../auto-iteration/references/candidates.md`](../auto-iteration/references/candidates.md)

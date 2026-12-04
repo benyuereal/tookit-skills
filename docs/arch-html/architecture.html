@@ -154,7 +154,7 @@
       <text class="band" x="40" y="26">使用入口</text>
       <g class="node entry">
         <rect x="30" y="40" width="270" height="82" rx="9"/>
-        <text class="t" x="165" y="64" text-anchor="middle">op-optimize / SKILL.md</text>
+        <text class="t" x="165" y="64" text-anchor="middle">auto-iteration / SKILL.md</text>
         <text class="s" x="165" y="88" text-anchor="middle">唯一入口：六步循环</text>
       </g>
       <g class="node entry">
@@ -759,7 +759,7 @@
         <tr><td class="num">7</td><td><code>measure_mode</code> 是独立前置门，不能折进显著性检验</td><td><code>judge()</code> 只判噪声（MAD），判不了偏差；<code>measure_mode</code> 单独拦</td><td><code>scripts/measure_mode.py</code> 文件头</td></tr>
         <tr><td class="num">8</td><td>缺五元组 = 不可比较 = 拒收</td><td><code>caliber.py</code> 只认指纹；<code>compare_bench.py</code> 非零退出</td><td><code>engine/caliber.py</code>；<code>scripts/compare_bench.py</code></td></tr>
         <tr><td class="num">9</td><td><code>claim</code> 五项：口径可 claim / 可复现 / 实现可定位 / 环境已冻结 / 有精度证据</td><td><code>loop.py::CLAIM_CHECKS</code>，任一项 FAIL 即 FAIL</td><td><code>engine/loop.py</code></td></tr>
-        <tr><td class="num">10</td><td>完成判定由外部命令裁决，不由模型口述</td><td><code>done_when</code> 返回 0 才允许 <code>adopted</code>；否则 rc=2</td><td><code>op-optimize/SKILL.md</code> §七；<code>loop.py::cmd_verify</code></td></tr>
+        <tr><td class="num">10</td><td>完成判定由外部命令裁决，不由模型口述</td><td><code>done_when</code> 返回 0 才允许 <code>adopted</code>；否则 rc=2</td><td><code>auto-iteration/SKILL.md</code> §七；<code>loop.py::cmd_verify</code></td></tr>
         <tr><td class="num">11</td><td>judge 生成/校准失败必须 fail-closed</td><td><code>judge.py</code> 生成不出 → rc=2，且不写 <code>tolerance.json</code></td><td><code>engine/judge.py</code>；<code>engine/JUDGE-CONTRACT.md</code></td></tr>
         <tr><td class="num">12</td><td><code>run</code> 永不拒绝，<code>claim</code> 才拦</td><td>约束面是断言面：探索实验可跑，但没过的记录不能升级成结论</td><td><code>loop.py::claim_gate</code></td></tr>
         <tr><td class="num">13</td><td>索引必须与真相源一致</td><td><code>op-atlas/validate.py</code> E1–E8；CI 里 <code>sync_index.py --check</code> + <code>gen_gaps.py --check</code></td><td><code>docs/ENGINE.md</code>；<code>.github/workflows/ci.yml</code></td></tr>
@@ -771,7 +771,7 @@
   <div class="reading" id="reading">
     <h2>怎么读这张图</h2>
     <ol>
-      <li><strong>先看入口，再看引擎。</strong>人从 <code>op-optimize</code> 进，评测方从 opbench 三臂进，脚本与 CI 从引擎 CLI 进；三条路最后都落到 <code>loop.py run</code>。</li>
+      <li><strong>先看入口，再看引擎。</strong>人从 <code>auto-iteration</code> 进，评测方从 opbench 三臂进，脚本与 CI 从引擎 CLI 进；三条路最后都落到 <code>loop.py run</code>。</li>
       <li><strong>看方向。</strong>Agent 只改实现；<code>iterate.py</code> 负责派活与读回 <code>--json</code>；<code>loop.py</code> 拥有测量权、判定权和记账权。</li>
       <li><strong>看产物。</strong><code>runs/loop/*.jsonl</code> 是权威，<code>results/bench_std.json</code> 是交付物；两者都由引擎写，不是 Agent 手搓。</li>
       <li><strong>看红线。</strong>五元组缺一即不可比；claim 五项缺一即 FAIL；judge 失败即 fail-closed。</li>

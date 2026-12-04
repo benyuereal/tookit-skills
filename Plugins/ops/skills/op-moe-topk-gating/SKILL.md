@@ -12,7 +12,7 @@ kind: card
 ## 闭环（必读）
 
 本卡只提供该算子的形状、字节数与既有事实，**不承担实验流程**。
-做优化请回到入口 skill `op-optimize`，实验只经：
+做优化请回到入口 skill `auto-iteration`，实验只经：
 
     python3 -I <skill根>/Plugins/ops/engine/loop.py -C <卡目录> run <tag>
 

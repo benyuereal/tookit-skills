@@ -105,7 +105,7 @@ python3 -I scripts/pmc.py /tmp/pmcout/x.csv --kernel main --cu 64 --json
 
 ### 瓶颈类型 → 允许的动作（人类判据表，不是脚本）
 
-这张表**不是可选项、也不是解析器的输出**：它规定「拿到一条证据之后，下一步允许做什么」。动作名是**攻击面**（对应 `op-optimize` 候选的 `direction`），不是一条命令。输入必须是上文的三级证据——**描述类事实不能单独作为输入**。
+这张表**不是可选项、也不是解析器的输出**：它规定「拿到一条证据之后，下一步允许做什么」。动作名是**攻击面**（对应 `auto-iteration` 候选的 `direction`），不是一条命令。输入必须是上文的三级证据——**描述类事实不能单独作为输入**。
 
 | 瓶颈类型（判据） | 允许的动作 | 不允许 |
 |---|---|---|
@@ -153,7 +153,7 @@ python3 -I scripts/pmc.py /tmp/pmcout/x.csv --kernel main --cu 64 --json
 
 ## 七、与其它 skill 的关系
 
-计时口径的唯一来源是 `op-bench`（PMC 墙钟 ≠ bench 耗时）；`op-roofline` 负责「应该多快 + 绑定约束 + 唯一权威天花板 `derive.py`」，本 skill 负责「实际采到了什么」，对不上就是模型错；人算出的贴顶证据喂给 `op-gate` 的两级天花板门禁，比值作为 `op-optimize` 候选的 `expect`。本 skill 的可执行解析器只有 `scripts/pmc.py` 一个，**同一套规则只有一份**。
+计时口径的唯一来源是 `op-bench`（PMC 墙钟 ≠ bench 耗时）；`op-roofline` 负责「应该多快 + 绑定约束 + 唯一权威天花板 `derive.py`」，本 skill 负责「实际采到了什么」，对不上就是模型错；人算出的贴顶证据喂给 `op-gate` 的两级天花板门禁，比值作为 `auto-iteration` 候选的 `expect`。本 skill 的可执行解析器只有 `scripts/pmc.py` 一个，**同一套规则只有一份**。
 
 ## 八、落点
 

@@ -296,7 +296,7 @@ handler but NOT declared（不可达）：NONE
 18:26 实测（当时 `op-flash-mla`、`op-moe-gating-curated` 的账本里有一条缺 `tag` 的记录）：
 
 ```
-$ python3 -I .../skills/op-optimize/loop.py -C .../op-flash-mla queue
+$ python3 -I .../auto-iteration/loop.py -C .../op-flash-mla queue
 ...
 File ".../engine/loop.py", line 2307, in cmd_queue
     done = {r["tag"] for r in read_records(a.card)}
@@ -424,7 +424,7 @@ rc=1
 | 1 | **`ALLOWED_TOOLS` 在真实启动模式下不生效**：`--dangerously-skip-permissions` 与 `--allowedTools` 同时传，bypass 模式下白名单形同虚设；且 `launch.py` 头部注释声称「不用 bypassPermissions」，与代码矛盾 | `harness/launch.py:14`（注释）/ `:775`（参数） | probe4：非白名单工具 `WebFetch` 被调用且返回 `is_error=False`；init `permissionMode=bypassPermissions`, `tools=27` | 三臂工具条件实际不受控，实验可比性被削弱 |
 | 2 | **`loop.py queue` 对缺 `tag` 的记录崩溃（`KeyError:'tag'`）**，并经 `ops_gate` 的 C 门被误诊为「方向预算违规」→ **误拦全仓 `git commit`** | `engine/loop.py:2307`（`cmd_queue`）、`read_records():671`、`scripts/opgate_checks.py:160-169` | 18:26 实测 `KeyError: 'tag'` + rc=1；C2 直跑 `git commit` 仍被 rc=2 拦下且理由含该 traceback | 账本一条脏记录 → 全仓提交被锁 + 误导性诊断 |
 | 3 | **5 个嵌套 skill 不注册**（`dcu-coding-skill/skills/*`），但上层 SKILL.md 称它们是「五个子 skill」 | `Plugins/dcu-operators/skills/dcu-coding-skill/skills/` | probe3（全 8 插件）只列出 `dcu-operators:dcu-coding-skill`，无 5 个子 skill；`dcu-coding-skill/SKILL.md:61` | agent 按说明找不到这 5 个 skill |
-| 4 | **`ops_gate.py` 的 C 门仍走 deprecated shim** `skills/op-optimize/loop.py` 调 `queue` | `scripts/opgate_checks.py:160`；`ops_gate.py:41` 的 HELP 文案同样指向 shim | 阻断原因里出现 `[deprecated] 已迁到 engine/loop.py` + `runpy` traceback | 多一层间接；引擎崩溃被误报成「方向预算违规」；文档命令指向弃用入口 |
+| 4 | **`ops_gate.py` 的 C 门仍走 deprecated shim** `auto-iteration/loop.py` 调 `queue` | `scripts/opgate_checks.py:160`；`ops_gate.py:41` 的 HELP 文案同样指向 shim | 阻断原因里出现 `[deprecated] 已迁到 engine/loop.py` + `runpy` traceback | 多一层间接；引擎崩溃被误报成「方向预算违规」；文档命令指向弃用入口 |
 | 5 | **C1：两个 PreToolUse hook 同挂**（`gate_check.py` + `ops_gate.py`），同一次 Bash 两者都 fire | C1 `harness/arms/c.py` settings；`Plugins/ops/hooks/hooks.json` | probe2 debug：`gate_check 52ms` → `ops_gate 60ms` | **C2 已修复**（gate_check 删除、逻辑并入 ops_gate、c.py 去掉额外 hook）；列在此仅为留痕，不计未决 |
 
 ### 🟢 P2（孤儿但无害 / 文档陈旧 / 冗余）

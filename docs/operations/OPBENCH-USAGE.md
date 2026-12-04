@@ -48,7 +48,7 @@ agent 就看不到：
 **建议**：把整个 `toolkit_skills/` 挂进去（或至少 `Plugins/ops/` + `scripts/`），
 让 agent 能 `ls` 到、能 `grep` 到。
 
-**为什么**：我们这套的设计前提就是「工具链完整」——`op-optimize` 会调
+**为什么**：我们这套的设计前提就是「工具链完整」——`auto-iteration` 会调
 `lang_select`、`advance` 会调 `forge_step`。**只给一个 skill 目录等于把手脚绑住。**
 
 ### 建议 2 · 明确告诉 agent「可以用 scripts/」

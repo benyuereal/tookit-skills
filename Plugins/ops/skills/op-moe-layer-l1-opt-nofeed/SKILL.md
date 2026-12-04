@@ -1,6 +1,6 @@
 ---
-name: moe-layer-l1-opt-nofeed
-description: "moe-layer-l1-opt-nofeed。输入 x:bfloat16[M,H], gate_w:bfloat16[E,H], w1:bfloat16[E,I,H], w3:bfloat16[E,I,H], w2:bfloat16[E,H,I]，输出 y:bfloat16[M,H]。用途：(bootstrap 生成，待补真实场景描述)。触发场景：(待补)。不适用：(待补)。"
+name: op-moe-layer-l1-opt-nofeed
+description: "op-moe-layer-l1-opt-nofeed。输入 x:bfloat16[M,H], gate_w:bfloat16[E,H], w1:bfloat16[E,I,H], w3:bfloat16[E,I,H], w2:bfloat16[E,H,I]，输出 y:bfloat16[M,H]。用途：(bootstrap 生成，待补真实场景描述)。触发场景：(待补)。不适用：(待补)。"
 ---
 
 # moe-layer-l1-opt-nofeed

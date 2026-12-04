@@ -1,6 +1,6 @@
 ---
 name: op-gemm-bf16
-description: "BF16 稠密矩阵乘 out=A@B（A[M,K], B[K,N] → [M,N]）。用途：判断给定形状该用哪个库、上限多少。触发场景：自研 GEMM 前先确认厂商库已经做到哪、还剩多少空间。不适用：想自己写一个比 hipBLASLt 快的 GEMM——那不可能。闭环：本卡只给知识与选型事实，做优化必须走 op-optimize 的 loop.py。"
+description: "BF16 稠密矩阵乘 out=A@B（A[M,K], B[K,N] → [M,N]）。用途：判断给定形状该用哪个库、上限多少。触发场景：自研 GEMM 前先确认厂商库已经做到哪、还剩多少空间。不适用：想自己写一个比 hipBLASLt 快的 GEMM——那不可能。闭环：本卡只给知识与选型事实，做优化必须走 auto-iteration 的 loop.py。"
 ---
 
 # op-gemm-bf16
@@ -8,7 +8,7 @@ description: "BF16 稠密矩阵乘 out=A@B（A[M,K], B[K,N] → [M,N]）。用�
 ## 闭环（必读）
 
 本卡只提供该算子的形状、字节数与既有事实，**不承担实验流程**。
-做优化请回到入口 skill `op-optimize`，实验只经 `loop.py run`。
+做优化请回到入口 skill `auto-iteration`，实验只经 `loop.py run`。
 
 ## 这张卡是选型题，不是优化题
 

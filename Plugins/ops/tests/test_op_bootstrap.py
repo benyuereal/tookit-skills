@@ -363,7 +363,7 @@ def test_layer_floor_without_segments_is_null_not_zero(tmp_path):
 # 这里不是验「有没有加两行」，是验**两个真源对得上**：
 #   bootstrap 预置的方向 ⊆ `surfaces.yaml`（唯一真源）的 id 集合。
 
-SURFACES = REPO / "Plugins" / "ops" / "skills" / "op-optimize" / "references" / "surfaces.yaml"
+SURFACES = REPO / "Plugins" / "ops" / "auto-iteration" / "references" / "surfaces.yaml"
 
 
 def _surface_ids():

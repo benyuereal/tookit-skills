@@ -479,7 +479,7 @@ invariants:
           <div class="top"><span class="who router">router</span><span class="tt">路由 / 转发</span></div>
           <div class="ds">
             两条真实机制：<b>dcu-skill-router</b>（`SKILL.md` 里的七域路由表，覆盖约 140 个技能）+ <b>dcu-dispatcher</b>（`intent_classifier.py` 程序化意图分类，管编码类四意图）。<br>
-            <b>算子优化</b> → ops 域（op-sparse-mla / op-gate / op-optimize 工作流）；<b>模型适配</b> → dcu-inference 域（model-deploy / infer-optimize 工作流）。
+            <b>算子优化</b> → ops 域（op-sparse-mla / op-gate / auto-iteration 工作流）；<b>模型适配</b> → dcu-inference 域（model-deploy / infer-optimize 工作流）。
           </div>
           <div class="out">→ skill 集合 + 工作流选择</div>
         </div>
@@ -491,7 +491,7 @@ invariants:
         <div class="card">
           <div class="top"><span class="who router">orchestrator</span><span class="tt">规划：出计划</span><span class="who state">state: init</span></div>
           <div class="ds">读 workflow 契约：节点、依赖、并行度、哪些节点要人批。建 run 目录，并用 <code>workflow_state.py init</code> 生成状态文件。</div>
-          <div class="out">→ 节点 DAG + runs/op-optimize/ + workflow-state.json</div>
+          <div class="out">→ 节点 DAG + runs/auto-iteration/ + workflow-state.json</div>
         </div>
       </div>
       <div class="vlink">↓ 节点计划</div>
@@ -549,7 +549,7 @@ invariants:
       <div class="vstep" data-v="8">
         <div class="num">09</div>
         <div class="card">
-          <div class="top"><span class="who script">op-optimize</span><span class="tt">实施</span><span class="who state">state: mark done</span></div>
+          <div class="top"><span class="who script">auto-iteration</span><span class="tt">实施</span><span class="who state">state: mark done</span></div>
           <div class="ds">在允许集合内单点改动，opverify 自检，保留可一键回退的 diff。一轮只动一个点。</div>
           <div class="out">→ optimize/result.json</div>
         </div>
@@ -589,7 +589,7 @@ invariants:
     <div class="vflow-meta reveal">
       <div class="meta-card">
         <h4>数据接力：一站传一站</h4>
-        <div class="meta-tree">runs/op-optimize/
+        <div class="meta-tree">runs/auto-iteration/
 ├── <span class="f">workflow-state.json</span>  <span class="d">← 节点状态 + 产物 sha256</span>
 ├── <span class="f">profile/result.json</span>   <span class="d">← 指纹 + 热点</span>
 ├── <span class="f">roofline/result.json</span>  <span class="d">← 天花板</span>

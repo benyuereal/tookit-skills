@@ -32,7 +32,7 @@ VALIDATE = REPO / "Plugins/ops/op-atlas/validate.py"
 CARDS = REPO / "Plugins/ops/op-atlas/cards"
 GAPS = REPO / "Plugins/ops/op-atlas/gaps.md"
 CARD = REPO / "Plugins/ops/op-atlas/cards/paged-attention-decode.yaml"
-RESULTS = (REPO / "Plugins/ops/skills/op-optimize/cases"
+RESULTS = (REPO / "Plugins/ops/auto-iteration/cases"
            / "008-paged-decode-ceiling/results/paged-decode.json")
 
 

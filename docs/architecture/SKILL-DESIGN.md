@@ -23,7 +23,7 @@
 
 | 层 | 职责 | 我们的对应 | 状态 |
 |---|---|---|---|
-| **Skill** | 聪明地做：流程知识、判断规则、步骤依赖 | 26 个 `SKILL.md`（`op-optimize` 是主入口）+ `CLAUDE.md` | ⚠️ **CLAUDE.md 写反了，见 §7** |
+| **Skill** | 聪明地做：流程知识、判断规则、步骤依赖 | 26 个 `SKILL.md`（`auto-iteration` 是主入口）+ `CLAUDE.md` | ⚠️ **CLAUDE.md 写反了，见 §7** |
 | **脚本** | 可信地做：输入输出确定、结果必须可信 | `engine/loop.py`（4400 行，六道门）+ 70 个 `scripts/` | ✅ 最强的一层 |
 | **Hook** | 必须做：生命周期触发、100% 确定性 | `Plugins/ops/hooks/ops_gate.py`（唯一 PreToolUse；内含 G/H 两条流程规矩） | ✅ 已合并（`gate_check.py` 2026-12-02 并入后删除） |
 
@@ -61,7 +61,7 @@ Plugins/ops/
 │   ├── selfdev.py                自研层纪律（diagnose/四角色/三状态）
 │   └── paired.py                 四轮 AB/BA
 ├── skills/
-│   ├── op-optimize/SKILL.md      主入口：六步闭环
+│   ├── auto-iteration/SKILL.md      主入口：六步闭环
 │   ├── op-roofline/SKILL.md      分析层
 │   ├── op-moe-layer-l1/SKILL.md  本题的卡
 │   └── …（26 个）
@@ -72,7 +72,7 @@ Plugins/ops/
 ```
 
 **关键差异**：
-- 方案是**一个 skill 包打天下**；我们是**一个主 skill（op-optimize）+ 26 个卡 skill**
+- 方案是**一个 skill 包打天下**；我们是**一个主 skill（auto-iteration）+ 26 个卡 skill**
 - 方案的 references 是"分类规则 + 优化模式库"；我们的 references 是**每张卡自己的知识**
 - 方案只有一个 `gate_check.py`；我们有**六道门的机械实现**（更强）+ 唯一的 `ops_gate.py`
   （2026-12-02 起 `gate_check.py` 的两条流程规矩已并入 `ops_gate.py`，原文件删除）
@@ -199,11 +199,11 @@ Claude Code 会**静默丢弃** `name` 与目录名不一致的 skill：不报�
 | 方案 | 我们 | 状态 |
 |---|---|---|
 | roofline-rules | `op-roofline/references/{cards,rules,pipeline}.md` + `models/grouped_gemm.py` | ✅ 有，且**有可执行的模型** |
-| optimization-patterns | `op-optimize/references/{surfaces,bound-to-class,dominant-to-surface}.yaml` + `candidates.md` | ✅ 有，且**机器可路由** |
+| optimization-patterns | `auto-iteration/references/{surfaces,bound-to-class,dominant-to-surface}.yaml` + `candidates.md` | ✅ 有，且**机器可路由** |
 | **anti-patterns** | **散落在各 skill 的「不适用」段** | ⚠️ **缺一份集中的** |
-| **参照实现 registry** | `op-optimize/references/implementations/`（11 条，今天新建）| ✅ 方案里没有，是我们的增量 |
+| **参照实现 registry** | `auto-iteration/references/implementations/`（11 条，今天新建）| ✅ 方案里没有，是我们的增量 |
 
-**待补**：`op-optimize/references/anti-patterns.md` —— 把散落的"不要做什么"集中。
+**待补**：`auto-iteration/references/anti-patterns.md` —— 把散落的"不要做什么"集中。
 今天已有素材（split-K 三票否决 / persistent +18.6% / combine 融 gemm2 持平也输 /
 A gather 0.84% / tile 全负），可以直接写。
 
@@ -248,7 +248,7 @@ CLAUDE.md 必须改成：
 
 在写任何代码、跑任何实验之前，先用 Skill 工具加载：
 
-    Skill(skill="ops:op-optimize")
+    Skill(skill="ops:auto-iteration")
 
 它给出六步闭环的操作手册。本题的卡也有 skill：`ops:op-moe-layer-l1`。
 

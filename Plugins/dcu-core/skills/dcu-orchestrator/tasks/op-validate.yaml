@@ -4,7 +4,7 @@
 #   task/out_of_scope[], task/proceed, task/on_exhaust
 task:
   type: normal
-  goal: "用 opverify.py 的三闸（正确性 / 不变量 / 性能）与四档结论（ACCEPTED / REJECTED / INCONCLUSIVE / DIAGNOSTIC-ONLY），对 op-optimize 的改动做端到端 A/B 判定，产出可复算、可回溯的 verdict。"
+  goal: "用 opverify.py 的三闸（正确性 / 不变量 / 性能）与四档结论（ACCEPTED / REJECTED / INCONCLUSIVE / DIAGNOSTIC-ONLY），对 auto-iteration 的改动做端到端 A/B 判定，产出可复算、可回溯的 verdict。"
 
   executor_skills:
     - op-gate                     # 三闸四档判定、回退与留痕（本节点判定口径以此为准）
@@ -16,11 +16,11 @@ task:
     - "只有 ACCEPTED 才允许下游 op-distill；INCONCLUSIVE 不得当通过（补采样或补重复次数后重判），DIAGNOSTIC-ONLY 只作诊断不进台账，REJECTED 按 op-gate 归因回退。"
     - "计时口径走 op-bench（median_ms + mad_ms），端到端 A/B 用同一负载、同一时间窗对比 baseline_ms，禁止跨窗或跨卡拼接数字。"
     - "精度复核与不变量分开报：逐项列出 determinism / padding_invariance / index_permutation_invariance / split_invariance 的结果，不许合并成一个「通过」。"
-    - "把 opverify 原始 JSON、A/B 计时双值、精度结论与地板达成率写入 runs/op-optimize/validate/result.json。"
+    - "把 opverify 原始 JSON、A/B 计时双值、精度结论与地板达成率写入 runs/auto-iteration/validate/result.json。"
 
   # 产物契约：path + fingerprint[]
   evidence:
-    path: "runs/op-optimize/validate/result.json"
+    path: "runs/auto-iteration/validate/result.json"
     fingerprint:
       device: "<device-model>"
       dtk: "<dtk-version>"
@@ -43,7 +43,7 @@ task:
     - "负载参数与基线一致（并发 / 输入输出长度 / 迭代数 / 频率档），差异已说明。"
 
   out_of_scope:
-    - "不做新的优化改动（负收益时回退决策属 op-optimize 的 rollback）。"
+    - "不做新的优化改动（负收益时回退决策属 auto-iteration 的 rollback）。"
     - "不手写或改写 verdict，不把 INCONCLUSIVE 当通过。"
     - "不用中间诊断指标（单 kernel 加速比）替代端到端结论。"
 

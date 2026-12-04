@@ -6,7 +6,7 @@
 
 用法：
     python3 scripts/opverify.py --contract <card>/contract.yaml --check-contract
-    python3 scripts/opverify.py --contract <card>/contract.yaml --run runs/op-optimize/<id> [--json] [--allow-missing perf]
+    python3 scripts/opverify.py --contract <card>/contract.yaml --run runs/auto-iteration/<id> [--json] [--allow-missing perf]
     python3 -I scripts/opverify.py --selftest
 
 退出码：0=ACCEPTED，2=INCONCLUSIVE，1=REJECTED/契约错误。

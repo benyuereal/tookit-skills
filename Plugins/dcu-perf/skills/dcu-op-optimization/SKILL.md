@@ -1,6 +1,6 @@
 ---
 name: dcu-op-optimization
-description: "DCU算子优化闭环：profile→定位→改kernel→验证正确性→验证性能（方法学总纲）。触发场景：第一次接触某个算子的优化、要弄清整套闭环和每步的验收标准。不适用：已经进到算子卡里按 candidates.yaml + loop.py 跑单算子优化循环走 ops 域 op-optimize；四闸四档判定走 op-gate；PMC 读数归因走 op-profiling。"
+description: "DCU算子优化闭环：profile→定位→改kernel→验证正确性→验证性能（方法学总纲）。触发场景：第一次接触某个算子的优化、要弄清整套闭环和每步的验收标准。不适用：已经进到算子卡里按 candidates.yaml + loop.py 跑单算子优化循环走 ops 域 auto-iteration；四闸四档判定走 op-gate；PMC 读数归因走 op-profiling。"
 version: 1.2.3
 author: DCU Engineer
 license: MIT
@@ -13,7 +13,7 @@ kind: knowledge
 
 - 本 skill 是**方法学导读**（「如何做 X」：量化、定位、改、验证），**不定义**什么叫「通过」。
 - 判定标准 → `ops/op-gate`（四闸四档）；量法口径 → `ops/op-bench`；天花板 → `ops/op-roofline`。
-- 文末 `candidates.jsonl` 是**历史遗留格式**；**现行格式是 `ops/op-optimize` 的 `candidates.yaml`**，
+- 文末 `candidates.jsonl` 是**历史遗留格式**；**现行格式是 `ops/auto-iteration` 的 `candidates.yaml`**，
   新工作不要用 jsonl（本节保留只为解释旧资料）。
 - 保留本文的微基准 roofline 五步、踩坑清单与实操配方：它们讲「怎么发现」，与上面的判据正交。
 

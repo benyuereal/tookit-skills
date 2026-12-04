@@ -107,5 +107,5 @@ float rstd = rsqrtf(sumsq / HEAD + eps);
 ## 不适用场景
 
 现有算子库已覆盖这个组合（先查 `libraries.md` 的匹配表，别重复造）；
-只想调某个已有 kernel 的参数（走 `op-optimize`）；
+只想调某个已有 kernel 的参数（走 `auto-iteration`）；
 compute-bound 主体做融合（净负，见 `libraries.md §3`）。

@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-SURFACES = REPO / "Plugins/ops/skills/op-optimize/references/surfaces.yaml"
+SURFACES = REPO / "Plugins/ops/auto-iteration/references/surfaces.yaml"
 LAWS = REPO / "Plugins/ops/skills/op-stack-design/references/pipeline-laws.md"
 
 REQUIRED = {"id", "statement", "law", "class", "precondition", "check", "evidence", "cost"}

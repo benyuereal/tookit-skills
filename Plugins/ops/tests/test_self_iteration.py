@@ -87,7 +87,7 @@ def _build(root, *, import_path=True, card_signal=True, roofline="ok",
         _write(root / "Plugins/ops/skills/op-foo/runs/loop/20260101.jsonl",
                json.dumps(rec) + "\n")
 
-    ref = root / "Plugins/ops/skills/op-optimize/references"
+    ref = root / "Plugins/ops/auto-iteration/references"
     if surfaces == "active":
         body = "".join("- id: s%d\n  statement: s\n  verdict: active\n" % i
                        for i in range(1, 11))

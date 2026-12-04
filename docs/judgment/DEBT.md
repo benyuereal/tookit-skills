@@ -151,7 +151,7 @@ hard_preconditions[0]: lightop.GNSilu 是 GroupNorm+SiLU，需要 num_groups 与
 结论：`468` 既不是 GNSilu 的数、也不是任何一个标称形状上稳定复现的 F.silu 数；
 它落在 fp32 大形状 F.silu（516/721）与 bf16（272–380）之间的空档。
 **卡里没有 `results/*.json`，153 与 468 均无可复跑来源**（`gaps.md` 已判 `missing_evidence`，
-连续 3 批缺证据）。`op-optimize/cases/` 下唯一的 SwiGLU case
+连续 3 批缺证据）。`auto-iteration/cases/` 下唯一的 SwiGLU case
 （`001-swiglu-fused-vs-split`）用的是 `lightop.FuseBiasSwiGLU`，与本卡无关。
 
 **本机实际可用的相关实现**（实测清单，供修卡时替换）：

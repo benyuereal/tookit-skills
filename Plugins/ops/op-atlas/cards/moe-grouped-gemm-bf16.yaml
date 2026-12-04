@@ -50,7 +50,7 @@ shapes:
 - prefill-8k
 last_verdict:
   status: measured
-  kb_path: Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/README.md
+  kb_path: Plugins/ops/auto-iteration/cases/002-moe-pipeline/README.md
   ratio:
     kind: throughput
     unit: TFLOPS
@@ -65,7 +65,7 @@ last_verdict:
   conclusion: grouped BF16 GEMM 达 80 TFLOPS，与 case 002 一致；达成率为实测峰值的 0.26
   verified_on: '2026-11-23'
   evidence:
-  - path: Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage0-32.json
+  - path: Plugins/ops/auto-iteration/cases/002-moe-pipeline/results/stage0-32.json
     sha256: fb5e1a1e3e5b4cfce33e0196f3c6879510a6b45287ea59221e355582e57776e6
     verified_on: '2026-11-23'
   next_probe:
@@ -159,4 +159,4 @@ floor_inputs:
   t_actual_us: 320.5
   t_source: results
   basis: x 32×128×2048×2B=16.8MB + W 32×1536×2048×2B=201.3MB + y 32×128×1536×2B=12.6MB = 230.7MB；t=0.3205 ms 是 deepgemm_grouped_mode1000（E=32 M/exp=128）
-  evidence: Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage1-gemm.json
+  evidence: Plugins/ops/auto-iteration/cases/002-moe-pipeline/results/stage1-gemm.json

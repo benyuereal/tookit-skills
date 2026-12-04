@@ -46,7 +46,7 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-SURFACES = REPO / "Plugins/ops/skills/op-optimize/references/surfaces.yaml"
+SURFACES = REPO / "Plugins/ops/auto-iteration/references/surfaces.yaml"
 
 # 与 loop.py 的 BOUND_ALIASES 同一套词：迟绑定到 runtime 的 bound 判定上。
 BOUND_WORDS = {"memory-bound", "compute-bound", "launch-bound",

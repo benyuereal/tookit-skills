@@ -142,12 +142,12 @@ class Fixture:
         hookdir.mkdir(parents=True)
         self.hook = hookdir / "ops_gate.py"
         shutil.copy(HOOK, self.hook)
-        opt = self.root / "Plugins" / "ops" / "skills" / "op-optimize"
+        opt = self.root / "Plugins" / "ops" / "auto-iteration"
         opt.mkdir(parents=True)
-        # 这个测试模拟装好的插件布局：hook 期望 <skills>/op-optimize/loop.py 存在。
+        # 这个测试模拟装好的插件布局：hook 期望 <skills>/auto-iteration/loop.py 存在。
         # 实现现在在 engine/，但**装好后的布局仍需要那个路径**（shim 的作用），
         # 所以把 shim 拷过去，而不是 engine 实现。
-        shutil.copy(REPO / "Plugins" / "ops" / "skills" / "op-optimize" / "loop.py",
+        shutil.copy(REPO / "Plugins" / "ops" / "auto-iteration" / "loop.py",
                     opt / "loop.py")
         # shim 转发到 engine/loop.py，模拟布局里也要有它，否则 shim 会 sys.exit
         eng = self.root / "Plugins" / "ops" / "engine"
@@ -170,7 +170,7 @@ class Fixture:
         self.loaded.parent.mkdir(parents=True)
         self.loaded.write_text("so-v1")
 
-        self.run = self.root / "runs" / "op-optimize" / "2026-10-28-demo" / "profile"
+        self.run = self.root / "runs" / "auto-iteration" / "2026-10-28-demo" / "profile"
         self.run.mkdir(parents=True)
         self.result = self.run / "result.json"
         self.result.write_text(json.dumps(
@@ -350,7 +350,7 @@ class TestAcceptance(Base):
 
     def test_legacy_run_level_result_is_out_of_scope(self):
         """`<run>/result.json` 是一次 run 的汇总件，不是节点交付件，不按节点规则查。"""
-        legacy = self.f.root / "runs" / "op-optimize" / "2026-10-27-legacy" / "result.json"
+        legacy = self.f.root / "runs" / "auto-iteration" / "2026-10-27-legacy" / "result.json"
         legacy.parent.mkdir(parents=True)
         legacy.write_text(json.dumps({"op": "demo", "metrics": {}}))
         probs = self.f.gate().check_result_shape()
@@ -380,7 +380,7 @@ class TestManifestOwnership(Base):
 
     def test_another_ops_manifest_is_not_claimed(self):
         """别人的 manifest 不能拿来给我这张卡背书。"""
-        other = self.f.root / "runs" / "op-optimize" / "2026-10-28-x" / "profile"
+        other = self.f.root / "runs" / "auto-iteration" / "2026-10-28-x" / "profile"
         other.mkdir(parents=True)
         man = json.loads((self.f.run / "manifest.json").read_text())
         man["op"] = "somebody-else"
@@ -416,7 +416,7 @@ class TestWriteAction(Base):
         让它永久挡住所有 `git commit`，身份闸就成了仓库锁 —— 那是重约束，
         而且它挡的动作与那条过期结论无关。`OPS_GATE_STRICT=1` 才恢复全量拦截。
         """
-        man_path = self.f.root / "runs" / "op-optimize" / "2026-10-28-demo" / "profile" / "manifest.json"
+        man_path = self.f.root / "runs" / "auto-iteration" / "2026-10-28-demo" / "profile" / "manifest.json"
         man = json.loads(man_path.read_text())
         man["recorded_at"] = "2020-01-01T00:00:00"
         man_path.write_text(json.dumps(man))

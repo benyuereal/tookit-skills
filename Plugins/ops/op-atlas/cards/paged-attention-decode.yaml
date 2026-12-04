@@ -74,7 +74,7 @@ shapes:
 - prefill-8k
 last_verdict:
   status: measured
-  kb_path: Plugins/ops/skills/op-optimize/cases/008-paged-decode-ceiling/README.md
+  kb_path: Plugins/ops/auto-iteration/cases/008-paged-decode-ceiling/README.md
   ratio:
     kind: utilization
     unit: ratio
@@ -89,7 +89,7 @@ last_verdict:
   conclusion: flash_attn decode 只达峰值 0.03；同机 MLA 吸收式 0.35，差一个数量级
   verified_on: '2026-11-23'
   evidence:
-  - path: Plugins/ops/skills/op-optimize/cases/008-paged-decode-ceiling/results/paged-decode.json
+  - path: Plugins/ops/auto-iteration/cases/008-paged-decode-ceiling/results/paged-decode.json
     sha256: 29eb455432e6d998cb163b5940b1a2fbcaa1f711bb9b748ab38d88bb532c64ad
     verified_on: '2026-11-23'
   next_probe:
@@ -179,4 +179,4 @@ floor_inputs:
   t_actual_us: 3160.6
   t_source: results
   basis: KV 读+写 = KV×B×D×2B(K) + 同量(V) = 2×8192×32×128×2B = 134.2MB（bench 源码 byts=KV*B*D*2*2）；t=3.1606 ms 是 sweep_batch B=32 的 ms
-  evidence: Plugins/ops/skills/op-optimize/cases/008-paged-decode-ceiling/results/paged-decode.json
+  evidence: Plugins/ops/auto-iteration/cases/008-paged-decode-ceiling/results/paged-decode.json

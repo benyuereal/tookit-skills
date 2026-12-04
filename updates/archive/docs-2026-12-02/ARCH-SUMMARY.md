@@ -27,7 +27,7 @@
 - 正文用**编号步骤 + 具名产物链**（Step 1→8，每步输出是下一步输入）
 
 ### 我们的对应
-- `Plugins/ops/skills/op-optimize/SKILL.md`：六步循环（定口径 → 复现基线 → 定位瓶颈 → 列候选 → 单实验 → 记账）
+- `Plugins/ops/auto-iteration/SKILL.md`：六步循环（定口径 → 复现基线 → 定位瓶颈 → 列候选 → 单实验 → 记账）
 - 168 个 SKILL.md（每张卡一个 + 每个 op-* skill 一个）
 - `CLAUDE.md`：唯一入口 + 三条硬规矩 + 判定表
 

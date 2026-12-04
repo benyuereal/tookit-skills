@@ -59,7 +59,7 @@ import tempfile
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
-DEFAULT_SURFACES = REPO / "Plugins/ops/skills/op-optimize/references/surfaces.yaml"
+DEFAULT_SURFACES = REPO / "Plugins/ops/auto-iteration/references/surfaces.yaml"
 
 KINDS = ("param", "code", "isa")
 MIN_PARAM = 10

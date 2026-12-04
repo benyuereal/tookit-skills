@@ -1,6 +1,6 @@
 {
   "skill": "op-source-patch",
-  "description": "路由评测：true=需要改核心引擎源码（精度路径 / 布局 / dispatch）且要可回滚地编出来验回去；false=只调参、只测量、或从零手写新 kernel，应路由 op-optimize / op-bench / op-hip-compile。",
+  "description": "路由评测：true=需要改核心引擎源码（精度路径 / 布局 / dispatch）且要可回滚地编出来验回去；false=只调参、只测量、或从零手写新 kernel，应路由 auto-iteration / op-bench / op-hip-compile。",
   "cases": [
     {
       "id": "op-source-patch-t1",

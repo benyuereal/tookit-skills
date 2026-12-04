@@ -1,6 +1,6 @@
 ---
 name: humanize-rlcr
-description: "Run a resumable evidence-driven LLM inference (serving/整模型) optimization loop from a structured plan produced by humanize-gen-plan: repeated baseline, profile, patch, correctness, same-window A/B, acceptance, rejection, rollback and artifact-review rounds on unstable remote GPU environments. 触发场景：手上已有 humanize-gen-plan 生成的计划、要按轮次推进并校验每轮证据。不适用：单个算子 kernel 的优化循环（candidates.yaml + loop.py + 候选队列）走 ops 域 op-optimize；DCU 方法论总纲走 dcu-op-optimization。"
+description: "Run a resumable evidence-driven LLM inference (serving/整模型) optimization loop from a structured plan produced by humanize-gen-plan: repeated baseline, profile, patch, correctness, same-window A/B, acceptance, rejection, rollback and artifact-review rounds on unstable remote GPU environments. 触发场景：手上已有 humanize-gen-plan 生成的计划、要按轮次推进并校验每轮证据。不适用：单个算子 kernel 的优化循环（candidates.yaml + loop.py + 候选队列）走 ops 域 auto-iteration；DCU 方法论总纲走 dcu-op-optimization。"
 version: 1.0.1
 author: DCU Engineer
 license: MIT

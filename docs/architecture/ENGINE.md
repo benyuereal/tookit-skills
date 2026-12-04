@@ -42,7 +42,7 @@ memory/  ✗ 不许是代码（数据 + 只读检索脚本）
 | 禁令 | 违反后会怎样 | 本仓已发生的实例 |
 |---|---|---|
 | `data/` 不许含代码 | 知识变成逻辑，改一个数要改代码 | `surfaces.yaml` 的 `class` 与 `bound-to-class.yaml` 的 `first_try` 互相矛盾，谁也不是真源 |
-| `skill/` 不许 import engine | 装一个 skill 要连带引擎 | `op-optimize` 现在带一个 1942 行的 `loop.py` |
+| `skill/` 不许 import engine | 装一个 skill 要连带引擎 | `auto-iteration` 现在带一个 1942 行的 `loop.py` |
 | `memory/` 只由 engine 写 | 两套记账，数字对不上 | `ledger.md`（人写散文）vs `runs/loop/*.jsonl`（机器写），DS 的 R 项数的是散文 |
 | engine 不含算子知识 | 每加一个算子就改引擎 | `loop.py` 硬编码 sparse-mla 的 `--s/--topk/--heads/--skv`，rmsnorm 直接跑不了 |
 
@@ -127,10 +127,10 @@ memory/  ✗ 不许是代码（数据 + 只读检索脚本）
 | 步 | 做什么 | 风险 |
 |---|---|---|
 | **M1** | 建 `docs/architecture/ENGINE.md`（本文）+ `engine/` 目录 + 模块表 | 无 |
-| **M2** | `loop.py` 加 shim：`skills/op-optimize/loop.py` 只做转发 + 弃用告警 | 低 |
+| **M2** | `loop.py` 加 shim：`auto-iteration/loop.py` 只做转发 + 弃用告警 | 低 |
 | **M3** | 扩 `test_loop_uniqueness.py`：shim 里不许有 >20 行实现 | 低 |
 | **M4** | 迁 5 处 `importlib` 测试路径 | 低 |
-| **M5** | 改跨插件 1 处（`dcu-orchestrator/tasks/op-optimize.yaml`） | 低 |
+| **M5** | 改跨插件 1 处（`dcu-orchestrator/tasks/auto-iteration.yaml`） | 低 |
 | **M6** | 真正把 1942 行搬到 `engine/loop.py`，shim 转正 | 中 |
 | **M7** | 40 处文档路径批量改 | 低但量大 |
 
@@ -158,7 +158,7 @@ grep -n 'Path(__file__)' <被迁文件> | grep -v '^.*resolve().parents'
 
 ### 2. shim 无法完美模拟模块身份
 
-`skills/op-optimize/loop.py` 作为 shim 时，尝试过三种方案让被 import 的行为与 engine 一致：
+`auto-iteration/loop.py` 作为 shim 时，尝试过三种方案让被 import 的行为与 engine 一致：
 
 | 方案 | 失败原因 |
 |---|---|
@@ -171,7 +171,7 @@ grep -n 'Path(__file__)' <被迁文件> | grep -v '^.*resolve().parents'
 
 ### 3. 测试应当镜像真实布局
 
-`test_ops_gate` 的模拟布局里原本拷的是 `skills/op-optimize/loop.py`。
+`test_ops_gate` 的模拟布局里原本拷的是 `auto-iteration/loop.py`。
 迁移后那个文件成了 shim，它会去找 `Plugins/ops/engine/loop.py`——
 所以模拟布局里**也要有 engine**，否则 shim `sys.exit`。
 

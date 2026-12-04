@@ -1,6 +1,6 @@
 {
   "skill": "op-hip-compile",
-  "description": "路由评测：true=手写 HIP 的编译选项镜像（aicc vs hipcc、-mllvm、FAST_MATH 条件项）、从 .so 读 VGPR 算占用率、codegen 报错二分这类「编译期怎么定/怎么查」的问题应命中本 skill；false=计时与噪声判定、候选队列与续跑应由 op-bench / op-optimize 接手。",
+  "description": "路由评测：true=手写 HIP 的编译选项镜像（aicc vs hipcc、-mllvm、FAST_MATH 条件项）、从 .so 读 VGPR 算占用率、codegen 报错二分这类「编译期怎么定/怎么查」的问题应命中本 skill；false=计时与噪声判定、候选队列与续跑应由 op-bench / auto-iteration 接手。",
   "cases": [
     {
       "id": "op-hip-compile-t1",

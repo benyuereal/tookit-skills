@@ -131,4 +131,4 @@ floor_inputs:
   t_actual_us: 179.2
   t_source: results
   basis: KV 读 8192×8×576×2B=75.5MB（bench 源码 byts 公式）；t=0.1792 ms 是 KV=8192/B=8 的 ms
-  evidence: Plugins/ops/skills/op-optimize/cases/006-mla-decode-absorb/results/mla-decode.json
+  evidence: Plugins/ops/auto-iteration/cases/006-mla-decode-absorb/results/mla-decode.json

@@ -9,7 +9,7 @@
 #   下一次遇到 `mqa_logits` 占 30% 仍会先调 tile / occupancy。
 #
 # 本文件把「信号 → 改哪个仓库/文件/dispatch → 怎么验 → 怎么退 → 哪些坑」变成可查表的数据，
-# 由 op-source-patch 的 §七 与 op-optimize/references/candidates.md 的「引擎级候选」表共同路由。
+# 由 op-source-patch 的 §七 与 auto-iteration/references/candidates.md 的「引擎级候选」表共同路由。
 #
 # 数据分层（与 Plugins/ops/SKILL.md §六 一致）
 # ------------------------------------------

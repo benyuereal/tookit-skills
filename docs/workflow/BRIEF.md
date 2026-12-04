@@ -30,7 +30,7 @@ wave3（budget 900s）的时间线：`04:59 起步 → 09:53 第一次 run（已
 |---|---|
 | `CLAUDE.md` | 167 |
 | `task.md` | 98 |
-| `op-optimize/SKILL.md` | 235 |
+| `auto-iteration/SKILL.md` | 235 |
 | `impl.py` / `kernels.py` | 195 / 215 |
 | `_common.py` | 315 |
 | `bench/ab.py` | 236 |

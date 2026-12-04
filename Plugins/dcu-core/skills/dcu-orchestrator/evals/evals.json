@@ -10,7 +10,7 @@
     {
       "id": "dcu-orchestrator-t2",
       "prompt": "算子优化做完且 A/B 验证通过了，把这次的收益和手法沉淀进知识库台账。",
-      "expect": "命中 op-optimize 工作流尾段 op-validate → op-distill（gate 需审批）：scripts/dcu_distill.py 以 runs/op-optimize/validate/result.json 为唯一数字来源生成台账骨架，跨项目可复用事实标注 scope/status，晋升提案写明拟并入 skill 文件路径与不并入项。"
+      "expect": "命中 auto-iteration 工作流尾段 op-validate → op-distill（gate 需审批）：scripts/dcu_distill.py 以 runs/auto-iteration/validate/result.json 为唯一数字来源生成台账骨架，跨项目可复用事实标注 scope/status，晋升提案写明拟并入 skill 文件路径与不并入项。"
     },
     {
       "id": "dcu-orchestrator-t3",

@@ -1,6 +1,6 @@
 ---
 name: op-stack-design
-description: "算子优化的选型层：先认库、再排流水线、最后才动 kernel。按「M 档 × 复用结构」把工作负载匹配到十一类算子库（hbird 手写形态 / hytlass / LightOp / AITER / Moe(moe_c) / DeepGEMM / flash-attn·FlashMLA / TileLang / Triton / BoltOPs / TileKernels），每个库给结构定律、可调面、已知还留在地上的税；再用十条流水线定律（驻留优先于 tile、barrier 宽度、预取深度不是延迟杠杆、寄存器是生命周期等）在写代码前排掉结构性不可行的设计。触发场景：拿到一个算子不知道用哪个库、要不要手写、某个库在这台机器上到底强在哪、想把单算子突破换成整库选型 + 流水线设计、接手一个手写 kernel 库要判断还有没有空间。不适用：已经定了算子要单个调优走 op-optimize（本 skill 只到「选谁 + 怎么排」）；预测与地板算式走 op-roofline；量法与判定走 op-bench / op-gate。"
+description: "算子优化的选型层：先认库、再排流水线、最后才动 kernel。按「M 档 × 复用结构」把工作负载匹配到十一类算子库（hbird 手写形态 / hytlass / LightOp / AITER / Moe(moe_c) / DeepGEMM / flash-attn·FlashMLA / TileLang / Triton / BoltOPs / TileKernels），每个库给结构定律、可调面、已知还留在地上的税；再用十条流水线定律（驻留优先于 tile、barrier 宽度、预取深度不是延迟杠杆、寄存器是生命周期等）在写代码前排掉结构性不可行的设计。触发场景：拿到一个算子不知道用哪个库、要不要手写、某个库在这台机器上到底强在哪、想把单算子突破换成整库选型 + 流水线设计、接手一个手写 kernel 库要判断还有没有空间。不适用：已经定了算子要单个调优走 auto-iteration（本 skill 只到「选谁 + 怎么排」）；预测与地板算式走 op-roofline；量法与判定走 op-bench / op-gate。"
 version: 1.0.0
 author: DCU Toolkit Contributors
 license: MIT
@@ -19,7 +19,7 @@ kind: tool
 |---|---|---|
 | **本 skill（选型 + 排布）** | 用哪个库、流水线怎么排、哪些设计编译前就该否掉 | `references/libraries.md`、`references/pipeline-laws.md` |
 | `op-roofline` | 这个 shape 的地板与绑定约束 | `derive.py` |
-| `op-optimize` | 定了实现之后，一轮轮找下一个改动 | `loop.py` + `candidates.yaml` |
+| `auto-iteration` | 定了实现之后，一轮轮找下一个改动 | `loop.py` + `candidates.yaml` |
 
 ## 二、四步
 
@@ -61,7 +61,7 @@ kind: tool
 | 算地板 / 出绑定约束 | `op-roofline/derive.py`（唯一天花板权威） |
 | 判断设计是否溢出 | `op-roofline/tools/hipbudget.py`（只作相对比较） |
 | 隔离一个变量（驻留 / launch / 分配） | 改**不改变语义**的量，先证 bit-identical 再计时 |
-| 定了实现后的候选队列 | `op-optimize/loop.py`；本 skill 的结论作为候选的 `direction` 与 `expect` |
+| 定了实现后的候选队列 | `Plugins/ops/auto-iteration/loop.py`；本 skill 的结论作为候选的 `direction` 与 `expect` |
 | 量法与判定 | `op-bench` / `op-gate` |
 
 本 skill 不做实验、不写 kernel、不维护第二套计时或判定工具。

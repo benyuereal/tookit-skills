@@ -17,11 +17,11 @@ task:
     - "PMC 用 hipprof/rocprof 采 CSV；解析照抄 op-profiling/SKILL.md §六 的参考实现，只出机械原值（选行/噪声排除/计数器原值/TA 跨 SE 求和/CU 来源）；派生口径（FLOPs / 每个 MMA 的 FLOPs / 发射率 / 每次 miss 字节 / CU）必须显式给，探测不到写 unknown。"
     - "解析代码不产出 bound/facts/ratios 结论字段；贴顶判断须由人补齐四个分母后按 op-profiling/SKILL.md §四 计算，口径不全时不得写「到顶」。"
     - "记录采集负载（并发/输入形状/迭代数/频率档），保证他人可复现。"
-    - "把热点汇总、PMC CSV 路径、计时双值写入 runs/op-optimize/profile/result.json。"
+    - "把热点汇总、PMC CSV 路径、计时双值写入 runs/auto-iteration/profile/result.json。"
 
   # 产物契约：path + fingerprint[]
   evidence:
-    path: "runs/op-optimize/profile/result.json"
+    path: "runs/auto-iteration/profile/result.json"
     fingerprint:
       device: "<device-model>"
       dtk: "<dtk-version>"
@@ -44,7 +44,7 @@ task:
 
   out_of_scope:
     - "不做瓶颈定论（bound 判定与 ceiling 计算属 op-roofline 节点）。"
-    - "不做任何优化改动（那是 op-optimize 节点）。"
+    - "不做任何优化改动（那是 auto-iteration 节点）。"
     - "不边采边改参数（负载固定，保证前后可比）。"
 
   proceed: auto

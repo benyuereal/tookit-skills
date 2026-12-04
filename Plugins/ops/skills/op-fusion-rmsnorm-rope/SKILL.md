@@ -1,6 +1,6 @@
 ---
 name: op-fusion-rmsnorm-rope
-description: "RMSNorm + RoPE 融合。输入 q/k [B,S,H,D] 与 w/cos_sin_cache，输出 fused q_out/k_out。用途：省掉 norm 输出落盘再读回来加 rope 的那趟中间态往返。触发场景：attention 前的 norm+rope 连续两步。不适用：D 不是 2 的倍数。闭环：本卡只给知识与形状事实，做优化必须走 op-optimize 的 loop.py。"
+description: "RMSNorm + RoPE 融合。输入 q/k [B,S,H,D] 与 w/cos_sin_cache，输出 fused q_out/k_out。用途：省掉 norm 输出落盘再读回来加 rope 的那趟中间态往返。触发场景：attention 前的 norm+rope 连续两步。不适用：D 不是 2 的倍数。闭环：本卡只给知识与形状事实，做优化必须走 auto-iteration 的 loop.py。"
 ---
 
 # op-fusion-rmsnorm-rope
@@ -8,7 +8,7 @@ description: "RMSNorm + RoPE 融合。输入 q/k [B,S,H,D] 与 w/cos_sin_cache�
 ## 闭环（必读）
 
 本卡只提供该算子的形状、字节数与既有事实，**不承担实验流程**。
-做优化请回到入口 skill `op-optimize`，实验只经 `loop.py run`。
+做优化请回到入口 skill `auto-iteration`，实验只经 `loop.py run`。
 
 ## 融合省的是什么
 

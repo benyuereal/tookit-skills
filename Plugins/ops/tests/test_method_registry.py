@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[3]          # 仓库根
 REF = ROOT / "Plugins" / "ops" / "references"
 REG = REF / "method_registry.json"
 CAT = REF / "method_catalog.md"
-SKILL = ROOT / "Plugins" / "ops" / "skills" / "op-optimize" / "SKILL.md"
+SKILL = ROOT / "Plugins" / "ops" / "auto-iteration" / "SKILL.md"
 OPTS = ROOT / "scripts" / "method_options.py"
 
 AXES = ("compute", "memory", "latency")
@@ -152,7 +152,7 @@ def test_catalog_states_hard_rules():
 def test_skill_md_points_to_catalog():
     """防：目录存在但 SKILL.md 不指路 → agent 不知道有这东西（今天的教训）。"""
     text = SKILL.read_text(encoding="utf-8")
-    assert "method_catalog.md" in text, "op-optimize/SKILL.md 没链接方法目录"
+    assert "method_catalog.md" in text, "auto-iteration/SKILL.md 没链接方法目录"
 
 
 # ─────────────────────────── method_options 消费 ───────────────────────────

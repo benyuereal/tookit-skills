@@ -22,11 +22,11 @@ decode 每步只有一个 query，能并行的粒度只有
 ----------------------------
 两组同机实测（BW1100）反推：
 
-  ① op-optimize/cases/006-mla-decode-absorb/results/mla-decode.json
+  ① auto-iteration/cases/006-mla-decode-absorb/results/mla-decode.json
      mla-absorb，H=32 D=576 block=64
        sweep_batch: B=1 → 0.073, B=8 → 0.259, B=32 → 0.353
        sweep_kv   : KV=2048 → 0.128, 8192 → 0.259, 16384 → 0.312, 32768 → 0.345
-  ② op-optimize/cases/008-paged-decode-ceiling/results/paged-decode.json
+  ② auto-iteration/cases/008-paged-decode-ceiling/results/paged-decode.json
      paged (flash_attn)，H=32 D=128 block=64，KV=8192
        sweep_batch: B=1 → 0.006, B=8 → 0.021, B=32 → 0.027, B=64 → 0.029
 

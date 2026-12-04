@@ -54,7 +54,7 @@ shapes:
 - prefill-8k
 last_verdict:
   status: measured
-  kb_path: Plugins/ops/skills/op-optimize/cases/007-mla-full-vs-absorb/README.md
+  kb_path: Plugins/ops/auto-iteration/cases/007-mla-full-vs-absorb/README.md
   ratio:
     kind: utilization
     unit: ratio
@@ -69,7 +69,7 @@ last_verdict:
   conclusion: MLA 非吸收稳定在峰值的 0.13；等 FLOPs 下 flash_attn 快 4.54×
   verified_on: '2026-11-23'
   evidence:
-  - path: Plugins/ops/skills/op-optimize/cases/007-mla-full-vs-absorb/results/mla-full-vs-absorb.json
+  - path: Plugins/ops/auto-iteration/cases/007-mla-full-vs-absorb/results/mla-full-vs-absorb.json
     sha256: c1bb37d77aee116c34fd17b0a8300ba5311f1868e57cf4d105aac38019aba754
     verified_on: '2026-11-23'
   next_probe:
@@ -151,4 +151,4 @@ floor_inputs:
   t_actual_us: 7749.8
   t_source: results
   basis: 算力绑定：309 GFLOPs（卡片 ratio.note 的等 FLOPs 口径）；t=7.7498 ms 是 SQ=512 的 ms
-  evidence: Plugins/ops/skills/op-optimize/cases/007-mla-full-vs-absorb/results/mla-full-vs-absorb.json
+  evidence: Plugins/ops/auto-iteration/cases/007-mla-full-vs-absorb/results/mla-full-vs-absorb.json

@@ -16,7 +16,7 @@ Plugins/ops/
 │   ├── budget.py                    ⬜ 轮次 / GPU 秒 / 失败上限
 │   └── artifacts.py                 ⬜ 证据打包
 │
-├── skills/op-optimize/
+├── auto-iteration/
 │   ├── SKILL.md                     ✅ 只讲"怎么用引擎"，不实现
 │   └── loop.py                      ✅ 30 行弃用壳：告警 + 转发 engine.cli
 │

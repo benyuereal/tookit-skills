@@ -36,7 +36,7 @@ task:
     - "与来源声称数字的对比已注明口径差异，不硬凑一致。"
 
   out_of_scope:
-    - "不做优化改动与量化（转 infer-optimize / op-optimize 工作流）。"
+    - "不做优化改动与量化（转 infer-optimize / auto-iteration 工作流）。"
     - "不改服务启动参数（需要时回 env-reproduce 重新过 gate）。"
 
   proceed: auto

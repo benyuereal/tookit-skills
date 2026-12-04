@@ -23,7 +23,7 @@
 状态文件 schema（<run-dir>/workflow-state.json）：
     {
       "schema_version": 1,
-      "workflow": "op-optimize",
+      "workflow": "auto-iteration",
       "run_dir": "/abs/run",
       "created_at": "2026-10-28T03:00:00.000000Z",
       "updated_at": "...",
@@ -358,7 +358,7 @@ def cmd_init(opts):
 
 def node_task_path(node_id):
     """节点 → 契约文件。节点 id 与 tasks/<name>.yaml 同名是本项目的约定
-    （`workflows/op-optimize.yaml` 里每个 `id` 都对应一个同名 task）。"""
+    （`workflows/auto-iteration.yaml` 里每个 `id` 都对应一个同名 task）。"""
     p = os.path.join(TASKS_DIR, '%s.yaml' % node_id)
     return p if os.path.isfile(p) else None
 

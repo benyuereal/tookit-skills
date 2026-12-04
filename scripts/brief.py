@@ -5,7 +5,7 @@
 ## 为什么要有它（2026-12-03 真臂实测）
 
 wave3（budget 900s）的时间线：`04:59 起步 → 09:53 第一次 run（10 分钟）→ 13:55 预算耗尽`。
-**67% 的时间在读文件**，必读合计 1410 行（CLAUDE.md 167 / task.md 98 / op-optimize 235 /
+**67% 的时间在读文件**，必读合计 1410 行（CLAUDE.md 167 / task.md 98 / auto-iteration 235 /
 impl.py 195 / kernels.py 215 / _common.py 315 / bench/ab.py 236 / candidates.yaml 124 /
 roofline.json 178 / contract+best_known 100）。
 

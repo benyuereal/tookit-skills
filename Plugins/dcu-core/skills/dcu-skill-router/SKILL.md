@@ -18,7 +18,7 @@ kind: knowledge
 
 | skill | 定位 | 触发场景 |
 |---|---|---|
-| `dcu-orchestrator` | 多任务薄编排层：5 条内置工作流（model-deploy / fault-triage / op-optimize / infer-optimize / research-baseline，三段式串行，gate 落在改状态/占卡步）+ 16 个 task 契约 + `../dcu-orchestrator/scripts/render_workflow.py`（依赖拓扑算就绪节点）/ `verify_evidence.py`（证据验收）/ `dcu_distill.py`（产物沉淀知识库） | 明确要按既定多步链走（部署验证/故障排查/算子优化/推理优化），需要门槛审批（proceed: ask）与 evidence 留痕 |
+| `dcu-orchestrator` | 多任务薄编排层：5 条内置工作流（model-deploy / fault-triage / auto-iteration / infer-optimize / research-baseline，三段式串行，gate 落在改状态/占卡步）+ 16 个 task 契约 + `../dcu-orchestrator/scripts/render_workflow.py`（依赖拓扑算就绪节点）/ `verify_evidence.py`（证据验收）/ `dcu_distill.py`（产物沉淀知识库） | 明确要按既定多步链走（部署验证/故障排查/算子优化/推理优化），需要门槛审批（proceed: ask）与 evidence 留痕 |
 
 > 编排选型：编码类四意图（API 查询/代码迁移/CI 用例/Triton）走 §二 `dcu-dispatcher` 意图分发；跨域多步任务链（上表 4 条）走 `dcu-orchestrator`；单步任务直接点名七域 skill，不过编排器。多步链的路由决策见 §四。
 
@@ -208,7 +208,7 @@ kind: knowledge
 | `op-bench` | 怎么量：口径三问、六条铁律、MAD 显著性、跨卡 ratio | 微基准口径设计 |
 | `op-profiling` | 实测卡在哪：PMC 计数器→`bound`/`facts`/`ratios` 三级证据；TA_* 跨 SE 求和、L1 无命中率等口径陷阱 | 「卡在算力还是内存」「能不能写『到顶』」「跨变体找区分项」 |
 | `op-gate` | 怎么判：四闸四档（ACCEPTED / REJECTED / INCONCLUSIVE / DIAGNOSTIC-ONLY）、回退留痕 | 判断改动能否进生产 |
-| `op-optimize` | 怎么持续推进：候选队列→单实验→机器判定→落盘记账，拒绝重跑已证伪项 | 优化做了一半要接着干 / 单模型跑完一轮 |
+| `auto-iteration` | 怎么持续推进：候选队列→单实验→机器判定→落盘记账，拒绝重跑已证伪项 | 优化做了一半要接着干 / 单模型跑完一轮 |
 | `op-stack-design` | 先选型再排流水线：十一库画像 + 十条流水线定律，编译前否掉结构性不可行的设计 | 不知道用哪个库 / 单算子突破换成整库选型 |
 | `op-roofline` | 先算再写：物理常数→推导规则→算子模型，输出**绑定约束**与地板；写不出预测不许写代码 | 「下一个改动往哪切」「这个设计会不会溢出/超 LDS」「为什么实测和预期差很远」 |
 | `op-hip-compile` | 手写 HIP 编译调优：用 aicc 而非 hipcc、镜像 tilelang 的 `-mllvm` 集、从 .so 读 VGPR 算占用率 | 手写 HIP 慢但数值对 / 编译参数怎么对齐 |
@@ -250,7 +250,7 @@ kind: knowledge
 | ⑥ 新模型可移植性评估 | 某模型能否即插即用上 DCU | `inference/dcu-model-portability` → `inference/dcu-libtorch`（C++ 部署时）→ `inference/dcu-migraphx-custom-op` / `dcu-migraphx-driver` / `perf/dcu-migraphx-perf`（ONNX 路径）→ `troubleshooting/dcu-ontrack-experience`（踩坑反查） | 模型已在 model-deploy-catalog → 直接走 ① 链查配方，跳过评估 |
 | ⑦ 调研→复现→基线 | 外部项目/文章/新模型要在 DCU 上复现并拿基线数字（2026-10 实测 3 例：RoCE 调研、sglang 文章复现、新模型复现） | `web-tools-guide` † / `anysearch` † / `github-repo-deep-dive` †（通用调研工具，未随包分发）→ `dcu-modelzoo` / `dcu-das-hub-api` / `env/dcu-image-hub`（查适配仓库/包/镜像）→ `inference/dcu-model-deploy-catalog`（有现成配方则直查）→ `inference/dcu-vllm-deploy` 或 `inference/dcu-model-engine-runbook` †（复现起服务）→ `perf/dcu-llm-benchmark`（基线口径） | 调研发现无 DCU 适配 → 转 ⑥ 链评估；只要"跑通"不要数字 → 到复现即退出；基线后要优化 → 转 ② 链；编排执行走 `dcu-orchestrator` 的 `research-baseline` workflow |
 
-> 链路来源：2026-07~10 真机会话 352 例 DCU 任务序列的调用栈聚类，非拍脑袋设计；链的执行编排（依赖/重试/审批/evidence）用 `dcu-orchestrator` 对应 workflow（① model-deploy、② infer-optimize / op-optimize、③ fault-triage、⑦ research-baseline；④ 环境搭建 / ⑤ 源码移植 / ⑥ 可移植性评估无内置 workflow——纯查询单步直达，需要验收留痕、占卡审批或跨会话续跑才升级 workflow）。**何时升级 workflow**：要出验收数字、要写设备状态、要 evidence 留痕跨会话续跑 → 升级；否则按链手工串。
+> 链路来源：2026-07~10 真机会话 352 例 DCU 任务序列的调用栈聚类，非拍脑袋设计；链的执行编排（依赖/重试/审批/evidence）用 `dcu-orchestrator` 对应 workflow（① model-deploy、② infer-optimize / auto-iteration、③ fault-triage、⑦ research-baseline；④ 环境搭建 / ⑤ 源码移植 / ⑥ 可移植性评估无内置 workflow——纯查询单步直达，需要验收留痕、占卡审批或跨会话续跑才升级 workflow）。**何时升级 workflow**：要出验收数字、要写设备状态、要 evidence 留痕跨会话续跑 → 升级；否则按链手工串。
 
 ## 五、改名/合并 alias 对照（旧名调用 miss 时查此表）
 

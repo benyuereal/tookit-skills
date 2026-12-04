@@ -28,7 +28,7 @@ status: verified
 - 编译产物读数：`vgpr_count`、`vgpr_spill_count`、每 CU 驻留 CTA 数；相对倍数与口径（同卡同进程、median + MAD）。
 ### 参考
 - Plugins/ops/skills/op-roofline/SKILL.md（规则 R1 寄存器活集合、R6 LDS 预算、硬规则 4）；Plugins/ops/skills/op-roofline/references/rules.md（规则细则、反例与校准点）
-- Plugins/ops/skills/op-roofline/tools/hipbudget.py（R1 的可执行版，`--live`）；Plugins/ops/skills/op-optimize/SKILL.md（§五 反直觉清单：合并 buffer 的死法）；Plugins/ops/skills/op-flash-mla/ledger.md（结构结论与已证伪记录）
+- Plugins/ops/skills/op-roofline/tools/hipbudget.py（R1 的可执行版，`--live`）；Plugins/ops/auto-iteration/SKILL.md（§五 反直觉清单：合并 buffer 的死法）；Plugins/ops/skills/op-flash-mla/ledger.md（结构结论与已证伪记录）
 
 ## OP-ROOFLINE-002 · packed 布局逼出窄向量化：尾部非对齐让访存效率掉到峰值零头
 

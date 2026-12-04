@@ -40,4 +40,4 @@
 
 **接进 agent 可见路径**：
 - `Plugins/ops/references/implementations/registry.yaml` 的 hbird 条目加 `pipeline_doc: docs/architecture/HBIRD-GEMM-PIPELINE.md`
-- `op-optimize/references/implementations/STUDY-METHOD.md` 的"结构六字段"里补一条「流水层级」
+- `auto-iteration/references/implementations/STUDY-METHOD.md` 的"结构六字段"里补一条「流水层级」

@@ -175,7 +175,7 @@ python3 scripts/opcheck.py correctness --contract <card>/contract.yaml --shape <
 python3 scripts/opcheck.py invariants  --contract <card>/contract.yaml --variant a [--tilelang-root <tl>]
 python3 scripts/opcheck.py padding     --contract <card>/contract.yaml --shape <档位>
 # 校验单次 run（exit 0 = 通过） / schema 自检
-python3 scripts/opverify.py --contract <card>/contract.yaml --run runs/op-optimize/<id> --json
+python3 scripts/opverify.py --contract <card>/contract.yaml --run runs/auto-iteration/<id> --json
 python3 scripts/opverify.py --contract <card>/contract.yaml --check-contract
 ```
 

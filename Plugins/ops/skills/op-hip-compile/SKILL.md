@@ -1,6 +1,6 @@
 ---
 name: op-hip-compile
-description: "手写 HIP kernel 的编译调优：为什么用 aicc 而不是 hipcc、怎样从对标实现（tilelang JIT）逐字镜像 -mllvm 集合（而不是抄静态列表）、FAST_MATH/WDRA 条件项、从 .so 里读 VGPR/SGPR 算占用率、codegen 报错（PrintVecElemLoad Check failed）怎么二分到具体构造。触发场景：手写 HIP 正确但比同体 tilelang 慢 10%+、同体不同速、aicc/hipcc 报 Unknown command line argument、要判断 occupancy 是不是 1 CTA/CU、要给新 kernel 定编译参数、codegen 在 Check failed 处 abort 而大 kernel 里定位不到源头。不适用：换算法/调参/候选队列与续跑走 op-optimize；计时口径与噪声判定走 op-bench；fp8 dtype 与 tilelang 写法走 op-gemm-fp8。"
+description: "手写 HIP kernel 的编译调优：为什么用 aicc 而不是 hipcc、怎样从对标实现（tilelang JIT）逐字镜像 -mllvm 集合（而不是抄静态列表）、FAST_MATH/WDRA 条件项、从 .so 里读 VGPR/SGPR 算占用率、codegen 报错（PrintVecElemLoad Check failed）怎么二分到具体构造。触发场景：手写 HIP 正确但比同体 tilelang 慢 10%+、同体不同速、aicc/hipcc 报 Unknown command line argument、要判断 occupancy 是不是 1 CTA/CU、要给新 kernel 定编译参数、codegen 在 Check failed 处 abort 而大 kernel 里定位不到源头。不适用：换算法/调参/候选队列与续跑走 auto-iteration；计时口径与噪声判定走 op-bench；fp8 dtype 与 tilelang 写法走 op-gemm-fp8。"
 version: 1.0.0
 author: DCU Toolkit Contributors
 license: MIT
@@ -16,7 +16,7 @@ kind: tool
 
 | 做 | 不做 |
 |---|---|
-| 从对标实现推导出应给的编译选项 | 不调度优化（那是 `op-optimize`） |
+| 从对标实现推导出应给的编译选项 | 不调度优化（那是 `auto-iteration`） |
 | 从产物读 VGPR/SGPR/LDS，算占用率 | 不做计时（那是 `op-bench`） |
 | 给出「慢在 codegen 还是慢在算法」的判据 | 不改 kernel 本体 |
 
@@ -126,7 +126,7 @@ tilelang.contrib.hcu.get_hcu_compile_flags` 并显式传 `pass_configs`。若 ai
 |---|---|
 | `op-bench` | 编译差异必须用同进程 A/B 才能看出（跨进程绝对 µs 不可比） |
 | `op-profiling` | VGPR→占用率→「等内存时无可切换」的推理链在这里收口 |
-| `op-optimize` | 「所有调参都撞墙」时，先按 §二 排除 codegen，再判「需重写 kernel」 |
+| `auto-iteration` | 「所有调参都撞墙」时，先按 §二 排除 codegen，再判「需重写 kernel」 |
 | `op-flash-mla` | 本模块的来源案例：`../op-flash-mla/dev/sparse_mla_hip_glm.hip` 的 11-flag 构建与 1.16×/CTA 代价 |
 
 ## 九、落点

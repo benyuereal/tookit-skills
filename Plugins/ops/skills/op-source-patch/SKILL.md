@@ -1,6 +1,6 @@
 ---
 name: op-source-patch
-description: "从源码改算子：定位→取源→编译→改(patch)→回归→留痕六步固定。把「算子卡说哪个实现好」和「这段源码怎么拉下来改掉编出来验回去」接上。触发场景：现成实现差一口气、需要改库源码而不是调用参数、要在本地源码树上做可回滚的改动、要把一次源码改动变成可复现的证据；**引擎级信号**：trace 里 mqa_logits / paged_mqa_logits 占比高（索引器打分 BF16→INT8）、decode 同时出现 decode_gather_and_up_convert_with_indices 与 flash_mla_dsa_decode（fp8 KV 直读、删中间 gather）、要给 sparse_fp8 加 rope-less 布局实例、要改 sglang/FlashMLA 的 dispatch。两条已落地配方见 references/engine-recipes.yaml。不适用：只调参数（走 op-optimize）；纯手写新 kernel（走 op-hip-compile）；只量不改（走 op-bench）。"
+description: "从源码改算子：定位→取源→编译→改(patch)→回归→留痕六步固定。把「算子卡说哪个实现好」和「这段源码怎么拉下来改掉编出来验回去」接上。触发场景：现成实现差一口气、需要改库源码而不是调用参数、要在本地源码树上做可回滚的改动、要把一次源码改动变成可复现的证据；**引擎级信号**：trace 里 mqa_logits / paged_mqa_logits 占比高（索引器打分 BF16→INT8）、decode 同时出现 decode_gather_and_up_convert_with_indices 与 flash_mla_dsa_decode（fp8 KV 直读、删中间 gather）、要给 sparse_fp8 加 rope-less 布局实例、要改 sglang/FlashMLA 的 dispatch。两条已落地配方见 references/engine-recipes.yaml。不适用：只调参数（走 auto-iteration）；纯手写新 kernel（走 op-hip-compile）；只量不改（走 op-bench）。"
 version: 1.0.0
 author: DCU Toolkit Contributors
 license: MIT
@@ -161,7 +161,7 @@ python3 scripts/opbench.py ...
 
 ## 不适用场景
 
-只调参数不改源码（走 `op-optimize` 的候选闭环）；
+只调参数不改源码（走 `auto-iteration` 的候选闭环）；
 从零手写新 kernel（走 `op-hip-compile`）；
 只测量不改动（走 `op-bench` / `op-profiling`）；
 改的是上游社区代码但不需要本平台验证（那样不需要本 skill 的编译与回归两步）。

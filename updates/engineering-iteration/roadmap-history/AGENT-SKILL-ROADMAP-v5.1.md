@@ -446,7 +446,7 @@ isa-policy 的 2 条：slc-policy（dead_end）、prefetch-depth-isa（dead_end�
 
 **一个 class 里全是死路 = 这个 class 在"可攻击面"意义上是空的。** 而 `bound-to-class.yaml` 在 memory/compute/mixed 三档都把它列为可试。
 
-matrix load 连 surface 都不是：`grep -rn "matrix_load\|MLS\|m32x32" Plugins/ops/skills/op-optimize/` = **0 命中**。
+matrix load 连 surface 都不是：`grep -rn "matrix_load\|MLS\|m32x32" Plugins/ops/auto-iteration/` = **0 命中**。
 
 ### 4.4 补 4 条活的 ISA surface
 
@@ -528,7 +528,7 @@ evidence:
 
 `attribution.md` 的五个 dominant：`hbm` / `l2-miss` / `lds-conflict` / `vgpr-spill` / `issue-stall`
 
-我在 `Plugins/ops/skills/op-optimize/` 和 `scripts/` 全目录 grep 这五个词：**零命中**。
+我在 `Plugins/ops/auto-iteration/` 和 `scripts/` 全目录 grep 这五个词：**零命中**。
 
 ```
 PMC → attribution.dominant = "l2-miss"      ← 诊断链终点
@@ -853,7 +853,7 @@ hipcc --save-temps --offload-arch=gfx938 --genco k.hip -o k.hsaco
 ls k-hip-amdgcn-amd-amdhsa-gfx938.s
 
 # ⑥ loop 能跑
-python3 -I Plugins/ops/skills/op-optimize/loop.py \
+python3 -I Plugins/ops/auto-iteration/loop.py \
   -C Plugins/ops/skills/op-rmsnorm-fused status
 
 # ⑦ derive 接口（当前只有 2 个模型，且没有 --card）

@@ -20,7 +20,7 @@ task:
 
   # 产物契约：path + fingerprint[]
   evidence:
-    path: "runs/op-optimize/roofline/result.json"
+    path: "runs/auto-iteration/roofline/result.json"
     fingerprint:
       device: "<device-model>"
       dtk: "<dtk-version>"

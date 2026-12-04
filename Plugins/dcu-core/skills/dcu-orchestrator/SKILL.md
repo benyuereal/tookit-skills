@@ -101,7 +101,7 @@ evidence:
 
 ## 四、编排辅助脚本
 
-- `scripts/dcu_distill.py`：把一次 run 的产物（如 runs/op-optimize/validate/result.json）确定性转成知识库条目 + 晋升提案 + 机器可读证据 JSON（数字只来自产物，缺字段标 MISSING，不推断）。
+- `scripts/dcu_distill.py`：把一次 run 的产物（如 runs/auto-iteration/validate/result.json）确定性转成知识库条目 + 晋升提案 + 机器可读证据 JSON（数字只来自产物，缺字段标 MISSING，不推断）。
 - `scripts/render_workflow.py`：读 workflow YAML，按依赖拓扑算「就绪节点」与执行顺序，
   打印每个节点的依赖/状态，便于人工核对或交给执行器。检测到依赖环 / 缺任务文件 / 缺契约字段时
   输出问题清单并**非零退出**（可作 CI/脚本门禁）；计划干净则退出 0。仅标准库。
@@ -115,22 +115,22 @@ evidence:
 
 ## 五、内置工作流
 
-五条内置工作流（workflows/*.yaml + tasks/*.yaml 一一对应），均为串行链路（多数是「probe 采集 → normal 分析/验证 → gate 写状态需审批」的三段式；op-optimize 为六节点全链路）：
+五条内置工作流（workflows/*.yaml + tasks/*.yaml 一一对应），均为串行链路（多数是「probe 采集 → normal 分析/验证 → gate 写状态需审批」的三段式；auto-iteration 为六节点全链路）：
 
 | 工作流 | 链路 | 适用场景 |
 |---|---|---|
-| `infer-optimize` | env-check → baseline → quantize(ask) | 推理优化主线：环境指纹 → 端到端基准 → 量化/重精度写回。量化通过后可追加探索节点（接 op-optimize 工作流的任务契约） |
+| `infer-optimize` | env-check → baseline → quantize(ask) | 推理优化主线：环境指纹 → 端到端基准 → 量化/重精度写回。量化通过后可追加探索节点（接 auto-iteration 工作流的任务契约） |
 | `model-deploy` | deploy-precheck → deploy-launch(ask) → deploy-verify | 模型部署验证主线：前置检查（卡位/镜像/权重/配方）→ 启动服务（gate）→ 与参照实现精度一致性验证 |
 | `fault-triage` | fault-collect → fault-locate → fault-fix(ask) | 故障排查主线：现场采集（VMFault/hang/crash/精度/通信）→ 根因定位（结论+置信度）→ 修复执行与复测（gate） |
-| `op-optimize` | op-profile → op-roofline → op-constrain → op-optimize(ask) → op-validate → op-distill(ask) | 算子优化主线：profile 热点采集 → 理论天花板与两级 ceiling_bound 判定 → 允许动作集合与硬件约束 → kernel/编译改动（gate，可回退）→ opverify 三闸四档端到端 A/B 判定（只有 ACCEPTED 才放行）→ 沉淀到用户知识库（台账+候选事实+晋升提案，gate） |
+| `auto-iteration` | op-profile → op-roofline → op-constrain → auto-iteration(ask) → op-validate → op-distill(ask) | 算子优化主线：profile 热点采集 → 理论天花板与两级 ceiling_bound 判定 → 允许动作集合与硬件约束 → kernel/编译改动（gate，可回退）→ opverify 三闸四档端到端 A/B 判定（只有 ACCEPTED 才放行）→ 沉淀到用户知识库（台账+候选事实+晋升提案，gate） |
 | `research-baseline` | research-collect → env-reproduce(ask) → baseline-run | 调研复现主线：外部调研 → 真机复现（占卡起服务，gate）→ 固定口径端到端基线 |
 
-`op-optimize` 工作流每个节点由对应 op-* skill 执行：
+`auto-iteration` 工作流每个节点由对应 op-* skill 执行：
 
 - `op-profile` ← op-profiling / op-bench / op-contract（probe 只读采集）
 - `op-roofline` ← op-roofline / op-profiling（理论天花板与地板达成率）
 - `op-constrain` ← op-contract / op-roofline（允许动作集合与硬件约束）
-- `op-optimize` ← op-optimize + dcu-kernel-dev / dcu-triton-kernels（gate 实施改动）
+- `auto-iteration` ← auto-iteration + dcu-kernel-dev / dcu-triton-kernels（gate 实施改动）
 - `op-validate` ← op-gate / op-bench / op-profiling（三闸四档端到端判定）
 - `op-distill` ← op-gate / dcu-kernelwiki / dcu-perf-cases / dcu-op-optimization（gate 沉淀）
 

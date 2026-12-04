@@ -45,7 +45,7 @@ variants:
   role: competitor
 ceiling:
   kind: measured
-  ref: Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage2b-ladder.json
+  ref: Plugins/ops/auto-iteration/cases/002-moe-pipeline/results/stage2b-ladder.json
   bound: mixed
   note: 交叉点 M/exp∈[32,64]；小 M 用 L1、大 M 用 L0
 shapes:
@@ -55,7 +55,7 @@ shapes:
 - prefill-m256
 last_verdict:
   status: measured
-  kb_path: Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/README.md
+  kb_path: Plugins/ops/auto-iteration/cases/002-moe-pipeline/README.md
   ratio:
     kind: speedup
     unit: x
@@ -70,7 +70,7 @@ last_verdict:
   conclusion: M/exp<32 用部分融合，>64 用全拆分；全融合不可用
   verified_on: '2026-11-23'
   evidence:
-  - path: Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage0-32.json
+  - path: Plugins/ops/auto-iteration/cases/002-moe-pipeline/results/stage0-32.json
     sha256: fb5e1a1e3e5b4cfce33e0196f3c6879510a6b45287ea59221e355582e57776e6
     verified_on: '2026-11-23'
   next_probe:
@@ -128,7 +128,7 @@ last_verdict:
       traffic_passes: 3
       note: 同一条五段流水线的两种融合边界；engine 级整链，非单 kernel
     not_comparable_to: 单 kernel 的对比（这是 engine 级）
-    evidence: Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage2b-ladder.json
+    evidence: Plugins/ops/auto-iteration/cases/002-moe-pipeline/results/stage2b-ladder.json
     checked_on: '2026-11-24'
   inputs: 4
   outputs: 1
@@ -175,4 +175,4 @@ floor_inputs:
   t_actual_us: 201.4
   t_source: results
   basis: E=32 M/exp=16 档：x 16×2048×2B×32=2.1MB + gate_up 权重 2048×1536×2B×32=201.3MB + y 16×1536×2B×32=1.6MB = 205.0MB；t=0.2014 ms 是 L1 部分融合（整链，含 permute+quant）
-  evidence: Plugins/ops/skills/op-optimize/cases/002-moe-pipeline/results/stage2b-ladder.json
+  evidence: Plugins/ops/auto-iteration/cases/002-moe-pipeline/results/stage2b-ladder.json

@@ -56,7 +56,7 @@ GIT_OPTS_WITH_ARG = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--e
 HELP = {
     "A": "契约不合格 → 修 contract.yaml，复现：python3 -I scripts/opverify.py --contract <卡>/contract.yaml --check-contract",
     "B": "执行身份漂了 → 重建产物后重新 `opmanifest.py record`；改完源码不重建就是这样被拦的",
-    "C": "方向预算违规 → python3 -I Plugins/ops/skills/op-optimize/loop.py -C <卡> queue 看缺什么",
+    "C": "方向预算违规 → python3 -I Plugins/ops/auto-iteration/loop.py -C <卡> queue 看缺什么",
     "D": "交付件缺 node/op/fingerprint → 补齐 result.json 再提交",
     "E": "不许手改编译产物 → 改源码后重建，别动 build/loaded 文件",
     "F": "写 verified 需要提案 → 同目录补 <目标文件名>.proposal.json"
@@ -641,7 +641,7 @@ class Gate:
                 # 实测）：插件根是「本臂 cwd 里的副本」，agent 命令里的绝对路径
                 # 与 hook 自己的 ROOT 可能不是同一个物理路径（副本/符号链接），
                 # 锁路径会漏拦 —— 而漏拦的后果是 roofline 门形同虚设。
-                # shim（skills/op-optimize/loop.py）与迁后的真身
+                # shim（auto-iteration/loop.py）与迁后的真身
                 # （Plugins/ops/engine/loop.py）都叫 loop.py，两个入口都认。
                 hit = hit or "run" in toks[i + 1:]
             else:

@@ -1,6 +1,6 @@
 {
   "skill": "op-gate",
-  "description": "路由评测：true=判断改动能不能进生产、微基准快但端到端没收益怎么定性、为什么要跑不变量这类「怎么判」问题应命中本 skill；false=PMC 定位瓶颈、候选队列与续跑应由 op-profiling / op-optimize 接手。",
+  "description": "路由评测：true=判断改动能不能进生产、微基准快但端到端没收益怎么定性、为什么要跑不变量这类「怎么判」问题应命中本 skill；false=PMC 定位瓶颈、候选队列与续跑应由 op-profiling / auto-iteration 接手。",
   "cases": [
     {
       "id": "op-gate-t1",

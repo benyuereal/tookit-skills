@@ -605,7 +605,7 @@ def build_variants_yaml(name, inputs, outputs, pattern):
 #: 这是 `methods:` 骨架的来源：消融至少要能删两项，骨架必须真的给 ≥2 条，
 #: 否则 `ablate.preflight_ablate()` 判「方法数 < 2」→ 冠军链后半段永远不可达。
 #: 每种访问模式可能用到的**攻击面 id** —— 必须全部来自
-#: `op-optimize/references/surfaces.yaml`（那是**唯一真源**，词表以它为准）。
+#: `auto-iteration/references/surfaces.yaml`（那是**唯一真源**，词表以它为准）。
 #:
 #: 为什么按 pattern 而不是全给：`direction` 是「这个算子可能卡在哪」，
 #: layer 型算子和 gemm 型的攻击面本来就不同。全给会让预算分母虚高

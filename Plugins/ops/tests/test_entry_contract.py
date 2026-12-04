@@ -9,7 +9,7 @@ agent 按文档找过去发现是空的。这类错**不会让任何测试变红
 本文件把「文档承诺」变成机检：
   · CLAUDE.md 指向的文件/脚本必须存在
   · 里面写的命令必须真能跑
-  · marketplace.json 的 ops 描述必须提到 op-optimize（否则 Claude 匹配不到）
+  · marketplace.json 的 ops 描述必须提到 auto-iteration（否则 Claude 匹配不到）
 """
 import json
 import re
@@ -22,7 +22,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[3]
 CLAUDE_MD = REPO / "CLAUDE.md"
 MARKET = REPO / ".claude-plugin/marketplace.json"
-ENTRY_SKILL = REPO / "Plugins/ops/skills/op-optimize/SKILL.md"
+ENTRY_SKILL = REPO / "Plugins/ops/auto-iteration/SKILL.md"
 
 
 def test_claude_md_exists():
@@ -33,10 +33,10 @@ def test_claude_md_exists():
 
 
 def test_claude_md_points_to_real_entry():
-    """CLAUDE.md 必须指向真实存在的 op-optimize，且说明它是唯一入口。"""
+    """CLAUDE.md 必须指向真实存在的 auto-iteration，且说明它是唯一入口。"""
     text = CLAUDE_MD.read_text(encoding="utf-8")
-    assert "Plugins/ops/skills/op-optimize" in text, "没指向 op-optimize"
-    assert ENTRY_SKILL.is_file(), "指向了 op-optimize 但那个 skill 不存在"
+    assert "Plugins/ops/auto-iteration" in text, "没指向 auto-iteration"
+    assert ENTRY_SKILL.is_file(), "指向了 auto-iteration 但那个 skill 不存在"
     assert "唯一入口" in text, "没说明它是唯一入口"
 
 
@@ -71,15 +71,15 @@ def test_marketplace_ops_description_mentions_optimize():
     ops = [p for p in d["plugins"] if p["name"] == "ops"]
     assert ops, "marketplace.json 里没有 ops 插件"
     desc = ops[0].get("description") or ""
-    assert "op-optimize" in desc, "description 没提 op-optimize，Claude 匹配不到"
+    assert "auto-iteration" in desc, "description 没提 auto-iteration，Claude 匹配不到"
     assert "优化" in desc, "description 没提「优化」"
 
 
 def test_entry_skill_description_covers_new_operator():
-    """op-optimize 的 description 必须覆盖「新算子」与「语言选型」两类场景。"""
+    """auto-iteration 的 description 必须覆盖「新算子」与「语言选型」两类场景。"""
     text = ENTRY_SKILL.read_text(encoding="utf-8")
     m = re.search(r'^description:\s*"(.+?)"$', text, re.M | re.S)
-    assert m, "op-optimize 没有 description"
+    assert m, "auto-iteration 没有 description"
     desc = m.group(1)
     assert "op_bootstrap" in desc, "description 没提新算子建卡"
     assert "lang_select" in desc, "description 没提语言选型"
@@ -269,7 +269,7 @@ def test_failure_surfaces_are_complete_and_linked():
     等于没有表** —— 下一个 agent 不会自己去找。
     """
     import yaml
-    ref = REPO / "Plugins/ops/skills/op-optimize/references"
+    ref = REPO / "Plugins/ops/auto-iteration/references"
     f = ref / "failure-surfaces.yaml"
     assert f.is_file(), "缺 failure-surfaces.yaml"
     d = yaml.safe_load(f.read_text(encoding="utf-8"))
@@ -289,7 +289,7 @@ def test_failure_surfaces_are_complete_and_linked():
     assert not bad, "故障 surface 不完整：\n  " + "\n  ".join(bad)
 
     # SKILL.md 必须指向它
-    skill = (REPO / "Plugins/ops/skills/op-optimize/SKILL.md").read_text(encoding="utf-8")
+    skill = (REPO / "Plugins/ops/auto-iteration/SKILL.md").read_text(encoding="utf-8")
     assert "failure-surfaces" in skill, "SKILL.md 没指向 failure-surfaces.yaml"
 
 
@@ -299,14 +299,14 @@ def test_libraries_bounds_doc_exists_and_linked():
     2026-11-26：`lightop.gemm` 的 M<=16、FlashMLA fp8 的 H<=32，
     这些边界之前只存在于 commit message 里 —— 换个人就找不到了。
     """
-    ref = REPO / "Plugins/ops/skills/op-optimize/references/libraries-bounds.md"
+    ref = REPO / "Plugins/ops/auto-iteration/references/libraries-bounds.md"
     assert ref.is_file(), "缺 libraries-bounds.md"
     txt = ref.read_text(encoding="utf-8")
     # 至少要有实测数据表和复现命令 —— 光写结论不算
     assert "|" in txt and "---" in txt, "libraries-bounds.md 没有实测数据表"
     assert "复现" in txt, "libraries-bounds.md 没写复现命令"
 
-    skill = (REPO / "Plugins/ops/skills/op-optimize/SKILL.md").read_text(encoding="utf-8")
+    skill = (REPO / "Plugins/ops/auto-iteration/SKILL.md").read_text(encoding="utf-8")
     assert "libraries-bounds" in skill, "SKILL.md 没指向 libraries-bounds.md"
 
 

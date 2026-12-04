@@ -233,7 +233,7 @@ write_agents_md() {
 
 ## 沉淀 / 知识库（用户态，重要）
 
-- 沉淀写**用户知识库** `~/.config/dcu-toolkit/kb/`：`op-opt/` 算子优化台账由 `op-optimize` 工作流收尾的
+- 沉淀写**用户知识库** `~/.config/dcu-toolkit/kb/`：`op-opt/` 算子优化台账由 `auto-iteration` 工作流收尾的
   `op-distill` 节点自动写入（`dcu_distill.py` 生成台账 + 证据 JSON）；`issue/` 故障记录、`solution/` 部署方案卡片
   **暂无自动节点**，链路收尾时按包内 `data/kb/README.md` 的约定人工补写（模板见 `data/kb/templates/`）。
 - **不要往 skill 树里写沉淀**：`<skills根>/` 与 `<skills根>/_dcu-toolkit-shared/` 是厂商内容，重装/升级以包内版本为准。
@@ -525,6 +525,18 @@ for agent in "${AGENTS[@]}"; do
       n=$((n+1))
     done
   done
+  # --- ①a 非 skills/ 下的编排入口 ---
+  # `Plugins/ops/auto-iteration/` 不是算子卡、也不是方法 skill，而是**引擎的迭代协议家**
+  # （references/ 判据数据 + loop shim + cases 实测台账）。按业主口径它直属 ops 目录、
+  # 不再放 skills/ 下 —— 但它对 agent 仍是「唯一入口」（CLAUDE.md / AGENTS.md 指向它），
+  # 所以这里单独登记部署。**不加这一段，搬完目录它在安装态就从 skill 列表里消失了。**
+  for entry in "$SRC_ROOT"/Plugins/*/auto-iteration/; do
+    [ -f "$entry/SKILL.md" ] || continue
+    ename="$(basename "$entry")"
+    install_one_skill "$entry" "$target_root/$ename"
+    n=$((n+1))
+  done
+
   TOTAL=$((TOTAL+n))
   ok "已安装/同步 $n 个 skill 到 $target_root"
 

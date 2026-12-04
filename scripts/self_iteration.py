@@ -278,7 +278,7 @@ def _attribute(root, cards):
 # ---------------------------------------------------------------- 4 选刀
 
 def _pick(root):
-    ref = root / "Plugins/ops/skills/op-optimize/references"
+    ref = root / "Plugins/ops/auto-iteration/references"
     surfaces = _load_yaml(ref / "surfaces.yaml")
     if not isinstance(surfaces, list):
         surfaces = []
@@ -523,7 +523,7 @@ progress:
     _write(root / "Plugins/ops/skills/op-foo/runs/loop/20260101.jsonl",
            json.dumps(rec, ensure_ascii=False) + "\n")
 
-    ref = root / "Plugins/ops/skills/op-optimize/references"
+    ref = root / "Plugins/ops/auto-iteration/references"
     rows = ["- id: s%d\n  statement: s\n  verdict: active\n" % i
             for i in range(1, MIN_SURFACES + 1)]
     if drop == "all_dead_end":
