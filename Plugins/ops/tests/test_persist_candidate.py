@@ -82,6 +82,8 @@ def test_appends_calibration_candidate(tmp_path):
     assert cand["counts_as_optimization"] is False
     assert cand["source"] == "persist:champion"
     assert cand["direction"] == "baseline"
+    # 归因门要 class（direction=baseline 不在 surfaces.yaml）
+    assert cand.get("class"), "calibration 候选缺 class（会被归因门拒）"
     for k in ("cost_account", "change_scope", "expected_evidence",
               "precise_target_evidence"):
         assert cand.get(k), "缺 %s（run 的纪律门会拒）" % k

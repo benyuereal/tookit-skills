@@ -1663,6 +1663,13 @@ def _synth_calibration_candidate(card, cands, tag) -> dict:
     if not allowed:
         allowed = set().union(*BOUND_ACTIONS.values()) if BOUND_ACTIONS else set()
     action = sorted(allowed)[0] if allowed else "improve-locality"
+    # 归因门（bottleneck_problems）在「direction 不在 surfaces.yaml」时要求候选自带
+    # `class` 且必须是该 bound 允许的类。calibration 候选的 direction 是 baseline
+    # （不是标准攻击面）→ **必须带 class**，否则会被判「无法判断属于哪类攻击面」
+    # （真臂 attempt-16 实测：run impl-hip 被这条门拒）。
+    _classes = ((_bound_map().get(bound) or {}).get("classes") or []) \
+        if bound else []
+    cls = sorted(_classes)[0] if _classes else "residency"
     dirs = {str(x.get("id")) for x in (cands.get("directions") or [])
             if isinstance(x, dict)}
     direction = "baseline" if "baseline" in dirs else (
@@ -1672,6 +1679,7 @@ def _synth_calibration_candidate(card, cands, tag) -> dict:
         "status": "pending",
         "priority": 1,
         "direction": direction,
+        "class": cls,
         "action_class": action,
         "purpose": "calibration",
         "source": "engine:known-variant-certify",

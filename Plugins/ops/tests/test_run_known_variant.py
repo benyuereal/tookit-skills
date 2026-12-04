@@ -73,6 +73,11 @@ def test_synth_candidate_is_calibration_and_compliant(tmp_path):
     assert c["counts_as_optimization"] is False
     assert c["direction"] in {"baseline", "occupancy"}
     assert c["action_class"] in loop.BOUND_ACTIONS["mixed"]
+    # 归因门：direction=baseline 不在 surfaces.yaml → 必须自带该 bound 允许的 class
+    _classes = set((loop._bound_map().get("mixed") or {}).get("classes") or [])
+    assert c.get("class"), "calibration 候选缺 class（会被归因门拒）"
+    if _classes:
+        assert c["class"] in _classes, (c["class"], sorted(_classes))
     assert c["source"] == "engine:known-variant-certify"
     # 四项纪律字段必须齐（否则 run 的纪律门会拒）
     for k in ("cost_account", "change_scope", "expected_evidence",
@@ -119,3 +124,22 @@ def test_self_compare_allowed_when_explicit_base():
 
 def test_different_candidate_is_fine():
     assert loop._self_compare_problem(["impl-a"], "impl-hip") == ""
+
+
+def test_synth_candidate_passes_surface_attribution(tmp_path):
+    """合成候选必须真过归因门（不是"看起来有 class"）。
+
+    真臂 attempt-16 实测：run impl-hip 被拒
+    「direction=baseline 不在 surfaces.yaml 里，且没写 parent_surface 或 class」。
+    """
+    card = _card(tmp_path)
+    (card / "roofline.json").write_text(
+        '{"bound": "mixed", "achievable_tf": 200, "achieved_tf": 90}',
+        encoding="utf-8")
+    cands = _cands()
+    cands["bottleneck"] = {"bound": "mixed",
+                           "derive_evidence": "roofline.json 实测"}
+    declared = {}
+    loop._autosynth_known_variants(card, cands, declared, ["impl-x"])
+    probs = loop.bottleneck_problems(cands, tags={"impl-x"}, card=card)
+    assert probs == [], probs

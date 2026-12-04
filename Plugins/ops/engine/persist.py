@@ -1173,9 +1173,23 @@ def _ensure_candidate_entry(ctx: dict, tag: str, ms=None) -> dict:
             if isinstance(x, dict)}
     direction = "baseline" if "baseline" in dirs else (
         sorted(dirs)[0] if dirs else "baseline")
+    # 归因门要 class（direction=baseline 不在 surfaces.yaml）—— 取 bound 允许的第一类
+    _cls = "residency"
+    try:
+        import yaml as _yaml2
+        _base = (Path(__file__).resolve().parents[1] / "auto-iteration"
+                 / "references" / "bound-to-class.yaml")
+        _b2c = (_yaml2.safe_load(_base.read_text(encoding="utf-8")) or {})
+        _bound = str((doc.get("bottleneck") or {}).get("bound") or "")
+        _classes = (((_b2c.get("bound_to_class") or {}).get(_bound) or {})
+                    .get("classes") or [])
+        if _classes:
+            _cls = sorted(_classes)[0]
+    except Exception:                                    # noqa: BLE001
+        _cls = "residency"
     entry = {
         "id": str(tag), "variant": str(tag), "status": "pending", "priority": 1,
-        "direction": direction, "purpose": "calibration",
+        "direction": direction, "class": _cls, "purpose": "calibration",
         "source": "persist:champion", "counts_as_optimization": False,
         "expect": "certify：persist 回写的冠军变体（不声称新收益）",
         "cost_account": {
@@ -1218,6 +1232,7 @@ def _ensure_candidate_entry(ctx: dict, tag: str, ms=None) -> dict:
         '%s  status: pending\n' % indent,
         '%s  priority: 1\n' % indent,
         '%s  direction: %s\n' % (indent, _json.dumps(entry["direction"], ensure_ascii=False)),
+        '%s  class: %s\n' % (indent, _json.dumps(entry["class"], ensure_ascii=False)),
         '%s  purpose: calibration\n' % indent,
         '%s  source: %s\n' % (indent, _json.dumps(entry["source"], ensure_ascii=False)),
         '%s  counts_as_optimization: false\n' % indent,
