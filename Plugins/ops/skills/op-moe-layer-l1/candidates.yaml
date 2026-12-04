@@ -24,6 +24,12 @@ bottleneck:
   bound: mixed
   derive_evidence: bootstrap 按访问模式 layer 算出的分母：33.571 MB
 directions:
+- id: structure-residency
+  statement: 结构性降每线程累加器寄存器（num_warps / BM）以提高 CTA/CU 驻留；与 occupancy 方向历史上的 tile/LDS 扫描不同 —— 本次不改权重流量
+  class: residency
+  level: P3
+  status: exhausted
+  refutes: 2
 - id: baseline
   statement: 先量参考实现/现成实现的基线，作为后续改动的比较口径
   status: open
@@ -54,8 +60,8 @@ directions:
   statement: 每个 barrier 之间摊了多少工作；barrier 是否过密
   class: pipeline
   level: P2
-  status: open
-  refutes: 1
+  status: exhausted
+  refutes: 2
 - id: layout-pack
   statement: 是否每一步都付一次 pack/shuffle/转置
   class: layout
@@ -135,6 +141,96 @@ directions:
   status: open
   refutes: 1
 candidates:
+- id: impl-w16
+  variant: impl-w16
+  status: pending
+  priority: 1
+  level: P3
+  language: triton
+  direction: structure-residency
+  class: residency
+  action_class: raise-concurrency
+  purpose: performance
+  change_scope: gemm1/gemm2 的 num_warps 8→16（tile 128×128×BK64 不变，block 数不变）
+  means: 每线程累加器 128×128/512=32 → /1024=16，降 VGPR 提高 CTA/CU 驻留；与历史 tile 扫描不同，**不改 block 数、不改权重流量**
+  transform:
+  - num_warps 8 -> 16（g1/g2）
+  legality:
+  - 纯调度参数，语义与数值完全不变（同一 tl.dot 指令序列）
+  precondition: 引擎结构化方向要求降 VGPR 抬驻留；Triton 无法用 maxnreg 压 VGPR
+  precondition_check: python3 -I scripts/isa_probe.py <gemm1>.hsaco --json | grep arch_vgpr
+  expect: -2~-5%
+  expect_basis: residency_by_vgpr=1 是瓶颈（roofline binding_evidence）；同 tile 下 warps 翻倍可到 2 CTA/CU
+  expect_confidence: low
+  evidence: roofline.json::ceiling.upgrade_path（PMC：residency_by_vgpr=1、residency_by_lds=2）
+  cost_account:
+    saves: 每线程 16 个累加器寄存器
+    adds: 每 CTA 线程数翻倍（1024），若硬件上限更低会编译失败
+    fits: gemm1 占整层 42.5%
+    verdict: net_positive
+    basis: 结构性推理（无本形状 2 CTA/CU 实测锚点）
+  expected_evidence: runs/loop 里 tag=impl-w16 的同批 A/B（event_batched）+ acc_ok
+  precise_target_evidence: runs/loop/*.jsonl 里 tag=impl-w16 的 cand_ms/base_ms
+- id: impl-bm64
+  variant: impl-bm64
+  status: pending
+  priority: 2
+  level: P3
+  language: triton
+  direction: structure-residency
+  class: residency
+  action_class: raise-concurrency
+  purpose: performance
+  change_scope: gemm1/gemm2 的 BM 128→64（BN/BK 不变）
+  means: 每线程累加器 32 → 16，block 数翻倍；权重流量翻倍是已知代价，实测裁决
+  transform:
+  - BM 128 -> 64（g1/g2）
+  legality:
+  - 纯 tile 参数，语义不变
+  precondition: 同 impl-w16
+  precondition_check: 同 impl-w16
+  expect: -1~-4%
+  expect_basis: 降 VGPR 抬驻留，但权重流量 ×2；净收益不确定
+  expect_confidence: low
+  evidence: roofline.json::ceiling.upgrade_path
+  cost_account:
+    saves: 每线程 16 个累加器寄存器
+    adds: gemm1 权重块重复读取（16 MB → 32 MB 量级）
+    fits: gemm1 占整层 42.5%
+    verdict: unknown
+    basis: 结构性推理
+  expected_evidence: runs/loop 里 tag=impl-bm64 的同批 A/B
+  precise_target_evidence: runs/loop/*.jsonl 里 tag=impl-bm64 的 cand_ms/base_ms
+- id: impl-stg3
+  variant: impl-stg3
+  status: pending
+  priority: 1
+  level: P3
+  language: triton
+  direction: barrier-width
+  class: pipeline
+  action_class: pipeline-depth
+  purpose: performance
+  change_scope: gemm1 的 num_stages 2→3（单变量，tile/warps 不变）
+  means: PMC 实测 gemm1 的 SQ_WAIT_INST_LDS=2,893,314（占主导的 stall），加深流水多预取一拍
+  transform:
+  - num_stages 2 -> 3（仅 g1）
+  legality:
+  - 调度参数，语义/数值不变
+  precondition: gemm1 的 LDS 等待是首要 stall
+  precondition_check: runs/pmc/20261204T234443.json 里 _gemm1_swiglu.SQ_WAIT_INST_LDS
+  expect: -2~-6%
+  expect_basis: 若 LDS 等待能被多一拍预取掩盖；代价是 LDS 32→48 KB 可能降驻留
+  expect_confidence: low
+  evidence: runs/pmc/20261204T234443.json（hipprof PMC：gemm1 wait_lds 2.89M）
+  cost_account:
+    saves: 部分 LDS 等待周期
+    adds: LDS 32→48 KB，可能把 CTA/CU 从 2 打到 1
+    fits: gemm1 占整层 42.6%
+    verdict: unknown
+    basis: PMC stall 计数 + 驻留代价未测
+  expected_evidence: runs/loop 里 tag=impl-stg3 的同批 A/B
+  precise_target_evidence: runs/loop/*.jsonl 里 tag=impl-stg3 的 cand_ms/base_ms
 - id: impl-kpack
   variant: impl-kpack
   status: pending
