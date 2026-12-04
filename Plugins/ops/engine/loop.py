@@ -1734,6 +1734,154 @@ def _synth_calibration_candidate(card, cands, tag) -> dict:
     }
 
 
+_REFUTING_DECISIONS = ("REJECTED_NO_GAIN", "REJECTED_ACCURACY")
+
+
+def _bump_direction_in_text(text: str, direction: str, max_refutes: int) -> tuple:
+    """在 candidates.yaml 文本里把 `direction` 的 refutes+1；达上限改 exhausted。
+
+    返回 `(new_text, new_refutes, sealed, changed)`。支持两种写法（真实卡两种都有）：
+      · 内联：`- {id: occupancy, level: P2, status: open, refutes: 0}`
+      · 块式：`- id: occupancy` + 若干缩进行（含 `refutes:` / `status:`）
+    **只动该方向的计数与状态**；注释、其它方向、其余段落逐字节不动。
+    """
+    import re as _re
+    changed = False
+    new_n = 0
+    sealed = False
+    # ① 内联写法
+    pat_inline = _re.compile(
+        r"(\{[^}\n]*?\bid:\s*[\"']?%s[\"']?[^}\n]*?\brefutes:\s*)(\d+)"
+        % _re.escape(direction))
+    m = pat_inline.search(text)
+    if m:
+        new_n = int(m.group(2)) + 1
+        sealed = new_n >= max_refutes
+        text = text[:m.start(2)] + str(new_n) + text[m.end(2):]
+        if sealed:
+            # 同一花括号内把 status: open → exhausted
+            end = text.find("}", m.start())
+            seg = text[m.start(): end if end != -1 else len(text)]
+            seg2 = _re.sub(r"(\bstatus:\s*[\"']?)open", r"\1exhausted", seg, count=1)
+            if seg2 != seg:
+                text = text[:m.start()] + seg2 + text[(end if end != -1 else len(text)):]
+                changed = True
+        return text, new_n, sealed, True
+    # ② 块式写法：找到 `- id: <direction>` 起始行，改其块内字段
+    lines = text.splitlines(keepends=True)
+    start = None
+    for i, ln in enumerate(lines):
+        if _re.match(r"^\s*-\s*id:\s*[\"']?%s[\"']?\s*$" % _re.escape(direction), ln):
+            start = i
+            break
+    if start is None:
+        return text, 0, False, False
+    end = len(lines)
+    for j in range(start + 1, len(lines)):
+        if _re.match(r"^\s*-\s", lines[j]) or (lines[j] and not lines[j][0].isspace()):
+            end = j
+            break
+    block = lines[start:end]
+    for k, ln in enumerate(block):
+        m2 = _re.search(r"(\brefutes:\s*)(\d+)", ln)
+        if m2:
+            new_n = int(m2.group(2)) + 1
+            block[k] = ln[:m2.start(2)] + str(new_n) + ln[m2.end(2):]
+            changed = True
+            break
+    if not changed:
+        return text, 0, False, False
+    sealed = new_n >= max_refutes
+    if sealed:
+        for k, ln in enumerate(block):
+            if _re.search(r"\bstatus:\s*[\"']?open", ln):
+                block[k] = _re.sub(r"(\bstatus:\s*[\"']?)open", r"\1exhausted", ln, count=1)
+                break
+    lines[start:end] = block
+    return "".join(lines), new_n, sealed, True
+
+
+def _bump_direction_refutes(card, cands, declared, recs_by_tag, tags) -> list:
+    """把本轮**确证证伪**的候选方向回写入 `<卡>/candidates.yaml`（每 tag 一次）。
+
+    判据：该 tag 的所有 shape 记录都是 `REJECTED_NO_GAIN` / `REJECTED_ACCURACY`
+    （只要有一个 ACCEPTED / INCONCLUSIVE 就不算证伪）。`direction` 必须是
+    P 层方向（有 level）—— baseline/performance 这类不参与方向预算。
+    返回 `[(direction, new_refutes, sealed), ...]`。
+    """
+    text = None
+    path = Path(str(card)) / "candidates.yaml"
+    if not path.is_file():
+        return []
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    bumped = {}
+    for tag in tags:
+        recs = [r for r in (recs_by_tag or {}).get(str(tag), []) if r]
+        if not recs:
+            continue
+        decs = [str(r.get("decision") or "") for r in recs]
+        if not decs or any(d not in _REFUTING_DECISIONS for d in decs):
+            continue                     # 有非证伪结论 → 不封方向
+        cid = _cid_of(str(tag)) or str(tag)
+        cand = (declared or {}).get(cid) or (declared or {}).get(str(tag)) or {}
+        # 变体名 → direction 的三层回退：候选字段 → variant 匹配 → `auto-<dir>` 前缀
+        direction = str(cand.get("direction") or "")
+        if not direction:
+            for c in (declared or {}).values():
+                if isinstance(c, dict) and str(c.get("variant") or "") == str(tag):
+                    direction = str(c.get("direction") or "")
+                    if direction:
+                        cand = c
+                        break
+        if not direction and str(tag).startswith("auto-"):
+            # `auto-<候选id>`（forge 命名）→ 先当候选 id 查；查不到再当 direction
+            _id2 = str(tag)[len("auto-"):]
+            _c2 = (declared or {}).get(_id2) or {}
+            direction = str(_c2.get("direction") or "")
+            if direction:
+                cand = _c2
+            else:
+                direction = _id2
+        if not direction:
+            continue
+        # level：候选自身没有时，用同 direction 的候选反查（auto-* 不在 declared 里）
+        lvl = str(cand.get("level") or "").strip().upper()
+        if lvl not in ("P0", "P1", "P2", "P3", "P4"):
+            for c in (declared or {}).values():
+                if isinstance(c, dict) and str(c.get("direction") or "") == direction:
+                    lvl = str(c.get("level") or "").strip().upper()
+                    break
+        if lvl not in ("P0", "P1", "P2", "P3", "P4"):
+            continue                     # baseline/performance 等不计方向预算
+        if direction in bumped:
+            continue                     # 同一方向本轮只 +1（多 shape 不重复计）
+        new_text, n, sealed, changed = _bump_direction_in_text(
+            text, direction, MAX_DIRECTION_REFUTES)
+        if not changed:
+            continue
+        # 写完立刻校验：YAML 可解析且该方向 refutes 真的变了
+        try:
+            import yaml as _yaml
+            old_doc = _yaml.safe_load(text) or {}
+            new_doc = _yaml.safe_load(new_text) or {}
+            old_n = {str(x.get("id")): int(x.get("refutes") or 0)
+                     for x in (old_doc.get("directions") or []) if isinstance(x, dict)}
+            new_n = {str(x.get("id")): int(x.get("refutes") or 0)
+                     for x in (new_doc.get("directions") or []) if isinstance(x, dict)}
+            if new_n.get(direction) != old_n.get(direction, 0) + 1:
+                continue
+        except Exception:                                # noqa: BLE001
+            continue
+        text = new_text
+        bumped[direction] = (n, sealed)
+    if bumped:
+        _write_candidates(path, text)
+    return [(d, n, sealed) for d, (n, sealed) in bumped.items()]
+
+
 def _backfill_calibration_classes(cands, declared, tags) -> list:
     """给**老卡上已存在的** calibration 候选补 `class`（归因门需要）。
 
@@ -6023,7 +6171,18 @@ def cmd_run(a):
             except Exception as _fe:                  # noqa: BLE001
                 print("[record] 五元组合并失败：%s" % _fe, file=sys.stderr)
             append_record(card, _rec)
-            _recs_by_tag[v["tag"]] = _rec
+            _recs_by_tag.setdefault(v["tag"], []).append(_rec)
+    # ★ 2026-12-05（①）：方向证伪回写 —— 把本轮 REJECTED_* 的候选方向
+    #   累加进 candidates.yaml 的 direction.refutes；达 MAX_DIRECTION_REFUTES
+    #   即封方向，budget_problems 会拒跑，配合动态选层升级到其它层。
+    try:
+        _bk = _bump_direction_refutes(card, cands, declared, _recs_by_tag, a.tags)
+        if _bk:
+            print("[direction] 已回写方向证伪计数：%s"
+                  % "、".join("%s refutes=%d%s" % (d, n, "（已封）" if sealed else "")
+                             for d, n, sealed in _bk), flush=True)
+    except Exception as _be:                             # noqa: BLE001
+        print("[direction] 回写失败（不影响本轮）：%s" % _be, file=sys.stderr)
     print("\n合计判定：%s" % (worst or "CALIBRATION_ONLY（只有校准记录，没有可声称的收益）"))
     promote_base(card, _best_tag, _best_ms, _recs_by_tag.get(_best_tag) or {},
                  to_card=bool(getattr(a, "promote_to_card", False)),
