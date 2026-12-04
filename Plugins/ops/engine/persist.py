@@ -1660,9 +1660,11 @@ def _step_accepted_variants(ctx: dict) -> dict:
         return {"status": "no-op", "variants": {}}
     todo = [(tag, r) for tag, r in newest.items()
             if not _card_has_variant(ctx, tag)]
-    todo.sort(key=lambda x: str(x[1].get("ts") or ""), reverse=True)
+    # 按 cand_ms 升序：收益最大的先保（实测 attempt-24 里旧的 impl-l/m/k/j 记录
+    # 比 impl-kpack 的 ts 更新，按时间排会把 -3.7% 的实现挤出前 5 名）。
+    todo.sort(key=lambda x: float(x[1].get("cand_ms") or 9e9))
     done = {}
-    for tag, r in todo[:5]:
+    for tag, r in todo[:10]:
         base_doc = {"base": tag, "ms": r.get("cand_ms"),
                     "ts": r.get("ts"), "source_tag": tag}
         try:
@@ -1679,6 +1681,90 @@ def _step_accepted_variants(ctx: dict) -> dict:
     wrote = any(v.get("status") in ("written", "would-write")
                 for v in done.values())
     return {"status": "written" if wrote else "no-op", "variants": done}
+
+
+def _record_certifiable(rec: dict) -> tuple:
+    """记录级审计（与 `loop.claim_gate` 同判据，单一概念两处实现需同步）。
+
+    注意：这里**不含交付性能门**（`perf_targets.gate`）。交付门回答
+    「这一轮能不能交差」；基晋升回答「这个实现是否已被可信地测快」。
+    两者混用会让单点 -4% 的改进永远晋升不了（真臂 attempt-24 实测：
+    impl-kpack 记录级五项全过，但交付门 short → promote_base 不写 base.json）。
+    """
+    cal = rec.get("caliber") if isinstance(rec.get("caliber"), dict) else {}
+    keys = ("what", "alloc", "state", "shape", "device")
+    if any(cal.get(k) in (None, "", "unstated") for k in keys):
+        return False, "caliber_incomplete"
+    if not rec.get("significant"):
+        return False, "not_significant"
+    if not rec.get("acc_ok"):
+        return False, "accuracy_missing"
+    if str(rec.get("evidence_kind") or "") not in ("independent_reference",
+                                                   "vendor_library"):
+        return False, "evidence_unverified"
+    return True, ""
+
+
+def _step_promote_accepted(ctx: dict) -> dict:
+    """把本轮**记录级审计通过、且比仓库基线更快**的 ACCEPTED 实现晋升为仓库基线。
+
+    ## 为什么（真臂 attempt-24 实测，2026-12-05 07:10）
+
+    impl-kpack 实测 0.15744（-3.7% vs 基线 0.16272），`claim_gate` 五项全过，
+    但 `run` 的 `promote_base` 因为交付性能门 short（整卡达成率 41.9%）没有写
+    base.json → 下一轮仍以 impl-hip 为参照，**改进无法滚动**。
+    交付门管「这一轮能否交差」；晋升管「这个实现是否已被可信地测快」——
+    这里按后者（记录级审计）晋升，证据不足才拒绝。
+    """
+    recs = _attempt_ledger_records(ctx)
+    base_p = ctx["card_dir"] / BASELINES_REL / "base.json"
+    cur = {}
+    try:
+        if base_p.is_file():
+            cur = json.loads(base_p.read_text(encoding="utf-8")) or {}
+    except (OSError, ValueError):
+        cur = {}
+    cur_ms = cur.get("ms")
+    best = None
+    for r in recs:
+        tag = str(r.get("tag") or "").strip()
+        dec = str(r.get("decision") or "")
+        ms = r.get("cand_ms")
+        if not tag or not dec.startswith("ACCEPTED") or not isinstance(ms, (int, float)):
+            continue
+        if dec == "ACCEPTED_VS_TASK_BASELINE":
+            continue                    # 只赢题目基线的不晋升（防弱参照滚动）
+        ok, why = _record_certifiable(r)
+        if not ok:
+            continue
+        if cur_ms is not None:
+            try:
+                if float(ms) >= float(cur_ms):
+                    continue
+            except (TypeError, ValueError):
+                pass
+        if best is None or float(ms) < float(best[1].get("cand_ms") or 9e9):
+            best = (tag, r)
+    if best is None:
+        return {"status": "no-op", "reason": "没有记录级审计通过且快于当前基线的 ACCEPTED 记录"}
+    tag, r = best
+    doc = {"base": tag, "ms": float(r.get("cand_ms")),
+           "source_tag": tag, "evidence_kind": r.get("evidence_kind"),
+           "prev": cur.get("base"),
+           "ts": str(r.get("ts") or ""),
+           "source": "persist:promote_accepted",
+           "record_sha": (r.get("code") or {}).get("impl_sha256")}
+    if ctx.get("dry_run"):
+        return {"status": "would-write", "base": doc}
+    base_p.parent.mkdir(parents=True, exist_ok=True)
+    _write_bytes(base_p, (json.dumps(doc, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+    hist = ctx["card_dir"] / BASELINES_REL / "baseline_history.jsonl"
+    try:
+        with hist.open("a", encoding="utf-8") as f:
+            f.write(json.dumps({**doc, "promoted_by": "persist"}, ensure_ascii=False) + "\n")
+    except OSError as e:
+        ctx["warnings"].append("baseline_history 追加失败：%s" % e)
+    return {"status": "written", "base": doc, "prev": cur.get("base")}
 
 
 def _step_overlay(ctx: dict) -> dict:
@@ -2140,6 +2226,8 @@ def persist_attempt(attempt_dir, card_name, *, dry_run=False, repo_root=None) ->
                      # ★ ACCEPTED（非冠军）实现也要记住：冠军管线只管 base，
                      #   实测 attempt-22 的 impl-kpack（-4.1%）就是这样丢的。
                      ("accepted_variants", _step_accepted_variants),
+                     # 记录级审计通过的真实改进 → 晋升仓库基线（交付门另算）
+                     ("promote_accepted", _step_promote_accepted),
                      ("overlay", _step_overlay),
                      # brief 放最后：它派生自上面几步刚写回的账本/知识，
                      # 放在前面会拿到上一轮的旧数据。
