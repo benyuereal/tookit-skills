@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Operator Optimization Workflow</title>
+<style>
+  html,body{margin:0;padding:0;background:#fff;}
+  #canvas{position:relative;width:1051px;height:1692px;background:#FCFCFC;
+          margin:0 auto;overflow:hidden;
+          font-family:"DejaVu Sans",Verdana,"Helvetica Neue",Arial,sans-serif;}
+  .box{position:absolute;box-sizing:border-box;border:2px solid;border-radius:7px;
+       display:flex;flex-direction:column;align-items:center;justify-content:center;
+       text-align:center;padding:2px 8px;}
+  .box .title{font-weight:bold;font-size:19px;line-height:1.15;white-space:nowrap;}
+  .box .sub{font-weight:normal;font-size:14.5px;line-height:1.2;white-space:nowrap;margin-top:3px;}
+  .side{position:absolute;box-sizing:border-box;border:2px solid;border-radius:7px;
+        display:flex;flex-direction:column;align-items:center;justify-content:center;
+        text-align:center;padding:6px 6px;}
+  .side .title{font-weight:bold;font-size:17.5px;line-height:1.2;margin-bottom:4px;white-space:nowrap;}
+  .side .row{font-size:14.5px;line-height:1.6;white-space:nowrap;}
+  svg.wires{position:absolute;left:0;top:0;width:1051px;height:1692px;pointer-events:none;}
+</style>
+</head>
+<body>
+<div id="canvas">
+  <svg class="wires">
+    <defs>
+      <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7"
+              orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#111"/></marker>
+      <marker id="ahg" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7"
+              orient="auto-start-reverse"><path d="M 0 0 L 10 5 L 0 10 z" fill="#777"/></marker>
+    </defs>
+    <line x1="527" y1="84" x2="527" y2="112" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <line x1="527" y1="184" x2="527" y2="210" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <line x1="527" y1="304" x2="527" y2="358" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <line x1="527" y1="430" x2="527" y2="458" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <line x1="527" y1="530" x2="527" y2="558" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <line x1="527" y1="630" x2="527" y2="658" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <line x1="527" y1="730" x2="527" y2="758" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <line x1="527" y1="830" x2="527" y2="858" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <line x1="527" y1="930" x2="527" y2="958" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <line x1="527" y1="1030" x2="527" y2="1058" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <line x1="527" y1="1130" x2="527" y2="1158" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <line x1="527" y1="1230" x2="527" y2="1258" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <line x1="527" y1="1330" x2="527" y2="1356" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <line x1="527" y1="1450" x2="527" y2="1504" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <line x1="527" y1="1576" x2="527" y2="1604" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <line x1="583" y1="257" x2="780" y2="257" stroke="#111" stroke-width="2" marker-end="url(#ah)"/>
+    <text x="591" y="245" font-size="17" fill="#111" font-family="DejaVu Sans,Verdana,Arial">No</text>
+    <text x="537" y="322" font-size="16" fill="#111" font-family="DejaVu Sans,Verdana,Arial">Yes</text>
+    <path d="M 437 1403 L 332 1403 L 332 394 L 350 394" fill="none" stroke="#777" stroke-width="2" stroke-dasharray="7,6" marker-end="url(#ahg)"/>
+    <text x="326" y="1408" text-anchor="end" font-size="15" fill="#111" font-family="DejaVu Sans,Verdana,Arial">No (continue iterating)</text>
+    <text x="537" y="1468" font-size="16" fill="#111" font-family="DejaVu Sans,Verdana,Arial">Yes</text>
+    <line x1="288" y1="694" x2="350" y2="694" stroke="#777" stroke-width="2" stroke-dasharray="7,6" marker-end="url(#ahg)"/>
+    <line x1="288" y1="894" x2="350" y2="894" stroke="#777" stroke-width="2" stroke-dasharray="7,6" marker-end="url(#ahg)"/>
+    <line x1="288" y1="1094" x2="350" y2="1094" stroke="#777" stroke-width="2" stroke-dasharray="7,6" marker-end="url(#ahg)"/>
+    <line x1="784" y1="994" x2="704" y2="994" stroke="#777" stroke-width="2" stroke-dasharray="7,6" marker-end="url(#ahg)"/>
+    <line x1="784" y1="1294" x2="704" y2="1294" stroke="#777" stroke-width="2" stroke-dasharray="7,6" marker-end="url(#ahg)"/>
+    <polygon points="527,210 585,257 527,304 469,257" fill="#fff" stroke="#000" stroke-width="2"/>
+    <text x="527" y="263" text-anchor="middle" font-size="18" font-weight="bold" fill="#000" font-family="DejaVu Sans,Verdana,Arial">Pass?</text>
+    <polygon points="527,1356 619,1403 527,1450 435,1403" fill="#fff" stroke="#000" stroke-width="2"/>
+    <text x="527" y="1409" text-anchor="middle" font-size="18" font-weight="bold" fill="#000" font-family="DejaVu Sans,Verdana,Arial">Limit reached?</text>
+  </svg>
+  <div class="side" style="left:20px;top:594px;width:266px;height:200px;background:#F2F1EC;border-color:#53524E"><div class="title" style="color:#3C3B38">P-Level Escalation</div><div class="row" style="color:#3C3B38">P0  Swap library</div><div class="row" style="color:#3C3B38">P1  Fuse / layout</div><div class="row" style="color:#3C3B38">P2  Exec config</div><div class="row" style="color:#3C3B38">P3  ISA</div><div class="row" style="color:#3C3B38">P4  Novel algorithm</div></div>
+  <div class="side" style="left:20px;top:846px;width:266px;height:96px;background:#FEEEDE;border-color:#925330"><div class="title" style="color:#925330">Knowledge Base</div><div class="row" style="color:#925330">catalog · SASS signatures</div></div>
+  <div class="side" style="left:20px;top:1055px;width:266px;height:78px;background:#FEECEA;border-color:#9C0A0A"><div class="title" style="color:#9C0A0A">At Physical Ceiling</div><div class="row" style="color:#9C0A0A">stop · deliver · sediment</div></div>
+  <div class="side" style="left:786px;top:218px;width:240px;height:78px;background:#FEECEA;border-color:#9C0A0A"><div class="title" style="color:#9C0A0A">Mark rejected</div><div class="row" style="color:#9C0A0A">REJECTED_ACCURACY</div></div>
+  <div class="side" style="left:786px;top:908px;width:240px;height:172px;background:#EDEAFD;border-color:#1F187F"><div class="title" style="color:#1F187F">Language Escalation</div><div class="row" style="color:#1F187F">triton</div><div class="row" style="color:#1F187F">tilelang</div><div class="row" style="color:#1F187F">hip</div><div class="row" style="color:#1F187F">asm</div></div>
+  <div class="side" style="left:786px;top:1246px;width:240px;height:96px;background:#FEEEDE;border-color:#925330"><div class="title" style="color:#925330">Strategy Memory</div><div class="row" style="color:#925330">round + global</div></div>
+  <div class="box" style="left:344px;top:12px;width:366px;height:72px;background:#F2F1EC;border-color:#53524E"><div class="title" style="color:#3C3B38">Preflight Environment Check</div><div class="sub" style="color:#3C3B38">card_doctor · rocprof · PMC counters</div></div>
+  <div class="box" style="left:335px;top:112px;width:384px;height:72px;background:#F0EDFE;border-color:#130A81"><div class="title" style="color:#130A81">Baseline + Correctness Gate</div><div class="sub" style="color:#130A81">re-measure base · acc vs contract</div></div>
+  <div class="box" style="left:358px;top:358px;width:338px;height:72px;background:#DFF4ED;border-color:#0D3C2C"><div class="title" style="color:#0D3C2C">PMC Profiling</div><div class="sub" style="color:#0D3C2C">per-kernel attribution · runs/pmc</div></div>
+  <div class="box" style="left:358px;top:458px;width:338px;height:72px;background:#DFF4ED;border-color:#0D3C2C"><div class="title" style="color:#0D3C2C">Roofline Gap Calculation</div><div class="sub" style="color:#0D3C2C">binding · gaps · ceiling</div></div>
+  <div class="box" style="left:358px;top:558px;width:338px;height:72px;background:#E3EFFD;border-color:#15308B"><div class="title" style="color:#15308B">Bottleneck Classification</div><div class="sub" style="color:#15308B">compute · memory · latency</div></div>
+  <div class="box" style="left:358px;top:658px;width:338px;height:72px;background:#E6EFFE;border-color:#122986"><div class="title" style="color:#122986">Method Selection</div><div class="sub" style="color:#122986">P-gate → allowed surfaces</div></div>
+  <div class="box" style="left:358px;top:758px;width:338px;height:72px;background:#EDEAFD;border-color:#1F187F"><div class="title" style="color:#1F187F">K-Branch Generation</div><div class="sub" style="color:#1F187F">same method × K hyperparameters</div></div>
+  <div class="box" style="left:358px;top:858px;width:338px;height:72px;background:#EDEAFD;border-color:#1F187F"><div class="title" style="color:#1F187F">Branch Explore: Select Winner</div><div class="sub" style="color:#1F187F">compile · validate · benchmark</div></div>
+  <div class="box" style="left:358px;top:958px;width:338px;height:72px;background:#E3EFFD;border-color:#15308B"><div class="title" style="color:#15308B">Implement + Register</div><div class="sub" style="color:#15308B">language per ladder · VARIANTS</div></div>
+  <div class="box" style="left:358px;top:1058px;width:338px;height:72px;background:#FFEDEB;border-color:#8F0F0E"><div class="title" style="color:#8F0F0E">Validate Gain</div><div class="sub" style="color:#8F0F0E">must_beat · acc · 3×MAD noise floor</div></div>
+  <div class="box" style="left:358px;top:1158px;width:338px;height:72px;background:#FFEDEB;border-color:#8F0F0E"><div class="title" style="color:#8F0F0E">Ablation + SASS Validation</div><div class="sub" style="color:#8F0F0E">attribution · isa_probe</div></div>
+  <div class="box" style="left:358px;top:1258px;width:338px;height:72px;background:#FFEDEB;border-color:#8F0F0E"><div class="title" style="color:#8F0F0E">Record Strategy Results</div><div class="sub" style="color:#8F0F0E">effective · ineffective · failed</div></div>
+  <div class="box" style="left:345px;top:1504px;width:364px;height:72px;background:#DFF4EF;border-color:#325D4C"><div class="title" style="color:#144736">Select Best Version</div><div class="sub" style="color:#144736">best_known + base.json</div></div>
+  <div class="box" style="left:345px;top:1604px;width:364px;height:72px;background:#E1F4F0;border-color:#305B4A"><div class="title" style="color:#144736">Structured Outputs</div><div class="sub" style="color:#144736">bench_std · report · receipts</div></div>
+</div>
+<script>
+/* 自适应：任何标题/行超出容器就逐档缩小，保证不换行、不溢出（渲染前同步执行） */
+document.querySelectorAll('.box .title,.box .sub,.side .title,.side .row').forEach(function (el) {
+  var p = el.parentElement, maxW = p.clientWidth - 14;
+  var fs = parseFloat(getComputedStyle(el).fontSize);
+  var guard = 0;
+  while (el.scrollWidth > maxW && fs > 10 && guard++ < 40) {
+    fs -= 0.5; el.style.fontSize = fs + 'px';
+  }
+});
+</script>
+</body>
+</html>
