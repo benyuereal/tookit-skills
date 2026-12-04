@@ -4,7 +4,7 @@
 - **当前最强（event_batched 口径）**：pub-2048 **0.1627 ms**（`impl-hip`，比 base 快 11.9%）— runs/loop/20261204.jsonl:23
 - 参考（旧口径 event_isolated，**不可混比**）：0.1824 ms（impl-a）— knowledge/best_known.json:10
 - pub-4096 未测（账本里没有 pub-4096 的可采纳记录）
-- 账本 245 条 / 42 轮（重跑 203）· 最近 2026-12-04T17:05:55 impl-hip ACCEPTED_NUMERICS_PENDING_E2E — runs/loop/20261204.jsonl:37
+- 账本 256 条 / 47 轮（重跑 209）· 最近 2026-12-04T18:16:25 auto-p2-occupancy REJECTED_NO_GAIN — runs/loop/20261204.jsonl:48
 - 分析层记录 binding=occupancy bound=mixed layer=implementation；实测 95.80 µs vs 地板 95.44 µs（**分析输出，非定论**）— roofline.json:7,47,46
 - ⚠️ **分析数据可能不准（自己核对，别直接采信）**：① `layer_why`/`task.md` 的 LDS 叙述与 `roofline.json` 的 `pmc_crosscheck` **不一致**（模型 64 KB vs PMC 实测 32 KB）；② 里面还有 `residency_by_lds` / `residency_by_vgpr` / `likely_limiter` 几个实测数。**先把两边对一遍再定方向** — roofline.json:pmc_crosscheck
 - 候选 29 条 / 默认 base lightop-1000-128 / 口径 event_batched — candidates.yaml:9,137
@@ -21,7 +21,7 @@
 - ⚠️ 上表另有 `impl-q` 无候选：**这些不能直接 run**（原因见上）
 - 源码：`baselines/impl-hip.py`（入口 `moe_layer`）
 - ⚠️ **`impl-hip` 是起点，不是终点**：你的任务是**超越它** —— pub-2048 < 0.1824、pub-4096 < 0.288（`must_beat` 硬判，见 `tasks/moe-layer-l1-opt/definition.json`）。直接交它的数字 = `no_progress`，不算完成。
-- 上一轮：`impl-vendor` pub-2048 → **REJECTED_ACCURACY**，cand 0.4140 ms — runs/loop/20261204.jsonl:34
+- 上一轮：`impl-hip` pub-4096 → **CALIBRATION_ONLY**，cand 0.2682 ms — runs/loop/20261204.jsonl:44
 <!-- auto:end reusable -->
 
 ## 这张卡是什么（**人工维护**）
@@ -52,9 +52,9 @@ MoE 整层前向（E=8, topk=2, H=1024, I=512）：`x[M,1024] / gate_w[8,1024] /
 <!-- auto:end tried -->
 
 <!-- auto:begin rounds -->
-- 2026-12-04T12:45:57 `impl-g` pub-2048 → **REJECTED_NO_GAIN**，cand 0.1641 ms，+0.8% vs base 0.1627 ms（event_batched）— runs/loop/20261204.jsonl:27
-- 2026-12-04T15:59:04 `auto-p2-occupancy` pub-2048 → **REJECTED_NO_GAIN**，cand 0.1924 ms，+17.6% vs base 0.1636 ms（event_batched）— runs/loop/20261204.jsonl:31
-- 2026-12-04T16:55:32 `impl-vendor` pub-2048 → **REJECTED_ACCURACY**，cand 0.4140 ms，+154.5% vs base 0.1626 ms（event_batched）— runs/loop/20261204.jsonl:34
+- 2026-12-04T17:52:40 `auto-p2-grid-tail` pub-2048 → **REJECTED_NO_GAIN**，cand 0.2089 ms，+25.9% vs base 0.1659 ms（event_batched）— runs/loop/20261204.jsonl:41
+- 2026-12-04T17:52:56 `auto-p2-grid-tail` pub-4096 → **REJECTED_NO_GAIN**，cand 0.3542 ms，+31.0% vs base 0.2704 ms（event_batched）— runs/loop/20261204.jsonl:42
+- 2026-12-04T18:06:38 `impl-hip` pub-4096 → **CALIBRATION_ONLY**，cand 0.2682 ms，-11.6% vs base 0.3033 ms（event_batched）— runs/loop/20261204.jsonl:44
 <!-- auto:end rounds -->
 
 ## 怎么改（**人工维护**）
