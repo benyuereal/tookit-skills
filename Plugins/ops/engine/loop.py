@@ -775,7 +775,7 @@ def read_records(card, include_noise=False):
     return out
 
 
-def run_repeated(cmd, ab_json, card, reps, env):
+def repeat_measure(cmd, ab_json, card, reps, env):
     """同一 job 跑 reps 次，返回首份 ab 并给每个变体附 repeat_ms / repeat_spread。
 
     R1：噪声底必须是**同一次测量**的重复 spread，不是跨轮比值的 max-min。
@@ -5289,7 +5289,7 @@ def cmd_run(a):
                                  'denominator': {}}))
     _t0 = _dt.now()
     _hcu_before = [hcu_sample(gpu) for _ in range(3)]
-    ab = run_repeated(cmd, ab_json, card, reps, env)
+    ab = repeat_measure(cmd, ab_json, card, reps, env)
     _t1 = _dt.now()
     _hcu = _hcu_before + [hcu_sample(gpu) for _ in range(2)]
     if ab is None:
@@ -6758,7 +6758,7 @@ def adopted_text(text, tag):
     return text[:m.end()] + entry + text[m.end():]
 
 
-def run_done_when(cmd, card):
+def execute_done_when(cmd, card):
     """执行候选的 done_when。返回 (rc, 合并后的 stdout+stderr)。
 
     cwd = 仓库根（`scripts/opcheck.py` 这类共享脚本按仓库根相对路径写才对）；
@@ -6785,7 +6785,7 @@ def run_done_when(cmd, card):
 E2E_TAIL_LINES = 20
 
 
-def run_e2e_gate(card, cmd, variant=""):
+def evaluate_e2e_gate(card, cmd, variant=""):
     """执行**端到端质量门**命令。返回 (ok, info)。
 
     ## 它解决什么问题（A1）
@@ -6797,7 +6797,7 @@ def run_e2e_gate(card, cmd, variant=""):
 
     本函数是**唯一的转正执行器**：跑卡声明的 e2e 命令，rc=0 才算过。
 
-    ## 执行口径（刻意与 `run_done_when` 完全一致，避免第二套）
+    ## 执行口径（刻意与 `execute_done_when` 完全一致，避免第二套）
     · cwd = 仓库根（共享脚本按仓库根相对路径写才对）
     · `OPS_CARD` / `OPS_REPO_ROOT` / `OPS_VARIANT` 三个环境变量给命令用
     · 超时按失败算（rc=124）—— 「跑不完」不能读成「通过」
@@ -6845,14 +6845,14 @@ def apply_e2e_decision(decision, e2e_cmd, card, variant=""):
       · e2e rc=0 → ("ACCEPTED", info, "；端到端质量门通过…")
       · e2e rc≠0 → ("REJECTED_ACCURACY", info, "；端到端质量门失败…")
 
-    抽成纯函数是为了可单测：`run_e2e_gate` 会起子进程，但**判定规则**本身
+    抽成纯函数是为了可单测：`evaluate_e2e_gate` 会起子进程，但**判定规则**本身
     不依赖 GPU/bench，喂 `true` / `false` 就能验证三种分支。
     """
     d = str(decision or "")
     cmd = str(e2e_cmd or "").strip()
     if d != "ACCEPTED_NUMERICS_PENDING_E2E" or not cmd:
         return d, None, ""
-    ok, info = run_e2e_gate(card, cmd, variant=variant)
+    ok, info = evaluate_e2e_gate(card, cmd, variant=variant)
     if ok:
         # 判定名从 decisions 取（单点定义）—— 不在两处各写一遍字面量
         _dm = _engine("decisions")
@@ -6898,7 +6898,7 @@ def cmd_verify(a):
         return 2
 
     print("$ " + cmd, flush=True)
-    rc, out = run_done_when(cmd, card)
+    rc, out = execute_done_when(cmd, card)
     tail = "\n".join(out.splitlines()[-VERIFY_TAIL_LINES:])
     if rc != 0:
         if tail:

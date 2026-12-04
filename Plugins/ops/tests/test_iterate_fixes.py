@@ -56,7 +56,7 @@ def test_agent_timeout_kills_whole_process_group(tmp_path):
     pidfile = tmp_path / "child.pid"
     cmd = "bash -c 'sleep 60 & echo $! > %s; wait'" % pidfile
     t0 = time.time()
-    rc, out, err, timed_out = M._run_agent(cmd, "", timeout=1, cwd=tmp_path)
+    rc, out, err, timed_out = M._launch_agent(cmd, "", timeout=1, cwd=tmp_path)
     elapsed = time.time() - t0
     assert timed_out and rc is None
     assert elapsed < 15, elapsed
@@ -106,7 +106,7 @@ def test_agent_timeout_still_measures_landed_work(tmp_path, monkeypatch):
     run_root = tmp_path / "run"
     run_root.mkdir()
 
-    monkeypatch.setattr(M, "_run_agent", lambda *a, **k: (None, "", "", True))
+    monkeypatch.setattr(M, "_launch_agent", lambda *a, **k: (None, "", "", True))
     fake = {"tag": "v1", "cand_ms": 1.0, "base_ms": 2.0,
             "decision": "ACCEPTED_BITEXACT", "acc": {}, "impl": "x"}
     calls = {"n": 0}
@@ -120,8 +120,8 @@ def test_agent_timeout_still_measures_landed_work(tmp_path, monkeypatch):
         return [] if calls["n"] <= 2 else [(tmp_path / "l.jsonl", fake)]
 
     monkeypatch.setattr(M, "read_loop_records", _read)
-    monkeypatch.setattr(M, "run_engine", lambda *a, **k: (0, "", ["loop.py", "run"]))
-    monkeypatch.setattr(M, "run_claim", lambda *a, **k: ("PASS", [], False, ""))
+    monkeypatch.setattr(M, "run_experiment", lambda *a, **k: (0, "", ["loop.py", "run"]))
+    monkeypatch.setattr(M, "read_claim", lambda *a, **k: ("PASS", [], False, ""))
     monkeypatch.setattr(M, "floor_metrics", lambda *a, **k: (None, None))
     monkeypatch.setattr(M, "_append_record", lambda *a, **k: None)
     monkeypatch.setattr(M, "_completeness", lambda *a, **k: {"report": True})

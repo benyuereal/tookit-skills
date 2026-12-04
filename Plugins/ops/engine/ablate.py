@@ -9,7 +9,7 @@
     ablate_prompt      给 agent 的 prompt（模板在 instrument/prompts/ablate.md）
     ablation_tags      `<champion>-no-<method>` 的 tag 列表
     build_spec         从 run 记录生成 ablate.py 的 spec
-    run_ablation       逐个 `backend.eval(tag)` 并收集记录（不调 agent）
+    ablate_variants       逐个 `backend.eval(tag)` 并收集记录（不调 agent）
 
 **不调用 `ablate.py` 本体** —— 那一步（子进程 + 退出码 → verdict）留给调用方，
 免得这里长出第二套判据。**只读**：不写 runs/、不改卡片。
@@ -357,7 +357,7 @@ def build_spec(champion_tag: str, methods, records,
 
 
 # --------------------------------------------------------------------- 编排
-def run_ablation(backend, card, champion_tag: str, methods) -> dict:
+def ablate_variants(backend, card, champion_tag: str, methods) -> dict:
     """逐个 `backend.eval(tag)`，**不启动 agent**；返回 {tags, spec, records}。
 
     不调用 `ablate.py` 本体 —— 归因那一步交给调用方（子进程 + 退出码）。
@@ -706,7 +706,7 @@ def cmd_ablate(a) -> int:
 __all__ = [
     "read_records", "latest_record", "load_methods", "normalize_methods",
     "preflight_ablate", "ablate_prompt", "ablation_tags", "build_spec",
-    "run_ablation", "pick_changes", "classify_ablations",
+    "ablate_variants", "pick_changes", "classify_ablations",
     "build_spec_available", "attribute_with_none", "retry_reason_problems",
     "append_ablate", "cmd_ablate", "TOP_N",
 ]

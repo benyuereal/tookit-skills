@@ -218,7 +218,7 @@ def _new_records(before_keys, card):
             not in before_keys]
 
 
-def _run_agent(cmd, prompt, timeout, cwd):
+def _launch_agent(cmd, prompt, timeout, cwd):
     """跑 agent，并在超时时**杀掉整个进程组**。
 
     `subprocess.run(timeout=)` 只杀直接子进程（`su`），孙进程 `claude` 会变成
@@ -392,7 +392,7 @@ def _tail(text, n=20):
     return "\n".join(lines[-n:])
 
 
-def run_engine(card, tag, bench_std):
+def run_experiment(card, tag, bench_std):
     """`loop.py run <tag> --bench-std <path>`。返回 (rc, stdout+stderr)。"""
     cmd = [sys.executable, "-I", str(LOOP), "-C", str(card), "run", tag,
            "--bench-std", str(bench_std)]
@@ -403,7 +403,7 @@ def run_engine(card, tag, bench_std):
         return 127, "%s: %s" % (type(e).__name__, e), cmd
 
 
-def run_claim(card, tag, variant):
+def read_claim(card, tag, variant):
     """读 `loop.py claim --json`（**不解析中文文案**，AUDIT-STRUCTURE S1）。
 
     tag 是候选 id，记录里是变体名；先按 id 问，`found=false` 再按变体名问。
@@ -600,7 +600,7 @@ def do_round(a, card, cand, run_root, record_dir, filename, round_no, prev):
     }
 
     # ---- 1) agent ----
-    rc, a_out, a_err, timed_out = _run_agent(a.agent_cmd, prompt, a.timeout, run_root)
+    rc, a_out, a_err, timed_out = _launch_agent(a.agent_cmd, prompt, a.timeout, run_root)
     what_changed = a_out or ""
     # **超时不等于没成果**：opbench 那边同样的教训（timeout_with_deliverable）。
     # 实测 2026-11-30 d9b r1：agent 40 分钟超时，但 `kernels/vec4.hip` +
@@ -630,7 +630,7 @@ def do_round(a, card, cand, run_root, record_dir, filename, round_no, prev):
     # 交付物按 opbench 契约放**调用者 cwd**（C 臂里就是 attempt 目录），
     # 不写卡目录 —— P2 要求卡目录不再出现运行时数据。
     bench_std = Path.cwd() / "results" / "bench_std.json"
-    rc, run_out, run_cmd = run_engine(card, tag, bench_std)
+    rc, run_out, run_cmd = run_experiment(card, tag, bench_std)
     new = _new_records(before_keys, card)
     match_set = {x for x in (tag, variant) if x}
     mine = [rec for _, rec in new if rec.get("tag") in match_set]
@@ -662,7 +662,7 @@ def do_round(a, card, cand, run_root, record_dir, filename, round_no, prev):
     util, gate = floor_metrics(card, cand_ms)
 
     # ---- 3) 引擎审计 ----
-    claim_status, claim_fails, no_record, claim_out = run_claim(card, tag, variant)
+    claim_status, claim_fails, no_record, claim_out = read_claim(card, tag, variant)
     if no_record:
         rec = dict(base, verdict="REVERT", cand_ms=cand_ms, base_ms=base_ms,
                    vs_ref=round(vs_ref, 4) if vs_ref else None,

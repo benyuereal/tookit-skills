@@ -9,7 +9,7 @@
   · `scripts/advance.py::read_roofline()`        —— 只读 `<卡>/roofline.json`
   · `scripts/floor.py::card_spec()`              —— 只读 `op-atlas/cards/<id>.yaml`
                                                    的 `floor_inputs`
-  · `scripts/explore.py::run_derive()` /
+  · `scripts/explore.py::derive_floor()` /
     `floor_via_script()`                         —— 先试 `op-roofline/derive.py`，
                                                    失败再**起子进程**调 floor.py
 
@@ -412,7 +412,7 @@ def atlas_spec(card_id):
 
 # ------------------------------------------------------------------ ① derive 地板
 
-def run_derive(card, shape, timeout=180):
+def derive_floor(card, shape, timeout=180):
     """调 op-roofline/derive.py 拿地板与几何。跑不到就返回 (None, 原因)。
 
     **不在这里自己算地板**：地板是 op-roofline 的职责（它带 constants.yaml 的
@@ -478,7 +478,7 @@ def run_derive(card, shape, timeout=180):
 # ------------------------------------------------------------------ 统一入口
 
 def _from_derive(card, shape):
-    roof, why = run_derive(card, shape)
+    roof, why = derive_floor(card, shape)
     if roof is None:
         return None, why
     t_floor = _num(roof.get("ceiling_us"))

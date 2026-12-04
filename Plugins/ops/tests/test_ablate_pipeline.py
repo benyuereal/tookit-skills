@@ -5,7 +5,7 @@
 只测**编排**，不测归因判据（那在 `scripts/ablate.py` / `test_ablate.py`）：
   · preflight 三条判据各失败一次（记录缺失 / 口径不可 claim / 方法数 < 2）
   · ablation_tags / build_spec 的 tag 与 share
-  · run_ablation 对 N 个 method 各 eval 一次，绝不启动 agent、不调 ablate.py
+  · ablate_variants 对 N 个 method 各 eval 一次，绝不启动 agent、不调 ablate.py
 每个用例只落 tmp_path，不跑 GPU、不写仓库。
 """
 import importlib.util
@@ -40,7 +40,7 @@ class FakeBackend:
         return {"cand_ms": ms, "base_ms": 2.0, "mad": 0.001,
                 "acc_ok": self.acc_ok, "measure_mode": "event_isolated"}
 
-    def run_agent(self, prompt: str, role: str = "student") -> str:
+    def launch_agent(self, prompt: str, role: str = "student") -> str:
         self.agent_calls.append(prompt)
         raise AssertionError("消融编排不许启动 agent")
 
@@ -163,8 +163,8 @@ def test_run_ablation_evals_each_method_once_without_agent(tmp_path, monkeypatch
     # 任何子进程（尤其 ablate.py）都不许被调起
     monkeypatch.setattr("subprocess.run",
                         lambda *a, **k: (_ for _ in ()).throw(
-                            AssertionError("run_ablation 不许调子进程")))
-    out = A.run_ablation(be, card, "champ", METHODS2)
+                            AssertionError("ablate_variants 不许调子进程")))
+    out = A.ablate_variants(be, card, "champ", METHODS2)
     assert be.eval_calls == ["champ-no-block-rows", "champ-no-tail"]
     assert be.agent_calls == []
     assert out["tags"] == be.eval_calls
@@ -176,7 +176,7 @@ def test_run_ablation_evals_each_method_once_without_agent(tmp_path, monkeypatch
 def test_run_ablation_uses_champion_record_for_share(tmp_path):
     card = make_card(tmp_path, METHODS2, [_record("champ", cand_ms=1.0)])
     be = FakeBackend(results=[1.2, 1.1])
-    out = A.run_ablation(be, card, "champ", METHODS2)
+    out = A.ablate_variants(be, card, "champ", METHODS2)
     shares = [a["share"] for a in out["spec"]["ablations"]]
     assert shares == [pytest.approx(1.2), pytest.approx(1.1)]
     # 返回的 records 只含消融 tag（冠军记录只用于 spec）
@@ -186,7 +186,7 @@ def test_run_ablation_uses_champion_record_for_share(tmp_path):
 def test_run_ablation_empty_methods_is_a_noop(tmp_path):
     card = make_card(tmp_path, [])
     be = FakeBackend()
-    out = A.run_ablation(be, card, "champ", [])
+    out = A.ablate_variants(be, card, "champ", [])
     assert be.eval_calls == [] and be.agent_calls == []
     assert out == {"tags": [], "spec": {"baseline": "base", "champion": "champ",
                                         "ablations": []}, "records": {}}

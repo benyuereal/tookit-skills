@@ -263,7 +263,7 @@ class AgentImplementer(Implementer):
         prompt_file.write_text(self._prompt(card, cand, variant, work_card),
                                encoding="utf-8")
         out_file = ws / "agent.out"
-        script = ws / "run_agent.sh"
+        script = ws / "launch_agent.sh"
         script.write_text(
             "#!/bin/sh\n"
             "set -a; . %s; set +a\n"
@@ -319,7 +319,7 @@ class AgentImplementer(Implementer):
 
 # ---------------------------------------------------------------- 跑一轮
 
-def run_loop(card: Path, tag: str, bench_std: Path | None = None,
+def run_experiment(card: Path, tag: str, bench_std: Path | None = None,
              timeout=1800) -> tuple[int, str]:
     cmd = [sys.executable, "-I", str(LOOP), "-C", str(card), "run", tag]
     if bench_std:
@@ -398,7 +398,7 @@ def coordinate(card: Path, max_rounds: int, implementer: Implementer,
             report["steps"].append({"round": rnd, "action": "run", "tag": tag, "dry_run": True})
             break
         before = len(read_ledger(card))
-        rc, out = run_loop(card, tag, bench_std=bench_std)
+        rc, out = run_experiment(card, tag, bench_std=bench_std)
         emit_fn("  loop.py run rc=%d" % rc)
         for line in out.strip().splitlines()[-6:]:
             emit_fn("    " + line)

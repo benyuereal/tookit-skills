@@ -235,7 +235,7 @@ def read_records(card: Path) -> list:
     return out
 
 
-def run_records(card: Path) -> list:
+def round_records(card: Path) -> list:
     """**只要本轮**的运行账（`.artifacts/.../runs/loop/`），不含卡内历史。
 
     ## 为什么单独一个函数（2026-12-04）
@@ -1277,14 +1277,28 @@ def roofline_state(card) -> dict:
 
 
 def _first_shape(card) -> str:
-    """shapes.yaml 的第一个档位名（derive 的 --shape 要它）。没有就返回 ""。"""
+    """给 derive 用的档位名。没有就返回 ""。
+
+    ★ 2026-12-04 修：**跳过 CI 自检档**（`tiny`/`smoke`/`ci`/`selfcheck`）。
+    原来只取 `next(iter(shapes))`，而多张卡的 shapes.yaml 第一条正是 `tiny`——
+    它自己的注释写着「规模缩小到几秒跑完，**不用于性能结论**」。
+    拿它推 roofline = 用错的分母：实测 op-moe-w8a8 tiny 的 I=1024 而真档
+    I=14336（差 14 倍），binding 会判反，且这条错误还会一路带进 analyze 命令。
+
+    优先 decode 档（工作量最大、信号最容易暴露问题），其次第一个非自检档；
+    全是自检档时退回第一个（不返回 ""：卡里确实只有它，让人看到那个形状）。
+    """
     try:
         shapes = _load("card").load_shapes(card) or {}
     except Exception:                                        # noqa: BLE001
         shapes = {}
-    if isinstance(shapes, dict) and shapes:
-        return str(next(iter(shapes)))
-    return ""
+    if not isinstance(shapes, dict) or not shapes:
+        return ""
+    _SKIP = ("tiny", "smoke", "ci", "selfcheck")
+    real = [s for s in shapes if not any(t in str(s).lower() for t in _SKIP)]
+    pool = real or list(shapes)
+    decode = [s for s in pool if str(s).lower().startswith("decode")]
+    return str((decode or pool)[0])
 
 
 def _derive_model(card) -> str:
@@ -1366,10 +1380,28 @@ def analyze_cmd(card) -> str:
 
     ⇒ 这种情况返回**空串**，由 analyze 分支补 `blocked_by` + `need`
     （`fail-closed` 优于 `fail-guaranteed`）。
+
+    ## ★ 2026-12-04 修（业主：「能测就测，别让流程走不动」）
+
+    原来这里只给空串 —— 对 op-moe-topk-gating / op-moe-w8a8 这种卡，
+    analyze **永远停在「需要你提供 roofline_inputs.json」**，而其中大多数字段
+    卡里本来就写着（shapes.yaml 的 E/H/I/M、baselines 的 tile、
+    constants.yaml 的 cu_count）。**这不是「缺数据」，是「没接线」**。
+
+    `scripts/roofline_inputs.py` 能从卡内登记推导这些结构性字段，实测类
+    （measured_us / achievable_tf / route_counts）写 null = 未知（derive 要求的口径）。
+    所以现在返回**两条命令串联**：先推导/写 inputs，再跑 derive ——
+    是一条真能跑通的命令（推导不齐时它自己 rc=1 并列出缺哪几个字段）。
     """
     model = _derive_model(card)
     if _needs_missing_card_inputs(card, model):
-        return ""
+        shape = _first_shape(card)
+        _gen = ("python3 -I %s --card %s%s --write && " % (
+            _q(_REPO / "scripts" / "roofline_inputs.py"), _q(card),
+            (" --shape %s" % _q(shape)) if shape else ""))
+        extra = " -C %s" % _q(card) + ((" --shape %s" % _q(shape)) if shape else "")
+        return "%s" % (_gen
+                       + "python3 -I %s %s%s" % (_q(_DERIVE_PY), model, extra))
     shape = _first_shape(card)
     extra = " -C %s" % _q(card) + ((" --shape %s" % _q(shape)) if shape else "")
     return "python3 -I %s %s%s" % (_q(_DERIVE_PY), model, extra)
@@ -2308,7 +2340,7 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
     #
     # 现在：有本轮记录就只用本轮的；一条都没有（老卡/首次诊断）才回落全量，
     # 且回落时标 `champion_scope`，让报告能看出「这是历史冠军不是本轮成果」。
-    _run_recs = run_records(card)
+    _run_recs = round_records(card)
     _champ_pool = _run_recs if _run_recs else recs
     champ = champion_of(_champ_pool)
     # ★ 死锁 C（C1）：没有真正冠军时，给冠军链一个**合法起步点**。
@@ -3232,7 +3264,7 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
         # 为什么不推裸 `run <tag>`：`run` 只重测微基准，`decide()` 仍返回
         # `ACCEPTED_NUMERICS` → 又被无条件降级成 PENDING_E2E，判定不变 → 死循环。
         #
-        # **转正唯一入口是 `run ... --e2e <cmd>`**（loop.run_e2e_gate）：
+        # **转正唯一入口是 `run ... --e2e <cmd>`**（loop.evaluate_e2e_gate）：
         #   rc=0 → ACCEPTED；rc≠0 → REJECTED_ACCURACY；不传 --e2e 绝不转正。
         # 命令来自卡的声明（`card.e2e_cmd()`：contract.yaml 的 `e2e:` 或
         # candidates.yaml 的 defaults.e2e）—— **引擎不编造端到端判据**，

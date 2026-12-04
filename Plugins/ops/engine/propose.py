@@ -115,12 +115,50 @@ def propose(sig):
                        % "; ".join(sig.get("missing") or []))
         return out, skipped
 
-    # floor.py 说已经到了该停的地方，就别再出候选 —— 这是它比 derive 多的信息
-    if sig.get("gate") and sig.get("gate") != "headroom":
-        skipped.append("floor.py 判定 gate=%s（%s）：%s"
+    # floor.py 的 gate 分两档，**只有 at_floor 该停**：
+    #
+    # 原实现是 `gate != "headroom"` 就 return —— 于是 `structural`
+    # （remaining 10%~30%，floor.py 自己的建议就是「做结构变换
+    # fusion / split / layout」）被判成「别再出候选」，**一条都不出**。
+    # 实测 2026-12-04：op-rmsnorm-fused（remaining 0.228，structural）→
+    # 拟做 0 条；而 surfaces.yaml 里 fusion-boundary / layout-pack / split-k
+    # 都在白名单里 —— 即「能力存在但没接线」，不是「没有这个方向」。
+    #
+    # 现在：
+    #   · at_floor / below_floor → 停（贴地板 / 判据反了，不该再开方向）；
+    #   · structural / headroom → 继续走下面的规则；structural 额外把
+    #     「结构变换」那几个方向作为候选给出（见规则 0b）。
+    # `gate` 为 None（derive 模型没给 gate）也继续 —— 那是「没判」不是「判停」。
+    if sig.get("gate") in ("at_floor", "below_floor"):
+        skipped.append("floor.py 判定 gate=%s（remaining=%s）：%s"
                        % (sig.get("gate"), sig.get("remaining"),
                           sig.get("floor_advice") or "不再出候选"))
         return out, skipped
+
+    # ── 规则 0b：gate=structural ⇒ 结构变换方向（floor.py 自己的建议） ─────
+    # 只在**没有几何类信号**时补：有 derive 几何时下面的规则 1-4 更具体。
+    # 方向全部来自 surfaces.yaml 白名单，不发明。
+    if sig.get("gate") == "structural" and not sig.get("roof"):
+        _rem = sig.get("remaining")
+        # compute 绑定优先 split-k（拆 K 提并发是算力侧的常用结构变换）；
+        # memory / mixed 优先 fusion-boundary（减少一遍 HBM 往返）。
+        _order = (("split-k", "fusion-boundary", "layout-pack")
+                  if sig.get("bound") == "compute"
+                  else ("fusion-boundary", "layout-pack", "split-k"))
+        for dr in _order:
+            if not allow(dr):
+                continue
+            add(dr, "restructure",
+                "floor.py 判 structural（remaining=%s，建议「%s」）"
+                "—— 达成率 %.0f%%，差额不在 kernel 内，在结构变换"
+                % (("%.1f%%" % (_rem * 100)) if isinstance(_rem, (int, float)) else "?",
+                   sig.get("floor_advice") or "fusion / split / layout",
+                   (sig.get("efficiency") or 0) * 100),
+                "按 surfaces.yaml 的 %r 条目做结构变换（融合边界 / 布局打包 / 拆分）；"
+                "先用 floor.py 给的 bytes/remaining 核对分母" % dr,
+                "由 floor.py 的 gate=structural 与 surfaces.yaml 白名单推出，尚未实测",
+                ["实现一个%s变体" % dr, "补 done_when（opcheck correctness）"])
+            break
 
     # 几何类规则（1-4）只有 derive 模型才给得出；没有就明说，而不是静默跳过
     if not sig.get("roof") and sig.get("floor_src") == "floor.py":

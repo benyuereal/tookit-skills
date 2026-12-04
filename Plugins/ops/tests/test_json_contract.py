@@ -229,7 +229,7 @@ class TestJsonContract(unittest.TestCase):
         loop._JSON_MODE = True
         try:
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-                doc = loop.run_repeated(
+                doc = loop.repeat_measure(
                     [sys.executable, str(script), str(ab)], ab, card, 1,
                     dict(**__import__("os").environ))
         finally:

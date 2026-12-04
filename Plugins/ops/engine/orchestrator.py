@@ -153,7 +153,7 @@ def iterate(backend: Backend, rounds: int, card: str = "",
         prompt = render_student_prompt(
             records, card, round_cand,
             task_block=_task_block(backend, card, round_cand, i, records))
-        change = backend.run_agent(prompt, role="student")
+        change = backend.launch_agent(prompt, role="student")
         commit = backend.commit(change or ("round %d" % i))
         files = list(getattr(backend, "changed_files", []) or [])
         # P1-4：agent 能改掉"用来测它的尺子"（工作区里的 engine/loop.py）。
@@ -320,7 +320,7 @@ def _selfcheck() -> int:
     missing = need - fields
     if missing:
         problems.append("IterationRecord 缺字段: %s" % sorted(missing))
-    for m in ("run_agent", "commit", "reset_to", "eval"):
+    for m in ("launch_agent", "commit", "reset_to", "eval"):
         if not hasattr(Backend, m):
             problems.append("Backend 缺方法 %s" % m)
     if problems:

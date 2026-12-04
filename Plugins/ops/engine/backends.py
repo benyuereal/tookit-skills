@@ -70,7 +70,7 @@ class FakeBackend:
         self.times = list(times or [])
         self.last_agent_meta: dict = {}
 
-    def run_agent(self, prompt: str, role: str = "student") -> str:
+    def launch_agent(self, prompt: str, role: str = "student") -> str:
         self.agent_calls.append(prompt)
         return "candidate change #%d" % (len(self.agent_calls))
 
@@ -382,7 +382,7 @@ class RealBackend:
     def reset_to(self, commit: str) -> None:
         self.git.reset_to(commit)
 
-    def run_agent(self, prompt: str, role: str = "student") -> str:
+    def launch_agent(self, prompt: str, role: str = "student") -> str:
         return self.agent.run(prompt)
 
     def eval(self, tag: str) -> dict:

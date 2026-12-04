@@ -294,7 +294,7 @@ def e2e_cmd(card) -> str:
              e2e: python3 -I scripts/opcheck.py robustness --contract "$OPS_CARD/contract.yaml" ...
       ② `<卡>/candidates.yaml` 的 `defaults.e2e`（临时覆盖/逐轮微调）
 
-    ## 执行约定（与 `done_when` 同一套，见 `loop.run_e2e_gate`）
+    ## 执行约定（与 `done_when` 同一套，见 `loop.evaluate_e2e_gate`）
     cwd = 仓库根；环境变量 `OPS_CARD` / `OPS_REPO_ROOT` / `OPS_VARIANT` 可用；
     rc=0 才算过；超时（124）按失败算。
 

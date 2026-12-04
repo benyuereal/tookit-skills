@@ -362,6 +362,12 @@ def collect(card_dir, shape):
 
     if roof:
         fl_us = roof.get("floors_us") or {}
+        # ★ 2026-12-04 修：`grouped_gemm` **不输出 `floors_us`**（只有
+        # `binding_evidence`）→ 下面的「地板 内存 0.0µs / 算力 0.0µs」是
+        # 假地板（不是模型没给，是没接线）。能从它自己的数拼出来就拼；
+        # 拼不出就保持空（= 算不出，而不是 0）。
+        if not fl_us:
+            fl_us = _floors_from_roof(roof)
         # ★ 2026-12-04 修：derive 的几何量是**平铺**在顶层（`ctas` / `waves` /
         # `resident_ctas_per_cu` …），不是嵌套在 `geometry` 里。只读嵌套会让
         # `signals` 的几何全为 None → propose 说「没有 cta/cu、rounds、lds」
@@ -395,7 +401,13 @@ def collect(card_dir, shape):
         sig.cta_per_cu = geo.get("cta_per_cu")
         sig.rounds = geo.get("rounds")
         sig.lds_ratio = geo.get("lds_ratio")
+        # grouped_gemm 只给 `context.launch.lds_per_cta_kb`：换算成「占每 CU
+        # LDS 的比例」，规则 4（lds-read-form）才判得出来。换算不出就留 None。
+        if sig.lds_ratio is None:
+            sig.lds_ratio = _lds_ratio_from_roof(roof)
         sig.lds_ok = geo.get("lds_ok")
+        if sig.lds_ok is None and sig.lds_ratio is not None:
+            sig.lds_ok = sig.lds_ratio <= 0.80      # 与规则 4 的阈值同源
         sig.serial_chain = geo.get("serial_chain")
         mem, comp = fl_us.get("memory"), fl_us.get("compute")
         overlap, serial = fl_us.get("overlap"), fl_us.get("serial")
@@ -406,6 +418,87 @@ def collect(card_dir, shape):
         rem = geo.get("rounds")  # 只为保持字段存在，真正的剩余空间由 floor.py 给
         sig.gate = sig.gate if sig.gate is not None else (None if rem is None else sig.get("gate"))
     return sig
+
+
+def _floors_from_roof(roof):
+    """derive 产物里**没有 `floors_us`** 时，从它自己的数里拼出四条地板。
+
+    ## 为什么需要（2026-12-04 实测）
+
+    `explore` 对 `grouped_gemm` 模型打印「地板 内存 0.0µs / 算力 0.0µs …」——
+    因为该模型的 `to_roofline_json` 只输出 `binding_evidence`
+    （`compute_floor_us` / `padding_floor_us` / `grid_floor_us` /
+    `occupancy_floor_us`）与 `gap_evidence.memory.bytes_model`，**没有**
+    sparse_mla 风格的 `floors_us{memory,compute,overlap,serial}`。
+    `_roof_block` 读 `sig.floors_us` → 空 dict → `.get(k, 0)` → 0.0。
+
+    三条地板全都在产物里，只是没接线；这里按 derive 的口径换算，
+    **不发明数字**：
+      · compute = `binding_evidence.compute_floor_us`（flops / 同形状可达）
+      · memory  = 必要字节 / 同口径实测带宽（与 `gap_evidence.memory` 同一算法）
+      · overlap = max(memory, compute)   —— derive 的 overlap 定义
+      · serial  = memory + compute       —— derive 的 serial 定义
+    任一条凑不齐就返回空 dict（保持「算不出」而不是「0」）。
+
+    这与 `op-roofline/models/grouped_gemm.py::_three_axis_gaps` 里 Δm 的
+    建模口径同源（读 1870 / 写 1692 GB/s，constants.yaml 实测档）。
+    """
+    ev = (roof or {}).get("binding_evidence") or {}
+    comp = ev.get("compute_floor_us")
+    mem = None
+    gmem = ((roof or {}).get("gap_evidence") or {}).get("memory") or {}
+    bm = gmem.get("bytes_model") or {}
+    den = (gmem.get("denominator") or {}).get("gbps") or {}
+    try:
+        rb, wb = bm.get("read"), bm.get("write")
+        r_bw, w_bw = den.get("read"), den.get("write")
+        if rb and wb and r_bw and w_bw:
+            mem = rb / (float(r_bw) * 1e3) + wb / (float(w_bw) * 1e3)
+    except (TypeError, ValueError):
+        mem = None
+    if mem is None or comp is None:
+        return {}
+    return {"memory": mem, "compute": comp,
+            "overlap": max(mem, comp), "serial": mem + comp}
+
+
+def _lds_ratio_from_roof(roof):
+    """`context.launch.lds_per_cta_kb` ÷ constants.yaml 的每 CU LDS（KB）。
+
+    grouped_gemm 把 LDS 放在上下文里（没有平铺 `lds_ratio`），而 surfaces 的
+    `lds-read-form` / `occupancy` 判据要的正是这个比值。读不到常量就返回 None。
+    """
+    kb = (((roof or {}).get("context") or {}).get("launch") or {}).get("lds_per_cta_kb")
+    if not isinstance(kb, (int, float)) or isinstance(kb, bool) or kb <= 0:
+        return None
+    lds = _constant("compute", "lds_per_cu", "value")
+    if not isinstance(lds, (int, float)) or lds <= 0:
+        return None
+    # constants.yaml 的 unit 是 KB（value=64）；derive 的 lds_per_cta_kb 也是 KB，
+    # 两边同单位，直接相除 —— **不要再乘 1024**（本函数第一版这么写，得到
+    # lds_ratio=1024.0，规则 4 因此恒触发）。
+    return float(kb) / float(lds)
+
+
+_CONST_CACHE = {}
+
+
+def _constant(section, key, field):
+    """读 `op-roofline/constants.yaml` 的一个数；读不到返回 None（不猜）。"""
+    ck = (section, key, field)
+    if ck in _CONST_CACHE:
+        return _CONST_CACHE[ck]
+    val = None
+    try:
+        p = SKILLS / "op-roofline" / "constants.yaml"
+        d = card.read_yaml(p, {})
+        node = (d.get(section) or {}).get(key)
+        if isinstance(node, dict):
+            val = node.get(field)
+    except Exception:                                    # noqa: BLE001
+        val = None
+    _CONST_CACHE[ck] = val
+    return val
 
 
 def pick_shape(card_dir, shape=None):

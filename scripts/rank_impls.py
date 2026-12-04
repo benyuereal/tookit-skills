@@ -180,7 +180,7 @@ def pairwise(res, key="clone", k=3.0):
     return rows
 
 
-def run_card(card, shape_name, bandwidth_bytes):
+def evaluate_card(card, shape_name, bandwidth_bytes):
     import importlib.util
     card_dir = SKILLS / card
     spec = importlib.util.spec_from_file_location("_rank_card", str(card_dir / "_common.py"))
@@ -314,7 +314,7 @@ def main(argv=None):
     p = (shapes[a.shape] or {}).get("params") or {}
     nbytes = 4 * p.get("M", 0) * p.get("H", 0) * 2
 
-    payload = run_card(a.card, a.shape, nbytes)
+    payload = evaluate_card(a.card, a.shape, nbytes)
     out = Path(a.out) if a.out else (default_results_dir(a.card) / "impl-ranking.json")
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
