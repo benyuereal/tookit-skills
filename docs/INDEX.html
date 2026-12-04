@@ -58,13 +58,13 @@
 <div class="card" style="background:#F2F1EC;border-color:#53524E">
   <h2 style="color:#53524E">架构与实现（architecture/）</h2>
   <p style="color:#53524E">系统长什么样：三层结构、组件与数据流、模块边界、上游流水线解剖。改代码前先读这一区。</p>
-  <ul style="color:#53524E"><li><a style="color:#53524E" href="architecture/ARCHITECTURE.md">ARCHITECTURE.md</a> — 唯一架构入口：三层分离 / 组件图 / 数据流 / 约束，只写在仓库里核实过的事实</li><li><a style="color:#53524E" href="architecture/ARCHITECTURE-APPENDIX.md">ARCHITECTURE-APPENDIX.md</a> — ARCHITECTURE 的附录：24 个引擎模块全清单等长表，从主体拆出来控长度</li><li><a style="color:#53524E" href="architecture/ENGINE.md">ENGINE.md</a> — 边界规则：哪些代码属于引擎、谁能依赖谁、为什么「引擎不含算子知识」</li><li><a style="color:#53524E" href="architecture/ARCH-COORDINATOR.md">ARCH-COORDINATOR.md</a> — 12 类 task_type 的主干与上下游产物契约（判定表与引擎的规格来源）</li><li><a style="color:#53524E" href="architecture/FLOW.md">FLOW.md</a> — 一个需求进来怎么运转：需求 → 交付 12 步、12 类 task_type、产物链</li><li><a style="color:#53524E" href="architecture/SKILL-DESIGN.md">SKILL-DESIGN.md</a> — Skill 三层分离设计：frontmatter 硬要求、与 70 脚本 / 24 引擎模块的关系</li><li><a style="color:#53524E" href="architecture/HBIRD-GEMM-PIPELINE.md">HBIRD-GEMM-PIPELINE.md</a> — 上游 hbird-gemm 四层流水解剖，以及对本仓 MoE gemm1 的启示</li></ul>
+  <ul style="color:#53524E"><li><a style="color:#53524E" href="architecture/ARCHITECTURE.md">ARCHITECTURE.md</a> — 唯一架构入口：三层分离 / 组件图 / 数据流 / 约束，只写在仓库里核实过的事实</li><li><a style="color:#53524E" href="architecture/ARCHITECTURE-APPENDIX.md">ARCHITECTURE-APPENDIX.md</a> — ARCHITECTURE 的附录：24 个引擎模块全清单等长表，从主体拆出来控长度</li><li><a style="color:#53524E" href="architecture/ENGINE.md">ENGINE.md</a> — 边界规则：哪些代码属于引擎、谁能依赖谁、为什么「引擎不含算子知识」</li><li><a style="color:#53524E" href="architecture/ARCH-COORDINATOR.md">ARCH-COORDINATOR.md</a> — 12 类 task_type 的主干与上下游产物契约（判定表与引擎的规格来源）</li><li><a style="color:#53524E" href="architecture/SKILL-DESIGN.md">SKILL-DESIGN.md</a> — Skill 三层分离设计：frontmatter 硬要求、与 70 脚本 / 24 引擎模块的关系</li><li><a style="color:#53524E" href="architecture/HBIRD-GEMM-PIPELINE.md">HBIRD-GEMM-PIPELINE.md</a> — 上游 hbird-gemm 四层流水解剖，以及对本仓 MoE gemm1 的启示</li></ul>
   <div class="foot" style="color:#53524E"><span class="tags"></span><a class="pill" style="color:#53524E" href="architecture/index.html">进入本区 →</a></div>
 </div>
 <div class="card" style="background:#E3EFFD;border-color:#15308B">
   <h2 style="color:#15308B">流程与标准作业（workflow/）</h2>
   <p style="color:#15308B">怎么把活干完：从需求到交付的标准动作、每步的规格与证据要求、预算不够时分段跑。</p>
-  <ul style="color:#15308B"><li><a style="color:#15308B" href="workflow/OPTIMIZATION-SOP.md">OPTIMIZATION-SOP.md</a> — 8 步闭环：先定位、再换库、后改码；每步留证据，没证据的数不进结论</li><li><a style="color:#15308B" href="workflow/WORKFLOW.md">WORKFLOW.md</a> — 14 步工作流图 + 7 类语义配色规范（颜色取自参考图像素采样）</li><li><a style="color:#15308B" href="workflow/STAGED-ATTEMPT.md">STAGED-ATTEMPT.md</a> — 900s 单轮跑不完全流程 → 三段接力 attempt 的设计规格</li><li><a style="color:#15308B" href="workflow/BRIEF.md">BRIEF.md</a> — 卡的 knowledge/brief.md 规格：人工区写死、机器区每次重算、同状态逐字节相同</li></ul>
+  <ul style="color:#15308B"><li><a style="color:#15308B" href="workflow/WORKFLOW.md">WORKFLOW.md</a> — 流程鸟瞰：14 步主链（谁做 · 跑什么 · 落点）+ 分工铁律 + 两轴晋升 + 图与配色</li><li><a style="color:#15308B" href="workflow/OPTIMIZATION-SOP.md">OPTIMIZATION-SOP.md</a> — 每步规格：三条铁律 + 8 步闭环 + 常见误区 + 检查清单</li><li><a style="color:#15308B" href="workflow/STAGED-ATTEMPT.md">STAGED-ATTEMPT.md</a> — 900s 单轮跑不完全流程 → 三段接力 attempt 的设计规格</li><li><a style="color:#15308B" href="workflow/BRIEF.md">BRIEF.md</a> — 卡的 knowledge/brief.md 规格：人工区写死、机器区每次重算、同状态逐字节相同</li></ul>
   <div class="foot" style="color:#15308B"><span class="tags"></span><a class="pill" style="color:#15308B" href="workflow/index.html">进入本区 →</a></div>
 </div>
 <div class="card" style="background:#EDEAFD;border-color:#1F187F">
@@ -95,10 +95,10 @@
 <h2 class="sec" style="border-left-color:#130A81;color:#130A81">查表 · 图 · 附录</h2>
 <div class="tablewrap" style="border-color:#130A81;background:#F0EDFE">
 <table><thead><tr style="color:#130A81"><th style="color:#130A81;border-color:#130A81">入口</th><th style="color:#130A81;border-color:#130A81">说明</th></tr></thead>
-<tbody><tr style="color:#925330"><td class="d"><a style="color:#925330" href="arch-html/index.html">arch-html/index.html</a></td><td style="color:#925330">14 步工作流架构图（单文件 HTML，与 workflow/WORKFLOW.md 对应）</td></tr>
+<tbody><tr style="color:#925330"><td class="d"><a style="color:#925330" href="arch-html/index.html">arch-html/index.html</a></td><td style="color:#925330">14 步工作流架构图（单文件 HTML，与 WORKFLOW-STANDARD 对应）</td></tr>
 <tr style="color:#925330"><td class="d"><a style="color:#925330" href="arch-html/escalation.html">arch-html/escalation.html</a></td><td style="color:#925330">两条晋升轴（P 层 / 语言）的决策子流程图</td></tr>
 <tr style="color:#925330"><td class="d"><a style="color:#925330" href="arch-html/architecture.html">arch-html/architecture.html</a></td><td style="color:#925330">系统静态结构图（ARCHITECTURE.md 的可视化版本）</td></tr>
-<tr style="color:#925330"><td class="d"><a style="color:#925330" href="assets/WORKFLOW.png">assets/WORKFLOW.png</a></td><td style="color:#925330">工作流大图（PNG，被 workflow/WORKFLOW.md 与 OPTIMIZATION-SOP 引用）</td></tr>
+<tr style="color:#925330"><td class="d"><a style="color:#925330" href="assets/WORKFLOW.png">assets/WORKFLOW.png</a></td><td style="color:#925330">14 步工作流大图（PNG，被 WORKFLOW.md 引用）</td></tr>
 <tr style="color:#925330"><td class="d"><a style="color:#925330" href="archive/">archive/</a></td><td style="color:#925330">已冻结的旧文档：不再维护，只留追溯（含 ops-design.html 设计演示页）</td></tr>
 <tr style="color:#925330"><td class="d"><a style="color:#925330" href="CODE_MAP.md">CODE_MAP.md</a></td><td style="color:#925330">代码地图：按「我要干什么」找文件，自动生成、由测试守住不腐烂</td></tr>
 <tr style="color:#925330"><td class="d"><a style="color:#925330" href="STATE.md">STATE.md</a></td><td style="color:#925330">阶段分布看板，自动生成（scripts/state.py --write）</td></tr>

@@ -5,6 +5,12 @@
 
 ← [文档站首页](../../docs/README.md) · [updates 总览](../README.md) · 浏览器版：[index.html](index.html)
 
+**目录**
+
+- [本目录](#本目录)
+- [和 handoff 的区别](#和-handoff-的区别)
+- [写法](#写法)
+
 ## 本目录
 
 | 文件 | 时间段 | 主题 |

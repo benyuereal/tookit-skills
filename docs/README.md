@@ -28,6 +28,7 @@
 | **从零跑通一遍** | [`operations/HOW-TO-USE.md`](operations/HOW-TO-USE.md) | 三种驱动方式、六个常见坑、什么时候该找别的 skill |
 | **按标准动作做** | [`workflow/OPTIMIZATION-SOP.md`](workflow/OPTIMIZATION-SOP.md) | 8 步闭环：先定位、再换库、后改码；没证据的数不进结论 |
 | **知道某层该做什么、何时必须停** | [`ladder/TRADITIONAL-MATRIX.md`](ladder/TRADITIONAL-MATRIX.md) | P0–P3 矩阵；打满即停；带宽上限按 M 分档 |
+| **知道「跑赢了」算不算交付** | [`ladder/PERF-TARGETS.md`](ladder/PERF-TARGETS.md) | 达标线由 roofline 推；未达标**不许收工**；触顶/达标才许停 |
 | **知道何时该晋级 / 换语言** | [`ladder/ESCALATION.md`](ladder/ESCALATION.md) | 7 硬标准 + 3 强制门；语言四档非串行 |
 | **做 P4 创新算法** | [`ladder/P4-ALGORITHMS.md`](ladder/P4-ALGORITHMS.md) | 重定义物化边界；L1–L5；推导四角色 |
 | **查「这个状态下一步该干什么」** | [`judgment/JUDGMENT-TABLE.md`](judgment/JUDGMENT-TABLE.md) | 17 行判定表（行号被可达性用例引用） |
@@ -40,7 +41,6 @@
 |---|---|---|
 | **搞清系统长什么样** | [`architecture/ARCHITECTURE.md`](architecture/ARCHITECTURE.md) | 唯一架构入口：三层 / 组件图 / 数据流 / 约束 |
 | **查边界规则** | [`architecture/ENGINE.md`](architecture/ENGINE.md) | 谁能依赖谁、模块表、引擎不含算子知识 |
-| **知道需求进来怎么走** | [`architecture/FLOW.md`](architecture/FLOW.md) | 需求 → 交付 12 步 + 12 类 task_type + 产物链 |
 | **加 / 改 task_type** | [`architecture/ARCH-COORDINATOR.md`](architecture/ARCH-COORDINATOR.md) | 12 类规格与上下游产物契约（判定表的规格来源） |
 | **改 Skill 结构** | [`architecture/SKILL-DESIGN.md`](architecture/SKILL-DESIGN.md) | 三层分离、frontmatter 硬要求 |
 | **找某个 .py 在哪** | [`CODE_MAP.md`](CODE_MAP.md) | 自动生成，按角色分组 |

@@ -39,7 +39,7 @@
 
 **同一件事的三种问法**：
 - 「系统长什么样」→ 本文
-- 「一个需求进来怎么走」→ [`FLOW.md`](FLOW.md)
+- 「一个需求进来怎么走」→ [`../workflow/WORKFLOW.md`](../workflow/WORKFLOW.md)（14 步主链）
 - 「下一步该干什么」→ [`ARCH-COORDINATOR.md`](ARCH-COORDINATOR.md)
 
 ---
