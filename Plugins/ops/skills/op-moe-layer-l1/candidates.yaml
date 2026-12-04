@@ -36,8 +36,8 @@ directions:
   statement: CTA/CU 驻留数是否被 LDS 或寄存器打到更低档
   class: residency
   level: P2
-  status: open
-  refutes: 1
+  status: exhausted
+  refutes: 2
 - id: grid-tail
   statement: grid 是否为 CU 数的整数倍；尾波占比多少
   class: residency
@@ -60,14 +60,14 @@ directions:
   statement: 是否每一步都付一次 pack/shuffle/转置
   class: layout
   level: P1
-  status: open
-  refutes: 1
+  status: exhausted
+  refutes: 2
 - id: table-miss
   statement: 该 shape 是否落在库的调优表里（未命中往往是最大收益）
   class: tier
   level: P1
   status: open
-  refutes: 0
+  refutes: 1
 - id: fusion-boundary
   statement: 融合是否真的减少了 HBM 往返（同时警惕把并行 kernel 串成依赖链）
   class: memory-path
@@ -378,29 +378,6 @@ candidates:
   evidence: 'grouped 支持：library/include/hipblaslt/hipblaslt-ext.hpp:778-786（GroupedGemm
     实例类）； CHANGELOG.md:212（aldebaran grouped GEMM tuning）、:219（extension group '
   means: 整层/整 GEMM 换 hipblaslt，保留数值契约
-- id: p2-occupancy
-  level: P2
-  direction: occupancy
-  status: pending
-  priority: 20
-  change_scope: residency
-  means: CTA/CU 驻留数是否被 LDS 或寄存器打到更低档
-  variant: null
-  expect: -15%
-  expect_basis: ≤15%（受 ISA 与硬件 wave 上限约束，超过要重新查分母）
-  expect_confidence: low
-  evidence: 'Plugins/ops/skills/op-roofline/references/pipeline.md#Q4 | check: pmc:
-    GRBM_COUNT + CSV 的 grd/wgr 算 CTA 数；inspect_so.py 看 VGPR/LDS 定驻留档（SQ_WAVES 本机 CSV
-    不提供，见 op-profiling/references/counters.md）'
-  precondition: 已知 tile 形状，且实测 occupancy < 目标档
-  precondition_check: python3 -I scripts/efficiency.py --record <results.json> --index
-    0 | grep -E 'ctas_per_cu|waves_per_cu'
-  transform: '[''BLOCK_M 256→128'', ''BLOCK_M 128→64'', ''num_warps 8→4'', ''num_stages
-    3→2'']'
-  legality:
-  - LDS=(BLOCK_M*BLOCK_K + BLOCK_K*BLOCK_N)*2B*stages <= 65536; VGPR<=255; grid>=64
-  cost: M
-  source: surfaces.yaml
 - id: p2-grid-tail
   level: P2
   direction: grid-tail
@@ -464,47 +441,6 @@ candidates:
   cost: M
   source: surfaces.yaml
   isa_expect: no_barrier_in_inner_loop
-- id: p1-layout-pack
-  level: P1
-  direction: layout-pack
-  status: pending
-  priority: 10
-  change_scope: layout
-  means: 是否每一步都付一次 pack/shuffle/转置
-  variant: null
-  expect: -40%
-  expect_basis: 15~40%（多一趟 HBM 往返就是线性收益）
-  expect_confidence: low
-  evidence: 'Plugins/ops/skills/op-roofline/references/pipeline.md#Q1 | check: 对比变体与生产
-    kernel 的 tensor stride/dtype；pmc: GRBM_COUNT 看是否多一次 kernel'
-  precondition: 变体输入布局与生产 kernel 输出布局不一致
-  precondition_check: python3 -I scripts/floor.py --card <card> --json | grep -E 'bytes_mb|remaining'
-  transform: '[''vec_width 2→4（dwordx2→dwordx4）'', ''stride 对齐 64B→128B'']'
-  legality:
-  - N % vec_width == 0; addr % (vec_width*2) == 0
-  cost: M
-  source: surfaces.yaml
-  isa_expect: ds_read_b128
-- id: p1-table-miss
-  level: P1
-  direction: table-miss
-  status: pending
-  priority: 10
-  change_scope: tier
-  means: 该 shape 是否落在库的调优表里（未命中往往是最大收益）
-  variant: null
-  expect: -20%
-  expect_basis: ≤20%
-  expect_confidence: low
-  evidence: 'Plugins/ops/skills/op-roofline/references/pipeline.md#Q4 | check: 打印
-    get_aiter_moe_config 的 solution_type / 查 DeepGEMM MODE 表'
-  precondition: 目标是 MoE / grouped GEMM 且走的是查表型后端
-  precondition_check: python3 -I scripts/pmc_probe.py <csv> | grep TCC_MISS
-  transform: '[''BLOCK_M 128→256'', ''BLOCK_N 128→256'', ''shape 4096→6144（对齐到库表档位）'']'
-  legality:
-  - 需查库的 tuning table；本仓无表则标 unknown
-  cost: S
-  source: surfaces.yaml
 - id: p1-fusion-boundary
   level: P1
   direction: fusion-boundary
@@ -734,6 +670,21 @@ candidates:
   source: surfaces.yaml
 note: 由 op_bootstrap 生成。真实候选请按 auto-iteration 的方向预算补进 candidates；baseline-ref 只用于校准。
 refuted:
+  - id: p2-occupancy
+    kind: direction
+    direction: occupancy
+    reason: "roofline 的 occupancy 绑定判据算错了，所以这个方向的前提不成立。原判「resident=1 CTA/CU、真因是 VGPR 占用」用的是 vgpr_per_cu=65536（非 768 模式）：65536/(80*512)=1。但 Triton 的 hcu 后端对 gfx938 默认加 -mllvm=-support-768-vgprs=true（triton/backends/hcu/compiler.py:485-488），寄存器堆是 196608 ⇒ 196608/(80*512)=4 CTA/CU。与 LDS 的 65536/32768=2 取小 ⇒ 真实驻留 **2 CTA/CU**，约束是 LDS 不是 VGPR。而 2 CTA/CU 已是本 tile 下的上限（3 需 LDS<=21845，而 32768 由 K 切分结构决定）。实测 89.67 TF 已贴该档 90 TF 上限 ⇒ 抬驻留无余量。"
+    on: 2026-12-05
+  - id: p1-table-miss
+    kind: direction
+    direction: table-miss
+    reason: "本卡没有可命中的调优表：它跑的是自己写的 Triton grouped GEMM（baselines/kernels.py 的 _gemm1_swiglu / _gemm2），不是 aiter/ck/hipblasLt 的库调用，所谓 table-miss 的前提（库里有该 shape 的调优表、只是没命中）不存在。唯一能谈 table 的是 P0 换库，而那条已实测不可用：aiter.ck_moe 在 bf16 上返回 fp32 全 0 并打印 unsupported fused_moegemm traits（impl-broken 已落账）；ck_grouped_gemm_moe 可用但需 D2H 取 counts，与 impl.py 的 CUDA graph 捕获冲突。"
+    on: 2026-12-05
+  - id: p1-layout-pack
+    kind: direction
+    direction: layout-pack
+    reason: "预转置 B 的收益真实存在但在 Triton 分组 GEMM 上不可达，已实测两条：(a) 同栈稠密 matmul，B 预转置成 [H,I] 快 14%（22.6→19.2 µs），说明收益是访存形态带来的；(b) 把这个布局搬进分组 GEMM：直接改 b_ptrs 成 K-major 后 reduction 维对不上、编不过；加 .T 同样编不过（input/other must have equal reduction dimensions）。Triton 里跨 lane 转置只能经 shared，而那正是 ledger §三 已证伪的「搬进 shared 慢 1.7×」同一条死路。⇒ 该 lever 需要 HIP 侧直接按 K-major 读 LDS，属 P3 的另一条实现路线，不在本方向内。"
+    on: 2026-12-05
   - id: p4-precision-drop
     kind: direction
     direction: precision-drop
