@@ -604,6 +604,29 @@ def build_variants_yaml(name, inputs, outputs, pattern):
 #: 每种访问模式对应的方法 id —— **全部来自 `references/method_registry.json`**（不编造）。
 #: 这是 `methods:` 骨架的来源：消融至少要能删两项，骨架必须真的给 ≥2 条，
 #: 否则 `ablate.preflight_ablate()` 判「方法数 < 2」→ 冠军链后半段永远不可达。
+#: 每种访问模式可能用到的**攻击面 id** —— 必须全部来自
+#: `op-optimize/references/surfaces.yaml`（那是**唯一真源**，词表以它为准）。
+#:
+#: 为什么按 pattern 而不是全给：`direction` 是「这个算子可能卡在哪」，
+#: layer 型算子和 gemm 型的攻击面本来就不同。全给会让预算分母虚高
+#: （每加一个 direction 就多一份 2 次证伪的额度）。
+_DIRECTIONS_BY_PATTERN = {
+    "elementwise": (("occupancy", "块不够多/驻留不足"),
+                    ("layout-pack", "向量化与对齐")),
+    "elementwise-2in": (("occupancy", "块不够多/驻留不足"),
+                        ("gather-path", "多输入流的地址分布")),
+    "reduce": (("occupancy", "归约前并行度"),
+               ("barrier-width", "跨 lane/wave 的同步代价")),
+    "gather": (("gather-path", "间接访问的地址分布"),
+               ("layout-pack", "预排布降低随机访存")),
+    "gemm": (("occupancy", "tile 大小与驻留"),
+             ("table-miss", "是否命中库调优表")),
+    "layer": (("occupancy", "各段并行度与驻留"),
+              ("fusion-boundary", "段间融合的边界"),
+              ("prefetch-depth", "段间流水深度")),
+}
+
+
 _METHODS_BY_PATTERN = {
     "elementwise": (
         ("memory.coalesced_access", "合并全局访问，减少无效事务"),
@@ -733,12 +756,27 @@ def build_candidates_yaml(name, pattern, bytes_mb, shape_names=None):
             "derive_evidence": ("bootstrap 按访问模式 %s 算出的分母：%s"
                                 % (pattern, ("%.3f MB" % bytes_mb) if bytes_mb else "未算出")),
         },
+        # ★ 2026-12-04 修：**directions 不能只给 baseline**。
+        #
+        # `surfaces.yaml` 的攻击面词表里没有 `baseline`（只有 residency /
+        # layout / memory-path / pipeline / precision / tier / isa-policy），
+        # 而 `loop.py run` 会校验 `direction` 必须在卡自己的 directions 段里。
+        # 于是 bootstrap 建的卡一旦想跑 baseline 之外的候选，必然被拒：
+        #   「候选 X 的 direction=baseline 不在 surfaces.yaml 里」
+        #   「候选 X 的 direction=memory-path 不在 directions 段里」
+        # 实测连续撞两次（真断链：生成器与消费方词表不一致）。
+        #
+        # 现在按算子模式预置它**可能用到**的 surfaces 方向（status=open)，
+        # baseline 保留作校准口径。方向是「待探索的面」，不是结论 ——
+        # 所以不需要实测依据。
         "directions": [{
             "id": "baseline",
             "statement": "先量参考实现/现成实现的基线，作为后续改动的比较口径",
             "status": "open",
             "refutes": 0,
-        }],
+        }] + [{"id": _d, "statement": _s, "status": "open", "refutes": 0}
+              for _d, _s in _DIRECTIONS_BY_PATTERN.get(
+                  pattern, _DIRECTIONS_BY_PATTERN["layer"])],
         "candidates": [{
             "id": "baseline-ref",
             "direction": "baseline",

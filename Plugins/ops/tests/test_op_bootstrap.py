@@ -351,3 +351,72 @@ def test_layer_floor_without_segments_is_null_not_zero(tmp_path):
                    write=False, do_register=False, shapes=t["shapes"])
     assert r["layer_floor"]["floor_us"] is None
     assert "reason" in r["layer_floor"]
+
+# ─────────────────────────────────────────── 生成器与消费方的词表一致性（2026-12-04）
+#
+# 真断链：bootstrap 建的卡 `directions` 只有 `baseline`，而 `explore` 出的候选
+# 用 `occupancy` / `memory-path` 这类 attacks → `loop.py run` 逐条拒：
+#   「候选 X 的 direction=occupancy 不在 directions 段里（拼错？）」
+# 于是「新卡冷启动 → 探索 → 开跑」这条链在新卡上**永远走不到 run**。
+# 根因与 `raise-parallelism` / `methods:` 孤儿契约同构：**生成器产的东西消费方不认**。
+#
+# 这里不是验「有没有加两行」，是验**两个真源对得上**：
+#   bootstrap 预置的方向 ⊆ `surfaces.yaml`（唯一真源）的 id 集合。
+
+SURFACES = REPO / "Plugins" / "ops" / "skills" / "op-optimize" / "references" / "surfaces.yaml"
+
+
+def _surface_ids():
+    import yaml
+    doc = yaml.safe_load(SURFACES.read_text(encoding="utf-8"))
+    return {m["id"] for m in doc if isinstance(m, dict) and m.get("id")}
+
+
+def test_bootstrap_directions_are_in_surfaces_vocabulary():
+    """预置方向必须**全部**来自 surfaces.yaml —— 不许自造词。"""
+    vocab = _surface_ids()
+    assert vocab, "surfaces.yaml 读不出 id，夹具失效"
+    for pattern in B._METHODS_BY_PATTERN:
+        got = B.build_candidates_yaml("t", pattern, 1.0)["directions"]
+        ids = [d["id"] for d in got]
+        invented = sorted(set(ids) - vocab - {"baseline"})
+        assert not invented, (
+            "%s 预置了 surfaces.yaml 里没有的方向 %r —— 这正是 loop.py 拒跑的原因"
+            "（真源词表：%s）" % (pattern, invented, sorted(vocab)))
+
+
+def test_bootstrap_directions_cover_at_least_two_attacks():
+    """每个模式至少预置 2 个真攻击面（+ baseline 校准）= 3 条。
+
+    为什么是 2：`ablate` 的 preflight 要求方法数 ≥2 才可信；方向预算也按
+    「每个方向 2 次证伪」发额度，只给 1 个方向等于一上手就撞墙。
+    """
+    for pattern in B._METHODS_BY_PATTERN:
+        got = B.build_candidates_yaml("t", pattern, 1.0)["directions"]
+        real = [d for d in got if d["id"] != "baseline"]
+        assert len(real) >= 2, (pattern, [d["id"] for d in got])
+        assert all(str(d.get("statement") or "").strip() for d in got), (
+            "%s 的方向缺人读说明（预算/派题时看不到这个面是什么）" % pattern)
+
+
+def test_every_generated_candidate_direction_is_registered():
+    """消费方契约：候选的 `direction` 必须在该卡自己的 `directions` 段里。
+
+    这条是 `loop.py run` 的硬校验（不是建议）。生成器必须自洽 ——
+    否则 bootstrap 产出的卡第一次 run 就红。
+    """
+    for pattern in ("elementwise", "elementwise-2in", "reduce", "gather",
+                    "gemm", "layer"):
+        doc = B.build_candidates_yaml("t", pattern, 1.0)
+        have = {d["id"] for d in doc["directions"]}
+        for c in doc["candidates"]:
+            assert c["direction"] in have, (pattern, c["id"], c["direction"], have)
+
+
+def test_unknown_pattern_still_gets_valid_directions():
+    """未知访问模式 → 回落 `layer` 那套；回落集也必须是真词表内的。"""
+    vocab = _surface_ids()
+    got = B.build_candidates_yaml("t", "no-such-pattern", 1.0)["directions"]
+    ids = [d["id"] for d in got]
+    assert len([i for i in ids if i != "baseline"]) >= 2, ids
+    assert not (set(ids) - vocab - {"baseline"}), ids
