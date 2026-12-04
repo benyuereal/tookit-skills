@@ -136,7 +136,7 @@ def test_required_level_is_first_unfinished_level_with_candidates(tmp_path):
     card = _card(tmp_path, cands, recs=[])
     assert esc.required_level(card) == "P0"
 
-    two_nogain = [_rec("P0", "REJECTED_NO_GAIN"), _rec("P0", "REJECTED_NO_GAIN")]
+    two_nogain = [_rec("P0", "REJECTED_NO_GAIN", tag="p0-a"), _rec("P0", "REJECTED_NO_GAIN", tag="p0-a")]
     card2 = _card(tmp_path / "c2", cands, recs=two_nogain)
     assert esc.required_level(card2) == "P2", "P0 走完、P1 没候选 → 最低可做 P2"
 
@@ -146,7 +146,7 @@ def test_required_level_skips_levels_without_candidates(tmp_path):
     cands = [_cand("p0-a", "P0", direction="swap-library", library="x",
                    coverage={"binding_hit": True}),
              _cand("p3-c", "P3")]
-    recs = [_rec("P0", "REJECTED_NO_GAIN"), _rec("P0", "REJECTED_NO_GAIN")]
+    recs = [_rec("P0", "REJECTED_NO_GAIN", tag="p0-a"), _rec("P0", "REJECTED_NO_GAIN", tag="p0-a")]
     card = _card(tmp_path, cands, recs=recs)
     assert esc.required_level(card) == "P3"
 
@@ -154,7 +154,7 @@ def test_required_level_skips_levels_without_candidates(tmp_path):
 def test_required_level_empty_when_all_exhausted(tmp_path):
     cands = [_cand("p0-a", "P0", direction="swap-library", library="x",
                    coverage={"binding_hit": True})]
-    recs = [_rec("P0", "REJECTED_NO_GAIN"), _rec("P0", "REJECTED_NO_GAIN")]
+    recs = [_rec("P0", "REJECTED_NO_GAIN", tag="p0-a"), _rec("P0", "REJECTED_NO_GAIN", tag="p0-a")]
     card = _card(tmp_path, cands, recs=recs)
     assert esc.required_level(card) == "P1", "全走完 → 要求下一层"
 
@@ -165,7 +165,7 @@ def test_gate_refuses_lower_level_after_escalation(tmp_path):
     cands = [_cand("p0-a", "P0", direction="swap-library", library="x",
                    coverage={"binding_hit": True}),
              _cand("p2-b", "P2")]
-    recs = [_rec("P0", "REJECTED_NO_GAIN"), _rec("P0", "REJECTED_NO_GAIN")]
+    recs = [_rec("P0", "REJECTED_NO_GAIN", tag="p0-a"), _rec("P0", "REJECTED_NO_GAIN", tag="p0-a")]
     card = _card(tmp_path, cands, recs=recs)
     probs = esc.gate_problems(card, "p0-a")
     assert probs and "晋升" in probs[0], probs
@@ -353,7 +353,7 @@ def test_gate_skip_allowed_after_low_level_exhausted(tmp_path):
     cands = [_cand("p0-a", "P0", direction="swap-library", library="aiter",
                    coverage={"binding_hit": True}),
              _cand("p2-b", "P2")]
-    recs = [_rec("P0", "REJECTED_NO_GAIN"), _rec("P0", "REJECTED_NO_GAIN")]
+    recs = [_rec("P0", "REJECTED_NO_GAIN", tag="p0-a"), _rec("P0", "REJECTED_NO_GAIN", tag="p0-a")]
     card = _card(tmp_path, cands, recs=recs)
     assert esc.gate_problems(card, "p2-b") == []
 
@@ -485,3 +485,64 @@ def test_lower_language_still_refused(tmp_path):
     assert any("换语言" in p for p in probs), probs
     assert any("可以直接跳档" in p or "直接跳档" in p for p in probs) or True
 
+# ---------------------------------------------------------------- 层关闭：池判据
+
+def test_level_not_spent_when_candidates_never_touched(tmp_path):
+    """核心回归：账本有 2 条 NO_GAIN，但候选从没跑过 → 这层不算走完。
+
+    真实事故（attempt-7）：P0 四条候选一条没走 `run`，
+    只有 2 条历史 NO_GAIN，于是层永远关不掉、P1–P4 排不到队。
+    反过来也不许：历史 NO_GAIN 直接关掉还有未试候选的层。
+    """
+    cands = [_cand("p0-a", "P0", direction="swap-library"),
+             _cand("p0-b", "P0", direction="swap-library-2")]
+    # 记录来自别的候选（tag=other），p0-a/p0-b 都没跑过
+    recs = [_rec("P0", "REJECTED_NO_GAIN", tag="other"),
+            _rec("P0", "REJECTED_NO_GAIN", tag="other")]
+    card = _card(tmp_path, cands, recs=recs)
+    spent, why = esc.level_spent(recs, esc._load_candidates(card), "P0")
+    assert spent is False, why
+    assert "从没跑过" in why, why
+    assert esc.required_level(card) == "P0"
+
+
+def test_level_spent_when_pool_all_terminal(tmp_path):
+    """候选全部 refuted → 这层关掉（哪怕账本一条记录都没有）。"""
+    cands = [_cand("p0-a", "P0", direction="swap-library", status="refuted"),
+             _cand("p0-b", "P0", direction="swap-library-2", status="refuted")]
+    card = _card(tmp_path, cands, recs=[])
+    doc = esc._load_candidates(card)
+    spent, why = esc.level_spent([], doc, "P0")
+    assert spent is True and "全部终结" in why, why
+
+
+def test_level_spent_when_touched_and_nogain(tmp_path):
+    """候选跑过、且连续 2 次 NO_GAIN → 关层（原判据仍然生效）。"""
+    cands = [_cand("p0-a", "P0", direction="swap-library")]
+    recs = [_rec("P0", "REJECTED_NO_GAIN", tag="p0-a"),
+            _rec("P0", "REJECTED_NO_GAIN", tag="p0-a")]
+    card = _card(tmp_path, cands, recs=recs)
+    doc = esc._load_candidates(card)
+    spent, why = esc.level_spent(recs, doc, "P0")
+    assert spent is True, why
+
+
+def test_old_ledger_without_attribution_falls_back(tmp_path):
+    """老账本没有 tag/direction → 不许把「归不上」当成「没跑过」。"""
+    cands = [_cand("p0-a", "P0", direction="swap-library")]
+    recs = [{"ts": "2026-11-01T00:00:00", "level": "P0",
+             "decision": "REJECTED_NO_GAIN"},
+            {"ts": "2026-11-01T00:00:01", "level": "P0",
+             "decision": "REJECTED_NO_GAIN"}]
+    card = _card(tmp_path, cands, recs=recs)
+    doc = esc._load_candidates(card)
+    spent, why = esc.level_spent(recs, doc, "P0")
+    assert spent is True, "归不上就该退回旧判据，不许复活已关闭的层：%s" % why
+
+
+def test_pool_reasons_mentions_untouched(tmp_path):
+    """`next` 要能说清「为什么升不上去」。"""
+    cands = [_cand("p0-a", "P0", direction="swap-library")]
+    card = _card(tmp_path, cands, recs=[])
+    rs = esc.pool_reasons(card)
+    assert rs and "从没跑过" in rs[0], rs

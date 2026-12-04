@@ -162,6 +162,178 @@ SASS_RULES = (
 
 # ------------------------------------------------------------------ 读取
 
+#: 候选的**终态**：不会再产生新的优化机会。归一后比较（小写 + 下划线转连字符）。
+TERMINAL_STATUS = (
+    "refuted", "dead", "killed", "abandoned", "impl-broken", "implbroken",
+    "broken", "rejected", "adopted", "done",
+)
+
+
+def _cand_terminal(cand) -> tuple:
+    """候选是否已终结。返回 `(bool, 原因)`。**只认明确记录**，不猜。"""
+    c = cand or {}
+    st = str(c.get("status") or "").strip().lower().replace("_", "-")
+    if st in TERMINAL_STATUS:
+        return True, "status=%s" % st
+    fails = c.get("fails")
+    if isinstance(fails, list) and len(fails) >= FORM_EXHAUSTED_N:
+        return True, "连挂 %d 次已达判死阈值" % len(fails)
+    return False, ""
+
+
+def level_pool(card_or_doc, level: str) -> tuple:
+    """该层候选池 → `(已终结, 仍可做)`，元素 `(候选, 原因)`。
+
+    `refuted` 段里点名否决的，即使 `candidates` 段 status 没改也算终结
+    （`direction-refuted` / `impl-broken` 判死走的就是这条通道）。
+    """
+    doc = card_or_doc if isinstance(card_or_doc, dict) else _load_candidates(card_or_doc)
+    cands = [c for c in (doc.get("candidates") or [])
+             if isinstance(c, dict) and level_of(c) == level]
+    refuted_ids = {str(r.get("id")) for r in (doc.get("refuted") or [])
+                   if isinstance(r, dict)}
+    dead, alive = [], []
+    for c in cands:
+        ok, why = _cand_terminal(c)
+        if not ok and str(c.get("id")) in refuted_ids:
+            ok, why = True, "在 refuted 段"
+        (dead if ok else alive).append((c, why))
+    return dead, alive
+
+
+def _touched_ids(recs, level: str) -> tuple:
+    """该层账本里出现过的 `(tags, directions)` —— 用来判断候选跑没跑过。"""
+    tags, dirs = set(), set()
+    for r in (recs or []):
+        if not isinstance(r, dict):
+            continue
+        if str(r.get("level") or "").strip().upper() != level:
+            continue
+        t = str(r.get("tag") or "").strip()
+        d = str(r.get("direction") or "").strip()
+        if t:
+            tags.add(t)
+        if d:
+            dirs.add(d)
+    return tags, dirs
+
+
+def _has_attribution(recs, level: str) -> bool:
+    """该层账本里**至少有一条**记录能归属到具体候选（带 tag 或 direction）。
+
+    没有就说明账本太老（早期记录不带 level/direction），
+    此时「候选跑没跑过」无从判断 —— 不许用「归不上」当成「没跑过」。
+    """
+    for r in (recs or []):
+        if not isinstance(r, dict):
+            continue
+        if str(r.get("level") or "").strip().upper() != level:
+            continue
+        if str(r.get("tag") or "").strip() or str(r.get("direction") or "").strip():
+            return True
+    return False
+
+
+def level_untouched(recs, card_or_doc, level: str) -> list:
+    """该层**从没被跑过**且未终结的候选（`[]` = 都碰过了，或无从判断）。"""
+    if not _has_attribution(recs, level):
+        return []                      # 老账本归不上 → 不阻止关闭
+    doc = card_or_doc if isinstance(card_or_doc, dict) else _load_candidates(card_or_doc)
+    _dead, alive = level_pool(doc, level)
+    tags, dirs = _touched_ids(recs, level)
+    out = []
+    for c, _why in alive:
+        cid = str(c.get("id") or "")
+        cdir = str(c.get("direction") or "")
+        if cid and cid in tags:
+            continue
+        if cdir and cdir in dirs:
+            continue
+        out.append(c)
+    return out
+
+
+def level_pool_exhausted(card_or_doc, level: str) -> tuple:
+    """该层候选是否**全部终结**。返回 `(bool, 说明)`。
+
+    **没有候选 != 走完** —— 没候选的层返回 False（由 required_level 跳过）。
+    """
+    dead, alive = level_pool(card_or_doc, level)
+    if not dead and not alive:
+        return False, "该层没有候选"
+    if alive:
+        ids = ", ".join(str(c.get("id"))[:26] for c, _ in alive[:3])
+        more = "" if len(alive) <= 3 else " 等"
+        return False, "还有 %d 条候选可做：%s%s" % (len(alive), ids, more)
+    return True, "该层 %d 条候选全部终结（refuted / 连挂判死 / 终态）" % len(dead)
+
+
+def level_spent(recs, card_or_doc, level: str) -> tuple:
+    """层是否已经**没得做**（晋升的地基）。返回 `(bool, 原因)`。
+
+    三条判据**任一**成立即算走完 —— 保留原有两条，新增「候选池耗尽」：
+
+    | 判据 | 原/新 | 覆盖的情形 |
+    |---|---|---|
+    | 连续 >=2 次 `REJECTED_NO_GAIN` | 原 | 试了、测出来了、没变快 |
+    | >=3 个变体且最好进展 <0.5% | 原 | 试了很多形态都不行 |
+    | **候选池全部终结** | **新** | **测不出来**（库不支持/编译不过/能力缺失）|
+
+    第三条是真实事故的补丁：attempt-7 的 P0 四条候选一条都没走 `run`，
+    只留下私有脚本的判词，于是前两条永远不成立、层永远关不掉、P1-P4 排不到队。
+    """
+    # ⓪ **没跑过的候选阻止层关闭** —— 不管历史上有多少条 NO_GAIN。
+    #    实测：P1 有 4 条候选、账本只覆盖 1 个 direction，却因为 2 条历史
+    #    NO_GAIN 被判走完 → 3 条没试过的候选被静默跳过；P2 更狠，9 条全没碰过。
+    untouched = level_untouched(recs, card_or_doc, level)
+    if untouched:
+        ids = ", ".join(str(c.get("id"))[:24] for c in untouched[:3])
+        more = "" if len(untouched) <= 3 else " 等"
+        return False, "还有 %d 条候选**从没跑过**：%s%s" % (
+            len(untouched), ids, more)
+    # ① 池全部终结
+    ok, why = level_pool_exhausted(card_or_doc, level)
+    if ok:
+        return True, why
+    # ② 都碰过了：再看账本有没有说服力
+    if level_exhausted(recs, level):
+        return True, "连续 %d 次 REJECTED_NO_GAIN" % nogain_streak(recs, level)
+    if form_exhausted(recs, level):
+        return True, "实现形态到顶（>=%d 变体且最好进展 <%.1f%%）" % (
+            FORM_EXHAUSTED_N, NO_PROGRESS_PCT)
+    return False, why
+
+
+def pool_reasons(card) -> list:
+    """给 `next` 的「为什么升不上去」提示（只在该层有候选、却零记录时产）。
+
+    真实事故的核心不是「agent 不想晋升」，而是它**不知道自己卡在哪**：
+    P0 四条候选一条没试过、账本零记录，它的判词写在 report.md 散文里，
+    引擎看不见，于是永远要求 P0。
+    """
+    card = Path(card)
+    doc = _load_candidates(card)
+    recs = _load_records(card)
+    out = []
+    for lv in LEVEL_ORDER:
+        dead, alive = level_pool(doc, lv)
+        if not alive:
+            continue
+        n_rec = sum(1 for r in (recs or []) if isinstance(r, dict)
+                    and str(r.get("level") or "").upper() == lv)
+        if n_rec > 0:
+            continue
+        _i = LEVEL_ORDER.index(lv)
+        _nxt = LEVEL_ORDER[_i + 1] if _i + 1 < len(LEVEL_ORDER) else "（无更高层）"
+        _unt = level_untouched(recs, doc, lv)
+        out.append(
+            "%s 层 %d 条候选**从没跑过**（池内 %d 条 / 已终结 %d 条）—— "
+            "跑不动就用 `loop.py impl-broken <tag> --reason ...` 或 "
+            "`direction-refuted` 落账，否则这层永远关不掉，也就升不到 %s"
+            % (lv, len(_unt), len(alive) + len(dead), len(dead), _nxt))
+    return out
+
+
 def _load_records(card) -> list:
     """读账本（卡内 runs/loop）。只做读，不做判定。"""
     card = Path(card)
@@ -467,6 +639,11 @@ def escalation_reasons(card) -> list:
     out += sass_reasons(card)
     out += attribution_reasons(card)
     out += sass_unverified_reasons(card)
+    # 「为什么升不上去」：该层有候选却一条没跑过 —— 不落账就永远关不掉
+    try:
+        out += pool_reasons(card)
+    except Exception:                                    # noqa: BLE001
+        pass
     return out
 
 
@@ -478,7 +655,7 @@ def _lowest_unfinished_level(card) -> str:
     lv_c = sorted({level_of(c) for c in (doc.get("candidates") or [])
                    if isinstance(c, dict) and level_of(c)}, key=LEVEL_ORDER.index)
     for lv in lv_c:
-        if not (level_exhausted(recs, lv) or form_exhausted(recs, lv)):
+        if not level_spent(recs, doc, lv)[0]:
             return lv
     return ""
 
@@ -512,7 +689,7 @@ def required_level(card, cands=None) -> str:
         return ""
     with_c = sorted(set(lv_cands), key=LEVEL_ORDER.index)
     for lv in with_c:
-        if not (level_exhausted(recs, lv) or form_exhausted(recs, lv)):
+        if not level_spent(recs, doc, lv)[0]:
             return lv        # 这一层还没走完 → 从它起（更低已走完的会被门拒）
     # 全走完：要求最高层的下一层（没有就空 —— 由换语言/换形态接管）
     i = LEVEL_ORDER.index(with_c[-1])
@@ -756,7 +933,7 @@ def _required_language_ideal(card, level: str = "") -> tuple:
     doc2 = _load_candidates(card)
     lv_c = [level_of(c) for c in (doc2.get("candidates") or [])
             if isinstance(c, dict) and level_of(c)]
-    if lv_c and all(level_exhausted(recs, l) or form_exhausted(recs, l)
+    if lv_c and all(level_spent(recs, _load_candidates(card), l)[0]
                     for l in set(lv_c)):
         return ("hip",
                 "所有有候选的层都已走完（E1/E4）—— 调参与换库到头，"
