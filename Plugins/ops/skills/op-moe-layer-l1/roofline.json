@@ -37,7 +37,16 @@
   "residual_pct": -0.4,
   "upgrade_path": "降 VGPR（BLOCK_M 256→128 或降低每线程累加器数）以提高 CTA/CU 驻留 —— PMC 实测 residency_by_vgpr=1 是瓶颈，residency_by_lds=2 说明 LDS 不是",
   "note": "occupancy 上限来自「1 CTA/CU 时 ALU/MFMA 占空比约 42%%」这个**实测经验锚点**，不是从 cta_per_cu 算出来的；2 CTA/CU 档本形状**无实测** ⇒ 不发布上限、不线性外推。换 tile/换卡必须重测锚点",
-  "upgrade_path_before_fix": "resident 1→2 CTA/CU（LDS 64KB→≤32KB）理论上可到 ~180 TF（**未实测**：2 CTA/CU 档没有本形状实测，仅方向估计，不许当结论；BK32/LDS32KB 的变体实测反而慢 2.2%，说明只降 LDS 不够）"
+  "upgrade_path_before_fix": "resident 1→2 CTA/CU（LDS 64KB→≤32KB）理论上可到 ~180 TF（**未实测**：2 CTA/CU 档没有本形状实测，仅方向估计，不许当结论；BK32/LDS32KB 的变体实测反而慢 2.2%，说明只降 LDS 不够）",
+  "superseded_2026_12_05": "本 ceiling（90 TF）是在**错误的 1 CTA/CU** 假设下推的。真实驻留是 2 CTA/CU（见 pmc_crosscheck.real_resident_cta_per_cu），而 note 自己写明「2 CTA/CU 档本形状无实测 ⇒ 不发布上限」。⇒ 90 TF 不能当收工判据，`upgrade_path`（降 VGPR）也不成立。",
+  "measured_clean_2026_12_05": {
+   "tf": 71.8,
+   "layer_us": 179.4,
+   "denominator_tf": 247.7,
+   "util_pct": 29.0,
+   "measure": "impl-a steady-state, 200 iters, card 0 idle, sclk 1200MHz"
+  },
+  "gap_if_2cta": "若 2 CTA/CU 的真实上限接近 achievable 213.9 TF（roofline 自己的 achievable），则当前 71.8 TF 只占 34%，空间远大于原判的 0.4% 残差。**这是待验证的假设，不是结论** —— 需要 2 CTA/CU 档的实测锚点。"
  },
  "binding_evidence": {
   "compute_floor_us": 40.16,
