@@ -6954,29 +6954,47 @@ def _yaml_scalar(s):
 
 
 def _section_span(text, key):
-    """顶格段 `key:` 的 [start, end)。段尾 = 下一个顶格非空行。"""
+    """顶格段 `key:` 的 [start, end)。段尾 = 下一个顶格**键**行（`xxx:`）或顶格非列表行。
+
+    ★ 2026-12-05 修：原实现把「任何顶格非空行」都当段尾，于是**顶格列表段落**
+    （`candidates:` 后面直接是 `- id: ...`，flash-mla / silu-mul 就是这种写法）
+    一进来就被截成空段 ⇒ `_item_block` 恒 None ⇒ `adopted_text` 走「新建条目」，
+    把重复项插进段首，生成坏 YAML。顶格 `- foo` 是列表项，不是新段。
+    """
     m = re.search(r"(?m)^%s:" % re.escape(key), text)
     if m is None:
         return None
-    nxt = re.search(r"(?m)^\S", text[m.end():])
+    # 段尾：顶格的 `key:` 形式，或顶格但不是列表项（`- `）的行
+    nxt = re.search(r"(?m)^(?![ \t-])\S", text[m.end():])
     return m.start(), (m.end() + nxt.start()) if nxt else len(text)
 
 
 def _item_block(text, section, item_id):
-    """段内 `  - id: <item_id>` 那一块的绝对 [start, end)。
+    """段内 `- id: <item_id>` 那一块的绝对 [start, end)。
 
-    边界：下一个 `  - id: ` 或任何顶格非空行。**只在指定段里找**，
-    避免 directions / candidates / refuted 三处同名 id 互相误伤。
+    **两种缩进都认**（2026-12-05 修）：本仓卡片的列表缩进不统一 ——
+    moe 卡是 `  - id:`（两格），flash-mla / silu-mul 是顶格 `- id:`。
+    原实现只认两格，于是对顶格卡 `_item_block` 恒返回 None ⇒
+    `adopted_text` 走「新建条目」分支，把重复条目插进段首，
+    生成 `candidates:` 下混着两种缩进的坏 YAML（verify 整条不可用，
+    实测 flash-mla 的 maxn32）。缩进量按实际匹配到的那个来。
+
+    边界：同一缩进的下一个 `- id: ` 或**顶格非空行**（顶格条目的边界）。
+    只在指定段里找，避免 directions / candidates / refuted 三处同名 id 互相误伤。
     """
     sp = _section_span(text, section)
     if sp is None:
         return None
     seg = text[sp[0]:sp[1]]
-    m = re.search(r"(?m)^  - id: %s[ \t]*$" % re.escape(item_id), seg)
+    # id 可能带引号（`- id: "impl-hip"`，moe 卡就是这样写的），两种都认。
+    m = re.search(r'(?m)^( *)- id: [\'"]?%s[\'"]?[ \t]*$' % re.escape(item_id), seg)
     if m is None:
         return None
+    ind = len(m.group(1))
     rest = seg[m.end():]
-    nxt = re.search(r"(?m)^(?:  - id: |\S)", rest)
+    # 段尾：同缩进的下一项，或比它更浅的非空行（顶格条目遇到任何顶格行即止）
+    boundary = r"(?m)^(?:%s- id: |\S)" % (" " * ind,) if ind else r"(?m)^(?:- id: |\S)"
+    nxt = re.search(boundary, rest)
     end = m.end() + (nxt.start() if nxt else len(rest))
     return sp[0] + m.start(), sp[0] + end
 
@@ -7280,16 +7298,26 @@ def cmd_refute(a):
 
 
 def adopted_text(text, tag):
-    """把候选条目的 status 改成 adopted（纯文本改写，落盘前由 _write_candidates 校验）。"""
+    """把候选条目的 status 改成 adopted（纯文本改写，落盘前由 _write_candidates 校验）。
+
+    ★ 2026-12-05：字段缩进**按条目实际缩进推**，不再写死 4 格。
+    本仓卡片有两种列表缩进（`  - id:` 两格 / 顶格 `- id:`），写死 4 格时
+    顶格条目的 `status:`（真实缩进 2）匹配不上，于是在条目末尾**追加**一行
+    4 格缩进的 `status: adopted` —— YAML 直接坏（实测 moe 卡 impl-hip）。
+    """
     blk = _cand_block(text, tag)
     if blk:
         seg = text[blk[0]:blk[1]]
-        if re.search(r"^    status: .*$", seg, re.M):
-            seg = re.sub(r"^    status: .*$", "    status: adopted", seg, count=1, flags=re.M)
+        # 条目 id 行的缩进 + 2 = 该条目字段的缩进
+        _ind = re.match(r"^( *)- id:", seg)
+        pad = " " * (len(_ind.group(1)) + 2 if _ind else 4)
+        if re.search(r"^%sstatus: .*$" % re.escape(pad), seg, re.M):
+            seg = re.sub(r"^%sstatus: .*$" % re.escape(pad),
+                         "%sstatus: adopted" % pad, seg, count=1, flags=re.M)
         else:
-            seg = seg.rstrip("\n") + "\n    status: adopted"
-        seg = re.sub(r"^    adopted_on: .*\n", "", seg, flags=re.M)
-        seg = seg.rstrip("\n") + "\n    adopted_on: %s\n" % time.strftime("%Y-%m-%d")
+            seg = seg.rstrip("\n") + "\n%sstatus: adopted" % pad
+        seg = re.sub(r"^%sadopted_on: .*\n" % re.escape(pad), "", seg, flags=re.M)
+        seg = seg.rstrip("\n") + "\n%sadopted_on: %s\n" % (pad, time.strftime("%Y-%m-%d"))
         return text[:blk[0]] + seg + text[blk[1]:]
     m = re.search(r"^candidates:[ \t]*$\n?", text, re.M)
     entry = ("  - id: %s\n    status: adopted\n    adopted_on: %s\n"
@@ -7425,7 +7453,14 @@ def cmd_verify(a):
         return 2
 
     # 主张门：adopted 是在主张「这个改动可交付」，必须有够格的记录支撑
-    recs = [r for r in read_records(card) if r.get("tag") == a.tag and "cand_ms" in r]
+    #
+    # ★ 2026-12-05：记录里的 `tag` 是**变体名**，而 verify 的参数是**候选 id**。
+    # 两者不等（如 candidates:maxn32 → variant:hip-glm-maxn32），原来只按 id 查
+    # ⇒ 跑了满账本的实测也判「没有任何 run 记录」，导致 verify/adopt 对这类卡
+    # 永远不可达。`run` 侧早就用 `_cid_of` 做了映射，这里补齐同一条路。
+    _rec_tags = {str(a.tag), str(cand.get("variant") or a.tag)}
+    recs = [r for r in read_records(card)
+            if str(r.get("tag")) in _rec_tags and "cand_ms" in r]
     if recs:
         ok, reasons = claim_gate(recs[-1])
         if not ok:
