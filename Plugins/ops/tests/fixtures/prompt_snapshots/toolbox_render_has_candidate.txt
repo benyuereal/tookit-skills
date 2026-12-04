@@ -1,0 +1,7 @@
+可用工具（当前状态：有候选待跑 —— 我要跑候选，但还没确认它可不可跑）
+  · check_means       手工候选先写清算理再开跑      python3 -I <REPO>/scripts/check_means.py <TMP>/snapshot-card
+  · check_expect      候选的 expect 必须是数值      python3 -I <REPO>/scripts/check_expect.py --skill <TMP>/snapshot-card
+  · isa_probe         反汇编：看 kernel 编成了什么  python3 -I <REPO>/scripts/isa_probe.py /opt/dtk/lib/hipblaslt/library/extop_gfx928.co
+  · kernel_trace      每次 launch 的 grid/耗时/占用 python3 -I <REPO>/scripts/rocprof_trace.py --mode kernel-trace --out <TMP>/kernel-trace -- python3 -I <REPO>/scripts/pmc_kernel_driver.py --card <TMP>/snapshot-card --iters 1 --warmup 1
+  · pmc_counters      本卡可用 PMC 计数器清单       python3 -I <REPO>/scripts/pmc_counters.py --list --filter SQ
+  另有 12 个工具按状态另显（全部清单 + 何时用：python3 -I <REPO>/Plugins/ops/engine/loop.py -C <卡> toolbox --all）

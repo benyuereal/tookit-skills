@@ -1,0 +1,5 @@
+可用工具（当前状态：{{stage_label}} —— {{stage_when}}）
+{{loop:tools}}
+  · {{id}}{{what}}{{cmd}}
+{{endloop}}
+{{if:hidden}}  另有 {{hidden}} 个工具按状态另显（全部清单 + 何时用：python3 -I {{loop_py}} -C <卡> toolbox --all）{{endif}}

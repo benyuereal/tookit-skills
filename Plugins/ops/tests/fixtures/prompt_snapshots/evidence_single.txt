@@ -1,0 +1,1 @@
+- `isa_probe` 12:00:00：vgpr=96 sgpr=40 lds=0 (bandwidth-bound)

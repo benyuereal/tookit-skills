@@ -46,7 +46,40 @@ def command(name: str, /, **ctx) -> str:
 
 def render(name: str, /, **ctx) -> str:
     """读 `prompts/<name>.md`（带了后缀就按原名，如生成物源码 `.py`），
-    把 `{{key}}` 替换成 ctx[key]（缺失 → 空串）。"""
+    把 `{{key}}` 替换成 ctx[key]（缺失 → 空串）。
+
+    **宽松渲染器**：缺键静默变空串。新代码请用下面的 `render_strict`。"""
     fname = name if Path(name).suffix else "%s.md" % name
     tpl = (_DIR / fname).read_text(encoding="utf-8")
     return _PLACEHOLDER.sub(lambda m: str(ctx.get(m.group(1), "")), tpl)
+
+
+_STRICT = None
+
+
+def render_strict(name: str, /, **ctx) -> str:
+    """**严格**渲染：缺模板 / 缺键 / 语法错 → 抛异常，绝不静默变空串。
+
+    为什么要两个渲染器：上面那个宽松的，缺键只是少一行 —— 对「模板与代码
+    漂移」是瞎的。而这些文本是喂给被测 agent 的提示词，少一行就是改
+    benchmark，必须炸。
+
+    实现在 `instrument/render.py`（唯一实现 + `--check` CLI）。这里只是一道
+    **按路径加载**的门：`engine/*.py` 统一写 `from instrument import
+    render_strict`，比每个文件各抄一遍 `spec_from_file_location` 干净。
+
+    **为什么不写成 `from instrument.render import render`**：一旦 `render.py`
+    作为子模块被 import，包属性 `instrument.render`（就是上面那个宽松渲染器，
+    `prompt.py` / `iterate.py` / `task_split.py` 都在 `from instrument import
+    render`）会被**模块对象**顶掉，那些调用会静默拿到模块、一调就 TypeError，
+    而且只在特定 import 顺序下才炸。`tests/test_prompt_templates.py` 里有守卫。
+    """
+    global _STRICT
+    if _STRICT is None:
+        import importlib.util
+        p = Path(__file__).resolve().parent / "render.py"
+        spec = importlib.util.spec_from_file_location("_ops_prompt_render", str(p))
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _STRICT = mod
+    return _STRICT.render(name, **ctx)

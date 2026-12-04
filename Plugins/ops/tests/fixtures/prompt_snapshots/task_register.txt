@@ -1,0 +1,5 @@
+**只做注册，让它可跑 —— 不测性能。**
+- 变体名：`impl-b`
+- 在 `<卡>/_common.py` 的 `VARIANTS` 或 `HIP_VARIANTS` 加一行，并让 `get_runner` 返回可跑的 adapter。
+- 需要新 kernel 就放 `<卡>/kernels/`，只保证能编译。
+- **禁止**：测性能、写 report、改其它变体、改 `candidates.yaml`。

@@ -435,6 +435,23 @@ def _instrument():
         return None
 
 
+def _tpl_render(name, **ctx):
+    """严格模板渲染（`instrument/render.py`，按路径加载，见 `_instrument`）。
+
+    **缺模板 / 缺键 / 语法错一律抛**，不兜底：这些文本是喂给被测 agent 的
+    提示词，静默少一行等于改 benchmark（`tests/test_prompt_templates.py`
+    用逐字节快照守这件事）。
+    """
+    inst = _instrument()
+    if inst is None:                              # pragma: no cover - 部署裁剪
+        raise RuntimeError("instrument/ 缺失，提示词模板渲染不了：%s" % name)
+    try:
+        return inst.render_strict(name, **ctx)
+    except AttributeError:                        # pragma: no cover - 老 instrument
+        raise RuntimeError(
+            "instrument/ 里没有 render_strict —— 模板渲染器版本不对：%s" % name)
+
+
 def _playbook_context(tool, card, root=None):
     """给 playbook 模板的上下文：脚本绝对路径 + 卡绝对路径 + repo 根。
 
@@ -562,54 +579,61 @@ def render(card, stage=None):
     `stage` 取 `no_candidate` / `has_candidate` / `has_champion`；未知或缺省按
     DEFAULT_STAGE 处理。文件不存在的工具不显示 —— 单文件部署下宁可不给，
     也不给一条一跑就 FileNotFound 的假命令。
+
+    文本骨架在 `instrument/prompts/toolbox/list.txt`；本函数只算哪几条要露、
+    每条的 id/what 显示宽度、以及命令。**改文案改模板，别改这里。**
     """
     if stage not in STAGES:
         stage = DEFAULT_STAGE
     root = repo_root()
-    lines = ["可用工具（当前状态：%s —— %s）"
-             % (STAGE_LABELS[stage], STAGE_WHEN[stage])]
-    shown = 0
+    rows = []
     for tool in tools_for(stage):
-        if shown >= MAX_TOOLS:
+        if len(rows) >= MAX_TOOLS:
             break
         # **过滤与渲染共用 resolve_path**（2026-12-03 修：原来过滤按 root、
         # 输出用裸相对路径 → 臂里必失败）
         if any(not resolve_path(p, root).is_file() for p in tool_paths(tool)):
             continue
-        cmd = render_command(tool, card, root)
-        lines.append("  · %s%s%s" % (_pad(tool["id"], ID_WIDTH),
-                                     _pad(tool["what"], WHAT_WIDTH), cmd))
-        shown += 1
-    if not shown:
+        rows.append({"id": _pad(tool["id"], ID_WIDTH),
+                     "what": _pad(tool["what"], WHAT_WIDTH),
+                     "cmd": render_command(tool, card, root)})
+    if not rows:
         return ""
     # 过滤是必须的（多了不看），但**不能让「没列出」等于「不存在」**：
     # 一行兜底告诉 agent 还有别的工具，并给一条能看全的入口。
-    hidden = len(TOOLS) - shown
-    if hidden > 0:
-        lines.append("  另有 %d 个工具按状态另显（全部清单 + 何时用："
-                     "python3 -I %s -C <卡> toolbox --all）"
-                       % (hidden, str(resolve_path("Plugins/ops/engine/loop.py", root))))
-    return "\n".join(lines)
+    hidden = len(TOOLS) - len(rows)
+    return _tpl_render(
+        "toolbox/list",
+        stage_label=STAGE_LABELS[stage],
+        stage_when=STAGE_WHEN[stage],
+        hidden=hidden if hidden > 0 else "",
+        loop_py=str(resolve_path("Plugins/ops/engine/loop.py", root)),
+        tools=rows,
+    )
 
 
 def detail():
-    """全部工具的明细（含 when）—— 给人看「什么时候该用哪条」。"""
-    lines = ["工具清单（%d 条；`status` 按状态只露 %d 条；命令里的 {card} 渲染时换成真实卡路径）" % (len(TOOLS), MAX_TOOLS)]
-    for t in TOOLS:
-        lines.append("")
-        lines.append("%s  %s" % (t["id"], t["what"]))
-        lines.append("  什么时候用：%s" % t["when"])
-        lines.append("  适用状态  ：%s" % " / ".join(t["stages"]))
-        lines.append("  文件      ：%s" % " + ".join(tool_paths(t)))
-        if t.get("tool"):
-            lines.append("  底层工具  ：%s" % t["tool"])
-        if t.get("maps_to"):
-            lines.append("  等价于    ：%s（本机没有这个工具名，用上面的真工具替代）"
-                         % t["maps_to"])
-        if t.get("known_issue"):
-            lines.append("  已知缺陷  ：%s" % t["known_issue"])
-        lines.append("  命令      ：%s" % t["cmd"])
-    return "\n".join(lines)
+    """全部工具的明细（含 when）—— 给人看「什么时候该用哪条」。
+
+    文本骨架在 `instrument/prompts/toolbox/detail.txt`；这里只把 `TOOLS` 摊成
+    模板要的字段（`if t.get("tool")` 那三行的条件由模板的 `{{if:…}}` 段表达）。
+    """
+    return _tpl_render(
+        "toolbox/detail",
+        count=len(TOOLS),
+        max_tools=MAX_TOOLS,
+        tools=[{
+            "id": t["id"],
+            "what": t["what"],
+            "when": t["when"],
+            "stages": " / ".join(t["stages"]),
+            "paths": " + ".join(tool_paths(t)),
+            "tool": t.get("tool"),
+            "maps_to": t.get("maps_to"),
+            "known_issue": t.get("known_issue"),
+            "cmd": t["cmd"],
+        } for t in TOOLS],
+    )
 
 
 # 本模块是库，**不自带 CLI**（分层约定：engine/ 里唯一允许自带 CLI 的是 loop.py）。

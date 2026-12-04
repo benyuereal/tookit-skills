@@ -1,0 +1,5 @@
+**只实现这一条候选。**
+- 变体名：`{{variant}}`
+- 做法/假设：{{means}}
+- 写进 `<卡>/_common.py`（`VARIANTS`/`HIP_VARIANTS` + `get_runner`），每完成一段就落卡。
+- **禁止**：测性能、写 report、改其它变体。

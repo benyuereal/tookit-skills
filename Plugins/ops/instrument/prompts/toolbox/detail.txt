@@ -1,0 +1,12 @@
+工具清单（{{count}} 条；`status` 按状态只露 {{max_tools}} 条；命令里的 {card} 渲染时换成真实卡路径）
+{{loop:tools}}
+
+{{id}}  {{what}}
+  什么时候用：{{when}}
+  适用状态  ：{{stages}}
+  文件      ：{{paths}}
+{{if:tool}}  底层工具  ：{{tool}}{{endif}}
+{{if:maps_to}}  等价于    ：{{maps_to}}（本机没有这个工具名，用上面的真工具替代）{{endif}}
+{{if:known_issue}}  已知缺陷  ：{{known_issue}}{{endif}}
+  命令      ：{{cmd}}
+{{endloop}}

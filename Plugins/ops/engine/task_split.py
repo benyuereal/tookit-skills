@@ -44,7 +44,7 @@ for _p in (str(_OPS), str(_ENGINE)):          # engine 在前，ops 在后
         sys.path.insert(0, _p)
 
 from card import load_candidates   # noqa: E402
-from instrument import render      # noqa: E402
+from instrument import render, render_strict  # noqa: E402
 
 #: 候选的终态：这些不再派活（否则 agent 会反复做已完成的事）。
 _CLOSED = {"done", "implemented", "adopted", "accepted", "refuted",
@@ -157,40 +157,20 @@ def _champion(records) -> str:
 
 # ------------------------------------------------------------------ 文案
 def _body(kind: str, c: dict | None, variant: str, champion: str) -> str:
-    """这一件事的正文。**只讲这一件**，其余一律列为禁止项。"""
+    """这一件事的正文。**只讲这一件**，其余一律列为禁止项。
+
+    四段骨架在 `instrument/prompts/task/*.txt`：这里只**挑模板 + 填值**。
+    `kind` 的 if/elif 是「选哪个模板」，不是拼文本 —— 正文一行都不在这里。
+    """
     means = _one_line((c or {}).get("means") or (c or {}).get("hypothesis")
                       or (c or {}).get("note") or "（见 candidates.yaml）")
     if kind == "register":
-        return "\n".join([
-            "**只做注册，让它可跑 —— 不测性能。**",
-            "- 变体名：`%s`" % variant,
-            "- 在 `<卡>/_common.py` 的 `VARIANTS` 或 `HIP_VARIANTS` 加一行，"
-            "并让 `get_runner` 返回可跑的 adapter。",
-            "- 需要新 kernel 就放 `<卡>/kernels/`，只保证能编译。",
-            "- **禁止**：测性能、写 report、改其它变体、改 `candidates.yaml`。",
-        ])
+        return render_strict("task/register", variant=variant)
     if kind == "implement":
-        return "\n".join([
-            "**只实现这一条候选。**",
-            "- 变体名：`%s`" % variant,
-            "- 做法/假设：%s" % means,
-            "- 写进 `<卡>/_common.py`（`VARIANTS`/`HIP_VARIANTS` + `get_runner`），"
-            "每完成一段就落卡。",
-            "- **禁止**：测性能、写 report、改其它变体。",
-        ])
+        return render_strict("task/implement", variant=variant, means=means)
     if kind == "tune":
-        return "\n".join([
-            "**只调这一个已注册变体的一个旋钮。**",
-            "- 变体名：`%s`（已登记、能跑）" % variant,
-            "- 只改一处（tile / 线程 / 参数），其它保持逐字节不变。",
-            "- **禁止**：同时改两处、测性能、写 report。",
-        ])
-    return "\n".join([
-        "**没有可派候选：用消融找下一步方向。**",
-        "- 冠军：`%s`；逐项删掉一个方法，生成 `<champion>-no-<method>` 变体。" % champion,
-        "- 只生成变体并让它能跑；用法见判据里的 `ablate.py`。",
-        "- **禁止**：测性能、写 report、改冠军本身。",
-    ])
+        return render_strict("task/tune", variant=variant)
+    return render_strict("task/ablate", champion=champion)
 
 
 def _success_check(kind: str, card: str, variant: str, tag: str) -> str:

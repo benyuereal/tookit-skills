@@ -1,0 +1,4 @@
+- `isa_probe` 10:00:01：vgpr=96
+- `kernel_trace`（失败） 10:00:02：✗ rocprofv2 不在 PATH
+- `pmc_counters` 10:00:03：TCC_HIT 89% TCC_MISS 11%
+- `att_trace` 10:00:05：多行 空白 被压成单空格
