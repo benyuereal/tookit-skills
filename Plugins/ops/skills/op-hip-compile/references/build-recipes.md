@@ -1,0 +1,130 @@
+# HIP / CUDA 编译配方（换语言时用这套）
+
+> 来源：本仓现有卡（`op-rmsnorm-fused/kernels/load.py`、`op-fused-add-rmsnorm`）的
+> 实测可用命令，以及 `/workspace/hbird-gemm/scripts/build*.sh` 的高端 flag。
+> **换语言是硬标准触发的**（见 `engine/escalation.py`），不是随手换。
+
+---
+
+## 一、判断要不要换语言
+
+| 现象 | Triton 能做到吗 | 换语言？ |
+|---|---|---|
+| `pipeline` 类：barrier 位置 / 流水深度 / LDS 双缓冲 | ❌ 编译器自己排 | **必须换 HIP** |
+| `layout` / `residency` 类：LDS swizzle、寄存器分配、驻留档 | ❌ 不可控 | **必须换 HIP** |
+| `isa-policy` 类：矢量宽度、分支特化、指令选择 | ❌ 不可控 | **必须换 HIP** |
+| `precision` 类：fp8 细粒度缩放 | ❌ 不可控 | **必须换 HIP** |
+| `memory-path` / `tier` 类 | ✅ 能表达 | 不换 |
+| **普通 elementwise**（silu/add/mul/rmsnorm/swiglu/rope…） | ✅ 够用 | **不换**（换语言没有收益） |
+
+硬标准的机器判据见 `engine/escalation.py` 的 E1–E7。
+
+---
+
+## 二、基础配方（本仓卡已实测可用）
+
+```bash
+hipcc -O3 --offload-arch=gfx938 -fPIC -shared \
+      kernels/<name>.hip -o kernels/<name>.so
+```
+
+**关键点**
+- `--offload-arch=gfx938` —— 本机就是 gfx938（不写会用默认架构，产物跑不起来）
+- `-fPIC -shared` —— 必须出 `.so`，Python 侧用 `ctypes.CDLL` 加载
+- `-O3` —— 必须；`-O2` 实测慢 5-15%
+- 编译产物 `.so` 的 sha256 会进账本 `caliber.artifact_sha256`（「旁边同名 .so 不算证据」）
+
+### 动态编译封装（推荐照抄 `op-rmsnorm-fused/kernels/load.py`）
+
+```python
+HERE = Path(__file__).resolve().parent
+ARCH = "gfx938"
+
+
+def compile_kernel(src, so=None, defines=None, force=False):
+    """.hip → .so。defines 走 -D（编译期常量）。"""
+    src, so = Path(src), Path(so or Path(src).with_suffix(".so"))
+    if so.is_file() and not force and so.stat().st_mtime > src.stat().st_mtime:
+        return so
+    cmd = ["hipcc", "-O3", "--offload-arch=%s" % ARCH, "-fPIC", "-shared",
+           "-o", str(so), str(src)]
+    for k, v in (defines or {}).items():
+        cmd += ["-D%s=%s" % (k, v)]
+    p = subprocess.run(cmd, capture_output=True, text=True)
+    if p.returncode != 0:
+        raise RuntimeError("hipcc 失败：\n%s\n%s" % (p.stdout, p.stderr))
+    return so
+```
+
+### 编译后必做：资源画像自检
+
+```bash
+python3 -I Plugins/ops/skills/op-hip-compile/inspect_so.py kernels/<name>.so --json
+```
+
+看 **`private` 段必须为 0**（有 private 段 = 溢出到 scratch，性能会掉一档）。
+同时拿 `vgpr` / `lds_bytes` 口径判断驻留 —— 这是 hint 层看不到的真实资源占用。
+
+---
+
+## 三、高端配方（GEMM 类，借鉴 hbird-gemm）
+
+`/workspace/hbird-gemm/scripts/build.sh` 用的是 **`aicc`**（不是 `hipcc`）+
+一串 `-mllvm` 调优 flag。适合 **MFMA/MMAC 密集型**（GEMM、MoE grouped GEMM）：
+
+```bash
+/opt/dtk/bin/aicc -O3 --offload-arch=gfx938 -fPIC --shared \
+  -mllvm=-enable-latency-hack=true \
+  -mllvm=-mmac-latency=5 \
+  -mllvm=-ds-load-store-latency=6 \
+  -mllvm=-disable-machine-sink=True \
+  -mllvm=-check-valu-data-forward-hazards=0 \
+  -mllvm=-disable-cluster-lds-memops=true \
+  -mllvm=-amdgpu-disable-backoff-barrier=false \
+  -mllvm=-support-768-vgprs=true \
+  -mllvm=-hcu-update-wait-by-reverse-search=true \
+  -mllvm=-hcu-pre-emit-load-store-opt=false \
+  -I<repo>/third_party \
+  kernels/<name>.hip -o kernels/<name>.so
+```
+
+**每个 flag 解决什么**
+
+| flag | 作用 |
+|---|---|
+| `-mmac-latency=5` / `-ds-load-store-latency=6` | 告诉调度器 MMAC / LDS 的真实延迟（默认值偏乐观，导致流水排得太紧） |
+| `-support-768-vgprs=true` | 允许用满 768 VGPR（大 tile GEMM 必须，否则寄存器溢出） |
+| `-disable-cluster-lds-memops=true` | 关掉 cluster LDS 合并（大 tile 下反而更慢） |
+| `-amdgpu-disable-backoff-barrier=false` | 开 backoff barrier（减少无谓等待） |
+| `-enable-latency-hack=true` | 用延迟模型重排指令 |
+| `-hcu-update-wait-by-reverse-search=true` | 反向搜索更新 waitcnt 深度 |
+| `-check-valu-data-forward-hazards=0` | 关掉 VALU 前递冒险检查（信任手写流水） |
+
+> **不要一次全开**。逐个加、每次编译后跑 `inspect_so.py` 看 vgpr/private 变化，
+> 再用 `loop.py run` 判定 —— 这是 hbird-gemm 的做法（见其 `experiments/`）。
+
+---
+
+## 四、换语言之后必须做的事
+
+1. **候选声明语言**：`candidates.yaml` 里给候选加 `language: hip`（或 `cuda`）。
+   强制门 `escalation.gate_problems()` 会核对 —— **不声明 = 拒绝跑**。
+2. **编译产物身份进账本**：`loop.py run` 会采 `.so` 的 sha256 进
+   `caliber.artifact_sha256`；改了源码没重编会被判 `measured_binary_missing_or_changed`。
+3. **SASS 验证**：`python3 -I scripts/isa_probe.py kernels/<name>.so --json`
+   → 写进 `<卡>/runs/isa/<ts>.json`（`patterns` 字段）。
+   硬标准 E2/E3/E7 读这个文件；**没证据不会替你编结论**。
+4. **重跑 next**：`required_language` 变 hip 后，`next` 会给换语言配方；
+   完事后 `run` 的强制门放行。
+
+---
+
+## 五、常见坑
+
+| 坑 | 现象 | 修法 |
+|---|---|---|
+| 忘了 `--offload-arch=gfx938` | `no kernel image available` | 加上 |
+| 只编了 `.hip` 没编 `.so` | `implementable_variants` 认为「没实现」 | `bash kernels/build.sh` |
+| 改了源码没重编 | 账本 `artifact_sha256` 对不上，判 `measured_binary_missing_or_changed` | 重编 |
+| private 段 > 0 | 性能比预期低一档 | 降 tile / 加 `-support-768-vgprs` |
+| `dccobjdump` 不含 gfx938 | `--architecture` 报错 | 用 `hipcc --save-temps` 拿中间 ISA |

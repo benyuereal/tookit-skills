@@ -235,6 +235,29 @@ def read_records(card: Path) -> list:
     return out
 
 
+def run_records(card: Path) -> list:
+    """**只要本轮**的运行账（`.artifacts/.../runs/loop/`），不含卡内历史。
+
+    ## 为什么单独一个函数（2026-12-04）
+
+    `read_records()` 是「本轮 + 历史」的合并视图，适合展示（status 的
+    「共记录 N 条」）。但**冠军判定不能用它**：
+
+      实测 attempt-9：本轮 impl-a INCONCLUSIVE ×2
+                      历史 impl-b ACCEPTED_NUMERICS_PENDING_E2E 0.1755
+      ⇒ 合并视图选出的冠军是 impl-b，而它不在 candidates.yaml 队列里
+        → deliver/promote 全部被拒 → 后半段永久走不到。
+
+    「冠军」的语义是**本轮做出来的最强**，不是「这张卡历史上最快的」。
+    后者属于 `knowledge/best_known.json` 的职责，不该冒充冠军。
+
+    返回空 list 表示「本轮还没跑过」—— 调用方应据此回落或报「先跑一轮」，
+    **不要**悄悄用历史填坑。
+    """
+    d = _run_ledger_dir(card)
+    return _jsonl_in(d) if d is not None else []
+
+
 def claimable(rec: dict) -> bool:
     """这条记录算不算"可 claim 的实测"。
 
@@ -670,46 +693,61 @@ LEVEL_NOGAIN_STREAK = 2
 
 
 def _level_of(cand) -> str:
-    """候选的优化层。**没标就返回 ""**，绝不猜 —— 与 `loop._cand_level` 同一纪律
-    （「不许用推断代替记录」：给没标层的候选编一个 P2，五层统计从第一天起就是假的）。
+    """候选的优化层。**没标就返回 ""**，绝不猜。
+
+    实现委托 `engine/escalation.py` —— 单点定义。
+    （两份实现的下场见 `class_members` 漂移事故：一处改了另一处没改 → P3/P4 断链）
     """
+    _e = _load("escalation")
+    if _e is not None:
+        return _e.level_of(cand)
     lv = str((cand or {}).get("level") or "").strip().upper()
     return lv if lv in LEVEL_ORDER else ""
 
 
 def _level_rank(cand) -> int:
-    """排序用：P0=0 < P1=1 < P2=2 < P3=3 < P4=4；**没标层排最后**（不是排最前）。"""
+    """P0=0 < P1=1 … < P4=4；**没标层排最后**（不是排最前）。委托 escalation。"""
+    _e = _load("escalation")
+    if _e is not None:
+        return _e.level_rank(cand)
     lv = _level_of(cand)
     return LEVEL_ORDER.index(lv) if lv else len(LEVEL_ORDER)
 
 
 def _level_nogain_streak(recs, level: str) -> int:
+    """委托 escalation。"""
     """该层**最近连续**几条 REJECTED_NO_GAIN（从新到旧数，遇到非 NO_GAIN 就停）。
 
     只数 `REJECTED_NO_GAIN`：`INCONCLUSIVE` 是「没测准」不是「试过没用」，
     `ACCEPTED_*` 说明该层有效。判据写窄是为了不会「一层只试了 2 次没测准就被判死」。
     记录的层优先用记录自己的 `level` 字段（B2 已写入），没有再从候选继承 —— 不猜。
     """
+    _e = _load("escalation")
+    if _e is not None:
+        return _e.nogain_streak(recs, level)
     n = 0
     for r in reversed(list(recs or [])):
         if not isinstance(r, dict):
             continue
         rl = str(r.get("level") or "").strip().upper()
         if not rl:
-            continue                      # 这条不知道是哪层，跳过不计（不猜）
+            continue
         if rl != level:
-            continue                      # 别的层的记录不影响本层连击
+            continue
         if str(r.get("decision") or "") == "REJECTED_NO_GAIN":
             n += 1
             if n >= LEVEL_NOGAIN_STREAK:
                 return n
         else:
-            break                         # 遇到非 NO_GAIN → 连击断
+            break
     return n
 
 
 def _level_exhausted(recs, level: str) -> bool:
-    """该层是否已判走完（连续 ≥LEVEL_NOGAIN_STREAK 条 NO_GAIN）。"""
+    """该层是否已判走完。委托 escalation（含 form_exhausted 之外的 E1 判据）。"""
+    _e = _load("escalation")
+    if _e is not None:
+        return _e.level_exhausted(recs, level)
     return _level_nogain_streak(recs, level) >= LEVEL_NOGAIN_STREAK
 
 
@@ -1999,11 +2037,26 @@ def deliver_target(card) -> Path:
 
     **不写仓库根**：仓库根的 `results/` 是别的实验目录，写进去会污染并让下一轮
     误判成"已交付"（旧 report 门的实际 bug）。cwd 是仓库根时一律落到卡目录。
+
+    ## 2026-12-04 修：跨仓库调用时误判成仓库根
+
+    原判据只排除 `_REPO`（**运行这份代码的**仓库根）。实测：从
+    `/workspace/tookit-skills` 调臂树里的引擎跑真臂卡时，`_REPO` 是臂内
+    `skill/`，cwd 是 `tookit-skills` → 两者不等 → 且 cwd 有 `results/`
+    → **返回了 cwd**，交付物写进 tookit-skills 仓库根。
+
+    现在额外排除「任何仓库根」（以 `scripts/opverify.py` 为标志）——
+    真臂的交付物该落在 **attempt 根**（cwd），而不是代码仓库。
     """
     card = Path(card)
     cwd = Path.cwd()
     try:
-        if cwd.resolve() != _REPO.resolve() and cwd.resolve() != card.resolve():
+        _rc = cwd.resolve()
+        _is_any_repo_root = ((_rc / "scripts" / "opverify.py").is_file()
+                             or (_rc / ".git").exists()
+                             or _rc == _REPO.resolve()
+                             or _rc == card.resolve())
+        if not _is_any_repo_root:
             if ((cwd / "results").is_dir()
                     or any(_exists(cwd / f) for f in ("definition.json", "task.md"))):
                 return cwd
@@ -2230,13 +2283,26 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
     _doc = {"ablate_blocked_by": None, "promote_blocked_by": None,
             "champ_blocked_by": None}
 
-    champ = champion_of(recs)
+    # ★ 2026-12-04 修「冠军选错」：**冠军只从本轮记录里选**。
+    #
+    # 上面那句注释已经写明「证据只认本轮账本」，但 `champion_of(recs)` 传的是
+    # **合并后**的记录（本轮 + 卡内历史）。实测 attempt-9：
+    #   本轮账本（.artifacts）: impl-a INCONCLUSIVE ×2
+    #   卡内历史（staging 带入）: impl-b ACCEPTED_NUMERICS_PENDING_E2E 0.1755
+    #   ⇒ 冠军选了 impl-b，而 impl-b **不在 candidates.yaml 队列里** →
+    #     deliver/promote 全部 `拒绝跑 impl-b：不在队列里` → 后半段永久走不到。
+    #
+    # 现在：有本轮记录就只用本轮的；一条都没有（老卡/首次诊断）才回落全量，
+    # 且回落时标 `champion_scope`，让报告能看出「这是历史冠军不是本轮成果」。
+    _run_recs = run_records(card)
+    _champ_pool = _run_recs if _run_recs else recs
+    champ = champion_of(_champ_pool)
     # ★ 死锁 C（C1）：没有真正冠军时，给冠军链一个**合法起步点**。
     # 只在「卡里根本没有当前最强可比」时启用；有当前最强却输了 ⇒ 不许当冠军
     #（那正是 `_downgrade_decision` 要防的假胜利，不能从冠军层漏回来）。
     first_champ = None
     if champ is None and not has_current_best(card, know):
-        first_champ = first_champion_of(recs)
+        first_champ = first_champion_of(_champ_pool)
         if first_champ is not None:
             champ = first_champ
     # C3：账本里有弱基线记录、但它**不满足**首轮冠军判据（缺五元组/不显著/无精度）
@@ -2832,6 +2898,45 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
                           need=[] if _only_analysis else _fix_steps(_probs0),
                           manual_steps=[] if _only_analysis
                                         else _fix_steps(_probs0))
+
+    # ================================================================ ③d 强制晋升
+    #
+    # 2026-12-04：硬标准命中时**不给选择**。
+    # 真 arm 实测：引擎给 10 次 P0 指令，Claude 一次没做，自己在 P2 调参拿到 -3.9%
+    # 就收工 —— 靠建议永远摸不到 P0/P4。这里把晋升做成强制动作。
+    _esc = _load("escalation")
+    if _esc is not None:
+        try:
+            _rep = _esc.escalation_report(card)
+        except Exception:                                    # noqa: BLE001
+            _rep = {}
+        _need_lang = _rep.get("required_language") or ""
+        _reasons = _rep.get("reasons") or []
+        # 换语言硬标准命中、且没有任何候选声明了该语言 → 强制给换语言配方
+        if _need_lang and _need_lang != "triton" and _reasons:
+            _has = [c for c in (pending + proposed)
+                    if str(c.get("language") or "").strip().lower() == _need_lang]
+            if not _has:
+                return mk("implement",
+                          "**强制换语言**（硬标准命中，不是建议）：%s"
+                          % "；".join(str(x) for x in _reasons[:2]),
+                          "",
+                          upstream=[_rel(cid, "runs/loop/*.jsonl")],
+                          downstream=[_rel(cid, "kernels/")],
+                          tag=None, level=_rep.get("required_level"),
+                          language=_need_lang,
+                          escalation=_rep,
+                          manual_steps=_manual(
+                              "① 读 `Plugins/ops/skills/op-hip-compile/references/"
+                              "build-recipes.md`（HIP/CUDA 编译配方 + hbird-gemm 高端 flag）",
+                              "② 写 .hip 实现：把该层的结构性改动落到 native kernel"
+                              "（Triton 做不到的部分：barrier/流水深度、LDS swizzle、"
+                              "寄存器分配、指令选择）",
+                              "③ 编译：`bash kernels/build.sh`（默认 "
+                              "`hipcc -O3 --offload-arch=gfx938 -fPIC -shared`）",
+                              "④ 在 candidates.yaml 给候选声明 `language: %s`，"
+                              "再跑 `loop.py run <tag>`（强制门会核对语言）" % _need_lang),
+                          spec={"escalation": _rep})
 
     # ================================================================ ④ implement
     todo = []

@@ -716,16 +716,35 @@ def artifact_dir(card):
                 run = "local"
         except OSError:
             pass
-    # **出仓的卡（单测/临时卡）保持旧路径**：`.artifacts` 锚在 REPO_ROOT，
+    # **出仓的卡（单测/临时卡）保持旧路径**：`.artifacts` 锚在卡所属的仓库根，
     # 只对仓库内的真实卡有意义。单测用 tmpdir 建卡，若也搬过去，30 个既有
     # 断言（账本在 <card>/runs/loop）会全红（实测 2026-11-28）。
+    #
+    # ★ 2026-12-04 修「跨仓库调用时数据落错位置」：
+    # 原来锚定 `REPO_ROOT`（**运行这份代码的**仓库根）。真臂里引擎被从
+    # `<attempt>/skill/Plugins/ops/engine/loop.py` 调起，而卡在
+    # `<attempt>/skill/Plugins/ops/skills/<卡>` —— 但若调用方用的是
+    # `/workspace/tookit-skills` 的代码（诊断/复用场景），`card` 不在
+    # `REPO_ROOT` 下 → `return card` → **账本写进卡内**，与臂内引擎副本
+    # 读到的是两个位置（实测 186 vs 2）。
+    # 现在改成**按卡自己往上找仓库根**（找 `scripts/opverify.py`），
+    # 找不到才回落 `REPO_ROOT`。这样跨仓库调用也落到同一处。
+    _card_root = None
     try:
-        inside = card.resolve().is_relative_to(REPO_ROOT.resolve())
+        for _q in Path(str(card)).resolve().parents:
+            if (_q / "scripts" / "opverify.py").is_file():
+                _card_root = _q
+                break
+    except (OSError, ValueError):
+        _card_root = None
+    _anchor = _card_root or REPO_ROOT
+    try:
+        inside = card.resolve().is_relative_to(_anchor.resolve())
     except (AttributeError, ValueError, OSError):
-        inside = str(card).startswith(str(REPO_ROOT))
+        inside = str(card).startswith(str(_anchor))
     if not inside:
         return card
-    root = Path(os.environ.get("OPS_ARTIFACTS") or (REPO_ROOT / ".artifacts"))
+    root = Path(os.environ.get("OPS_ARTIFACTS") or (_anchor / ".artifacts"))
     return root / arm / ("%s_%s" % (card.name, run))
 
 
@@ -4946,6 +4965,16 @@ def cmd_run(a):
         print(_c("拒绝跑：" + prob, WARN))
         return 2
     # 方向预算不可计 / 已封 ⇒ 这个 tag 的「2 次封方向」约束保护不到它，fail-closed
+    # ★ 强制晋升门（2026-12-04）：已判走完的层不许再跑；该换语言就换语言。
+    #
+    # 为什么必须硬拦：真 arm 实测——引擎给 10 次 P0 指令，Claude 一次没做，
+    # 自己在 P2 上调参。靠「建议」永远摸不到 P0/P4。
+    _esc = _engine("escalation")
+    if _esc is not None:
+        for _t in (set(a.tags) - forced):
+            for _p in _esc.gate_problems(card, str(_t)):
+                print(_c("拒绝跑：" + _p, WARN))
+                return 2
     for prob in budget_problems(cands, tags=set(a.tags) - forced):
         print(_c("拒绝跑：" + prob, WARN))
         return 2

@@ -1,0 +1,533 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""escalation —— P 层与实现语言的**强制晋升**（硬标准 + 硬门，不是建议）。
+
+## 为什么（2026-12-04 真实臂实测）
+
+真 arm 跑 `moe-layer-l1-opt`：引擎给了 **10 次 P0 换库指令**，Claude 跑了 8 次
+`loop.py next`，但 `scaffold_p0_variant` **一次没跑** —— 它自己造了
+`impl_i/j/k/l/m/n/o/p`（impl-a + CTA 数 / 去 clone = P2 级），拿到 -3.9% 就收工。
+
+⇒ 引擎的 P 层调度只是「建议」，agent 可以不理。这样永远摸不到 P0 换库，
+更摸不到 P4 降精度。
+
+## 晋升硬标准（任一命中 → **强制**升级，不受 agent 自由裁量）
+
+判据全部来自**机器可核的数据**，不来自散文：
+
+| 代号 | 判据 | 数据来源 |
+|---|---|---|
+| **E1 同层无进展** | 该层连续 ≥2 条 `REJECTED_NO_GAIN` | 账本 `level`+`decision` |
+| **E2 流水线设计问题** | class=pipeline 无进展，或 SASS 显示 barrier/等待深度异常 | 账本 + `runs/isa/` |
+| **E3 无法精细化排布** | class∈{layout,residency,isa-policy} 无进展，或 SASS 仍是 `ds_read_b32`（未向量化） | 账本 + `runs/isa/` |
+| **E4 实现形态到顶** | 同层已试 ≥3 个变体，最好进展 <0.5% | 账本 `delta_pct` |
+| **E5 SASS 未验证** | 候选声明 `isa_expect` 但 `runs/isa/` 无对应证据 | 候选 + `runs/isa/` |
+| **E6 归因不成立** | `roofline.pmc_crosscheck` 的 limiter 与候选 class 不匹配（攻错方向） | `roofline.json` |
+| **E7 分支未优选** | SASS 热循环里仍有 `s_cbranch`（未展开/未特化） | `runs/isa/` |
+
+## 语言晋升（换语言也是硬标准）
+
+Triton 有四个**结构性天花板**，撞上不是调参能解决的：
+
+| 天花板 | 对应 class | 换到 |
+|---|---|---|
+| barrier / 流水深度不可控 | pipeline | HIP |
+| LDS swizzle / 寄存器分配不可控 | layout, residency | HIP |
+| 指令选择不可控（矢量宽度/分支特化） | isa-policy | HIP |
+| fp8 细粒度缩放不可控 | precision | HIP |
+
+⇒ 这些类上「同层已判走完」= **必须换 HIP/CUDA 原生实现**。
+但**普通逐元素算子不换**（Triton 足够，换语言没有收益）——判据见 `ELEMENTWISE_OPS`。
+
+## 强制门
+
+`loop.py run` 在六道门之后加 `gate_problems()`：
+· 候选层 < 强制晋升后的最低层 → 拒绝跑
+· 候选语言 < 要求语言 → 拒绝跑
+
+宁可拦住，也不许「规则对某个候选不生效」。
+"""
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+#: 优化层级（低层先做）。与 nextstep / loop 共用，**单点定义**。
+LEVEL_ORDER = ("P0", "P1", "P2", "P3", "P4")
+
+#: 「同层连续几次 NO_GAIN 判该层走完」。业主定 2。
+NOGAIN_STREAK = 2
+
+#: 「同层已试几个变体无实质进展 → 形态到顶」。
+FORM_EXHAUSTED_N = 3
+
+#: 「无实质进展」阈值（%）。与 harness 的 MARGIN_MIN_PCT 同口径。
+NO_PROGRESS_PCT = 0.5
+
+#: 实现语言序（用于「候选语言 < 要求语言」比较）。
+LANG_ORDER = ("triton", "hip", "cuda")
+
+#: 各类攻击面在 Triton 里的可达性 → 需要的语言（结构性天花板）。
+CLASS_LANG = {
+    "pipeline": "hip",
+    "layout": "hip",
+    "residency": "hip",
+    "isa-policy": "hip",
+    "precision": "hip",
+    "memory-path": "triton",
+    "tier": "triton",
+}
+
+#: 简单逐元素算子：Triton 足够，**不换语言**（换语言没有收益，是纯浪费）。
+ELEMENTWISE_OPS = ("silu", "mul", "add", "rmsnorm", "norm", "gated-add",
+                   "swiglu", "rope", "elementwise", "softmax")
+
+#: SASS 信号 → 硬标准的映射（`runs/isa/*.json` 的 `patterns` 字段）。
+#: 数值阈值都是「>0 即说明该维度没做到」的最低可核口径。
+SASS_RULES = (
+    # (pattern_key, 代号, 说明, 触发阈值)
+    ("branch", "E7", "热循环里仍有条件分支（未展开/未按分支特化）", 0),
+    ("lds_scalar", "E3", "LDS 读仍是 32-bit（未向量化）", 0),
+    ("barrier", "E2", "同步屏障密集（流水被切碎）", 0),
+)
+
+
+# ------------------------------------------------------------------ 读取
+
+def _load_records(card) -> list:
+    """读账本（卡内 runs/loop）。只做读，不做判定。"""
+    card = Path(card)
+    out = []
+    src = card / "runs" / "loop"
+    if not src.is_dir():
+        return out
+    for f in sorted(src.glob("*.jsonl")):
+        try:
+            for ln in f.read_text(encoding="utf-8", errors="replace").splitlines():
+                ln = ln.strip()
+                if ln.startswith("{"):
+                    out.append(json.loads(ln))
+        except (OSError, ValueError):
+            continue
+    return out
+
+
+def _load_candidates(card) -> dict:
+    p = Path(card) / "candidates.yaml"
+    if not p.is_file():
+        return {}
+    try:
+        import yaml
+        d = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+        return d if isinstance(d, dict) else {"candidates": d}
+    except Exception:                                        # noqa: BLE001
+        return {}
+
+
+def _cand_of(doc, tag) -> dict:
+    for c in (doc.get("candidates") or []):
+        if isinstance(c, dict) and str(c.get("id")) == str(tag):
+            return c
+    return {}
+
+
+def _load_roofline(card) -> dict:
+    p = Path(card) / "roofline.json"
+    if not p.is_file():
+        return {}
+    try:
+        d = json.loads(p.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def load_isa_evidence(card) -> dict:
+    """读 `<卡>/runs/isa/*.json` → `{tag: {patterns: {...}, found: bool}}`。
+
+    格式容错：不同版本写 `patterns` / `counts` / 顶层平铺都认。
+    **没有证据就返回空 dict** —— 不编造 SASS 结论。
+    """
+    card = Path(card)
+    out = {}
+    d = card / "runs" / "isa"
+    if not d.is_dir():
+        return out
+    for f in sorted(d.glob("*.json*")):
+        try:
+            txt = f.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for chunk in [txt] if txt.lstrip().startswith("{") else txt.splitlines():
+            try:
+                o = json.loads(chunk)
+            except ValueError:
+                continue
+            if not isinstance(o, dict):
+                continue
+            tag = str(o.get("tag") or o.get("variant") or "")
+            pats = o.get("patterns") or o.get("counts") or {}
+            if not isinstance(pats, dict):
+                pats = {k: v for k, v in o.items()
+                        if isinstance(v, int) and k not in ("ts",)}
+            out[tag] = {"patterns": pats,
+                        "found": bool(o.get("found", True)),
+                        "expect": o.get("expect") or o.get("isa_expect"),
+                        "path": str(f)}
+    return out
+
+
+_SURFACES_CACHE = None
+
+
+def _surfaces() -> list:
+    global _SURFACES_CACHE
+    if _SURFACES_CACHE is not None:
+        return _SURFACES_CACHE
+    p = (Path(__file__).resolve().parents[1] / "skills" / "op-optimize"
+         / "references" / "surfaces.yaml")
+    try:
+        import yaml
+        d = yaml.safe_load(p.read_text(encoding="utf-8")) or []
+        items = d if isinstance(d, list) else (d.get("surfaces") or [])
+        _SURFACES_CACHE = [s for s in items if isinstance(s, dict) and s.get("id")]
+    except Exception:                                        # noqa: BLE001
+        _SURFACES_CACHE = []
+    return _SURFACES_CACHE
+
+
+def _class_of(cand: dict) -> str:
+    """候选的 class。优先显式 `class`，其次按 direction 反查 surfaces。"""
+    cls = str((cand or {}).get("class") or "").strip()
+    if cls:
+        return cls
+    d = str((cand or {}).get("direction") or "").strip()
+    if not d:
+        return ""
+    for s in _surfaces():
+        if str(s.get("id")) == d:
+            return str(s.get("class") or "")
+    return ""
+
+
+# ------------------------------------------------------------------ 层判定
+
+def level_of(cand) -> str:
+    """候选的层。**没标返回 ""**，绝不猜（「不许用推断代替记录」）。"""
+    lv = str((cand or {}).get("level") or "").strip().upper()
+    return lv if lv in LEVEL_ORDER else ""
+
+
+def level_rank(cand) -> int:
+    lv = level_of(cand)
+    return LEVEL_ORDER.index(lv) if lv else len(LEVEL_ORDER)
+
+
+def nogain_streak(recs, level: str) -> int:
+    """该层**最近连续**几条 REJECTED_NO_GAIN（从新到旧，遇非 NO_GAIN 停）。
+
+    只数 `REJECTED_NO_GAIN`：`INCONCLUSIVE` 是「没测准」不是「试过没用」，
+    `ACCEPTED_*` 说明该层有效。判据写窄是为了不「一层只试了 2 次没测准就被判死」。
+    """
+    n = 0
+    for r in reversed(list(recs or [])):
+        if not isinstance(r, dict):
+            continue
+        if str(r.get("level") or "").strip().upper() != level:
+            continue                      # 别的层不影响本层连击
+        if str(r.get("decision") or "") == "REJECTED_NO_GAIN":
+            n += 1
+            if n >= NOGAIN_STREAK:
+                return n
+        else:
+            break
+    return n
+
+
+def level_exhausted(recs, level: str) -> bool:
+    return nogain_streak(recs, level) >= NOGAIN_STREAK
+
+
+def form_exhausted(recs, level: str) -> bool:
+    """同层已试 ≥FORM_EXHAUSTED_N 个不同变体、且最好进展 < NO_PROGRESS_PCT。"""
+    tags, best = set(), None
+    for r in (recs or []):
+        if not isinstance(r, dict):
+            continue
+        if str(r.get("level") or "").strip().upper() != level:
+            continue
+        t = str(r.get("tag") or "")
+        if t:
+            tags.add(t)
+        d = r.get("delta_pct")
+        if isinstance(d, (int, float)):
+            best = d if best is None else min(best, d)
+    if len(tags) < FORM_EXHAUSTED_N:
+        return False
+    return best is None or best > -NO_PROGRESS_PCT
+
+
+def _tried_classes(recs, doc, level: str) -> set:
+    out = set()
+    for r in (recs or []):
+        if str(r.get("level") or "").strip().upper() != level:
+            continue
+        c = _cand_of(doc, r.get("tag"))
+        cls = _class_of(c)
+        if cls:
+            out.add(cls)
+    return out
+
+
+# ------------------------------------------------------------------ 硬标准
+
+def sass_reasons(card) -> list:
+    """从 `runs/isa/` 的 SASS 信号产出的硬标准（E2/E3/E7）。
+
+    **没有证据就不产结论** —— 不编造 SASS 判定。
+    """
+    recs = _load_records(card)
+    doc = _load_candidates(card)
+    ev = load_isa_evidence(card)
+    out = []
+    for tag, info in ev.items():
+        pats = info.get("patterns") or {}
+        lv = str((_cand_of(doc, tag) or {}).get("level") or "").strip().upper()
+        for key, code, desc, thr in SASS_RULES:
+            v = pats.get(key)
+            if not isinstance(v, int) or v <= thr:
+                continue
+            out.append("%s %s：%s 的 SASS 里 %s=%d（%s）"
+                       % (code, {"E2": "流水线设计问题",
+                                 "E3": "无法精细化排布",
+                                 "E7": "分支未优选"}[code],
+                          tag, key, v, desc))
+    return out
+
+
+def attribution_reasons(card) -> list:
+    """E6 归因不成立：roofline 的 PMC limiter 与已试候选 class 不匹配。
+
+    只在**两边都有数据**时判（不猜）。
+    """
+    card = Path(card)
+    roof = _load_roofline(card)
+    pmc = roof.get("pmc_crosscheck") or {}
+    limiter = str(pmc.get("likely_limiter") or "").strip().lower()
+    if not limiter:
+        return []
+    # limiter 关键词 → 允许的 class（Triton 可达性映射的反向）
+    LIMITER_CLASS = {
+        "vgpr": {"residency", "isa-policy"},
+        "lds": {"residency", "layout"},
+        "memory": {"memory-path", "layout"},
+        "hbm": {"memory-path", "layout"},
+        "mma": {"pipeline", "tier"},
+        "valu": {"isa-policy", "pipeline"},
+        "branch": {"isa-policy", "pipeline"},
+        "barrier": {"pipeline"},
+    }
+    allow = set()
+    for k, v in LIMITER_CLASS.items():
+        if k in limiter:
+            allow |= v
+    if not allow:
+        return []
+    recs = _load_records(card)
+    doc = _load_candidates(card)
+    tried = set()
+    for lv in LEVEL_ORDER:
+        tried |= _tried_classes(recs, doc, lv)
+    if not tried:
+        return []
+    if tried & allow:
+        return []
+    return ["E6 归因不成立：PMC 判 limiter=%s（该攻 %s），但已试候选都是 %s —— 攻错方向"
+            % (limiter, "/".join(sorted(allow)), "/".join(sorted(tried)))]
+
+
+def sass_unverified_reasons(card) -> list:
+    """E5 SASS 未验证：候选声明了 `isa_expect`，但没有对应的 `runs/isa/` 证据。"""
+    card = Path(card)
+    doc = _load_candidates(card)
+    ev = load_isa_evidence(card)
+    out = []
+    for c in (doc.get("candidates") or []):
+        if not isinstance(c, dict):
+            continue
+        if str(c.get("status") or "pending") != "pending":
+            continue
+        exp = c.get("isa_expect")
+        if not exp:
+            continue
+        if str(c.get("id")) in ev:
+            continue
+        out.append("E5 SASS 未验证：候选 %s 声称 isa_expect=%r，但 runs/isa/ 没有证据"
+                   "（声称的指令必须被反汇编证实）"
+                   % (str(c.get("id")), str(exp)[:40]))
+    return out
+
+
+def escalation_reasons(card) -> list:
+    """**命中的晋升硬标准**清单（空 = 不需要强制晋升）。"""
+    card = Path(card)
+    recs = _load_records(card)
+    doc = _load_candidates(card)
+    out = []
+    for lv in LEVEL_ORDER:
+        if not any(str(r.get("level") or "").strip().upper() == lv for r in recs):
+            continue
+        if level_exhausted(recs, lv):
+            out.append("E1 同层无进展：%s 连续 %d 次 REJECTED_NO_GAIN"
+                       % (lv, nogain_streak(recs, lv)))
+            clss = _tried_classes(recs, doc, lv)
+            if "pipeline" in clss:
+                out.append("E2 流水线设计问题：%s 试过 pipeline 类且无进展"
+                           "（Triton 控制不了 barrier/流水深度）" % lv)
+            if clss & {"layout", "residency", "isa-policy"}:
+                out.append("E3 无法精细化排布：%s 试过 %s 类且无进展"
+                           "（Triton 控制不了 LDS/寄存器/指令选择）"
+                           % (lv, "/".join(sorted(clss & {"layout", "residency",
+                                                          "isa-policy"}))))
+        if form_exhausted(recs, lv):
+            out.append("E4 实现形态到顶：%s 已试 ≥%d 个变体，最好进展 <%.1f%%"
+                       % (lv, FORM_EXHAUSTED_N, NO_PROGRESS_PCT))
+    out += sass_reasons(card)
+    out += attribution_reasons(card)
+    out += sass_unverified_reasons(card)
+    return out
+
+
+def required_level(card, cands=None) -> str:
+    """**最低可做层** = 第一个「有候选 且 尚未走完」的层。
+
+    ## 语义（不要写成「最高走完层的下一层」—— 实测会错）
+
+    | 场景 | 返回 | 含义 |
+    |---|---|---|
+    | P0 有候选、未走完 | `""` | 不强制；正常做 P0 |
+    | P0 走完、P1 有候选 | `"P1"` | P0 候选被强制门拒，必须上 P1 |
+    | P0/P1 走完、P2 未走完 | `"P2"` | 更低层全拒 |
+    | 所有有候选的层都走完 | 最高层+1（无则 `""`）| 该造新层候选 / 换语言 |
+
+    ## 第一版踩的坑（真实卡）
+
+    `op-moe-layer-l1` 有 212 条历史记录（含旧 P2 的两连 NO_GAIN）。
+    第一版只扫「有记录的层」→ 看到 P2 走完就返回 P3，
+    **把从未试过的 P0/P1 静默跳过** —— 正是「不能一直停在 P0」要防的反面。
+    现在从 P0 往上找，没候选的层跳过、没走完的层立即停下。
+    """
+    card = Path(card)
+    recs = _load_records(card)
+    doc = _load_candidates(card) if cands is None else (
+        cands if isinstance(cands, dict) else {"candidates": cands})
+    lv_cands = [level_of(c) for c in (doc.get("candidates") or [])
+                if isinstance(c, dict) and level_of(c)]
+    if not lv_cands:
+        return ""
+    with_c = sorted(set(lv_cands), key=LEVEL_ORDER.index)
+    for lv in with_c:
+        if not (level_exhausted(recs, lv) or form_exhausted(recs, lv)):
+            return lv        # 这一层还没走完 → 从它起（更低已走完的会被门拒）
+    # 全走完：要求最高层的下一层（没有就空 —— 由换语言/换形态接管）
+    i = LEVEL_ORDER.index(with_c[-1])
+    return LEVEL_ORDER[i + 1] if i + 1 < len(LEVEL_ORDER) else ""
+
+
+def _is_elementwise(card) -> bool:
+    """普通逐元素算子（Triton 完全够用，换语言没有结构性收益）。"""
+    name = Path(card).name.lower()
+    return any(op in name for op in ELEMENTWISE_OPS)
+
+
+def required_language(card, level: str = "") -> tuple:
+    """强制晋升后的**最低实现语言**。返回 `(lang, reason)`。
+
+    判据顺序（**顺序错了会误伤**）：
+      ① **逐元素算子先豁免** —— 业主明确：普通 elementwise 不必换语言，
+         换语言对逐元素没有结构性收益，该换方向/算法。
+      ② E2/E3/E7 命中 → hip（Triton 结构性天花板）
+      ③ 该层已试 class 映射到 hip → hip
+      ④ 全层走完 → 非逐元素强制 hip
+    """
+    card = Path(card)
+    # ① 逐元素豁免（必须在硬标准之前 —— 否则 elementwise 会被误判要换 HIP）
+    if _is_elementwise(card):
+        return ("triton",
+                "普通逐元素算子：Triton 完全够用，换语言没有结构性收益 —— "
+                "该换方向/算法（或换 precision 路径），不是换语言")
+    reasons = escalation_reasons(card)
+    hard = [r for r in reasons if r.startswith(("E2", "E3", "E7"))]
+    if hard:
+        return "hip", "%s ⇒ Triton 有结构性天花板，必须换 HIP/CUDA 原生实现" % hard[0]
+
+    recs = _load_records(card)
+    doc = _load_candidates(card)
+    lv = level or required_level(card)
+    clss = _tried_classes(recs, doc, lv) if lv else set()
+    for cls in sorted(clss):
+        if CLASS_LANG.get(cls) == "hip":
+            return "hip", ("%s 层的已试候选属于 class=%s —— Triton 控制不了该维度，"
+                           "必须换 HIP/CUDA 原生实现" % (lv or "当前", cls))
+
+    # 所有有候选的层都走完 → 调参到头，必须换实现形态（语言是其中一种）
+    doc2 = _load_candidates(card)
+    lv_c = [level_of(c) for c in (doc2.get("candidates") or [])
+            if isinstance(c, dict) and level_of(c)]
+    if lv_c and all(level_exhausted(recs, l) or form_exhausted(recs, l)
+                    for l in set(lv_c)):
+        return ("hip",
+                "所有有候选的层都已走完（E1/E4）—— 调参与换库到头，"
+                "必须换实现形态：HIP/CUDA 原生实现")
+
+    return "triton", "未命中换语言硬标准"
+
+
+def lang_rank(lang: str) -> int:
+    lang = str(lang or "triton").strip().lower()
+    return LANG_ORDER.index(lang) if lang in LANG_ORDER else 0
+
+
+# ------------------------------------------------------------------ 强制门
+
+def gate_problems(card, tag: str) -> list:
+    """`run` 的强制晋升门：返回问题清单（空 = 放行）。
+
+    · 候选层 < `required_level` → 拒（已判走完的层不许再跑）
+    · 候选语言 < `required_language` → 拒（该换语言了）
+    """
+    card = Path(card)
+    doc = _load_candidates(card)
+    cand = _cand_of(doc, tag)
+    if not cand:
+        return []                      # 不在队列 → 由既有的「不在队列」门处理
+    probs = []
+    req = required_level(card)
+    lv = level_of(cand)
+    if req and lv and LEVEL_ORDER.index(lv) < LEVEL_ORDER.index(req):
+        reasons = [r for r in escalation_reasons(card) if r.startswith(("E1", "E4"))]
+        probs.append(
+            "强制晋升：候选 %s 是 %s，但已判必须从 %s 起做（%s）。"
+            "已走完的层不许再跑 —— 换层或换实现形态，不是再调一遍参数"
+            % (tag, lv, req, "；".join(reasons[:2])))
+    lang, why = required_language(card, req or lv)
+    cur = str(cand.get("language") or "").strip().lower()
+    if lang_rank(lang) > lang_rank(cur):
+        probs.append(
+            "强制换语言：候选 %s 的语言是 %r，但该层要求 %r（%s）。"
+            "在候选里声明 `language: %s` 并交付对应 HIP/CUDA 实现"
+            % (tag, cur or "triton(默认)", lang, why, lang))
+    return probs
+
+
+def escalation_report(card) -> dict:
+    """给 nextstep / 报告用的完整晋升状态。"""
+    card = Path(card)
+    req = required_level(card)
+    lang, why = required_language(card, req)
+    return {
+        "required_level": req,
+        "required_language": lang,
+        "language_reason": why,
+        "reasons": escalation_reasons(card),
+    }
