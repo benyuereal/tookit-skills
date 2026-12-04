@@ -181,12 +181,64 @@ def preflight_ablate(card: Path, champion_tag: str) -> list[str]:
     rec = latest_record(Path(card), champion_tag)
     if not rec:
         probs.append("冠军 tag %r 没有 run 记录 —— 先跑一次再消融" % champion_tag)
-    elif str(rec.get("measure_mode") or "") != "event_isolated":
-        probs.append("冠军记录不是 event_isolated，不可 claim，消融没有意义")
+    else:
+        # ★ 2026-12-04 修：口径判据改成调 **measure_mode.claimable**（唯一真源）。
+        #
+        # 原来硬编码 `!= "event_isolated"`，于是 `event_batched` 的记录
+        # （本卡 `defaults.bench_args` 实际在用的口径）被判「不可 claim，
+        # 消融没有意义」→ **ablate 结构性不可达**。
+        # 而 `scripts/measure_mode.py::claimable()` 对 event_batched 返回 True，
+        # `paired.CLAIMABLE_MODES` 也认它 —— 三处判据不一致，
+        # 这是最后一处（nextstep / paired 已于 2026-12-03 修）。
+        _mode = str(rec.get("measure_mode") or "")
+        if not _measure_mode_claimable(_mode):
+            probs.append("冠军记录的口径 %r 不可 claim，消融没有意义"
+                         "（可 claim 的：%s）"
+                         % (_mode or "未标注", ", ".join(_claimable_modes())))
     methods = load_methods(Path(card))
     if len(methods) < 2:
         probs.append("方法数 < 2（当前 %d）—— 消融至少要能删两项" % len(methods))
     return probs
+
+
+def _measure_mode_claimable(mode: str) -> bool:
+    """调 `scripts/measure_mode.py::claimable`（唯一真源）。
+
+    import 失败时**保守退化**为只认 event_isolated（fail-closed），
+    与 `nextstep._claimable_mode` 同策略 —— 两处必须一起改。
+    """
+    try:
+        import importlib.util as _ilu
+        p = Path(__file__).resolve().parents[3] / "scripts" / "measure_mode.py"
+        if not p.is_file():
+            raise FileNotFoundError(str(p))
+        key = "_measure_mode_for_ablate"
+        if key in sys.modules:
+            return bool(sys.modules[key].claimable(mode))
+        spec = _ilu.spec_from_file_location(key, str(p))
+        m = _ilu.module_from_spec(spec)
+        sys.modules[key] = m
+        spec.loader.exec_module(m)
+        return bool(m.claimable(mode))
+    except Exception:                                 # noqa: BLE001
+        return mode == "event_isolated"
+
+
+def _claimable_modes() -> tuple:
+    """可 claim 的口径名（报错文案用；与 `measure_mode` 保持同源）。"""
+    try:
+        import importlib.util as _ilu
+        p = Path(__file__).resolve().parents[3] / "scripts" / "measure_mode.py"
+        spec = _ilu.spec_from_file_location("_mm_modes", str(p))
+        m = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        for attr in ("CLAIMABLE_MODES", "CLAIMABLE"):
+            v = getattr(m, attr, None)
+            if isinstance(v, (list, tuple)) and v:
+                return tuple(str(x) for x in v)
+    except Exception:                                 # noqa: BLE001
+        pass
+    return ("event_isolated", "event_batched")
 
 
 # --------------------------------------------------------------------- prompt
@@ -397,7 +449,7 @@ def classify_ablations(champion_tag: str, selected, records) -> tuple:
         elif _num(champ, "cand_ms") is None:
             why = "冠军记录缺 cand_ms"
         if why:
-            missing.append({"id": mid, "tag": tag, "change": mid, "why": why,
+            missing.append({"id": mid, "tag": tag, "change": mid, "reason": why,
                             "ablated_ms": _num(rec, "cand_ms") if rec else None,
                             "champion_ms": c_ms,
                             "attribution_ms": None, "attribution_pct": None,
@@ -462,17 +514,17 @@ def attribute_with_none(card, champion_tag: str, changes=None, limit: int = TOP_
     champ = recs.get(str(champion_tag))
     if champ is None:
         return {"ok": False, "status": "no_champion",
-                "why": "冠军 tag %r 没有 run 记录 —— 先 loop.py run 再消融" % champion_tag,
+                "reason": "冠军 tag %r 没有 run 记录 —— 先 loop.py run 再消融" % champion_tag,
                 "champion": champion_tag, "changes": []}
     methods = load_methods(card)
     if not methods:
         return {"ok": False, "status": "no_methods",
-                "why": "candidates.yaml 没有 `methods:` 段 —— 没有可归因的改动清单",
+                "reason": "candidates.yaml 没有 `methods:` 段 —— 没有可归因的改动清单",
                 "champion": champion_tag, "changes": []}
     selected, dropped, bad = pick_changes(methods, changes, limit=limit)
     if bad:
         return {"ok": False, "status": "unknown_change",
-                "why": "改动名 %s 不在 methods 里（可选：%s）"
+                "reason": "改动名 %s 不在 methods 里（可选：%s）"
                        % (", ".join(bad), ", ".join(m["id"] for m in methods)),
                 "champion": champion_tag, "changes": []}
     measurable, missing = classify_ablations(champion_tag, selected, recs)
@@ -497,7 +549,7 @@ def attribute_with_none(card, champion_tag: str, changes=None, limit: int = TOP_
             if cp.returncode not in (0, 1):
                 err = ((cp.stdout or "") + (cp.stderr or "")).strip().splitlines()[-3:]
                 return {"ok": False, "status": "ablate_error",
-                        "why": "scripts/ablate.py rc=%d：%s" % (cp.returncode, " / ".join(err)),
+                        "reason": "scripts/ablate.py rc=%d：%s" % (cp.returncode, " / ".join(err)),
                         "champion": champion_tag, "changes": []}
             try:
                 script_rep = json.loads((cp.stdout or "").strip())
@@ -564,7 +616,7 @@ def attribute_with_none(card, champion_tag: str, changes=None, limit: int = TOP_
                "脚本 status=%s" % (len(measurable), len(missing),
                                   (script_rep or {}).get("status")))
     return {
-        "ok": True, "status": status, "why": why,
+        "ok": True, "status": status, "reason": why,
         "champion": champion_tag, "champion_ms": c_ms,
         "baseline": (script_rep or {}).get("baseline") or baseline,
         "gain_ms": (script_rep or {}).get("gain_ms"),
@@ -625,10 +677,10 @@ def cmd_ablate(a) -> int:
                            "changes": rep.get("changes"),
                            "measurable_n": rep.get("measurable_n"),
                            "missing_n": rep.get("missing_n"),
-                           "why": rep.get("why")})
+                           "reason": rep.get("reason")})
         return 0 if rep.get("ok") else 2
     if not rep.get("ok"):
-        print("拒绝消融：%s" % rep.get("why"))
+        print("拒绝消融：%s" % rep.get("reason"))
         return 2
     print("冠军 %s  %.5f ms（基线 %s）" % (rep["champion"], rep["champion_ms"] or 0,
                                           rep.get("baseline") or "?"))
@@ -644,8 +696,8 @@ def cmd_ablate(a) -> int:
                  ("contributed=" + str(c.get("contributed"))
                   + "（" + str(c.get("state")) + "）")))
         if c.get("attribution_ms") is None:
-            print("  └ attribution=None：%s" % (c.get("note") or c.get("why")))
-    print("\nstatus %s —— %s" % (rep["status"], rep.get("why") or ""))
+            print("  └ attribution=None：%s" % (c.get("note") or c.get("reason")))
+    print("\nstatus %s —— %s" % (rep["status"], rep.get("reason") or ""))
     print("证据：%s" % rep.get("attribution_evidence"))
     print("记录：%s" % rep.get("path"))
     return 0

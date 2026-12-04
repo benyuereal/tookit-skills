@@ -390,7 +390,7 @@ def symbol_block(isa_text, kernel):
         # 允许退而求其次：标签名精确相等（有些 .ISA 没有 .type 段）
         labels = [name for name, _, _ in _label_spans(isa_text) if name == kernel]
         if not labels:
-            return {"found": False, "why": "符号 %r 不在这份 .ISA 里" % kernel,
+            return {"found": False, "reason": "符号 %r 不在这份 .ISA 里" % kernel,
                     "symbols": funcs[:20],
                     "hint": "用 --list-symbols 看真实符号名；**不许回退成整文件扫描**"}
         exact = [kernel]
@@ -398,12 +398,12 @@ def symbol_block(isa_text, kernel):
     span = [s for s in _label_spans(isa_text) if s[0] == kernel]
     if len(span) > 1:
         return {"found": False, "ambiguous": len(span),
-                "why": "符号 %r 在 .ISA 里出现 %d 次（多 section?）—— 不唯一，拒绝猜"
+                "reason": "符号 %r 在 .ISA 里出现 %d 次（多 section?）—— 不唯一，拒绝猜"
                        % (kernel, len(span)),
                 "symbols": funcs[:20]}
     if not span:
         return {"found": False,
-                "why": "找到了 .type 声明但找不到 %r: 标签行 —— .ISA 结构异常，拒绝扫整文件"
+                "reason": "找到了 .type 声明但找不到 %r: 标签行 —— .ISA 结构异常，拒绝扫整文件"
                        % kernel, "symbols": funcs[:20]}
     _, start, start_line = span[0]
     labels = _label_spans(isa_text)
@@ -857,7 +857,8 @@ def write_json(path, payload):
     return out
 
 
-def show_symbol_check(kernel, res, claims, notes, as_json=False, out=None):
+def show_symbol_check(kernel, res, claims, notes, as_json=False, out=None,
+                      tag=None):
     """符号作用域检查。`out` 给了就**落盘**（下游 isa_state 靠这个文件判完成）。
 
     2026-12-03 实测缺陷：`--kernel X --expect Y --out Z` 这条路径从来没写过
@@ -877,6 +878,12 @@ def show_symbol_check(kernel, res, claims, notes, as_json=False, out=None):
         "discipline": ("只统计该符号块；符号匹配不到时本工具 exit 2，"
                        "**不允许回退成整文件扫描**"),
     }
+    if tag:
+        # `tag` + `counts` 是下游 escalation.load_isa_evidence 的认领键：
+        # 没有 tag 的落盘物会被归到 ""，E5 就永远看不到这份证据。
+        payload["tag"] = str(tag)
+        payload["counts"] = dict(claims or {})
+        payload["expect"] = ",".join(str(k) for k in (claims or {})) or None
     if out:
         # 落盘放在打印之前：`--out` + `--json` 同时给时两个出口都要有。
         # 文件里**不**写 `out` 自己（避免自引用；调用方本来就知道路径），
@@ -1022,7 +1029,7 @@ kernel_b:
     assert list_symbols(fake_isa) == ["kernel_a", "kernel_b"], list_symbols(fake_isa)
     ra = symbol_block(fake_isa, "kernel_a")
     rb = symbol_block(fake_isa, "kernel_b")
-    assert ra["found"] and rb["found"], (ra.get("why"), rb.get("why"))
+    assert ra["found"] and rb["found"], (ra.get("reason"), rb.get("reason"))
     ca = check_claims(ra["block"], ["ds_read", "v_mmac", "buffer_load"])
     cb = check_claims(rb["block"], ["ds_read", "v_mmac"])
     assert ca["v_mmac"] > 0 and ca["ds_read"] == 0, ca
@@ -1032,7 +1039,7 @@ kernel_b:
           "（跨符号的指令不会被算进来）")
 
     missing = symbol_block(fake_isa, "kernel_not_exist")
-    assert missing["found"] is False and missing.get("why"), missing
+    assert missing["found"] is False and missing.get("reason"), missing
     print("[ok] 符号匹配不到 → found=False（调用方 exit 2，拒绝扫整文件）")
 
     # ---- 方法 → ISA 签名判据表（命中 / 未命中 / 空 pattern→not_applicable）
@@ -1134,6 +1141,11 @@ def main(argv=None):
                     help="逗号分隔的指令/形态正则，在 --kernel 块内计数（如 ds_read,v_mmac）")
     ap.add_argument("--list-symbols", action="store_true",
                     help="列出 .ISA 里的函数符号后退出")
+    # 证据归属（2026-12-04）：`runs/isa/` 的消费方（escalation.load_isa_evidence）
+    # 按 `tag` 把证据认领到候选/变体；没有这一字段，落盘物只落到空 key，
+    # E5「SASS 未验证」会**永远**成立 —— 证据写了却没人能认领。
+    ap.add_argument("--tag", default=None,
+                    help="把这份证据归属到候选 id / 变体名（写进落盘 JSON 的 tag）")
     # 方法 → ISA 签名表
     ap.add_argument("--method", action="append", default=None, metavar="ID[,ID...]",
                     help="方法 id（可逗号分隔/多次给；all=全部）；必须配 --kernel。"
@@ -1268,7 +1280,7 @@ def main(argv=None):
         res = symbol_block(text, a.kernel)
         if not res.get("found"):
             # **纪律**：符号匹配不到 → 拒绝扫整文件。exit 2，并给出真实符号名。
-            print("ERROR: %s" % res.get("why"), file=sys.stderr)
+            print("ERROR: %s" % res.get("reason"), file=sys.stderr)
             if res.get("symbols"):
                 print("可用符号（前 20 个）：", file=sys.stderr)
                 for s in res["symbols"][:20]:
@@ -1294,7 +1306,8 @@ def main(argv=None):
             return 0 if payload["verdict"] != "implementation_failed" else 1
         expects = [x.strip() for x in a.expect.split(",") if x.strip()]
         claims = check_claims(res["block"], expects)
-        rc = show_symbol_check(a.kernel, res, claims, notes, a.json, a.out)
+        rc = show_symbol_check(a.kernel, res, claims, notes, a.json, a.out,
+                               tag=a.tag)
         return rc
 
     # ---------------- 无符号作用域的普通诊断（旧行为，保留）
