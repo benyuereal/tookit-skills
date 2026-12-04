@@ -123,7 +123,8 @@ def implementable_variants(card: Path) -> set:
     三条来源都要认（踩过：只认 VARIANTS 会把 op-fused-add-rmsnorm 的
     `fa-rms-mr2` 当不存在，因为它在 HIP_VARIANTS 里）：
       * `_common.VARIANTS`            —— 常规变体
-      * `_common.HIP_VARIANTS`        —— 手写 HIP，按 so 文件名登记
+      * `_common.HIP_VARIANTS`        —— 手写 HIP；**要求 `<卡>/kernels/<so>` 存在**
+                                          （只登记不实现不算能跑）
       * `runs/forged/*.py`            —— 现场生成的变体
     """
     common = card / "_common.py"
@@ -135,9 +136,20 @@ def implementable_variants(card: Path) -> set:
             got |= {x.strip().strip("'\"") for x in m.group(1).split(",") if x.strip()}
         # 不收尾匹配「\n}」：单行字典会漏（实测测试夹具就是单行）。
         # 字典值里不含 }，所以第一个 } 就是收尾。
+        #
+        # ★ 2026-12-04 修：**HIP_VARIANTS 的键只是登记，不是实现**。
+        # `_common.py` 自己的注释就写着「注册 ≠ 实现：kernels/<so> 不存在时
+        # 引擎认为还没实现」。原来这里把键直接算成「能跑」，于是 `next` 打
+        # 「✓ 变体 'silu-vec4' 已实现」，`run` 里 ab.py 却报
+        # 「未知变体 'silu-vec4'（可选 ref-heavy）」—— 又一次自检与门禁不一致。
+        # 判据：`<卡>/kernels/<so>` 存在才算实现。
         m2 = re.search(r"^HIP_VARIANTS\s*=\s*\{(.*?)\}", src, re.M | re.S)
         if m2:
-            got |= set(re.findall(r'"([^"]+)"\s*:', m2.group(1)))
+            kernels = card / "kernels"
+            for name, so in re.findall(
+                    r'"([^"]+)"\s*:\s*\(\s*"([^"]+)"', m2.group(1)):
+                if (kernels / so).is_file():
+                    got.add(name)
     forged = card / "runs" / "forged"
     if forged.is_dir():
         got |= {p.stem for p in forged.glob("*.py")}

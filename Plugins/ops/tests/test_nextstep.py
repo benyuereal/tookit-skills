@@ -74,7 +74,14 @@ def make_card(tmp_path, *, variants=("ref-heavy",), candidates=(),
     card.mkdir()
     src = "VARIANTS = (%s)\n" % ", ".join('"%s"' % v for v in variants)
     if hip:
-        src += "HIP_VARIANTS = {%s}\n" % ", ".join('"%s": ("x.so", "f")' % v for v in hip)
+        # 每个 HIP 变体配一个**真实存在的** .so：`implementable_variants` 判
+        # 「能跑」要求 `<卡>/kernels/<so>` 在（2026-12-04 修：只登记不算实现，
+        # 原来夹具只写 `_common.py` 不造 .so，模拟的是一个跑不起来的状态）。
+        entries = ['"%s": ("%s.so", "f")' % (v, v) for v in hip]
+        src += "HIP_VARIANTS = {%s}\n" % ", ".join(entries)
+        (card / "kernels").mkdir(exist_ok=True)
+        for v in hip:
+            _write(card / "kernels" / ("%s.so" % v), "")
     src += "\ndef get_runner(name, **kw):\n    return lambda *a, **k: None\n"
     _write(card / "_common.py", src)
     # preflight 会检查 bench/ab.py 是否存在（3234226 之后）；夹具必须带上它，

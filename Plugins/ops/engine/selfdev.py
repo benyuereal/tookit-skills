@@ -657,7 +657,27 @@ def derive_forge_disciplines(cand) -> dict:
     真出现了说明 forge 有问题，直接拒绝（返回 error）而不是自动补。
     """
     if not _is_forge(cand):
-        return {}
+        # ★ 2026-12-04 扩：**手工候选也能派生**（业主：新卡不该靠人补四个字段）。
+        #
+        # 原来只给 forge 候选补，于是人写的候选（vec4-single-pass、lds-tile…）
+        # 每一条都要手填 —— 而其中三项本来就能从候选自身的登记信息推出来。
+        # 保持同样的三条约束（`_auto: true` + `verdict` 只能是 unknown +
+        # 不进 knowledge），只是把覆盖面放大：**派生的是形态，不是判断**。
+        #
+        # fusion 仍然不派生：它的成本账依赖「融了哪几个 kernel、省几趟 HBM」，
+        # 那必须人算，机器编一个不核算的账比缺账更坏。
+        if _is_fusion(cand):
+            return {}
+        # **声称要拿收益的候选不许派生**：`purpose` 不是 calibration 时，这条
+        # 候选就是在说「我能更快」—— 那就必须有人算过账（saves/adds/fits）
+        # 才准跑。机器编一份不核算的账，比缺账更坏（`test_discipline_gates`
+        # 的反面对照正是在守这条：删掉 direction 后三门必须开火）。
+        #
+        # 只有「没声称收益」的候选才派生：calibration / 无 purpose 的登记占位。
+        purpose = str(cand.get("purpose") or "").strip().lower()
+        if purpose and purpose not in ("calibration",):
+            return {}
+        return _derive_generic_disciplines(cand)
     if _is_fusion(cand):
         return {"error": "forge 生成了 fusion 类候选 %r —— 超参扫描不可能产生融合类，"
                          "forge 有问题；拒绝自动派生纪律字段" % cand.get("id")}
@@ -680,6 +700,57 @@ def derive_forge_disciplines(cand) -> dict:
         "expected_evidence": "K 组并排、expect=0%（未实测）",
         "precise_target_evidence": "同一批 runs/loop 记录里各变体的 cand_ms 并排列"
                                    "（base 只测一次，同口径可比）",
+        "_derived": ["cost_account", "change_scope", "expected_evidence",
+                     "precise_target_evidence"],
+    }
+
+
+def _derive_generic_disciplines(cand) -> dict:
+    """手工候选的纪律字段派生：**只写形态，不下判断**。
+
+    能派生的三样，全部来自候选自己已登记的字段：
+      · `change_scope` ← 候选的 means / hypothesis / direction；
+      · `expected_evidence` / `precise_target_evidence` ← 指向 runs/loop 的可核字段；
+      · `cost_account` 的 saves/adds/fits ← 只照抄候选声明的改动形态。
+
+    `verdict` **恒为 unknown**：机器不知道这个改动划不划算，那要人/agent
+    实测或推算后才能改成 net_positive / neutral / net_negative。
+    这是 `selfdev` 的 `_auto` 规矩（见 `derive_forge_disciplines` 的三条约束）。
+    """
+    cid = str(cand.get("id") or "")
+    # `change_scope` 的判据是「**只认分号/显式列表**为多改动」——那是给
+    # 人写的短句定的规格。而 `means` / `hypothesis` 是散文，里面出现分号
+    # 只是标点（实测 vec4-single-pass 的 means 有「…减半；尾部…」被判 2 个改动）。
+    #
+    # 所以派生时**不抄散文**：自己合成一句「只改 <id> 这一处」，
+    # 把散文放进 cost_account.saves 供人阅读。人真要拆多改动，就显式写
+    # `change_scope: [a, b]` 或 `"a; b"` —— 那时不做派生（字段已存在）。
+    existing = str(cand.get("change_scope") or "").strip()
+    if existing:
+        scope = existing
+    else:
+        # **绝不带散文片段**：散文里任何一个分号都会被判成分隔符（判据是业主定的
+        # 「只认分号/显式列表」）。派生只声明「这是单方向改动」，具体改什么
+        # 在 cost_account.saves 里给人读 —— 两个字段的读者不同，不该互相污染。
+        scope = "单方向改动：候选 %s（实施时收窄到一处）" % (cid or "?")
+    expect = str(cand.get("expect") or "").strip()
+    return {
+        "cost_account": {
+            "saves": "（未核算）本方向的收益形态：%s" % scope,
+            "adds": "（未核算）预期新增开销：见 change_scope",
+            "fits": "（未核算）资源是否放得下：未验",
+            "verdict": "unknown",
+            "basis": ("派生（_auto）：只描述候选登记里写明的改动形态，"
+                      "未做任何流量/资源核算"),
+            "_auto": True,
+        },
+        "change_scope": scope,
+        "expected_evidence": (
+            "（未实测）runs/loop 里 tag=%s 的 cand_ms%s" %
+            (cid, ("（候选声明 expect=%s）" % expect) if expect else "")),
+        "precise_target_evidence": (
+            "runs/loop/*.jsonl 里 tag=%s 的 cand_ms 与 base_ms 两列，"
+            "且同一行 sig=true / acc_ok=true" % cid),
         "_derived": ["cost_account", "change_scope", "expected_evidence",
                      "precise_target_evidence"],
     }
