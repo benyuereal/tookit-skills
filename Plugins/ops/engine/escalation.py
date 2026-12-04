@@ -1382,7 +1382,10 @@ def _route_level(card, doc=None, recs=None) -> dict:
     # P0/P1/P3/P4 的 14 条候选一条没跑过。
     stats = level_stats(doc, recs)
     res["level_stats"] = stats
-    _dyn, _dyn_why = _dynamic_level(doc, recs, stats, chain)
+    # ★ 只在**有账本数据**时启用数据驱动选层：没有数据的卡（新卡/纯夹具）
+    #   必须退化成原来的「按瓶颈相邻性回退」语义，否则会破坏
+    #   `test_level_routing` 的相邻性契约（rexs=[] 时 P2 池空应回 P1，不是硬挑 P0）。
+    _dyn, _dyn_why = _dynamic_level(doc, recs, stats, chain) if recs else (None, "")
     if _dyn:
         res["level"] = _dyn
         res["dynamic"] = True
