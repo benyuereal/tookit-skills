@@ -44,7 +44,7 @@
 | 查「这个操作以前谁做过」 | `scripts/atlas_query.py` / `scripts/recall.py` | 图谱查询 / 跨卡检索 |
 | 算分：深度/覆盖/质量 | `scripts/scorecard.py` / `scripts/depth.py` | 三维可机检 |
 
-## 四、全量清单（按角色分组，共 137 个文件）
+## 四、全量清单（按角色分组，共 138 个文件）
 
 ### ① 驱动一次优化（入口）
 
@@ -227,6 +227,7 @@
 | `scripts/gen_level_candidates.py` | 按 P1/P2/P3/P4 层级从 surfaces.yaml 生成候选 |
 | `Plugins/ops/engine/escalation.py` | P 层与实现语言的强制晋升规则（硬标准 E1-E7 + 强制门） |
 | `Plugins/ops/skills/op-hip-compile/references/build-recipes.md` | HIP/CUDA 编译配方（含 hbird-gemm 高端 flag） |
+| `Plugins/ops/engine/opt_matrix.py` | 传统优化手段阶梯 P0-P3 的可执行决策矩阵（打满即停 + 海光 P2 跳过） |
 
 ---
 

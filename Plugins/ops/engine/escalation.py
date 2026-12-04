@@ -581,6 +581,68 @@ def is_high_perf_op(card) -> tuple:
     return contains_gemm(card)
 
 
+_LANG_PROBE_CACHE: dict = {}
+
+
+def probe_language(lang: str) -> tuple:
+    """探测某语言档在**当前进程环境下**是否可用。返回 `(ok, reason)`。
+
+    为什么要这个：门禁要求 agent 换到某档，如果那档在本机物理不可用
+    （缺库 / 无权限 / 没装），门禁就变成死阻塞。实测：真臂被要求
+    `language >= tilelang`，而 `tilelang` 目录不可读 → 直接卡死。
+
+    探测是**只读**的（import / which），结果缓存（同一进程内不变）。
+    """
+    import shutil as _sh
+    lang = normalize_language(lang)
+    if lang in _LANG_PROBE_CACHE:
+        return _LANG_PROBE_CACHE[lang]
+
+    ok, why = False, ""
+    try:
+        if lang == "triton":
+            import triton                                   # noqa: F401
+            ok, why = True, "triton 可导入"
+        elif lang == "tilelang":
+            import tilelang                                 # noqa: F401
+            ok, why = True, "tilelang 可导入"
+        elif lang == "hip":
+            hipcc = _sh.which("hipcc") or (
+                "/opt/dtk/bin/hipcc" if Path("/opt/dtk/bin/hipcc").exists() else "")
+            ok, why = (bool(hipcc), "hipcc: %s" % (hipcc or "未找到"))
+        elif lang == "asm":
+            ok, why = probe_language("hip")     # 汇编走 hipcc 的 .s 输入
+            why = "asm 依赖 " + why
+        else:
+            ok, why = True, "未知档按可用处理"   # triton 默认
+    except Exception as e:                                  # noqa: BLE001
+        ok, why = False, "%s: %s" % (type(e).__name__, str(e)[:120])
+    _LANG_PROBE_CACHE[lang] = (ok, why)
+    return ok, why
+
+
+def available_languages() -> dict:
+    """各档可用性 {lang: (ok, reason)}。"""
+    return {l: probe_language(l) for l in LANG_ORDER}
+
+
+def _step_up_available(lang: str) -> tuple:
+    """从 lang 起往上找**第一个可用**的档。返回 `(lang, note)`。
+
+    都不可用 → 返回 `("triton", note)`（triton 是底线，理论必装）。
+    """
+    i = LANG_ORDER.index(normalize_language(lang))
+    skipped = []
+    for j in range(i, len(LANG_ORDER)):
+        cand = LANG_ORDER[j]
+        ok, why = probe_language(cand)
+        if ok:
+            note = ("；已跳过不可用档：%s" % ", ".join(skipped)) if skipped else ""
+            return cand, note
+        skipped.append("%s(%s)" % (cand, why))
+    return "triton", "；所有更高档都不可用：%s" % ", ".join(skipped)
+
+
 def asm_needed(card) -> tuple:
     """**是否真的需要手写汇编**。返回 `(needed, reason)`。
 
@@ -606,6 +668,21 @@ def asm_needed(card) -> tuple:
 
 
 def required_language(card, level: str = "") -> tuple:
+    """对外入口：先算**理想档位**，再按本机可用性校正。
+
+    分两层是刻意的：`_required_language_ideal()` 只表达「方法论上该到哪档」，
+    这里负责「本机实际能不能到」—— 两者分开，才不会被环境问题掩盖方法判断。
+    """
+    lang, why = _required_language_ideal(card, level)
+    real, note = _step_up_available(lang)
+    if real != lang:
+        return real, why + note
+    if not probe_language(real)[0]:
+        return "triton", why + "；该档不可用：%s" % probe_language(real)[1]
+    return lang, why
+
+
+def _required_language_ideal(card, level: str = "") -> tuple:
     """强制晋升后的**最低实现语言**。返回 `(lang, reason)`。
 
     判据顺序（**顺序错了会误伤**）：
@@ -765,13 +842,31 @@ def gate_problems(card, tag: str) -> list:
 
 
 def escalation_report(card) -> dict:
-    """给 nextstep / 报告用的完整晋升状态。"""
+    """给 nextstep / 报告用的完整晋升状态（**含物理触顶**）。"""
     card = Path(card)
     req = required_level(card)
     lang, why = required_language(card, req)
-    return {
+    rep = {
         "required_level": req,
         "required_language": lang,
         "language_reason": why,
         "reasons": escalation_reasons(card),
+        "physical_ceiling": {"blocked": False, "reason": ""},
     }
+    # 物理触顶（传统手段的止损铁律）：触顶后不该再晋级
+    try:
+        import importlib.util as _ilu
+        _p = Path(__file__).resolve().parent / "opt_matrix.py"
+        _sp = _ilu.spec_from_file_location("_opt_matrix_for_esc", str(_p))
+        _om = _ilu.module_from_spec(_sp)
+        _sp.loader.exec_module(_om)
+        _b, _w = _om.ceiling_blocks_escalation(card)
+        rep["physical_ceiling"] = {"blocked": bool(_b), "reason": _w}
+        if _b:
+            # 触顶：不该再要求换语言/晋级（再往上也是白费）
+            rep["required_level"] = ""
+            rep["required_language"] = "triton"
+            rep["language_reason"] = "物理触顶，不再要求换语言"
+    except Exception:                                        # noqa: BLE001
+        pass
+    return rep

@@ -2899,6 +2899,45 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
                           manual_steps=[] if _only_analysis
                                         else _fix_steps(_probs0))
 
+    # ================================================================ ③c-2 物理触顶
+    #
+    # 业主铁律：「打满（85%+，按 M 分档）即停」。触顶后继续调参/晋级都是白费，
+    # 应该收尾（交付/沉淀/stop），而不是再逼 agent 找活干。
+    _om = _load("opt_matrix")
+    if _om is not None:
+        try:
+            _blocked, _why = _om.ceiling_blocks_escalation(card)
+        except Exception:                                    # noqa: BLE001
+            _blocked, _why = False, ""
+        if _blocked:
+            _dv2 = deliverable_state(card)
+            if champ is not None and not _dv2.get("done"):
+                return mk("deliver",
+                          "**已达传统物理极限**：%s。不再调参 —— 先把交付物补齐"
+                          % _why,
+                          _loop_cmd(card, "run", _q(str(champ.get("tag"))),
+                                     "--deliver", "results/bench_std.json",
+                                     "--report", "report.md")
+                          if champ.get("tag") else "",
+                          upstream=[_rel(cid, "roofline.json")],
+                          downstream=[_rel(cid, "results/bench_std.json")],
+                          tag=str(champ.get("tag") or ""), at_ceiling=True)
+            if not knowledge_best(know):
+                return mk("sediment",
+                          "**已达传统物理极限**：%s。没活了可做，把结论沉淀下来"
+                          % _why,
+                          _command("status", loop=_LOOP_PY, card=card),
+                          upstream=[_rel(cid, "runs/loop/*.jsonl")],
+                          downstream=[_rel(cid, "knowledge/best_known.json")],
+                          at_ceiling=True)
+            return mk("stop",
+                      "**已达传统物理极限**：%s。调参、融合、指令级都到头了 —— "
+                      "收工。要继续就换题/换算法族（P4），不是在这层再试"
+                      % _why,
+                      _command("status", loop=_LOOP_PY, card=card),
+                      upstream=[_rel(cid, "roofline.json")],
+                      downstream=[], at_ceiling=True, chain_complete=True)
+
     # ================================================================ ③d 强制晋升
     #
     # 2026-12-04：硬标准命中时**不给选择**。
