@@ -66,28 +66,55 @@ NO_PROGRESS_PCT = 0.5
 
 #: 实现语言序（用于「候选语言 < 要求语言」比较）。
 #:
-#: **HIP 是终点**（业主 2026-12-04：「换到 hip 一般就不需要再继续换了，是最好的语言」）。
-#: 依据：本机是 DCU gfx938 + DTK 工具链（`hipcc` / `/opt/dtk/bin/aicc`）；
-#: CUDA 没有原生运行路径，只能 HIPIFY 转换 —— 换过去是纯搬运、零收益。
-LANG_ORDER = ("triton", "hip")
+#: ```
+#: triton  →  tilelang  →  cuda/hip  →  asm（仅在必要时）
+#: ```
+#:
+#: 业主 2026-12-04 的两句话要一起读：
+#:   ① 「triton - tilelang - cuda/hip - asm（仅在必要的时候）」
+#:   ② 「个别场景**可以直接 hip**，比如说 gemm 等高性能的场景，必须榨干硬件利用率，
+#:      这个晋升**不是串行的**」
+#:
+#: ⇒ 本阶梯是**可达档位排序**，不是「必须逐级走」的状态机：
+#:   · gate 只拒「档位不够」，**不拒跳档**
+#:   · 高性能算子（GEMM/attention/MMA）最低档直接是 hip
+#: · `cuda` 与 `hip` 同一档（本机 DCU gfx938 无 CUDA 原生路径，HIPIFY 纯搬运）
+#: · `asm` 只在编译器被证明做不到时才要求（`asm_needed()`）
+LANG_ORDER = ("triton", "tilelang", "hip", "asm")
 
-#: 终点语言（到了它就只做层/算法层推进，不再要求换语言）。
+#: 常规终点语言：到了 HIP 就不再要求换语言，除非 `asm_needed()` 命中。
 TERMINAL_LANGUAGE = "hip"
 
 #: 语言别名：在本机等价于 hip 的写法。CUDA 代码经 HIPIFY 后就是 HIP，
 #: 既不该被要求「再换一次」，也不该因写 cuda 而受罚。
-LANG_ALIAS = {"cuda": "hip", "rocm": "hip", "hipcc": "hip", "dtk": "hip"}
+LANG_ALIAS = {"cuda": "hip", "rocm": "hip", "hipcc": "hip", "dtk": "hip",
+              "tile-lang": "tilelang", "tl": "tilelang", "tile_lang": "tilelang",
+              "sass": "asm", "isa": "asm", "assembly": "asm", "asm-isa": "asm"}
 
-#: 各类攻击面在 Triton 里的可达性 → 需要的语言（结构性天花板）。
-CLASS_LANG = {
-    "pipeline": "hip",
-    "layout": "hip",
-    "residency": "hip",
+#: 各类攻击面的**最低语言档**（floor，不是必须逐级走到的点）。
+#:
+#: | class | 最低档 | 为什么 |
+#: |---|---|---|
+#: | memory-path / tier | triton | 访存路径 Triton 能表达 |
+#: | pipeline / layout / residency | **tilelang** | 需要显式 layout / pipeline / 常驻控制 |
+#: | isa-policy / precision | **hip** | 指令选择 / fp8 细粒度缩放，tilelang 表达不了 |
+CLASS_MIN_LANG = {
+    "pipeline": "tilelang",
+    "layout": "tilelang",
+    "residency": "tilelang",
     "isa-policy": "hip",
     "precision": "hip",
     "memory-path": "triton",
     "tier": "triton",
 }
+
+#: **高性能场景**：必须榨干硬件利用率，语言最低档直接是 `hip`
+#: （业主 2026-12-04：「个别场景可以直接 hip，比如说 gemm 等高性能的场景」）。
+#:
+#: 判据只看**算子类别**（卡名/op 字段），不做性能推断：
+#: GEMM / 矩阵乘 / attention / MMA 这类算子的天花板在 Triton/tilelang 表达力之外。
+HIGH_PERF_OP_TOKENS = ("gemm", "matmul", "mm", "attn", "attention", "mma",
+                       "flash", "conv", "fmoe", "grouped-gemm")
 
 #: 简单逐元素算子：Triton 足够，**不换语言**（换语言没有收益，是纯浪费）。
 ELEMENTWISE_OPS = ("silu", "mul", "add", "rmsnorm", "norm", "gated-add",
@@ -468,6 +495,60 @@ def _is_elementwise(card) -> bool:
     return any(op in name for op in ELEMENTWISE_OPS)
 
 
+def is_high_perf_op(card) -> tuple:
+    """是不是「必须榨干硬件」的高性能算子（GEMM/attention/MMA 类）。
+
+    返回 `(bool, 命中的 token)`。判据只看**算子类别**，不看性能数字（不推断）。
+    """
+    card = Path(card)
+    name = card.name.lower()
+    op = ""
+    try:
+        doc = _load_candidates(card)
+        op = str(doc.get("op") or "").lower()
+    except Exception:                                        # noqa: BLE001
+        op = ""
+    import re as _re
+    blob = name + " " + op
+    for tok in HIGH_PERF_OP_TOKENS:
+        # 短 token（mm/mma/conv/attn）必须按词边界匹配，否则 "common"/"recommend"
+        # 也会命中 —— 用 `[a-z]` 作边界（卡名是 `op-gemm-fp8` 这种连字符风格）。
+        if len(tok) <= 4:
+            if _re.search(r"(?<![a-z])%s(?![a-z])" % _re.escape(tok), blob):
+                return True, tok
+        elif tok in blob:
+            return True, tok
+    # roofline 明确 compute-bound 也算高性能场景
+    roof = _load_roofline(card)
+    if str(roof.get("bound") or "").lower() == "compute":
+        return True, "bound=compute"
+    return False, ""
+
+
+def asm_needed(card) -> tuple:
+    """**是否真的需要手写汇编**。返回 `(needed, reason)`。
+
+    「必要」= 编译器被证明做不到，且已经在 ISA 层：
+      ① E5：候选声称 `isa_expect`，但 SASS 里没有该指令（编译器没产出）
+      ② E7：SASS 热循环里仍有 `s_cbranch`（分支未特化）
+
+    且当前最低可做层已到 **P3**（ISA 层）—— 早于此谈汇编是过早优化。
+
+    **E2/E3 不触发 asm**：barrier/流水、LDS/寄存器在 HIP 里用
+    `__builtin_amdgcn_*` / inline asm / 手排流水就能控制，不需要整段汇编。
+    """
+    card = Path(card)
+    reasons = escalation_reasons(card)
+    hit = [r for r in reasons if r.startswith(("E5", "E7"))]
+    if not hit:
+        return False, ""
+    lv = _lowest_unfinished_level(card) or required_level(card)
+    if not lv or LEVEL_ORDER.index(lv) < LEVEL_ORDER.index("P3"):
+        return False, ""
+    return True, ("%s ⇒ 编译器在 ISA 层做不到（HIP 已到顶），才考虑手写汇编"
+                  % hit[0])
+
+
 def required_language(card, level: str = "") -> tuple:
     """强制晋升后的**最低实现语言**。返回 `(lang, reason)`。
 
@@ -484,19 +565,44 @@ def required_language(card, level: str = "") -> tuple:
         return ("triton",
                 "普通逐元素算子：Triton 完全够用，换语言没有结构性收益 —— "
                 "该换方向/算法（或换 precision 路径），不是换语言")
-    reasons = escalation_reasons(card)
-    hard = [r for r in reasons if r.startswith(("E2", "E3", "E7"))]
-    if hard:
-        return "hip", "%s ⇒ Triton 有结构性天花板，必须换 HIP/CUDA 原生实现" % hard[0]
+    # ② 汇编「必要」判定（E5/E7 + 已在 ISA 层）—— 最高优先
+    _need_asm, _asm_why = asm_needed(card)
+    if _need_asm:
+        return "asm", _asm_why
+
+    # ③ **高性能算子：最低档直接 hip，不走 triton/tilelang**
+    #    业主：「个别场景可以直接 hip，比如说 gemm 等高性能的场景，
+    #    必须榨干硬件利用率」。GEMM 的天花板在 DSL 表达力之外，
+    #    先走 triton 只是浪费轮次。
+    _hp, _hp_tok = is_high_perf_op(card)
+    if _hp:
+        return "hip", ("高性能算子（%s）：必须榨干硬件利用率 —— "
+                       "语言最低档直接是 hip，不必先走 triton/tilelang"
+                       % _hp_tok)
 
     recs = _load_records(card)
     doc = _load_candidates(card)
     lv = level or required_level(card)
     clss = _tried_classes(recs, doc, lv) if lv else set()
+
+    # ④ 结构性天花板 → 给出**该类的最低档**（floor）。
+    #    **不要求串行**：agent 可以直接上更高档，gate 只拒「档位不够」。
+    reasons = escalation_reasons(card)
+    _hard = [r for r in reasons if r.startswith(("E2", "E3", "E7"))]
+    if _hard:
+        _min = "triton"
+        for cls in (sorted(clss) or ["pipeline"]):
+            ml = CLASS_MIN_LANG.get(cls, "triton")
+            if LANG_ORDER.index(ml) > LANG_ORDER.index(_min):
+                _min = ml
+        return _min, ("%s ⇒ Triton 有结构性天花板；这一类的最低语言档是 %s"
+                      "（**可以直接上更高档，不要求逐级**）" % (_hard[0], _min))
+
     for cls in sorted(clss):
-        if CLASS_LANG.get(cls) == "hip":
-            return "hip", ("%s 层的已试候选属于 class=%s —— Triton 控制不了该维度，"
-                           "必须换 HIP/CUDA 原生实现" % (lv or "当前", cls))
+        ml = CLASS_MIN_LANG.get(cls)
+        if ml and LANG_ORDER.index(ml) > LANG_ORDER.index("triton"):
+            return ml, ("%s 层的已试候选属于 class=%s —— Triton 控制不了该维度，"
+                        "最低要 %s（可直接上更高档）" % (lv or "当前", cls, ml))
 
     # 所有有候选的层都走完 → 调参到头，必须换实现形态（语言是其中一种）
     doc2 = _load_candidates(card)
@@ -579,9 +685,11 @@ def gate_problems(card, tag: str) -> list:
     cur = normalize_language(cand.get("language"))
     if lang_rank(lang) > lang_rank(cur):
         probs.append(
-            "强制换语言：候选 %s 的语言是 %r，但该层要求 %r（%s）。"
-            "在候选里声明 `language: %s` 并交付对应 HIP/CUDA 实现"
-            % (tag, cur or "triton(默认)", lang, why, lang))
+            "强制换语言：候选 %s 的语言是 %r，最低要求 %r（%s）。"
+            "在候选里声明 `language: %s`（或更高档 %s）并交付对应实现 —— "
+            "**可以直接跳档，不要求逐级**"
+            % (tag, cur or "triton(默认)", lang, why, lang,
+               "/".join(LANG_ORDER[LANG_ORDER.index(lang) + 1:]) or lang))
     return probs
 
 

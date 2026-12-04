@@ -111,25 +111,36 @@ python3 -I scripts/isa_probe.py kernels/<name>.so --json
 
 ⇒ 这些类上「同层已判走完」= **必须换 HIP 原生实现**。
 
-### HIP 是**终点语言**（业主 2026-12-04）
-
-> 「换到 hip 语言 一般就不需要再继续换了，这个是最好的语言。」
-
-依据（本机事实）：
-- 硬件是 DCU **gfx938**，工具链是 DTK（`hipcc` / `/opt/dtk/bin/aicc`）
-- **CUDA 没有原生运行路径**，只能 HIPIFY 转换 → 换到 CUDA 是纯搬运、**零收益**
-
-所以语言阶梯只有两档：
+### 语言阶梯（四档，**非串行**）
 
 ```
-triton  →  hip        （HIP 封顶，不再往上换）
+triton  →  tilelang  →  cuda/hip  →  asm（仅在必要时）
 ```
 
-- `LANG_ORDER = ("triton", "hip")`，`TERMINAL_LANGUAGE = "hip"`
-- 写 `cuda` / `rocm` / `hipcc` 一律**归一成 `hip`**（`normalize_language`）——
-  既不会被要求「再换一次」，也不会因写法受罚
-- `required_language` **永远不返回 cuda**
-- 到了 HIP 之后，继续推进的手段是**换层 / 换算法**，不是换语言
+业主 2026-12-04 的两句话要一起读：
+
+> ① 「triton - tilelang - cuda/hip - asm（仅在必要的时候）」
+> ② 「个别场景**可以直接 hip**，比如说 gemm 等高性能的场景，必须榨干硬件利用率，
+>   这个晋升**不是串行的**」
+
+| 档 | 语言 | 能控制什么 | 什么时候用 |
+|---|---|---|---|
+| 0 | `triton` | 高层 DSL，编译器全排 | 默认；memory-path / tier 类够用 |
+| 1 | `tilelang` | 中间层：显式 layout / pipeline / swizzle | pipeline / layout / residency 类撞顶 |
+| 2 | `cuda` / `hip` | 原生：barrier / 寄存器 / 指令 / fp8 全控 | tilelang 也撞顶；isa-policy / precision；**高性能算子直上** |
+| 3 | `asm` | 手写汇编 | **仅当编译器被证明做不到**（E5/E7 + 已在 P3）|
+
+**关键语义**
+
+- `LANG_ORDER = ("triton", "tilelang", "hip", "asm")` 是**可达档位排序**，
+  **不是「必须逐级走」的状态机**
+- gate **只拒「档位不够」，不拒跳档** —— 直接声明 `language: hip`/`asm` 永远放行
+- **高性能算子（GEMM / matmul / attention / MMA）最低档直接是 `hip`**
+  （`is_high_perf_op()`）：这类算子的天花板在 DSL 表达力之外，先走 triton 只是浪费轮次
+- `cuda` 与 `hip` **同一档**：本机 DCU gfx938 无 CUDA 原生路径（HIPIFY 纯搬运），
+  `normalize_language` 把 cuda 归一成 hip —— 不构成一次「换语言」
+- `asm` 只在 E5（声称指令 SASS 里没有）/ E7（热循环仍有分支）**且已到 P3** 时要求
+- 到了 HIP 之后，继续推进的手段是**换层 / 换算法**（或必要时 asm），不是换语言
 
 ### 逐元素豁免（判据顺序很关键）
 
@@ -158,7 +169,7 @@ triton  →  hip        （HIP 封顶，不再往上换）
 | 门 | 判据 | 拒绝信息 |
 |---|---|---|
 | **层晋升门** | 候选层 < `required_level` | 强制晋升：… 已走完的层不许再跑 |
-| **语言门** | 候选语言 < `required_language`（`triton < hip`，**HIP 封顶**）| 强制换语言：… 声明 `language: hip` 并交付实现 |
+| **语言门** | 候选语言 < `required_language`（`triton < tilelang < hip < asm`）| 强制换语言：… **可以直接跳档，不要求逐级** |
 | **跳级门** | 候选层 > 最低未走完层，且低层还有未试候选 | 跳级未授权：先做 P0，或写 `skip_level_reason` |
 
 ### 跳级门为什么要存在

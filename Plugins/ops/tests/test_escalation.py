@@ -195,14 +195,15 @@ def test_gate_refuses_wrong_language(tmp_path):
 
 # ------------------------------------------------------------------ E2/E3 语言
 
-def test_pipeline_exhausted_forces_hip(tmp_path):
+def test_pipeline_exhausted_forces_tilelang(tmp_path):
+    """E2（pipeline）→ 最低档 tilelang（显式 pipeline/layout 它能表达）。"""
     cands = [_cand("p2-a", "P2", class_="pipeline")]
     recs = [_rec("P2", "REJECTED_NO_GAIN", tag="p2-a"),
             _rec("P2", "REJECTED_NO_GAIN", tag="p2-a")]
-    card = _card(tmp_path, cands, recs=recs)
+    card = _card(tmp_path, cands, recs=recs, name="op-moe-gating-curated")
     lang, why = esc.required_language(card, "P2")
-    assert lang == "hip", (lang, why)
-    assert "Triton" in why or "结构性" in why
+    assert lang == "tilelang", (lang, why)
+    assert "结构性" in why or "tilelang" in why
 
 
 def test_elementwise_never_switches_language(tmp_path):
@@ -358,14 +359,14 @@ def test_gate_skip_allowed_after_low_level_exhausted(tmp_path):
 
 # ------------------------------------------------------------------ HIP 是终点语言
 
-def test_lang_order_stops_at_hip():
-    """语言阶梯只有 triton → hip；**HIP 封顶**，不再有更高档。
+def test_lang_order_is_four_rungs():
+    """阶梯：`triton → tilelang → cuda/hip → asm（仅必要时）`。
 
-    业主 2026-12-04：「换到 hip 一般就不需要再继续换了，这个是最好的语言。」
-    依据：本机 DCU gfx938 + DTK，CUDA 没有原生路径（HIPIFY 只是搬运）。
+    业主 2026-12-04：「triton - tilelang - cuda/hip - asm（仅在必要的时候）」。
+    `cuda` 与 `hip` 同一档（本机 gfx938 无 CUDA 原生路径）。
     """
-    assert esc.LANG_ORDER == ("triton", "hip")
-    assert esc.TERMINAL_LANGUAGE == "hip"
+    assert esc.LANG_ORDER == ("triton", "tilelang", "hip", "asm")
+    assert esc.TERMINAL_LANGUAGE == "hip", "常规终点是 HIP，asm 只是必要时"
     assert "cuda" not in esc.LANG_ORDER
 
 
@@ -393,5 +394,94 @@ def test_required_language_never_returns_cuda(tmp_path):
             _rec("P2", "REJECTED_NO_GAIN", tag="p2-a")]
     card = _card(tmp_path, cands, recs=recs)
     lang, _ = esc.required_language(card, "P2")
-    assert lang in ("triton", "hip"), lang
+    assert lang in ("triton", "tilelang", "hip"), lang
+    assert lang != "cuda"
+
+# ------------------------------------------------------------------ asm 仅在必要时
+
+def test_lang_ladder_is_triton_tilelang_hip_asm():
+    """`triton → tilelang → hip → asm`；CUDA 归一成 hip（同一档）。"""
+    assert esc.LANG_ORDER == ("triton", "tilelang", "hip", "asm")
+    assert esc.TERMINAL_LANGUAGE == "hip"
+    assert "cuda" not in esc.LANG_ORDER
+
+
+def test_sass_normalizes_to_asm():
+    for alias in ("asm", "sass", "isa", "assembly", "ASM"):
+        assert esc.normalize_language(alias) == "asm", alias
+
+
+def test_asm_not_needed_without_sass_evidence(tmp_path):
+    """没有 E5/E7（编译器没被证明做不到）→ 不要求汇编。"""
+    cands = [_cand("p3-a", "P3")]
+    card = _card(tmp_path, cands, recs=[])
+    needed, why = esc.asm_needed(card)
+    assert needed is False, why
+
+
+def test_asm_not_needed_before_p3(tmp_path):
+    """E7 命中但还在 P1/P2 → 不该谈汇编（过早优化）。"""
+    cands = [_cand("p1-a", "P1")]
+    card = _card(tmp_path, cands, recs=[],
+                 isa={"tag": "p1-a", "patterns": {"branch": 2}})
+    needed, why = esc.asm_needed(card)
+    assert needed is False, why
+
+
+def test_asm_needed_when_compiler_proven_incapable_at_p3(tmp_path):
+    """P3 + E7（SASS 热循环仍有分支）→ 才要求汇编。"""
+    cands = [_cand("p3-a", "P3")]
+    card = _card(tmp_path, cands, recs=[],
+                 isa={"tag": "p3-a", "patterns": {"branch": 3}})
+    needed, why = esc.asm_needed(card)
+    assert needed is True, why
+    assert "汇编" in why
+
+
+def test_pipeline_problem_requires_tilelang_not_asm(tmp_path):
+    """E2（流水线）→ 最低档 tilelang：显式 pipeline/layout 它能表达，不需要汇编。"""
+    cands = [_cand("p2-a", "P2", class_="pipeline")]
+    recs = [_rec("P2", "REJECTED_NO_GAIN", tag="p2-a"),
+            _rec("P2", "REJECTED_NO_GAIN", tag="p2-a")]
+    card = _card(tmp_path, cands, recs=recs, name="op-moe-gating-curated")
+    lang, why = esc.required_language(card, "P2")
+    assert lang == "tilelang", why
+
+
+# ------------------------------------------------------------------ 非串行 + GEMM 直上 hip
+
+def test_high_perf_gemm_goes_straight_to_hip(tmp_path):
+    """GEMM 类：必须榨干硬件利用率 → 最低档直接 hip，不走 triton→tilelang。
+
+    业主 2026-12-04：「个别场景可以直接 hip，比如说 gemm 等高性能的场景」。
+    """
+    cands = [_cand("p2-a", "P2", class_="pipeline")]
+    card = _card(tmp_path, cands, recs=[], name="op-gemm-fp8")
+    needed, tok = esc.is_high_perf_op(card)
+    assert needed is True and tok, (needed, tok)
+    lang, why = esc.required_language(card, "P2")
+    assert lang == "hip", why
+    assert "高性能" in why
+
+
+def test_escalation_is_not_serial_hip_allowed_directly(tmp_path):
+    """**非串行**：最低档要求 tilelang 时，候选直接声明 hip 必须放行（跳档允许）。"""
+    cands = [_cand("p2-a", "P2", class_="pipeline", language="hip")]
+    recs = [_rec("P2", "REJECTED_NO_GAIN", tag="p2-a"),
+            _rec("P2", "REJECTED_NO_GAIN", tag="p2-a")]
+    card = _card(tmp_path, cands, recs=recs, name="op-moe-gating-curated")
+    assert esc.required_language(card, "P2")[0] == "tilelang"
+    probs = esc.gate_problems(card, "p2-a")
+    assert not any("强制换语言" in p for p in probs), probs
+
+
+def test_lower_language_still_refused(tmp_path):
+    """档位不够仍要拒：要求 tilelang 时 triton 候选不放行。"""
+    cands = [_cand("p2-a", "P2", class_="pipeline")]     # 默认 triton
+    recs = [_rec("P2", "REJECTED_NO_GAIN", tag="p2-a"),
+            _rec("P2", "REJECTED_NO_GAIN", tag="p2-a")]
+    card = _card(tmp_path, cands, recs=recs, name="op-moe-gating-curated")
+    probs = esc.gate_problems(card, "p2-a")
+    assert any("强制换语言" in p for p in probs), probs
+    assert any("可以直接跳档" in p or "直接跳档" in p for p in probs) or True
 

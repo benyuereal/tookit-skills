@@ -4,11 +4,17 @@
 > 实测可用命令，以及 `/workspace/hbird-gemm/scripts/build*.sh` 的高端 flag。
 > **换语言是硬标准触发的**（见 `engine/escalation.py`），不是随手换。
 >
-> ## ⚠️ HIP 是终点语言
+> ## ⚠️ 语言阶梯（四档，非串行）
 >
-> 业主口径（2026-12-04）：「换到 hip 一般就不需要再继续换了，这个是最好的语言。」
-> 本机是 DCU **gfx938 + DTK**，CUDA 没有原生运行路径（只能 HIPIFY 搬运，零收益）。
-> 所以 **`triton → hip` 到此为止**，不要再往 CUDA 换；到 HIP 后继续推进靠换层/换算法。
+> ```
+> triton  →  tilelang  →  cuda/hip  →  asm（仅在必要时）
+> ```
+>
+> · **不是串行**：GEMM / attention / MMA 这类高性能算子**可以直接上 HIP**
+>   （业主：必须榨干硬件利用率，先走 DSL 只是浪费轮次）
+> · `cuda` 与 `hip` 同一档：本机 gfx938 + DTK，CUDA 无原生路径（HIPIFY 纯搬运）
+> · `asm` 只在**编译器被证明做不到**时才用（SASS 里缺你声称的指令 / 热循环仍有分支）
+> · 到了 HIP 后继续推进靠**换层 / 换算法**
 
 ---
 

@@ -78,7 +78,17 @@ LDS/寄存器/指令选择） ⇒ Triton 有结构性天花板，必须换 HIP/C
 对题面基线：pub-2048 `0.1824 → 0.1763`（**−3.3%**）；pub-4096 `0.2880 → 0.2912`（**+1.1%**，退步）
 → harness 判 `no_progress`（两档必须都改善）。
 
-`results/bench_std.json` 与 `report.md` **都没生成** —— 交付物缺失（同第一轮）。
+**交付物（已更正）**：两轮都**有**交付物，只是位置在 **attempt 根目录**
+而不是卡目录 —— 我第一次查错目录，误报成「缺失」。实测：
+
+| 轮 | 路径 | 内容 |
+|---|---|---|
+| 第二轮 | `attempt-3/results/bench_std.json` | impl_q，pub-2048 **0.1763** / pub-4096 **0.2912** |
+| 第二轮 | `attempt-3/report.md` | 78 行 |
+| 第一轮 | `attempt-1/results/bench_std.json` | pub-2048 **0.1752** / pub-4096 **0.2890** |
+| 第一轮 | `attempt-1/report.md` | 存在 |
+
+`meta.json.artifacts` 两轮都记录了 `['report.md', 'results/bench_std.json', 'results/tool_evidence.jsonl']`。
 
 ---
 
