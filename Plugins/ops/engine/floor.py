@@ -108,6 +108,23 @@ DERIVE_MODEL = {
     "mqa-logits": "mqa_logits",
     "gemm-bf16": "matmul",
     "gemm-fp8": "matmul",
+    # ★ 2026-12-04 补：MoE 整层（含 grouped MoE GEMM）。
+    #
+    # 缺它时 `explore` 直接出不了题，报
+    #   「contract.yaml 的 op='moe-layer-l1' 没有登记到 derive 模型（不猜）」
+    # → 方向生成环节结构性不可达（实测真臂 attempt-9）。
+    #
+    # `derive.py --list` 里**已经有** `grouped_gemm` 模型（读
+    # `<卡>/roofline_inputs.json` 的逐卡参数），只是这张映射表没登记 ——
+    # 即「能力存在但没接线」，不是「没有这个模型」。
+    # 所以这是补登记，不是编一个差不多对的模型。
+    "moe-layer-l1": "grouped_gemm",
+    "moe-layer-l1-opt": "grouped_gemm",
+    "moe-layer-l1-opt-nofeed": "grouped_gemm",
+    "moe": "grouped_gemm",
+    "grouped-gemm": "grouped_gemm",
+    "moe-grouped-gemm": "grouped_gemm",
+    "moe-grouped-gemm-bf16": "grouped_gemm",
 }
 
 # 语义化名字 → derive.py 的 --xxx 参数。derive.py 的参数名是算子特定的，
@@ -415,7 +432,22 @@ def run_derive(card, shape, timeout=180):
         return None, "shapes.yaml 里没有档位 %r（有：%s）" % (
             shape, ", ".join(sorted(shp)[:8]))
     params = (shp[shape] or {}).get("params") or {}
-    args = [sys.executable, str(DERIVE), model, "--json"]
+    # ★ 2026-12-04 修：**带 `-C <卡>`**，让 derive 能读 `<卡>/roofline_inputs.json`。
+    #
+    # 逐卡参数型模型（`grouped_gemm`）的输入不在 shapes.yaml 的 params 里，
+    # 而在卡内的 `roofline_inputs.json`（derive.py 只有 `-C` 路径会读它）。
+    # 原来只拼 `--s/--h/...` 通用开关，于是 grouped_gemm 直接 rc=1：
+    #   「需要显式参数 ['E','H','I','M','TOPK','route_counts','tile',
+    #     'cu_count','achievable_tf','measured_us']；通用 CLI 未提供这些开关」
+    # 实测后果：`explore` 出不了题 → 方向生成环节结构性不可达。
+    #
+    # 带 `-C` 是无害的：其它模型（sparse_mla/matmul/...）不读这个文件，
+    # 显式开关优先，行为不变。
+    # `--shape` 必须传：derive 的 `-C` 路径按 `shapes[<shape>]` 浅合并参数，
+    # 不传 shape 就只拿到公共 kwargs，`M`/`measured_us` 永远缺（实测 rc=1：
+    # 「missing 2 required positional arguments: 'M' and 'measured_us'」）。
+    args = [sys.executable, str(DERIVE), model, "--json",
+            "-C", str(card), "--shape", str(shape)]
     mapping = DERIVE_ARGS.get(model) or {}
     for k, flag in mapping.items():
         if k in params:
@@ -428,10 +460,19 @@ def run_derive(card, shape, timeout=180):
         return None, ("derive.py rc=%d：%s"
                       % (p.returncode, (p.stderr or p.stdout or "").strip()[:300]))
     import json
+    # ★ 2026-12-04 修：derive 在 `--json` 之后**还会追加一行人读提示**
+    # （`roofline.json 已写出: <path>`），整段 `json.loads` 会报
+    # `Extra data: line N column 1`。实测这条让 explore 永远出不了题。
+    # 改成**只取第一段 JSON**（raw_decode 非贪婪）。
+    text = (p.stdout or "").strip()
+    if not text:
+        return None, "derive.py 没有任何输出"
     try:
-        return json.loads(p.stdout), None
+        obj, _end = json.JSONDecoder().raw_decode(text)
+        return obj, None
     except json.JSONDecodeError as e:
-        return None, "derive.py 输出不是 JSON：%s" % e
+        return None, "derive.py 输出不是 JSON：%s（前 200 字符：%r）" % (
+            e, text[:200])
 
 
 # ------------------------------------------------------------------ 统一入口
@@ -442,8 +483,30 @@ def _from_derive(card, shape):
         return None, why
     t_floor = _num(roof.get("ceiling_us"))
     bound = roof.get("cost_bound") or roof.get("bound")
+    # ★ 2026-12-04 修：derive 的地板是 **`ceiling`（dict，TF 口径）**，不是
+    # `ceiling_us`（µs 口径）。两个 schema 从来没对上，于是 explore/floor
+    # 对**所有** derive 模型都报「没有 ceiling_us」→ 方向生成结构性不可达。
+    #
+    # 换算： µs = flops / (tf × 1e12) × 1e6
+    #   derive 输出里有 `flops`（8.59e9）和
+    #   `ceiling.max_tf_at_current_grid`（90.0），除一下就是 95.4 µs ——
+    #   与卡的 roofline.json 里 `t_floor_us` 一致，说明这个换算是模型的本意。
+    #
+    # 只取 `max_tf_at_current_grid`（当前网格下的上限），**不外推**到
+    # 2 CTA/CU —— derive 自己的 `note` 写着「2 CTA/CU 无实测 ⇒ 不发布上限」。
     if t_floor is None:
-        return None, "derive 输出里没有 ceiling_us（模型没给地板）"
+        _ceil = roof.get("ceiling")
+        _flops = _num(roof.get("flops"))
+        _tf = None
+        if isinstance(_ceil, dict):
+            _tf = _num(_ceil.get("max_tf_at_current_grid"))
+            if bound is None:
+                bound = _ceil.get("kind")
+        if _tf and _flops and _tf > 0:
+            t_floor = _flops / (_tf * 1e12) * 1e6
+    if t_floor is None:
+        return None, ("derive 输出里既没有 ceiling_us，也没有可换算的 "
+                      "ceiling.max_tf_at_current_grid + flops（模型没给地板）")
     f = Floor(source="derive", bound=str(bound or "") or None,
               basis=str(roof.get("ceiling_basis") or "derive 模型地板"),
               geometry=dict(roof.get("geometry") or {}),

@@ -15,7 +15,7 @@ engine 里，三种加载方式就都只需要认识**一个**入口（`main_*`�
 
 ## 为什么 advance 的 main 不在这里
 
-`scripts/advance.py` 的 `run_advance` 读模块级 `SURFACES_PATH`，而测试用
+`scripts/advance.py` 的 `advance` 读模块级 `SURFACES_PATH`，而测试用
 monkeypatch 改的正是那个名字（见 test_advance 的 surfaces_file 夹具）。
 把它搬进 engine 会让补丁静默失效 —— 测试仍然"通过"，但测的东西已经不是
 真实路径了。所以编排骨架留在原文件，只把纯逻辑搬走。
@@ -58,7 +58,11 @@ def explore_report(card, shape=None, limit=5):
                 "skipped": ["shapes.yaml 为空，无档位可选"]}
     sig = probe.collect(card, shape)
     props, skipped = propose.propose(sig)
-    return {"signals": sig, "proposals": props[:limit],
+    # `--json` 要序列化，所以出口转 dict（`signals` 的字段名是**对外契约**，
+    # 与改类型前逐字节一致）。内部仍传 `Signals` 对象给 propose —— 它是类型化
+    # 消费方，用属性访问。
+    return {"signals": sig.to_dict() if hasattr(sig, "to_dict") else sig,
+            "proposals": props[:limit],
             "skipped": skipped + (props[limit:] and ["超出 limit %d，未列出" % limit] or [])}
 
 
