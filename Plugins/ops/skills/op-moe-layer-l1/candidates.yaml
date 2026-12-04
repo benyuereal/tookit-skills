@@ -395,6 +395,7 @@ candidates:
   - 需保证不改变语义；barrier 数下降但单次跨度增大
   cost: M
   source: surfaces.yaml
+  isa_expect: no_barrier_in_inner_loop
 - id: p1-layout-pack
   level: P1
   direction: layout-pack
@@ -415,6 +416,7 @@ candidates:
   - N % vec_width == 0; addr % (vec_width*2) == 0
   cost: M
   source: surfaces.yaml
+  isa_expect: ds_read_b128
 - id: p1-table-miss
   level: P1
   direction: table-miss
@@ -537,6 +539,7 @@ candidates:
   - 'bit-exact: max_abs == 0'
   cost: S
   source: surfaces.yaml
+  isa_expect: ds_bpermute_b32
 - id: p2-slc-policy
   level: P2
   direction: slc-policy
@@ -600,6 +603,7 @@ candidates:
   - N % 8 == 0; addr 16B 对齐
   cost: M
   source: surfaces.yaml
+  isa_expect: ds_read_b128
 - id: p2-mls-path
   level: P2
   direction: mls-path

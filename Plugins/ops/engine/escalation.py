@@ -352,15 +352,19 @@ def sass_unverified_reasons(card) -> list:
     doc = _load_candidates(card)
     ev = load_isa_evidence(card)
     out = []
+    # 只对**跑过**的候选要求证据：没实现的候选没有二进制可反汇编，
+    # 对它喊「SASS 未验证」是无效指控（第一版就这么错的）。
+    measured = {str(r.get("tag")) for r in _load_records(card)}
     for c in (doc.get("candidates") or []):
         if not isinstance(c, dict):
             continue
-        if str(c.get("status") or "pending") != "pending":
-            continue
+        cid = str(c.get("id") or "")
         exp = c.get("isa_expect")
         if not exp:
             continue
-        if str(c.get("id")) in ev:
+        if not (cid in measured or str(c.get("variant") or "") in measured):
+            continue                      # 还没跑过 → 不要求 SASS
+        if cid in ev or str(c.get("variant") or "") in ev:
             continue
         out.append("E5 SASS 未验证：候选 %s 声称 isa_expect=%r，但 runs/isa/ 没有证据"
                    "（声称的指令必须被反汇编证实）"

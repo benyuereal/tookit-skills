@@ -220,11 +220,24 @@ def test_elementwise_never_switches_language(tmp_path):
 # ------------------------------------------------------------------ E5/E6/E7 策略信号
 
 def test_e5_isa_expect_without_evidence(tmp_path):
-    """声称 isa_expect 但 runs/isa 没证据 → SASS 未验证（硬标准）。"""
+    """**跑过**且声称 isa_expect、但 runs/isa 没证据 → SASS 未验证（硬标准）。
+
+    只对跑过的候选生效：没实现的候选没有二进制可反汇编，
+    对它喊「SASS 未验证」是无效指控（第一版就这么错的）。
+    """
+    cands = [_cand("p2-a", "P2", isa_expect="ds_read_b128")]
+    recs = [_rec("P2", "ACCEPTED", tag="p2-a", delta=-3.0)]
+    card = _card(tmp_path, cands, recs=recs)
+    reasons = esc.escalation_reasons(card)
+    assert any(r.startswith("E5") and "SASS 未验证" in r for r in reasons), reasons
+
+
+def test_e5_ignores_unmeasured_candidates(tmp_path):
+    """还没跑过的候选不该被要求 SASS 证据。"""
     cands = [_cand("p2-a", "P2", isa_expect="ds_read_b128")]
     card = _card(tmp_path, cands, recs=[])
     reasons = esc.escalation_reasons(card)
-    assert any(r.startswith("E5") and "SASS 未验证" in r for r in reasons), reasons
+    assert not any(r.startswith("E5") for r in reasons), reasons
 
 
 def test_e5_satisfied_when_evidence_present(tmp_path):

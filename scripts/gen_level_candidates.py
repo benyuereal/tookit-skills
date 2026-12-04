@@ -79,6 +79,27 @@ def _expect_pct(surface: dict) -> str:
     return "-%g%%" % round(pct, 2)
 
 
+#: surface transform 文本里出现的指令/位宽 token → 期望的 SASS 证据。
+#: **只认文本里明确写了的**，不做语义推断。
+ISA_TOKEN_HINTS = (
+    ("dwordx4", "ds_read_b128"),
+    ("dwordx2", "ds_read_b64"),
+    ("bpermute", "ds_bpermute_b32"),
+    ("s_cbranch", "no_scbranch_in_hot_loop"),
+    ("双缓冲", "no_barrier_in_inner_loop"),
+    ("barrier", "no_barrier_in_inner_loop"),
+)
+
+
+def _isa_expect(surface: dict) -> str:
+    """从 transform 文本提取 `isa_expect`。提不到返回 ""（**不猜**）。"""
+    blob = str(surface.get("transform") or "")
+    for tok, expect in ISA_TOKEN_HINTS:
+        if tok in blob:
+            return expect
+    return ""
+
+
 def _legality(surface: dict) -> list:
     out = []
     for t in surface.get("transform") or []:
@@ -116,6 +137,8 @@ def _candidate_of(surface: dict) -> dict:
         "legality": _legality(surface),
         "cost": str(surface.get("cost") or ""),
         "source": "surfaces.yaml",
+        # 只有 surface 文本里明确出现指令/位宽 token 才声明（E5 靠它判 SASS 验证）
+        **({"isa_expect": _isa_expect(surface)} if _isa_expect(surface) else {}),
     }
 
 
