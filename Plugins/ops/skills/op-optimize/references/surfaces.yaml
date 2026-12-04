@@ -1,5 +1,6 @@
 - id: occupancy
   statement: CTA/CU 驻留数是否被 LDS 或寄存器打到更低档
+  level: P2
   law: Plugins/ops/skills/op-roofline/references/pipeline.md#Q4
   class: residency
   precondition: 已知 tile 形状，且实测 occupancy < 目标档
@@ -20,6 +21,7 @@
     predicted_dir: 降 VGPR ⇒ CTA/CU 从 1 升到 2 ⇒ 延迟隐藏改善
 - id: grid-tail
   statement: grid 是否为 CU 数的整数倍；尾波占比多少
+  level: P2
   law: Plugins/ops/skills/op-roofline/references/pipeline.md#Q4
   class: residency
   precondition: grid 不是 CU 倍数的整数倍，且 kernel 占总时间 >5%
@@ -38,6 +40,7 @@
     predicted_dir: 尾波占比从 X% 降到 <10% ⇒ 有效算力上升
 - id: prefetch-depth
   statement: 预取/流水深度是否真的是延迟杠杆（多半不是）
+  level: P2
   law: Plugins/ops/skills/op-roofline/references/pipeline.md#Q2
   class: pipeline
   precondition: load-only 消融尚未达到流式读峰值；否则调深度无效
@@ -58,6 +61,7 @@
     semantic: true
 - id: barrier-width
   statement: 每个 barrier 之间摊了多少工作；barrier 是否过密
+  level: P2
   law: Plugins/ops/skills/op-roofline/references/pipeline.md#Q3
   class: pipeline
   precondition: PMC 显示同步类指令占 VALU 发射的显著比例
@@ -75,6 +79,7 @@
     semantic: true
 - id: layout-pack
   statement: 是否每一步都付一次 pack/shuffle/转置
+  level: P1
   law: Plugins/ops/skills/op-roofline/references/pipeline.md#Q1
   class: layout
   precondition: 变体输入布局与生产 kernel 输出布局不一致
@@ -93,6 +98,7 @@
     predicted_dir: 每步搬运趟数下降 ⇒ 有效带宽上升
 - id: table-miss
   statement: 该 shape 是否落在库的调优表里（未命中往往是最大收益）
+  level: P1
   law: Plugins/ops/skills/op-roofline/references/pipeline.md#Q4
   class: tier
   precondition: 目标是 MoE / grouped GEMM 且走的是查表型后端
@@ -114,6 +120,7 @@
     semantic: true
 - id: fusion-boundary
   statement: 融合是否真的减少了 HBM 往返（同时警惕把并行 kernel 串成依赖链）
+  level: P1
   law: Plugins/ops/skills/op-roofline/references/pipeline.md#Q3
   class: memory-path
   precondition: 候选是融合改动，且原 kernel 之间本可并行
@@ -136,6 +143,7 @@
     legality_check: outputs 数 == traffic_passes.writes（差值 == 0）
 - id: precision-drop
   statement: 能否降到 fp8/int8 且仍过契约容差
+  level: P4
   law: Plugins/ops/skills/op-roofline/references/pipeline.md#Q4
   class: precision
   precondition: 主口径对 fp32 参考有足够余量；压力档无相对退化
@@ -158,6 +166,7 @@
     semantic: true
 - id: split-k
   statement: split-K 切片数是否按 shape 单独搜过
+  level: P2
   law: Plugins/ops/skills/op-roofline/references/pipeline.md#Q1
   class: residency
   precondition: M 小且 N/K 大，单个 CTA 的 K 维工作量过长
@@ -176,6 +185,7 @@
     predicted_dir: 小 M 时并行度上升 ⇒ 占用率改善；大 M 时增加归约开销
 - id: gather-path
   statement: 数据搬运（gather/scatter）是否在关键路径且串行
+  level: P2
   law: Plugins/ops/skills/op-roofline/references/pipeline.md#Q1
   class: memory-path
   precondition: attention / indexer 类算子，且 MMA 占比远小于搬运
@@ -193,6 +203,7 @@
     semantic: true
 - id: cross-lane-fold
   statement: 跨 lane 归约是否用了更长指令序列（如 shfl 而非 bpermute）
+  level: P3
   law: Plugins/ops/skills/op-roofline/references/pipeline.md#Q1
   class: pipeline
   precondition: epilogue 含跨 lane 归约，且 VALU 中非 MMAC 占比高
@@ -212,6 +223,7 @@
     semantic: true
 - id: slc-policy
   statement: 全局访存加 SLC/流式缓存提示（buffer_load ... slc）能否提速
+  level: P2
   law: Plugins/ops/skills/op-hip-compile/references/isa-census.md#四点五
   class: isa-policy
   precondition: 该 kernel 的权重在 tile 内没有真实复用（有复用时此结论不适用）
@@ -239,6 +251,7 @@
     predicted_dir: 已实测：packed GEMM 权重流 -13%（作用域内负结果，见 scope）
 - id: prefetch-depth-isa
   statement: 源码写几段预取/多少 lookahead，能否控制实际 waitcnt 深度
+  level: P3
   law: Plugins/ops/skills/op-hip-compile/references/isa-census.md#四点六
   class: isa-policy
   precondition: 使用 HCU 后端编译器，且有 prefetch 结构
@@ -259,6 +272,7 @@
     semantic: true
 - id: vmem-vector-width
   statement: 读/写的向量宽度是否用满（buffer_load/store 的 dwordxN）
+  level: P3
   law: Plugins/ops/skills/op-hip-compile/references/isa-census.md#一
   class: isa-policy
   precondition: 有 .co 或内嵌 fatbin 可反汇编
@@ -278,6 +292,7 @@
     predicted_dir: store 指令数减半 ⇒ epilogue 时间下降
 - id: mls-path
   statement: LDS 读走矩阵通路（ds_read_matrix_trans_format）还是标量 ds_read_b32
+  level: P2
   law: Plugins/ops/skills/op-hip-compile/references/isa-census.md#一
   class: isa-policy
   precondition: 目的是 GEMM 消费者 ⇒ kPack 必须为 1
@@ -295,6 +310,7 @@
     predicted_dir: LDS 读指令数下降 ⇒ issue 压力减小
 - id: lds-read-form
   statement: ds_read_b128 与 ds_read_b32 的比例（LDS 读是否已向量化）
+  level: P2
   law: Plugins/ops/skills/op-hip-compile/references/isa-census.md#一
   class: isa-policy
   precondition: 有反汇编
@@ -315,6 +331,7 @@
     predicted_dir: LDS 读指令数按 (128/width) 下降 ⇒ issue 压力减小
 - id: epilogue-expansion
   statement: 收尾段是否完全展开（热循环内无 s_cbranch 回跳）
+  level: P1
   law: Plugins/ops/skills/op-hip-compile/references/isa-census.md#一
   class: pipeline
   precondition: 有反汇编，且能区分热循环与 epilogue
