@@ -281,3 +281,40 @@ def test_nextstep_delegates_level_helpers_to_escalation():
     assert ns._level_rank({"level": "P0"}) == esc.level_rank({"level": "P0"}) == 0
     recs = [_rec("P1", "REJECTED_NO_GAIN"), _rec("P1", "REJECTED_NO_GAIN")]
     assert ns._level_exhausted(recs, "P1") == esc.level_exhausted(recs, "P1") is True
+
+# ------------------------------------------------------------------ 跳级门（第三道）
+
+def test_gate_refuses_skip_level_without_reason(tmp_path):
+    """最低未走完层是 P0、P2 候选未写理由 → **拒绝跑**（B3 硬门）。
+
+    真臂实测的失败形态：P0 换库候选一条没试，Claude 直接在 P2 调参收工。
+    层晋升门拦不住这个（它只管「走完了还回头」）。
+    """
+    cands = [_cand("p0-a", "P0", direction="swap-library", library="aiter",
+                   coverage={"binding_hit": True}),
+             _cand("p2-b", "P2")]
+    card = _card(tmp_path, cands, recs=[])
+    probs = esc.gate_problems(card, "p2-b")
+    assert any("跳级未授权" in p for p in probs), probs
+    assert esc.gate_problems(card, "p0-a") == [], "P0 本身必须放行"
+
+
+def test_gate_allows_skip_with_explicit_reason(tmp_path):
+    """写了 `skip_level_reason` 就放行 —— 逃生口要存在，但理由必须显式。"""
+    cands = [_cand("p0-a", "P0", direction="swap-library", library="aiter",
+                   coverage={"binding_hit": True}),
+             _cand("p2-b", "P2",
+                   skip_level_reason="aiter-ck-moe 在本机没有可用的整层入口（registry 已证）")]
+    card = _card(tmp_path, cands, recs=[])
+    assert esc.gate_problems(card, "p2-b") == []
+
+
+def test_gate_skip_allowed_after_low_level_exhausted(tmp_path):
+    """P0 已判走完 → 不再算跳级。"""
+    cands = [_cand("p0-a", "P0", direction="swap-library", library="aiter",
+                   coverage={"binding_hit": True}),
+             _cand("p2-b", "P2")]
+    recs = [_rec("P0", "REJECTED_NO_GAIN"), _rec("P0", "REJECTED_NO_GAIN")]
+    card = _card(tmp_path, cands, recs=recs)
+    assert esc.gate_problems(card, "p2-b") == []
+

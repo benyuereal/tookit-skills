@@ -398,6 +398,19 @@ def escalation_reasons(card) -> list:
     return out
 
 
+def _lowest_unfinished_level(card) -> str:
+    """最低的、有候选且未走完的层（`""` = 没有）。跳级门用它。"""
+    card = Path(card)
+    recs = _load_records(card)
+    doc = _load_candidates(card)
+    lv_c = sorted({level_of(c) for c in (doc.get("candidates") or [])
+                   if isinstance(c, dict) and level_of(c)}, key=LEVEL_ORDER.index)
+    for lv in lv_c:
+        if not (level_exhausted(recs, lv) or form_exhausted(recs, lv)):
+            return lv
+    return ""
+
+
 def required_level(card, cands=None) -> str:
     """**最低可做层** = 第一个「有候选 且 尚未走完」的层。
 
@@ -510,6 +523,20 @@ def gate_problems(card, tag: str) -> list:
             "强制晋升：候选 %s 是 %s，但已判必须从 %s 起做（%s）。"
             "已走完的层不许再跑 —— 换层或换实现形态，不是再调一遍参数"
             % (tag, lv, req, "；".join(reasons[:2])))
+    # ★ 跳级门（2026-12-04）：不许跳过「未走完的低层」直接做高层。
+    #
+    # 真臂实测：P0 换库候选一条没试，Claude 直接在 P2 调参收工 ——
+    # 层晋升门只拦「走完了还回头」，拦不住「跳过没走完的层」。
+    # 逃生口：候选显式写 `skip_level_reason`（理由要可核，不是散文）。
+    _low = _lowest_unfinished_level(card)
+    if (_low and lv and LEVEL_ORDER.index(lv) > LEVEL_ORDER.index(_low)
+            and not str(cand.get("skip_level_reason") or "").strip()):
+        probs.append(
+            "跳级未授权：最低未走完层是 %s，候选 %s 是 %s —— "
+            "先做 %s（低层更便宜且未被证伪），或在候选里写 `skip_level_reason` "
+            "说明为什么必须跳过（理由要能被 run 的判据核）"
+            % (_low, tag, lv, _low))
+
     lang, why = required_language(card, req or lv)
     cur = str(cand.get("language") or "").strip().lower()
     if lang_rank(lang) > lang_rank(cur):
