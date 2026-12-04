@@ -109,7 +109,27 @@ python3 -I scripts/isa_probe.py kernels/<name>.so --json
 | 指令选择不可控（矢量宽度 / 分支特化）| `isa-policy` | 换 HIP |
 | fp8 细粒度缩放不可控 | `precision` | 换 HIP |
 
-⇒ 这些类上「同层已判走完」= **必须换 HIP/CUDA 原生实现**。
+⇒ 这些类上「同层已判走完」= **必须换 HIP 原生实现**。
+
+### HIP 是**终点语言**（业主 2026-12-04）
+
+> 「换到 hip 语言 一般就不需要再继续换了，这个是最好的语言。」
+
+依据（本机事实）：
+- 硬件是 DCU **gfx938**，工具链是 DTK（`hipcc` / `/opt/dtk/bin/aicc`）
+- **CUDA 没有原生运行路径**，只能 HIPIFY 转换 → 换到 CUDA 是纯搬运、**零收益**
+
+所以语言阶梯只有两档：
+
+```
+triton  →  hip        （HIP 封顶，不再往上换）
+```
+
+- `LANG_ORDER = ("triton", "hip")`，`TERMINAL_LANGUAGE = "hip"`
+- 写 `cuda` / `rocm` / `hipcc` 一律**归一成 `hip`**（`normalize_language`）——
+  既不会被要求「再换一次」，也不会因写法受罚
+- `required_language` **永远不返回 cuda**
+- 到了 HIP 之后，继续推进的手段是**换层 / 换算法**，不是换语言
 
 ### 逐元素豁免（判据顺序很关键）
 
@@ -138,7 +158,7 @@ python3 -I scripts/isa_probe.py kernels/<name>.so --json
 | 门 | 判据 | 拒绝信息 |
 |---|---|---|
 | **层晋升门** | 候选层 < `required_level` | 强制晋升：… 已走完的层不许再跑 |
-| **语言门** | 候选语言 < `required_language`（`triton < hip < cuda`）| 强制换语言：… 声明 `language: hip` 并交付实现 |
+| **语言门** | 候选语言 < `required_language`（`triton < hip`，**HIP 封顶**）| 强制换语言：… 声明 `language: hip` 并交付实现 |
 | **跳级门** | 候选层 > 最低未走完层，且低层还有未试候选 | 跳级未授权：先做 P0，或写 `skip_level_reason` |
 
 ### 跳级门为什么要存在

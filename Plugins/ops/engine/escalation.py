@@ -65,7 +65,18 @@ FORM_EXHAUSTED_N = 3
 NO_PROGRESS_PCT = 0.5
 
 #: 实现语言序（用于「候选语言 < 要求语言」比较）。
-LANG_ORDER = ("triton", "hip", "cuda")
+#:
+#: **HIP 是终点**（业主 2026-12-04：「换到 hip 一般就不需要再继续换了，是最好的语言」）。
+#: 依据：本机是 DCU gfx938 + DTK 工具链（`hipcc` / `/opt/dtk/bin/aicc`）；
+#: CUDA 没有原生运行路径，只能 HIPIFY 转换 —— 换过去是纯搬运、零收益。
+LANG_ORDER = ("triton", "hip")
+
+#: 终点语言（到了它就只做层/算法层推进，不再要求换语言）。
+TERMINAL_LANGUAGE = "hip"
+
+#: 语言别名：在本机等价于 hip 的写法。CUDA 代码经 HIPIFY 后就是 HIP，
+#: 既不该被要求「再换一次」，也不该因写 cuda 而受罚。
+LANG_ALIAS = {"cuda": "hip", "rocm": "hip", "hipcc": "hip", "dtk": "hip"}
 
 #: 各类攻击面在 Triton 里的可达性 → 需要的语言（结构性天花板）。
 CLASS_LANG = {
@@ -500,9 +511,16 @@ def required_language(card, level: str = "") -> tuple:
     return "triton", "未命中换语言硬标准"
 
 
+def normalize_language(lang: str) -> str:
+    """把语言名归一：`cuda`/`rocm`/`hipcc` → `hip`；未知 → `triton`（默认）。"""
+    v = str(lang or "").strip().lower()
+    v = LANG_ALIAS.get(v, v)
+    return v if v in LANG_ORDER else "triton"
+
+
 def lang_rank(lang: str) -> int:
-    lang = str(lang or "triton").strip().lower()
-    return LANG_ORDER.index(lang) if lang in LANG_ORDER else 0
+    """语言档位。**HIP 之后不再有更高档**（终点语言）。"""
+    return LANG_ORDER.index(normalize_language(lang))
 
 
 # ------------------------------------------------------------------ 强制门
@@ -558,7 +576,7 @@ def gate_problems(card, tag: str) -> list:
                 % (tag, _ev, _low))
 
     lang, why = required_language(card, req or lv)
-    cur = str(cand.get("language") or "").strip().lower()
+    cur = normalize_language(cand.get("language"))
     if lang_rank(lang) > lang_rank(cur):
         probs.append(
             "强制换语言：候选 %s 的语言是 %r，但该层要求 %r（%s）。"

@@ -3,6 +3,12 @@
 > 来源：本仓现有卡（`op-rmsnorm-fused/kernels/load.py`、`op-fused-add-rmsnorm`）的
 > 实测可用命令，以及 `/workspace/hbird-gemm/scripts/build*.sh` 的高端 flag。
 > **换语言是硬标准触发的**（见 `engine/escalation.py`），不是随手换。
+>
+> ## ⚠️ HIP 是终点语言
+>
+> 业主口径（2026-12-04）：「换到 hip 一般就不需要再继续换了，这个是最好的语言。」
+> 本机是 DCU **gfx938 + DTK**，CUDA 没有原生运行路径（只能 HIPIFY 搬运，零收益）。
+> 所以 **`triton → hip` 到此为止**，不要再往 CUDA 换；到 HIP 后继续推进靠换层/换算法。
 
 ---
 

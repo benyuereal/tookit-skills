@@ -356,3 +356,42 @@ def test_gate_skip_allowed_after_low_level_exhausted(tmp_path):
     card = _card(tmp_path, cands, recs=recs)
     assert esc.gate_problems(card, "p2-b") == []
 
+# ------------------------------------------------------------------ HIP 是终点语言
+
+def test_lang_order_stops_at_hip():
+    """语言阶梯只有 triton → hip；**HIP 封顶**，不再有更高档。
+
+    业主 2026-12-04：「换到 hip 一般就不需要再继续换了，这个是最好的语言。」
+    依据：本机 DCU gfx938 + DTK，CUDA 没有原生路径（HIPIFY 只是搬运）。
+    """
+    assert esc.LANG_ORDER == ("triton", "hip")
+    assert esc.TERMINAL_LANGUAGE == "hip"
+    assert "cuda" not in esc.LANG_ORDER
+
+
+def test_cuda_normalizes_to_hip():
+    """写 cuda/rocm 等价于 hip：既不该被要求再换一次，也不该受罚。"""
+    for alias in ("cuda", "rocm", "hipcc", "HIP", "hip"):
+        assert esc.normalize_language(alias) == "hip", alias
+        assert esc.lang_rank(alias) == esc.lang_rank("hip"), alias
+
+
+def test_hip_candidate_never_asked_to_switch_again(tmp_path):
+    """已声明 hip 的候选，在要求 hip 的层上必须放行（不再要求换语言）。"""
+    cands = [_cand("p2-a", "P2", class_="pipeline", language="hip")]
+    recs = [_rec("P2", "REJECTED_NO_GAIN", tag="p2-a"),
+            _rec("P2", "REJECTED_NO_GAIN", tag="p2-a")]
+    card = _card(tmp_path, cands, recs=recs)
+    probs = esc.gate_problems(card, "p2-a")
+    assert not any("强制换语言" in p for p in probs), probs
+
+
+def test_required_language_never_returns_cuda(tmp_path):
+    """`required_language` 只可能返回 triton / hip。"""
+    cands = [_cand("p2-a", "P2", class_="pipeline")]
+    recs = [_rec("P2", "REJECTED_NO_GAIN", tag="p2-a"),
+            _rec("P2", "REJECTED_NO_GAIN", tag="p2-a")]
+    card = _card(tmp_path, cands, recs=recs)
+    lang, _ = esc.required_language(card, "P2")
+    assert lang in ("triton", "hip"), lang
+
