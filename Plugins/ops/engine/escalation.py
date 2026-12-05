@@ -1246,6 +1246,31 @@ def _rec_level(r, doc) -> str:
     return ""
 
 
+def sealed_direction_ids(doc) -> set:
+    """已封的方向 id 集合（`status=exhausted` 或 `refutes >= MAX_DIRECTION_REFUTES`）。
+
+    ## 为什么（真臂 attempt-26 实测，2026-12-05 08:21）
+
+    persist 恢复 attempt-25 登记时把 `structure-residency` 带着 **refutes=2 /
+    exhausted** 一起写回了；但 `plan_next` 仍点名让 agent「实现 impl-w16」
+    （它的 direction 正是这个已封方向）→ `run` 必拒（方向预算门）→
+    agent 白写一遍实现、测不了。又一条「next 派必拒指令」的死锁。
+
+    判据与 `loop.budget_problems` 同源：status exhausted / refutes≥2。
+    """
+    out = set()
+    for d in (doc or {}).get("directions") or []:
+        if not isinstance(d, dict) or not d.get("id"):
+            continue
+        try:
+            refutes = int(d.get("refutes") or 0)
+        except (TypeError, ValueError):
+            refutes = 0
+        if str(d.get("status") or "open") == "exhausted" or refutes >= 2:
+            out.add(str(d["id"]))
+    return out
+
+
 def level_stats(doc, recs) -> dict:
     """每层**数据画像** —— 动态选层的数据源（不读散文，只读账本+候选）。
 

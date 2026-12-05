@@ -2898,7 +2898,25 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
         remaining, src = fs
         base["remaining"] = remaining
         base["floor_source"] = src
-        if remaining < FLOOR_STOP:
+        # ★ 2026-12-05：**remaining 显著为负 = 判据本身错了，不是「已到顶」**。
+        #
+        # `remaining = t_actual / t_floor - 1`。实测 op-flash-mla 是 **-0.911**，
+        # 意味着 t_actual 只有 t_floor 的 8.9% —— 地板比实测慢 11 倍。
+        # 根因是它的地板按「单读 1870 GB/s」算，而 kernel 每个 CTA 都要重读
+        # 整块 KV（S×REPLICATE_H 份），真实读量是地板的十倍量级。
+        #
+        # 原实现把负值直接当 `< 0.10` 收工，于是这张卡在**28.9% 达成率**下被判
+        # 「已到顶」。`loop.bottleneck_problems` 早有同一条判据
+        # （remaining < -0.02 ⇒ 判据错误），这里对齐，不各说各话。
+        _FLOOR_SANE = -0.02
+        if remaining < _FLOOR_SANE:
+            base["floor_invalid"] = {
+                "remaining": remaining, "source": src,
+                "why": "t_actual 远低于 t_floor ⇒ 地板估低或流量算多，不是实测突破物理",
+            }
+            # 不回 stop，继续往下走：性能门会用别的口径（账本实测 / 目标）
+            # 决定该不该收工，而不是被一个错数锁死。
+        elif remaining < FLOOR_STOP:
             return mk("stop",
                       "剩余空间 %.3f < %.2f（地板来源 %s）：继续抠的收益低于测量噪声"
                       % (remaining, FLOOR_STOP, src),
@@ -3060,6 +3078,26 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
     # pending 空 → ③ 先命中 → 直接 explore，永远到不了 fix/sediment/stop。
     # 实测 check_reachability.py：fix/sediment/stop 三条 MISS，同一个根因。
     premise_rejected = []                  # (cand, [硬前提问题])
+    # ★ 已封方向：先把这类候选剔出去（run 的方向预算门一定拒），
+    #   并打印出来 —— 否则 next 会点名一条自己会拒绝的指令（attempt-26 实测）。
+    try:
+        _sealed_dirs = _load("escalation").sealed_direction_ids(cands)
+    except Exception:                                    # noqa: BLE001
+        _sealed_dirs = set()
+    if _sealed_dirs:
+        _dead = [c for c in (pending + proposed)
+                 if str(c.get("direction") or "") in _sealed_dirs]
+        if _dead:
+            print("[direction] 跳过已封方向的候选：%s（方向 %s 已 exhausted/refutes≥2，"
+                  "run 的方向预算门会拒）"
+                  % (", ".join(str(c.get("id")) for c in _dead[:MAX_LISTED]),
+                     ", ".join(sorted({str(c.get("direction")) for c in _dead}))),
+                  file=sys.stderr)
+            pending = [c for c in pending
+                       if str(c.get("direction") or "") not in _sealed_dirs]
+            proposed = [c for c in proposed
+                        if str(c.get("direction") or "") not in _sealed_dirs]
+
     done_variants = {str(r.get("tag")) for r in recs if r.get("tag")}
     for _c in pending + proposed:
         _probs = premise_hard_problems(card, _c)
