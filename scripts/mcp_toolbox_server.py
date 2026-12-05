@@ -104,7 +104,30 @@ def _tool():
 # ─────────────────────────────────────────── 基础设施
 
 
-def _record_isa_evidence(so_path, kernel: str, text: str) -> None:
+def _isa_text_from_tool_out(out: str):
+    """`isa_probe --json` 的输出是 JSON；真正的汇编在 `isa_path` 指向的文件里。
+
+    2026-12-06 attempt-62 实测：直接把工具 JSON 当 text 落成 `.ISA` →
+    门的 isa_histogram 数到的是 JSON 里的字段/字符串，不是本轮 kernel 汇编，
+    轻则读旧证据、重则 SIMT 假放行。这里解析 JSON 取 `isa_path` 的真实文本。
+    返回 (text, isa_path or None)。
+    """
+    try:
+        import json as _json
+        if not out or not out.lstrip().startswith("{"):
+            return out, None
+        payload = _json.loads(out)
+        ip = payload.get("isa_path") if isinstance(payload, dict) else None
+        if ip:
+            fp = Path(str(ip)).expanduser()
+            if fp.is_file():
+                return fp.read_text(encoding="utf-8", errors="ignore"), str(fp)
+    except Exception:                                    # noqa: BLE001
+        pass
+    return out, None
+
+
+def _record_isa_evidence(so_path, kernel: str, text: str, isa_path=None) -> None:
     """把反汇编结果连同**源码指纹**落到 `<卡>/runs/isa/<kernel>.json`。
 
     卡从 so_path 往上找（找 candidates.yaml）—— MCP 的 isa_probe 只收 so_path，
@@ -128,7 +151,7 @@ def _record_isa_evidence(so_path, kernel: str, text: str) -> None:
     spec = _u.spec_from_file_location("_ops_perf_evidence_mcp", str(eng))
     m = _u.module_from_spec(spec)
     spec.loader.exec_module(m)
-    m.record_isa(str(card), kernel=kernel, text=text)
+    m.record_isa(str(card), kernel=kernel, text=text, isa_path=isa_path)
 
 
 _TOOLBOX = None
@@ -446,7 +469,8 @@ def isa_probe(so_path: str, kernel: str, expect: str = "") -> str:
     # 不落的话「代码没变可免采集」对 ISA 只能靠 mtime 猜，而且 nextstep /
     # verify_cmd_l4 期望的 `runs/isa/*.json` 证据一直是空的。
     try:
-        _record_isa_evidence(so_path, kernel, out)
+        _isa_text, _isa_path = _isa_text_from_tool_out(out)
+        _record_isa_evidence(so_path, kernel, _isa_text, _isa_path)
     except Exception:      # noqa: BLE001
         pass
     return out
