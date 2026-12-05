@@ -1,7 +1,7 @@
 # hbird-gemm 参考模板（vendored 仓库共享副本，权限安全）
 #
 # 位置：`docs/reference/hbird-gemm/`（2026-12-06 由卡内 `kernels/reference/` 去重移出；
-#       去重移出；真臂里用绝对路径 `/workspace/tookit-skills/docs/reference/hbird-gemm/`）
+#       真臂里用绝对路径 `/workspace/tookit-skills/docs/reference/hbird-gemm/`）
 # 来源：/workspace/hbird-gemm（root:root，opb_c 过去读不到；已 chmod o+rX）
 # 本目录内容（优先用这里的共享副本）：
 #   build.sh / build_bf16.sh          —— aicc 编译配方（-mllvm flags 是测量的一部分）

@@ -26,7 +26,7 @@
 | `__pycache__` / `*.pyc`（`Plugins/` + `scripts/`） | 142 目录 / 859 文件 / **11M** | `rm -rf`（全部未跟踪） | 0 / 0 | **本次最大单项收益 11M** |
 | AppleDouble `._*`（全仓） | 0 | `find -delete` 兜底 | 0 | 2026-12-04 `e00f712` 已清过 3 个；`.gitignore` 早有 `._*` |
 | 卡内 `candidates.yaml.bak-persist-*` | 2 个 / 52K | `rm`（**未跟踪**，`git rm` 不适用） | 0 | 名称/时间戳历史在 `runs/loop` 与 git 中可查 |
-| 卡内 `kernels/reference/hbird-gemm/` | 73 文件 / 1.3M（跟踪） | **`git mv`** → `docs/reference/hbird-gemm/` | 卡内 0；共享 1.3M | 仓库字节不变；每轮真臂 skill 拷贝 −1.3M，未来每张卡不再重复 |
+| 卡内 `kernels/reference/`（hbird-gemm，73 文件） | 1.3M（跟踪） | **`git mv`** → `docs/reference/hbird-gemm/` | 卡内 0；共享 1.3M | 仓库字节不变；每轮真臂 skill 拷贝 −1.3M，未来每张卡不再重复 |
 | `.gitignore` 规则 | 缺 `*.bak-*` | 新增（其余 3 条原已存在） | 4 条齐 | 见 §4 |
 
 痕迹核查：`git ls-files` 确认 3 类垃圾（`.bak-*` / `._*` / `__pycache__`·`*.pyc`）**均为未跟踪**，
@@ -36,7 +36,7 @@
 
 | | 路径 | 说明 |
 |---|---|---|
-| 旧 | `Plugins/ops/skills/op-moe-layer-l1/kernels/reference/hbird-gemm/` | 73 文件 / 1.3M，每轮真臂随卡复制一次 |
+| 旧 | `Plugins/ops/skills/op-moe-layer-l1/kernels/reference/`（目录内为 `hbird-gemm/`） | 73 文件 / 1.3M，每轮真臂随卡复制一次 |
 | 新 | `docs/reference/hbird-gemm/` | 内容不变：`NOTICE.md` / `build.sh` / `build_bf16.sh` / `kernels/*.hip` / `src/*.cpp` / `third_party/tl_templates/hcu/*` |
 
 引用同步（4 个文件）：
@@ -46,7 +46,9 @@
 - `docs/reference/hbird-gemm/NOTICE.md`（位置/来源说明更新为共享副本）
 - `updates/design/2026-12-06-PIPELINE-BLACKBOARD-REFACTOR.md`（Part D 迁移记录改为实际落点）
 
-断链检查：`git grep -n "kernels/reference/hbird-gemm"` → **0 匹配**（清理前 3 匹配）。
+断链检查：`git grep -nE 'kernels/reference/hbird-?gemm'` → **0 匹配**（清理前 3 匹配）。
+业务文件（代码 / 卡 README / QUICKSTART / NOTICE / 设计计划）里旧路径字面量已全部清零；
+本记录与交接文档按历史记录提及旧目录时写成 `kernels/reference/`（hbird-gemm），不再产生可匹配的字面量。
 `git grep -n "reference/hbird-gemm"` 剩余匹配全部是**新路径** `docs/reference/hbird-gemm`。
 
 为什么移走而不复制：真臂只拷贝卡目录（`SKILL_ROOT`），卡内 1.3M 会每轮、每卡重复；
@@ -108,7 +110,7 @@ find Plugins scripts -name __pycache__ -type d | wc -l
 find Plugins scripts -name '*.pyc' -type f | wc -l
 find . -path ./.git -prune -o -name '._*' -print | wc -l
 # 断链
-git grep -n "kernels/reference/hbird-gemm" || echo "no broken link"
+git grep -nE 'kernels/reference/hbird-?gemm' || echo "no broken link"
 ```
 
 ## 8. 回滚

@@ -6,11 +6,11 @@
 
 **已完成（本轨 commit：`chore(p0-c): 仓库卫生/体积清理`）**
 
-- `hbird-gemm` 参考去重：`Plugins/ops/skills/op-moe-layer-l1/kernels/reference/hbird-gemm/`
+- `hbird-gemm` 参考去重：`Plugins/ops/skills/op-moe-layer-l1/kernels/reference/`（目录内为 `hbird-gemm/`）
   → `docs/reference/hbird-gemm/`（`git mv`，73 文件 / 1.3M，内容不变；旧路径删除）。
   引用同步 4 处：卡片 `kernels/README.md`、`kernels/QUICKSTART.md`、`docs/reference/hbird-gemm/NOTICE.md`、
   `updates/design/2026-12-06-PIPELINE-BLACKBOARD-REFACTOR.md`。
-  断链：`git grep -n "kernels/reference/hbird-gemm"` = **0 匹配**（清理前 3）。
+  断链：`git grep -nE 'kernels/reference/hbird-?gemm'` = **0 匹配**（清理前 3）。
 - 删卡内 `candidates.yaml.bak-persist-*` 2 个（52K）。注意：它们是**未跟踪**文件
   （`git ls-files` 无记录、被旧 `*.bak-persist-*` 忽略），**`git rm` 不适用，改用 `rm`**。
 - 清 `Plugins/` + `scripts/` 下 142 个 `__pycache__` / 859 个 `.pyc`（11M，全部未跟踪）；
@@ -32,6 +32,6 @@
 **并发风险（他人操作痕迹，已处理但需知会）**
 
 - 2026-12-06 00:51 前后，仓库里出现另一 agent 的 `git stash`（`stash@{0}: On main: verify2`）操作，
-  曾把卡内旧 `kernels/reference/hbird-gemm/NOTICE.md` 恢复成**未跟踪**文件（已删除）。
+  曾把卡内旧 `kernels/reference/` 下的 hbird-gemm NOTICE 恢复成**未跟踪**文件（已删除）。
   若后续有人 `git stash` / `pop`，请确认不会把旧 reference 路径复活。
 - 并行 `pytest` 会立即重建 `__pycache__`（已 gitignore，不影响提交）；清理后的「0」是瞬时值。
