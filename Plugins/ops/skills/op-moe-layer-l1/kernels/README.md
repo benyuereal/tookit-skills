@@ -1,3 +1,5 @@
+> **卡目录**：`skill/Plugins/ops/skills/op-moe-layer-l1`（任务名不是卡名；**禁止自建/复制卡目录**，例如 `op-moe-layer-l1-opt` —— 在别处跑 `loop.py -C` 会绕过卡内候选/语言门/性能门，属无效交付）
+
 # HIP 实现脚手架（强制 HIP 通道）
 
 业主 2026-12-05 指示：**必须强制 hip**；编译参考 `/workspace/hbird-gemm`（同机已验证的
