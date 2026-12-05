@@ -180,6 +180,8 @@ candidates:
   precondition_check: bash kernels/build.sh
   expected_evidence: runs/loop 里 tag=impl-hip-gemm1 的同批 A/B + kernels/moe_ops.cpp 源码
   precise_target_evidence: runs/*/loop/*.jsonl 里 tag=impl-hip-gemm1 的 cand_ms/base_ms
+  skip_level_reason: "P0 swap-library 已 exhausted(refutes=2)：aiter/lightop/hipblaslt 均已证伪；P1/P2 结构方向也已封；卡声明 force_language=hip，P3 分段 HIP 是当前唯一可行路线"
+  skip_level_evidence: "runs/loop/20261202.jsonl"
 - id: impl-hip-native
   variant: impl-hip-native
   status: pending
