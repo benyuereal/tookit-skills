@@ -7,7 +7,7 @@
 > 「注意两条线，**语言晋升** 和 **P 晋升**，这两个我们都需要有的，不冲突」
 >
 > 本文档把上述碎片整合成一条统一逻辑，并落成机器可读目录
-> `Plugins/ops/auto-iteration/references/p4-algorithmic.yaml`（v3）。
+> `Plugins/ops/skills/auto-iteration/references/p4-algorithmic.yaml`（v3）。
 
 **目录**
 

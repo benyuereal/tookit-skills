@@ -154,6 +154,26 @@ def _scripts(name: str, *args, timeout: int = DEFAULT_TIMEOUT) -> str:
     return _run(cmd, timeout=timeout, cwd=REPO)
 
 
+# ─────────────────────────── 文档类工具的统一包装（2026-12-05）
+#
+# MCP 里有一半工具名是**动作**（distill / doctor / check / compare），
+# 但实现是 `loop.py toolbox --show <id>` —— **只返回使用说明，不执行**。
+#
+# 实测 attempt-56：它调了 distill_knowledge 想沉淀，拿到的是「命令怎么写」，
+# 以为沉淀完了。实际什么都没写，随后自己跑命令还因相对路径报错。
+#
+# 修法：不改名（兼容优先），统一走 _show_help，在输出顶部加明确声明。
+HELP_BANNER = (
+    "[这是使用说明，不是执行结果 —— 本工具不做事，只告诉你怎么做]\n"
+    "要真正执行，照下面「命令」那行去跑（把 {card} 换成真实卡路径）。\n"
+    "───── 工具清单与用法 ─────\n\n")
+
+
+def _show_help(card: str, tool_id: str) -> str:
+    """`loop.py toolbox --show <id>` 的包装：返回使用说明 + 顶部声明。"""
+    return HELP_BANNER + _loop(card, "toolbox", "--show", tool_id)
+
+
 # ─────────────────────────────────────────── 17 个 tools
 
 
@@ -272,7 +292,7 @@ def measure_mode_help(card: str) -> str:
     用途：**跨臂比较数字之前必须调这个** —— 两种口径在小算子上差 4 倍
     （38.6µs vs 9.3µs），混比会得出完全错误的结论。
     """
-    return _loop(card, "toolbox", "--show", "measure_mode")
+    return _show_help(card, "measure_mode")
 
 
 @mcp.tool()
@@ -284,8 +304,7 @@ def method_options(card: str, intent: str = "") -> str:
         card: 卡目录
         intent: 你打算做的方向（如 "降 VGPR" / "换 HIP"），用于过滤
     """
-    args = ["toolbox", "--show", "method_options"]
-    return _loop(card, *args)
+    return _show_help(card, "method_options")
 
 
 @mcp.tool()
@@ -328,7 +347,7 @@ def design_space(card: str, limit: int = 20) -> str:
 
     用途：明确「可以搜哪些参数」，而不是随机调。
     """
-    return _loop(card, "toolbox", "--show", "design_space")
+    return _show_help(card, "design_space")
 
 
 @mcp.tool()
@@ -337,7 +356,7 @@ def ablate_help(card: str) -> str:
 
     用途：交付前必做 —— 只说「快了 x%」不算完成，要能归因到具体改动。
     """
-    return _loop(card, "toolbox", "--show", "ablate")
+    return _show_help(card, "ablate")
 
 
 @mcp.tool()
@@ -346,7 +365,7 @@ def check_means(card: str) -> str:
 
     用途：写完 candidates.yaml 后自检 —— 含糊的 means 会被判「不可证伪」。
     """
-    return _loop(card, "toolbox", "--show", "check_means")
+    return _show_help(card, "check_means")
 
 
 @mcp.tool()
@@ -355,7 +374,7 @@ def check_diagnosis(card: str) -> str:
 
     用途：交付前自检，避免「跑出好数字但说不出为什么」。
     """
-    return _loop(card, "toolbox", "--show", "check_diagnosis")
+    return _show_help(card, "check_diagnosis")
 
 
 @mcp.tool()
@@ -364,7 +383,7 @@ def check_closed_loop(card: str) -> str:
 
     用途：claim 之前跑，确认每一环都有产物可追溯。
     """
-    return _loop(card, "toolbox", "--show", "check_closed_loop")
+    return _show_help(card, "check_closed_loop")
 
 
 @mcp.tool()
@@ -375,8 +394,7 @@ def compare_bench(card: str, tags: str = "") -> str:
     Args:
         tags: 逗号分隔的变体名（空=所有可跑的）
     """
-    args = ["toolbox", "--show", "compare_bench"]
-    return _loop(card, *args)
+    return _show_help(card, "compare_bench")
 
 
 @mcp.tool()
@@ -385,7 +403,7 @@ def distill_knowledge(card: str) -> str:
 
     用途：**收尾必做** —— 不沉淀的话下一轮（或下一个 agent）会重踩同样的坑。
     """
-    return _loop(card, "toolbox", "--show", "distill_knowledge")
+    return _show_help(card, "distill_knowledge")
 
 
 @mcp.tool()
@@ -394,7 +412,7 @@ def card_doctor(card: str) -> str:
 
     用途：卡跑不起来 / 判定异常时先调这个。
     """
-    return _loop(card, "toolbox", "--show", "card_doctor")
+    return _show_help(card, "card_doctor")
 
 
 @mcp.tool()

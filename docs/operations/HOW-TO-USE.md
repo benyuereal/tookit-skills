@@ -6,7 +6,7 @@
 **目录**
 
 - [零、一句话记住这个](#零一句话记住这个)
-- [一、从哪进 —— 唯一入口是 `Plugins/ops/auto-iteration`](#一从哪进--唯一入口是-pluginsopsauto-iteration)
+- [一、从哪进 —— 唯一入口是 `Plugins/ops/skills/auto-iteration`](#一从哪进--唯一入口是-pluginsopsauto-iteration)
 - [二、怎么驱动 —— 三种用法，按 token 成本排](#二怎么驱动--三种用法按-token-成本排)
 - [三、一个算子从零到有结论 —— 六步](#三一个算子从零到有结论--六步)
 - [四、什么时候该找别的东西](#四什么时候该找别的东西)
@@ -38,16 +38,16 @@
 
 ---
 
-## 一、从哪进 —— 唯一入口是 `Plugins/ops/auto-iteration`
+## 一、从哪进 —— 唯一入口是 `Plugins/ops/skills/auto-iteration`
 
 仓库有两个看起来都像「算子优化入口」的东西，**别搞混**：
 
 | | 是什么 | 什么时候用 |
 |---|---|---|
-| `Plugins/ops/auto-iteration` | **执行层**：真的跑实验、判显著、落账 | 你要**真的优化一个算子** |
+| `Plugins/ops/skills/auto-iteration` | **执行层**：真的跑实验、判显著、落账 | 你要**真的优化一个算子** |
 | `Plugins/dcu-core/skills/dcu-orchestrator/workflows/auto-iteration.yaml` | **编排层**：六节点工作流的定义（profile→roofline→constrain→optimize→validate→distill） | 你要**规划一次完整的优化项目** |
 
-**关系**：orchestrator 的 `auto-iteration` 节点里，实际执行的是 `Plugins/ops/auto-iteration` 那套。
+**关系**：orchestrator 的 `auto-iteration` 节点里，实际执行的是 `Plugins/ops/skills/auto-iteration` 那套。
 前者管「先做什么后做什么」，后者管「这一步具体怎么跑」。
 
 **别做的事**：不要绕过 orchestrator 直接改 `workflows/*.yaml` 来找新路径；
@@ -308,7 +308,7 @@ python3 -I scripts/check_schema_fields.py <文件> --field <新字段名>
 
 | 我要… | 去哪 |
 |---|---|
-| 用这套东西做优化 | **本文件 + `Plugins/ops/auto-iteration/SKILL.md`** |
+| 用这套东西做优化 | **本文件 + `Plugins/ops/skills/auto-iteration/SKILL.md`** |
 | 完整用法（三种驱动方式、常见坑） | `docs/operations/HOW-TO-USE.md` |
 | 架构边界（哪些代码属于引擎） | `docs/architecture/ENGINE.md` |
 | 技术债（D1–D11，每条都有机器判据） | `docs/judgment/DEBT.md` |

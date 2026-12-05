@@ -144,6 +144,6 @@ fp8 这次更严重：它把「几乎没有优化空间」（49.8 已接近这�
 ## 复跑
 
 ```bash
-python3 -I Plugins/ops/auto-iteration/cases/010-fp8-gemm-ceiling/bench.py
+python3 -I Plugins/ops/skills/auto-iteration/cases/010-fp8-gemm-ceiling/bench.py
 # 落盘：results/fp8-gemm.json
 ```

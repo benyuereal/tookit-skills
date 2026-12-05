@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -59,6 +60,7 @@ def load_ctx(card) -> dict:
         "failed_plans": [],
         "expect": "",
         "suspended": None,
+        "tool_ledger": [],
     }
     try:
         p = ctx_path(card)
@@ -73,6 +75,7 @@ def load_ctx(card) -> dict:
                 d["retry"] = dict(d.get("retry") or {})
                 d["failed_plans"] = list(d.get("failed_plans") or [])
                 d["expect"] = str(d.get("expect") or "")
+                d["tool_ledger"] = list(d.get("tool_ledger") or [])
     except (OSError, ValueError, TypeError):
         pass
     return d
@@ -92,6 +95,133 @@ def save_ctx(card, ctx: dict) -> Path | None:
         return p
     except OSError:
         return None
+
+
+# ─────────────────────────── 工具使用台账（2026-12-05）
+#
+# ## 为什么需要
+#
+# 旧门禁 `_tool_gate` 只查「本轮 transcript 里有没有 mcp__ 调用」，两个硬伤：
+#   ① 「卡里已有数据」识别不了 —— attempt-56 被逼着重调 kernel_trace，
+#      而卡里 runs/pmc/ 已有 478 项、roofline.json 也有 pmc_crosscheck；
+#   ② 「本轮不需要」只能靠重试 marker 绕过 —— 零成本、无痕迹、不可审计。
+#
+# ## 铁律（与 ctx.py 既有两条一致）
+#
+# 台账只存「产物推不出来的事实」：**哪一轮用了什么工具、依据是什么文件、
+# 声明能用到第几轮、为什么够用**。数据本身不存（在 runs/ 里，用 mtime 核）。
+#
+# ## valid_until_iter 会被引擎强制失效
+#
+# agent 可以声明「这个数据能用到第 17 轮」，但引擎在判新鲜度时**额外检查
+# 候选方向是否变了**：方向变了说明改了算法，时间分布必然变，台账直接失效。
+# 这条防止 agent 声明「永久有效」来逃避重测。
+TOOL_LEDGER_KEY = "tool_ledger"
+#: 台账最多留几条（防无限膨胀；最近的在后面）。
+MAX_TOOL_ENTRIES = 30
+
+
+def _direction_fingerprint(card):
+    """候选方向的指纹（8 位）。读不到就返回 None（不因缺文件失效）。"""
+    import hashlib
+    try:
+        p = Path(card) / "candidates.yaml"
+        if not p.is_file():
+            return None
+        dirs = sorted(set(re.findall(r"^\s*direction:\s*(\S+)",
+                                     p.read_text(encoding="utf-8", errors="replace"),
+                                     re.M)))
+        if not dirs:
+            return None
+        return hashlib.sha256("|".join(dirs).encode()).hexdigest()[:8]
+    except OSError:
+        return None
+
+
+def record_tool_use(card, *, tool, evidence="", summary="", why="",
+                    valid_until_iter=None) -> dict:
+    """记一条工具使用。返回写入后的 ctx。
+
+    `evidence` 指向卡内证据文件（runs/pmc/... / runs/kernel-trace/...）。
+    `why` 是「为什么这份数据够用」——**空字符串允许**，但门禁会当成「未声明理由」。
+    """
+    ctx = load_ctx(card)
+    entry = {
+        "tool": str(tool or "")[:64],
+        "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+        "iter": int(ctx.get("iteration") or 0),
+        "evidence": str(evidence or "")[:300],
+        "summary": str(summary or "")[:400],
+        "why": str(why or "")[:400],
+        "valid_until_iter": (None if valid_until_iter is None
+                             else int(valid_until_iter)),
+        # 记录时刻的候选方向指纹：方向一变，时间分布必然变，台账自动失效。
+        "direction_fp": _direction_fingerprint(card),
+    }
+    led = list(ctx.get(TOOL_LEDGER_KEY) or [])
+    led.append(entry)
+    if len(led) > MAX_TOOL_ENTRIES:
+        led = led[-MAX_TOOL_ENTRIES:]
+    ctx[TOOL_LEDGER_KEY] = led
+    save_ctx(card, ctx)
+    return ctx
+
+
+def tool_evidence_fresh(card, tool, *, need_why=False) -> tuple:
+    """(是否可用, 理由, 条目)。
+
+    可用条件（**全部满足**）：
+      ① 台账里有该工具的条目
+      ② evidence 文件存在（台账说的文件真在卡里）
+      ③ 未过声明期限（valid_until_iter 为 None 视为「本轮内有效」，
+         即 iter 必须等于当前 iteration）
+      ④ 方向未变（台账记录时的 candidates 方向指纹 == 现在）
+      ⑤ need_why=True 时，why 不能为空
+
+    返回理由字符串，供门禁直接贴给 agent（说清为什么算/不算够用）。
+    """
+    import hashlib
+    ctx = load_ctx(card)
+    led = [e for e in (ctx.get(TOOL_LEDGER_KEY) or [])
+           if isinstance(e, dict) and e.get("tool") == tool]
+    if not led:
+        return False, "台账里没有 %s 的记录（本轮没调过，卡里也没有可复用的）" % tool, None
+    e = led[-1]
+    ev = str(e.get("evidence") or "")
+    if ev:
+        try:
+            if not (Path(card) / ev).exists():
+                return False, ("台账说证据在 %s，但卡里没有这个文件"
+                               "（可能是上一轮 attempt 目录，没回写）" % ev), e
+        except OSError:
+            pass
+    cur_iter = int(ctx.get("iteration") or 0)
+    until = e.get("valid_until_iter")
+    if until is None:
+        if int(e.get("iter") or 0) != cur_iter:
+            return False, ("台账记录在第 %s 轮，当前第 %s 轮；"
+                           "未声明有效期（valid_until_iter）视为仅本轮有效"
+                           % (e.get("iter"), cur_iter)), e
+    else:
+        try:
+            if cur_iter > int(until):
+                return False, ("台账声明有效期到第 %s 轮，当前第 %s 轮已过期"
+                               % (until, cur_iter)), e
+        except (TypeError, ValueError):
+            pass
+    fp0 = e.get("direction_fp")
+    if fp0 is not None:
+        fp1 = _direction_fingerprint(card)
+        if fp1 is not None and fp0 != fp1:
+            return False, ("台账记录后候选方向变了（%s → %s）—— "
+                           "改了算法的时间分布不再成立，必须重测"
+                           % (fp0, fp1)), e
+    if need_why and not str(e.get("why") or "").strip():
+        return False, ("台账里 %s 这条没写 why（为什么这份数据够用）—— "
+                       "不写理由的跳过不可审计" % tool), e
+    return True, ("台账第 %s 轮记录了 %s：%s%s"
+                  % (e.get("iter"), tool, e.get("summary") or ev,
+                     ("（%s）" % e["why"]) if e.get("why") else "")), e
 
 
 def bump_iteration(card) -> dict:

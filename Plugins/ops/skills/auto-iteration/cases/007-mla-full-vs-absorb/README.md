@@ -89,6 +89,6 @@ D=576 的 attention 没有现成的 flash_attn 对照（flash_attn 上限 D=256�
 ## 复跑
 
 ```bash
-python3 -I Plugins/ops/auto-iteration/cases/007-mla-full-vs-absorb/bench.py
+python3 -I Plugins/ops/skills/auto-iteration/cases/007-mla-full-vs-absorb/bench.py
 # 落盘：results/mla-full-vs-absorb.json
 ```

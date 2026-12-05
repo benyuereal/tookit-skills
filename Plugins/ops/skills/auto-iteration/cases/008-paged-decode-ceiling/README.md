@@ -104,6 +104,6 @@ B 从 32 到 64，达成率只从 0.03 到 0.03（44 GB/s），每序列摊销�
 ## 复跑
 
 ```bash
-python3 -I Plugins/ops/auto-iteration/cases/008-paged-decode-ceiling/bench.py
+python3 -I Plugins/ops/skills/auto-iteration/cases/008-paged-decode-ceiling/bench.py
 # 落盘：results/paged-decode.json
 ```

@@ -21,7 +21,7 @@
 
 | agent | 写范围 | 开始 | 状态 |
 |---|---|---|---|
-| **主线程 P0-1** | `Plugins/ops/skills/op-rmsnorm-fused/tests/test_adapter.py` · `Plugins/ops/hooks/ops_gate.py` · `Plugins/ops/auto-iteration/loop.py` | 16:20 | 进行中 |
+| **主线程 P0-1** | `Plugins/ops/skills/op-rmsnorm-fused/tests/test_adapter.py` · `Plugins/ops/hooks/ops_gate.py` · `Plugins/ops/skills/auto-iteration/loop.py` | 16:20 | 进行中 |
 | agent-Q2 except 分类 | `scripts/rank_impls.py` · `scripts/opcheck.py` · `Plugins/ops/op-atlas/validate.py` | 16:20 | 待启动 |
 
 **第 2 批不许碰**（第 1 批在改）：`cards/*.yaml` · `perf/*.json` · `constants.yaml` · `docs/judgment/STANDARDS.md`
@@ -37,7 +37,7 @@
 | agent-B 消融归因 | `scripts/ablate.py`（新建）· `Plugins/ops/tests/test_ablate.py`（新建） | 派发中 |
 
 **第 3 批不许碰**：`scripts/advance.py` · `scripts/forge_step.py` · `Plugins/ops/engine/loop.py`
-· `Plugins/ops/auto-iteration/references/surfaces.yaml` · `candidates.yaml` · `runs/`
+· `Plugins/ops/skills/auto-iteration/references/surfaces.yaml` · `candidates.yaml` · `runs/`
 
 **主线程实测的风险（18:02）**：11 个 pending 候选里 **0 个**写了 `means` /
 `predicted_effect` / `expected_bottleneck`，直接强制闸门会 **100% 拒跑**。

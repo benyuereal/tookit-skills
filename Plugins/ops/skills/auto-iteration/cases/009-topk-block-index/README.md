@@ -102,6 +102,6 @@ launch 路径上（空 kernel 那次 43.2 µs 偏高）。**但方向是明确�
 ## 复跑
 
 ```bash
-python3 -I Plugins/ops/auto-iteration/cases/009-topk-block-index/bench.py
+python3 -I Plugins/ops/skills/auto-iteration/cases/009-topk-block-index/bench.py
 # 落盘：results/topk-block-index.json
 ```

@@ -52,7 +52,7 @@ python3 loop.py -C <卡> enumerate --scenario bandwidth-bound
 ## 3. 实测
 
 ```bash
-python3 Plugins/ops/auto-iteration/cases/001-swiglu-fused-vs-split/bench.py
+python3 Plugins/ops/skills/auto-iteration/cases/001-swiglu-fused-vs-split/bench.py
 ```
 
 本机（BW1100 / gfx938）实测输出：
@@ -138,7 +138,7 @@ SwiGLU 的访存比是**读 2 : 写 1**（读 x 的 `[M,2H]`、读小 bias、写
 ## 复跑
 
 ```bash
-python3 Plugins/ops/auto-iteration/cases/001-swiglu-fused-vs-split/bench.py
+python3 Plugins/ops/skills/auto-iteration/cases/001-swiglu-fused-vs-split/bench.py
 # 或跳过带宽标定（快，但没有分母）
 python3 .../bench.py --quick
 ```

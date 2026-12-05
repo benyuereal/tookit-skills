@@ -140,6 +140,149 @@ def _agent_py_files(cwd):
     return out
 
 
+def _sediment_gate(payload):
+    """写 report.md 时，若本轮真跑了实验，要求先把机制沉淀落到卡里。
+
+    ## 为什么挂在 report 而不是 Stop（2026-12-05 实测）
+    `ops_stop.py` 里已经有一条同逻辑的检查，但 **Stop 事件在被预算杀的 rep 上
+    根本不触发** —— attempt-56 实测：wall_time=2400.0 / exit_code=-9 / status=no_progress，
+    `ops_stop_blocks=1`（那次拦的是性能门），沉淀门一次都没机会跑，
+    收工时 `persist.detail.sediment = {"status":"no-op","wrote":[]}`。
+    而它确实写了 report.md（8089 字节）—— 那个时刻能拦。
+
+    ## 判据（与 ops_stop 一致，宽进严出）
+      ① 本轮 runs/loop 有新记录（真跑了实验）
+      ② knowledge/ 或 kernels/ 下有本轮新写的**文档**（.md/.txt/.json/.yaml）
+      两条都满足才放行；缺 ② ⇒ 拦，并给出「写到哪、写什么」的具体指引。
+
+    逃生口：报告里写「本轮无新机制发现」也算（那一行有内容即可）。
+    只拦一次（marker），避免 MCP/IO 异常把交付卡死。
+    """
+    if (payload.get("tool_name") or "") not in ("Write", "Edit"):
+        return ALLOW, ""
+    ti = payload.get("tool_input") or {}
+    fp = str(ti.get("file_path") or "")
+    if not fp.replace("\\", "/").endswith("report.md"):
+        return ALLOW, ""
+    cwd = payload.get("cwd") or ""
+    card = _find_card_dir(cwd) if cwd else None
+    if not card:
+        return ALLOW, ""
+    try:
+        card_p = pathlib.Path(str(card))
+    except (OSError, ValueError):
+        return ALLOW, ""
+
+    # ① 本轮真跑了实验？
+    #
+    # ★ 锚点必须用**本 attempt 的起点**，不能用「N 小时前」。
+    # 实测：初版用 6 小时窗口，于是 attempt-56（18:49 起）把 15:50 写的
+    # COMPILE-FAQ.md 当成「本轮刚写的」直接放行 —— 窗口太宽等于没判据。
+    # 起点取 cwd 下 CLAUDE.md / .mcp.json / tasks 的 mtime（staging 时写入）。
+    import time as _t
+    anchor_m = 0.0
+    for _rel in ("CLAUDE.md", ".mcp.json", "tasks"):
+        try:
+            _p = pathlib.Path(cwd) / _rel
+            if _p.exists():
+                anchor_m = _p.stat().st_mtime
+                break
+        except OSError:
+            continue
+    if not anchor_m:
+        anchor_m = _t.time() - 3600          # 拿不到锚点就退到 1 小时
+    ran = False
+    for root in (card_p / "runs" / "loop",
+                 pathlib.Path(cwd) / "skill" / ".artifacts"):
+        try:
+            if not root.exists():
+                continue
+            for f in root.rglob("*.jsonl"):
+                try:
+                    if f.stat().st_mtime >= anchor_m:
+                        ran = True
+                        break
+                except OSError:
+                    continue
+            if ran:
+                break
+        except OSError:
+            continue
+    if not ran:
+        return ALLOW, ""
+
+    # ② 沉淀落点有新写的文档？
+    #
+    # ★ 判据必须**排除引擎自己的产物**。实测 attempt-56：
+    #   `knowledge/strategy_memory.json` 在 19:29:40 被工具写了一次，
+    #   初版判据（认 .json）就当「agent 沉淀过了」直接放行 —— 门形同虚设。
+    #   引擎会写的文件：best_known.json / strategy_memory.json / brief.md /
+    #   refuted_methods.json / baseline_history.yaml。
+    #
+    # 所以只认**两个白名单**：
+    #   · `knowledge/sediment-*.md` 或 `kernels/sediment-*.md`（agent 约定命名）
+    #   · `kernels/COMPILE-FAQ.md`（手工维护的踩坑表）
+    # 前者是主通道（判据无歧义），后者兼容老习惯。
+    ENGINE_OWNED = {"best_known.json", "strategy_memory.json", "brief.md",
+                    "refuted_methods.json", "baseline_history.yaml",
+                    "roofline.json", "roofline_ref.json", "knowledge_ref_brief.md"}
+    for d in ("knowledge", "kernels"):
+        try:
+            base = card_p / d
+            if not base.is_dir():
+                continue
+            for f in base.rglob("*"):
+                try:
+                    if not f.is_file() or f.suffix.lower() != ".md":
+                        continue
+                    if f.name in ENGINE_OWNED:
+                        continue
+                    is_sediment = f.name.startswith("sediment-")
+                    is_faq = (d == "kernels" and f.name == "COMPILE-FAQ.md")
+                    if (is_sediment or is_faq) and f.stat().st_mtime >= anchor_m:
+                        return ALLOW, ""
+                except OSError:
+                    continue
+        except OSError:
+            continue
+
+    body = str(ti.get("content") or ti.get("new_string") or "")
+    try:
+        cur = pathlib.Path(fp)
+        if cur.is_file():
+            body += cur.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        pass
+    if any(m in body for m in ("无新机制发现", "本轮无新发现", "no new finding")):
+        return ALLOW, ""
+
+    marker = os.path.join(os.getcwd(), ".sediment_gate_once")
+    try:
+        if os.path.exists(marker):
+            return ALLOW, ""
+        with open(marker, "w"):
+            pass
+    except OSError:
+        return ALLOW, ""
+    return BLOCK, (
+        "沉淀门：这一轮跑了实验（runs/loop 有新记录），但**没有把发现落到卡里**。\n\n"
+        "为什么在写报告时拦你：报告写在 attempt 目录，下一轮 `status` 读不到 —— "
+        "等于这轮的发现下一轮要重新试一遍。\n"
+        "（attempt-56 就是这样：它试出了 LDS 变体的真实数字，但 sediment=no-op，"
+        "下一个 agent 看不到。）\n\n"
+        "**新建一个文件写进去**（下一轮 `status` 会读它）：\n"
+        "  `knowledge/sediment-<YYYYMMDD>.md`\n\n"
+        "里面写**机制级**结论，例如：\n"
+        "  · 指令语义（mmac 算 A@B 还是 A@Bᵀ、要不要转置、lane→row/col 映射）\n"
+        "  · 资源约束的实测值（LDS 多少 KB 时驻留掉到 1 CTA/CU）\n"
+        "  · 已证伪的路子（试过什么、为什么不行）\n\n"
+        "（也可以追加到 `kernels/COMPILE-FAQ.md` —— 编译/ISA 的坑有确定修法时写那里。）\n\n"
+        "**不要写实现参数**（tile 尺寸 / 阈值 / 寄存器数）—— 那些是「答案」，"
+        "该由 derive_hip_plan.py 按公式从实测数据推出来。只写机制。\n"
+        "确实没有新发现 → 在报告里写一行「本轮无新机制发现」也放行。"
+    )
+
+
 def _t4_report_gate(payload):
     """T4：写 `report.md` 时，若 attempt 里有自建脚本，报告必须标 `[diag]`。
 
@@ -1261,6 +1404,12 @@ def main():
     if _t4rc == BLOCK:
         print(_t4why, file=sys.stderr)
         _emit_decision(_t4why)
+        return BLOCK
+    # 沉淀门：同样前移到写报告时刻（Stop 在被预算杀的 rep 上不触发，见函数注释）
+    _sgr, _sgwhy = _sediment_gate(payload)
+    if _sgr == BLOCK:
+        print(_sgwhy, file=sys.stderr)
+        _emit_decision(_sgwhy)
         return BLOCK
     # T2 摸底门：前 10 次工具调用内必须碰引擎（针对失效 B「根本没试」）
     _t2rc, _t2why, _t2ctx = _t2_gate(payload)

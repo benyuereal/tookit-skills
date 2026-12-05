@@ -112,6 +112,6 @@ flash_attn causal prefill 在本机的达成率：
 ## 复跑
 
 ```bash
-python3 -I Plugins/ops/auto-iteration/cases/004-mha-prefill-ceiling/bench.py
+python3 -I Plugins/ops/skills/auto-iteration/cases/004-mha-prefill-ceiling/bench.py
 # 落盘：results/mha-prefill.json
 ```

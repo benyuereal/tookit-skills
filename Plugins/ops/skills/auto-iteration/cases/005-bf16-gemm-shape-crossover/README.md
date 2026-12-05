@@ -115,6 +115,6 @@ M=256 时反过来）。这不是选的数字，是算出来的。
 ## 复跑
 
 ```bash
-python3 -I Plugins/ops/auto-iteration/cases/005-bf16-gemm-shape-crossover/bench.py
+python3 -I Plugins/ops/skills/auto-iteration/cases/005-bf16-gemm-shape-crossover/bench.py
 # 落盘：results/gemm-crossover.json
 ```

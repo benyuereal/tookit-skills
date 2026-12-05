@@ -70,7 +70,7 @@ P0–P3 是「把现有实现调到硬件顶」；**P4 是换算法本身**，�
 | `algo.overlap.hc-fuse` | mHC（本仓 `mhc-post-l1`）| 混合融进相邻算子 epilogue，消掉残差往返 |
 | `algo.precision-path` | reduced-precision GEMM | 减总搬运量（与 overlap 正交）|
 
-目录（机器可读）：`Plugins/ops/auto-iteration/references/p4-algorithmic.yaml`
+目录（机器可读）：`Plugins/ops/skills/auto-iteration/references/p4-algorithmic.yaml`
 （每条 pattern 都要求候选写 `algorithm_change` / `equivalence` / `expect_basis` / `fallback`，
 缺一条 → 候选有效性不成立）。
 

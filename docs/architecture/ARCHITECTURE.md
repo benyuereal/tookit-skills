@@ -56,7 +56,7 @@
 
 | 入口 | 谁用 | 怎么进 | 它负责什么 |
 |---|---|---|---|
-| **`auto-iteration`** | 人 / Agent | `Plugins/ops/auto-iteration/SKILL.md`（`CLAUDE.md` 指定的唯一入口） | 六步循环：定口径 → 复现基线 → 定位瓶颈 → 列候选 → 单实验 → 记账 |
+| **`auto-iteration`** | 人 / Agent | `Plugins/ops/skills/auto-iteration/SKILL.md`（`CLAUDE.md` 指定的唯一入口） | 六步循环：定口径 → 复现基线 → 定位瓶颈 → 列候选 → 单实验 → 记账 |
 | **opbench 三臂** | 评测方 | `toolkit-opbench/harness/arms/{a,c,skillhub}.py`（评测仓，与本仓同级） | 在题面逐字相同的前提下，比较 A 裸 CC / C toolkit-skills / D SkillHub 的增益 |
 | **引擎 CLI** | 人 / 脚本 / CI | `Plugins/ops/engine/loop.py`、`iterate.py`、`scripts/advance.py` | 真正跑实验、判显著、落账、晋升基线与评分 |
 
@@ -285,7 +285,7 @@ tookit-skills/
 | 7 | `measure_mode` 是独立前置门，不能折进显著性检验 | `judge()` 只判噪声（MAD），判不了偏差；`measure_mode` 单独拦 | `scripts/measure_mode.py` 文件头 |
 | 8 | 缺五元组 = 不可比较 = 拒收 | `caliber.py` 只认指纹；`compare_bench.py` 非零退出 | `engine/caliber.py`；`scripts/compare_bench.py` |
 | 9 | `claim` 五项：口径可 claim / 可复现 / 实现可定位 / 环境已冻结 / 有精度证据 | `loop.py::CLAIM_CHECKS`，任一项 FAIL 即 FAIL | `engine/loop.py` §claim |
-| 10 | 完成判定由外部命令裁决，不由模型口述 | `done_when` 返回 0 才允许 `adopted`；否则 rc=2 | `Plugins/ops/auto-iteration/SKILL.md` §七；`loop.py::cmd_verify` |
+| 10 | 完成判定由外部命令裁决，不由模型口述 | `done_when` 返回 0 才允许 `adopted`；否则 rc=2 | `Plugins/ops/skills/auto-iteration/SKILL.md` §七；`loop.py::cmd_verify` |
 | 11 | judge 生成/校准失败必须 fail-closed | `judge.py` 生成不出 → `rc=2`，且不写 `tolerance.json` | `engine/judge.py` 文件头；`engine/JUDGE-CONTRACT.md` |
 | 12 | `run` 永不拒绝，`claim` 才拦 | 约束面是断言面：探索实验可跑，但没过的记录不能升级成结论 | `loop.py::claim_gate` 注释 |
 | 13 | 索引必须与真相源一致 | `op-atlas/validate.py` E1–E8；CI 里 `sync_index.py --check` + `gen_gaps.py --check` | `docs/architecture/ENGINE.md`；`.github/workflows/ci.yml` |

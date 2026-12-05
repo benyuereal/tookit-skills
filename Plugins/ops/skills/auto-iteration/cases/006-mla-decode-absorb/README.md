@@ -127,6 +127,6 @@ rope-mla 记的是 360 GB/s（0.21 of 1724），结论是「rope 不是 MLA 的�
 ## 复跑
 
 ```bash
-python3 -I Plugins/ops/auto-iteration/cases/006-mla-decode-absorb/bench.py
+python3 -I Plugins/ops/skills/auto-iteration/cases/006-mla-decode-absorb/bench.py
 # 落盘：results/mla-decode.json
 ```
