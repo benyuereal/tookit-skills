@@ -200,14 +200,16 @@ def analyze(src: str) -> dict:
         add("D-masked-stderr", "%d 条命令用 2>/dev/null 掩盖错误（可能误判环境缺失）"
             % out["masked_stderr_cmds"])
     if out["error_hits"].get("Permission denied", 0):
-        # 系统目录（/etc、/opt/dtk/**_pycache_、/home 等）的权限噪声不算 workflow 缺陷
-        _benign = 0
-        for path_kw in ("/etc/", "/home/", "/root/", "__pycache__", "/opt/dtk/rocprofiler"):
-            _benign += all_results.count(path_kw)
-        if _benign >= out["error_hits"]["Permission denied"]:
+        # 只有**涉及卡/skill/仓库**的权限错误才算 workflow 缺陷；
+        # `find /`、`find /workspace` 撞到 /home、/etc、别人的 workspace 属环境噪声。
+        _lines = [ln for ln in all_results.splitlines() if "Permission denied" in ln]
+        _relevant_kw = ("skill/Plugins/ops/skills", "/workspace/tookit-skills",
+                        "/workspace/toolkit-opbench", "kernels/")
+        _rel = [ln for ln in _lines if any(k in ln for k in _relevant_kw)]
+        if _lines and not _rel:
             add("E2-permission-benign",
-                "Permission denied 主要来自系统目录（/etc、/home、__pycache__ 等），"
-                "与卡/参考工程无关，不阻塞")
+                "Permission denied 全部来自系统/他人目录（/etc、/home、/opt、别的 "
+                "workspace），与卡/skill/仓库无关，不阻塞")
         else:
             add("E-permission", "出现 Permission denied：参考路径/目录不可读")
     if out["repeat_cmds"]:
