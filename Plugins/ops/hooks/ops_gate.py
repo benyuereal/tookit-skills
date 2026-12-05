@@ -528,6 +528,62 @@ def _budget_gate(payload):
         % (st["used_ratio"] * 100, max(0.0, st["remain_s"]), LONG_CMD_S))
 
 
+def _read_loop_gate(payload):
+    """读多写少提示：连续读取 ≥25 次还没写/编译 → 拦一次，催直接动手。
+
+    attempt-43 实测：第 48 次工具调用才第一次写文件（读多写少 B 类缺陷），
+    20 分钟里大半时间在读。提示只拦一次（`.claude/ops_read_warned`），
+    写/编辑/编译任一发生即视为已动手（`.claude/ops_wrote_once`）。
+    """
+    tool = payload.get("tool_name") or ""
+    ti = payload.get("tool_input") or {}
+    cwd = payload.get("cwd") or ""
+    if not cwd:
+        return ALLOW, ""
+    root = pathlib.Path(cwd) / ".claude"
+    touched = root / "ops_wrote_once"
+    try:
+        if tool in ("Write", "Edit", "NotebookEdit"):
+            (touched.parent.mkdir(parents=True, exist_ok=True) or touched).write_text(
+                "1", encoding="utf-8")
+            return ALLOW, ""
+        if tool == "Bash":
+            cmd = str(ti.get("command") or "")
+            if any(k in cmd for k in ("build.sh", "derive_hip_plan", "gen_hip_kernel",
+                                      "g++", "hipcc", "aicc")):
+                (touched.parent.mkdir(parents=True, exist_ok=True) or touched).write_text(
+                    "1", encoding="utf-8")
+            return ALLOW, ""
+        if tool not in ("Read", "Grep", "Glob"):
+            return ALLOW, ""
+        if touched.is_file():
+            return ALLOW, ""
+        cntf = root / "ops_read_calls"
+        try:
+            n = int(cntf.read_text().strip() or "0")
+        except (OSError, ValueError):
+            n = 0
+        n += 1
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+            cntf.write_text(str(n), encoding="utf-8")
+        except OSError:
+            return ALLOW, ""
+        warned = root / "ops_read_warned"
+        if n >= 25 and not warned.is_file():
+            try:
+                warned.write_text("1", encoding="utf-8")
+            except OSError:
+                return ALLOW, ""
+            return BLOCK, ("已经读了 %d 次、还没开始动手写/编译。先看 "
+                           "`kernels/QUICKSTART.md`（三步命令+契约），直接 "
+                           "derive→gen→写 kernels/moe_ops.cpp→build；"
+                           "别再把时间花在通读文件上（只提醒一次）。" % n)
+    except OSError:
+        return ALLOW, ""
+    return ALLOW, ""
+
+
 def _masked_stderr_gate(payload):
     """一次性提示：`ls/cat/find… 2>/dev/null` 会把权限/不存在错误一起吞掉。
 
@@ -979,6 +1035,11 @@ def main():
     if _wrc == BLOCK:
         print(_wwhy, file=sys.stderr)
         _emit_decision(_wwhy)
+        return BLOCK
+    _rrc, _rwhy = _read_loop_gate(payload)
+    if _rrc == BLOCK:
+        print(_rwhy, file=sys.stderr)
+        _emit_decision(_rwhy)
         return BLOCK
     _mrc, _mwhy = _masked_stderr_gate(payload)
     if _mrc == BLOCK:
