@@ -711,8 +711,9 @@ def load_tolerance_json(card):
         _kind, _src = _jm._evidence_kind_detail(Path(str(card)))
         d.setdefault("evidence_kind", _kind)
         d["evidence_kind_source"] = _src
-    except Exception:                                 # noqa: BLE001
-        pass
+    except Exception as e:                            # noqa: BLE001
+        print("[warn] load_tolerance_json: 判据快照失败（记录将缺 evidence_kind）："
+              "%s: %s" % (type(e).__name__, e), file=sys.stderr)
     return d
 
 
@@ -4193,8 +4194,10 @@ def _base_health(card, shape, base_ms):
                 if _f.is_file():
                     _must = json.loads(_f.read_text(encoding="utf-8")).get("must_beat") or {}
                     break
-        except Exception:                             # noqa: BLE001
-            pass
+        except Exception as e:                        # noqa: BLE001
+            print("[warn] _base_health: 读 tasks/definition.json 的 must_beat 失败，"
+                  "基准水位只能退回账本最快值：%s: %s" % (type(e).__name__, e),
+                  file=sys.stderr)
         _limit = None
         for _k, _v in (_must or {}).items():
             if str(_k) == str(shape or ""):
@@ -4219,8 +4222,10 @@ def _base_health(card, shape, base_ms):
                 out["ok"] = False
                 out["reason"] = ("本次重测分母 %.5f 比历史最好 %.5f 慢 %.2f%% —— "
                               "疑似脏窗口，Δ 不可信" % (_b, best, dev))
-    except Exception:                                 # noqa: BLE001
-        pass
+    except Exception as e:                            # noqa: BLE001
+        print("[warn] _base_health: 分母健康度检查失败，本次按「健康」放行"
+              "（fail-open，Δ 可能不可信）：%s: %s" % (type(e).__name__, e),
+              file=sys.stderr)
     return out
 
 
@@ -4327,8 +4332,9 @@ def write_report(out_path, card, rec, plan=None, floor=None, cmdline=""):
             _ev_real = _te.format_evidence(Path.cwd())
             if _ev_real:
                 _ev = _ev_real
-    except Exception:                                 # noqa: BLE001
-        pass
+    except Exception as e:                            # noqa: BLE001
+        print("[warn] write_report: tool_evidence 证据段填充失败，报告将退回占位语："
+              "%s: %s" % (type(e).__name__, e), file=sys.stderr)
     _shape_sec = _shape_section(rec, card)
 
     text = _report_fill(
@@ -4822,8 +4828,9 @@ def cmd_run(a):
         _cm0 = _ctxmod()
         if _cm0 is not None:
             _cm0.bump_iteration(a.card)
-    except Exception:
-        pass
+    except Exception as e:
+        print("[warn] cmd_run: 状态累积（bump_iteration）失败，不影响本次 run："
+              "%s: %s" % (type(e).__name__, e), file=sys.stderr)
     card = a.card
     _wrong = _task_target_card_warning(card)
     if _wrong:
@@ -5644,6 +5651,39 @@ def cmd_run(a):
                       flush=True)
             append_record(card, _rec)
             _recs_by_tag.setdefault(v["tag"], []).append(_rec)
+    # ---- P1-C：交付物与最终判定对账（bench_std 写在判定前，这里按判定收回）----
+    # 为什么（attempt-62 实测）：REJECTED_ACCURACY 那版（max_abs=5.13 / cos=0.783）
+    # 的 0.2232/0.3837 ms 照样写进了交付物；agent 回退实现后 harness 精度门跑
+    # **回退后的代码**是过的 → 「数值正确 + 数字来自错实现」的假账。脏分母的
+    # INCONCLUSIVE 同理。只有 ACCEPTED* 的实测数字可 claim（见 deliverable 模块）。
+    if getattr(a, "bench_std", None):
+        _bs_fin = Path(str(a.bench_std))
+        if not _bs_fin.is_absolute():
+            _bs_fin = Path.cwd() / _bs_fin
+        try:
+            _fin = _DELIV.finalize_bench_std(
+                _bs_fin, [r for _rs in (_recs_by_tag or {}).values()
+                          for r in (_rs if isinstance(_rs, list) else [_rs])])
+            for _d in _fin.get("dropped") or []:
+                print(_c(
+                    "[bench_std] ✗ %s（%.6g ms）判定 %s —— 数字不可 claim，已从"
+                    "交付物撤下：%s" % (_d.get("uuid"), _d.get("median_ms") or 0.0,
+                                        _d.get("decision"), _d.get("why")),
+                    WARN), flush=True)
+            if _fin.get("removed"):
+                print(_c(
+                    "[bench_std] ✗ 没有可 claim 的形状 → results/bench_std.json 已改名"
+                    "为 %s（本轮无可交付数字；请先拿到 ACCEPTED 记录）"
+                    % Path(_fin.get("audit_path") or "").name, WARN), flush=True)
+        except Exception as _fe:                       # noqa: BLE001
+            # fail-closed：对账不了就把交付物撤下（宁可没有，也不交假账）
+            print(_c("[bench_std] ✗ 判定对账失败（%s: %s）—— 按 fail-closed 撤下交付物"
+                     % (type(_fe).__name__, _fe), WARN), flush=True)
+            try:
+                if _bs_fin.is_file():
+                    _bs_fin.unlink()
+            except OSError:
+                pass
     # ★ 2026-12-05（①）：方向证伪回写 —— 把本轮 REJECTED_* 的候选方向
     #   累加进 candidates.yaml 的 direction.refutes；达 MAX_DIRECTION_REFUTES
     #   即封方向，budget_problems 会拒跑，配合动态选层升级到其它层。
@@ -5753,8 +5793,9 @@ def cmd_run(a):
                     a.card, phase="EVALUATING",
                     plan=str(getattr(a, "tags", None) and a.tags[0] or "run"),
                     why="本轮未达标")
-    except Exception:
-        pass
+    except Exception as e:
+        print("[warn] cmd_run: 状态累积/失败门槛记账失败，不影响本次 run："
+              "%s: %s" % (type(e).__name__, e), file=sys.stderr)
 
     return 0
 
@@ -5818,6 +5859,8 @@ if _DELIV is not None:
     _split_impl_str = _DELIV._split_impl_str
     _verify_impl_contract = _DELIV._verify_impl_contract
     write_bench_std = _DELIV.write_bench_std
+    finalize_bench_std = _DELIV.finalize_bench_std
+    is_claimable_decision = _DELIV.is_claimable_decision
     _keep_better = _DELIV._keep_better
     _cand_level = _DELIV._cand_level
     _ceiling_action_problems = _DELIV._ceiling_action_problems
