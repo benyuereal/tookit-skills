@@ -37,13 +37,8 @@ if str(_ENGINE_DIR) not in sys.path:
 from _loader import sibling as _sibling  # noqa: E402
 
 
-def _engine(name):
-    """按路径加载 engine/ 下的兄弟模块（key `_ops_engine_<name>`）。"""
-    return _sibling(name)
-
-
-card = _engine("card")
-floor = _engine("floor")
+card = _sibling("card")
+floor = _sibling("floor")
 
 SKILLS = REPO_ROOT / "Plugins/ops/skills"
 SURFACES = SKILLS / "auto-iteration/references/surfaces.yaml"

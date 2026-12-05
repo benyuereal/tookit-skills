@@ -39,21 +39,11 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 ENGINE_DIR = REPO_ROOT / "Plugins/ops/engine"
 
 
-def _engine(name):
-    """按路径加载 engine/<name>.py（见 engine/loop.py::_engine 的说明）。
-
-    本脚本用 `python3 -I` 跑，`Plugins/ops` 又不是包，所以既不能相对导入
-    也不能裸 import —— 与仓库里既有的几处按路径加载是同一个原因。
-    """
-    key = "_ops_engine_" + name
-    if key in sys.modules:
-        return sys.modules[key]
-    import importlib.util
-    spec = importlib.util.spec_from_file_location(key, str(ENGINE_DIR / (name + ".py")))
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[key] = mod
-    spec.loader.exec_module(mod)
-    return mod
+# 「按路径加载 engine 模块」只有 engine/_loader.py 一份实现（见其头注释：
+# 失败时清理 sys.modules，避免半成品模块被后续调用拿到）。
+if str(ENGINE_DIR) not in sys.path:
+    sys.path.insert(0, str(ENGINE_DIR))
+from _loader import sibling as _engine  # noqa: E402
 
 
 # 历史名字：既有脚本/测试点过这些名字，转发到新位置（同一批对象，不是副本）。

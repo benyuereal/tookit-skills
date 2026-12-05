@@ -84,22 +84,10 @@ FEEDBACK_FIELDS = (
 
 
 # ------------------------------------------------------------------ 引擎模块加载
-
-def _engine(name):
-    """按路径加载 engine/ 下的兄弟模块（`-I` 下脚本目录不在 sys.path）。
-
-    与 loop.py / floor.py 的 `_engine` 同一套键，先挂 sys.modules 再 exec，
-    避免模块级缓存分裂成两份。
-    """
-    key = "_ops_engine_" + name
-    if key in sys.modules:
-        return sys.modules[key]
-    import importlib.util
-    spec = importlib.util.spec_from_file_location(key, str(ENGINE_DIR / (name + ".py")))
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[key] = mod
-    spec.loader.exec_module(mod)
-    return mod
+# 「按路径加载兄弟模块」只有 `engine/_loader.py` 一份实现（它修了拷贝版的一个坑：
+# exec 失败时把半成品模块从 sys.modules 删掉，否则第二次调用会拿到坏模块）。
+# 这里只是它的别名，键 `_ops_engine_<name>` 与原实现一致。
+from _loader import sibling as _engine  # noqa: E402
 
 
 # ------------------------------------------------------------------ 卡片 / 记录
