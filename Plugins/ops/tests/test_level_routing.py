@@ -362,8 +362,10 @@ def test_gate_accepts_router_authorized_jump(tmp_path):
     assert esc.gate_problems(card, "p3-isa") == [], (
         "路由已把最低可做层抬到 P3，P3 候选必须可跑：%r"
         % esc.gate_problems(card, "p3-isa"))
-    probs = esc.gate_problems(card, "p0-a")
-    assert probs and "晋升" in probs[0], probs
+    # P0 换库（换实现栈）豁免 P 轴（业主批准：也接受库路线；见 test_escalation
+    # test_p0_swap_is_exempt_from_level_gate）。跳级门的「未授权」语义由非 P0
+    # 候选验证（见 test_gate_still_blocks_unauthorized_skip_without_signal）。
+    assert esc.gate_problems(card, "p0-a") == []
 
 
 def test_gate_still_blocks_unauthorized_skip_without_signal(tmp_path):
