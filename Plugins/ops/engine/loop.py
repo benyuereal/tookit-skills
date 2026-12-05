@@ -4935,9 +4935,34 @@ def cmd_run(a):
             # 而"绕过"和"没约束"在结果上无法区分——那条约束就等于不存在。
             # 原实现只打 caveat 然后放行（测试名也写着 warns_but_does_not_block），
             # 那是把"没填"当成"不需要填"。
-            print(_c("拒绝跑 %s：未声明 action_class，天花板约束无法生效。"
-                     "在候选里补 `action_class: <允许集合之一>`（bound=%r 允许 %s）"
-                     % (", ".join(undeclared), bound, sorted(allowed)), WARN))
+            # ── P6（2026-12-05）：给可照抄的 YAML，不只是「补 action_class」──
+            #
+            # 实测 attempt-52：这道门拒了之后，agent 不知道 action_class 该填什么
+            # 值、从哪个集合里选（消息里只有 `sorted(allowed)` 的列表，没有语义）。
+            # 补三件事：① 当前 bound 允许哪些值；② 每个值大概对应什么改动；
+            # ③ 可直接复制的 YAML 片段。
+            _hint = {
+                "reduce-flops": "减少计算量（融合消除重复计算、剪枝）",
+                "reduce-bytes": "减少访存量（融合省中间张量、原地复用）",
+                "improve-locality": "改善局部性（LDS 复用、swizzle、预转置）",
+                "raise-concurrency": "提高并发（更多 CTA 驻留、占满 CU）",
+                "raise-issue-rate": "提高发射率（减少依赖链、双缓冲）",
+                "pipeline-depth": "加深流水（多 stage 预取）",
+                "reuse-across-iter": "跨迭代复用（persistent kernel、workspace 缓存）",
+                "precision-drop": "降精度（契约允许时）",
+            }
+            _opts = "\n".join(
+                "      %-22s # %s" % (a, _hint.get(a, "（见 docs）"))
+                for a in sorted(allowed))
+            print(_c("拒绝跑 %s：未声明 action_class，天花板约束无法生效。\n"
+                     "  bound=%r 允许这些值：\n%s\n"
+                     "  照抄这个形状（选**一个**最贴近本候选的）：\n"
+                     "    - id: %s\n"
+                     "      action_class: %s\n"
+                     "  不声明 = 绕过天花板约束，而「绕过」和「没约束」在结果上"
+                     "无法区分 —— 那条约束就等于不存在。"
+                     % (", ".join(undeclared), bound, _opts,
+                        undeclared[0], sorted(allowed)[0]), WARN))
             return 2
 
     # ---- P0-2：基线角色校验

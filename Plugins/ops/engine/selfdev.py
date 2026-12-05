@@ -862,13 +862,36 @@ def change_scope_problems(cands, tags) -> list:
         parts = _change_scope_parts(raw_scope)
         scope = " / ".join(parts)
         if not scope:
-            problems.append("候选 %s 缺 `change_scope`（纪律 4：一次只改一个；多改动合并后"
-                            "必须用 ablate 逐个拆开算 attribution）" % tag)
+            problems.append(
+                "候选 %s 缺 `change_scope`（纪律 4：一次只改一个）。\n"
+                "  照抄这个形状（写**一处**改动，路径 + 改的是什么）：\n"
+                "    - id: %s\n"
+                "      change_scope: \"kernels/moe_gemm1.hip：gemm1 的 HIP 原生实现"
+                "（BM128/BN128/BK32 双缓冲）\"\n"
+                "  写「改了 kernel」这种没有路径的描述会被判缺失 —— "
+                "必须能让人定位到具体文件与那一段。"
+                % (tag, tag))
             continue
         if len(parts) > 1:
-            problems.append("候选 %s 的 change_scope=%r 声明了 %d 个改动 —— 一次只许"
-                            "一个变化；多改动请拆成多个候选再用 ablate 归因"
-                            % (tag, scope, len(parts)))
+            # ── P6（2026-12-05）：拒绝信息必须给「怎么填」，不只是「不行」──
+            #
+            # 实测 attempt-52：四道门各拒一次，agent 每次补一个字段再试，
+            # 约 10 分钟耗在猜字段上。门本身都是对的（防散弹枪式改动），
+            # 但「拒了 + 让你去读文档」对单模型 agent 等于死路。
+            #
+            # 这里直接给出可照抄的 YAML 片段：拆成几个候选、每个候选的
+            # change_scope 写成什么形状。
+            problems.append(
+                "候选 %s 的 change_scope=%r 声明了 %d 个改动 —— 一次只许一个变化。\n"
+                "  怎么改：拆成 %d 个独立候选，各写一行（ablate 会逐个归因）：\n"
+                "    - id: %s-a\n"
+                "      change_scope: \"kernels/moe_gemm1.hip：gemm1 的 HIP 原生实现\"\n"
+                "    - id: %s-b\n"
+                "      change_scope: \"baselines/impl-hip-gemm1.py：ctypes 接入冠军链\"\n"
+                "  判据：`_change_scope_parts` 只认**显式列表或分号**（句内逗号不拆）。\n"
+                "  想保留「一起改」的效果 → 先各自跑通，再用 ablate 归因，"
+                "不要在一个候选里写两处。"
+                % (tag, scope, len(parts), len(parts), tag, tag))
     return problems
 
 
@@ -887,8 +910,23 @@ def field_problems(cands, tags) -> list:
             continue
         for key in ("expected_evidence", "precise_target_evidence"):
             if not str(cand.get(key) or "").strip():
-                problems.append("候选 %s 缺 `%s`（§10.5：预期看到什么证据 / 精确到哪个"
-                                "指标哪一行 —— 预期多快不是证据）" % (tag, key))
+                # P6：这两个字段最容易写错 —— agent 常写成「预期快 20%」，
+                # 而那是**预期**不是**证据**。这里直接给两者的区别与可照抄样例。
+                if key == "expected_evidence":
+                    _eg = ("      expected_evidence: \"PMC 的 SQ_WAIT_INST_LDS 下降、"
+                           "geometry.ctas 从 320 提到 >=640（每 CU 驻留 >=2 CTA）\"")
+                    _why = ("  `expected_evidence` = **预期看到什么现象**（机制层面，"
+                            "可证伪）。不要写「快 20%」——那是结果不是现象。")
+                else:
+                    _eg = ("      precise_target_evidence: \"runs/loop/*.jsonl 里 "
+                           "tag=impl-hip-gemm1 的 cand_ms 对比 base_ms；"
+                           "验收线 gemm1 <=0.75x 或整层 <0.15696 ms\"")
+                    _why = ("  `precise_target_evidence` = **精确到哪个指标哪一行**"
+                            "（可核对的坐标）。不要写「变快」——那是形容词。")
+                problems.append(
+                    "候选 %s 缺 `%s`（§10.5）。\n%s\n  照抄这个形状：\n"
+                    "    - id: %s\n%s"
+                    % (tag, key, _why, tag, _eg))
         skipped = cand.get("skipped") or cand.get("skipped_id") or cand.get("skipped_priority")
         if skipped and not str(cand.get("skipped_reason") or "").strip():
             problems.append("候选 %s 跳过了更高优先项 %r，但没写 `skipped_reason`"
