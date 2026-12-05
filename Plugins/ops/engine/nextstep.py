@@ -2802,6 +2802,23 @@ def _tool_cmd(tool_id: str, card) -> str:
         return ""
 
 
+def _pending_segment_tag(card):
+    """已登记的 pending 分段 HIP 候选（impl-hip-gemm1/2）→ id；没有则空串。
+
+    2026-12-05 attempt-46：整层 impl-hip-native 走 dense-8×/rocBLAS，7.1x 慢；
+    而卡里早有 impl-hip-gemm1（P3/hip，PMC 靶 LDS 延迟）。语言晋升分支若仍派
+    整层脚手架，agent 就会去写整层——这里统一优先分段。
+    """
+    for _c in (_load_candidates(card) or []):
+        _cid = str(_c.get("id") or _c.get("variant") or "")
+        _cl = str(_c.get("language") or "").strip().lower()
+        if (_cid in ("impl-hip-gemm1", "impl-hip-gemm2")
+                and str(_c.get("status") or "pending") == "pending"
+                and _cl == "hip"):
+            return _cid
+    return ""
+
+
 def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
     """算出下一步（12 类 task_type 判定器，ARCH-COORDINATOR §3）。
 
@@ -3721,18 +3738,22 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
                               "再跑 `loop.py run <tag>`（强制门会核对语言）" % _need_lang),
                           spec={"escalation": _rep},
                           fast_lane={
-                              "variant": _hip_scaffold(card).get("variant") or "impl-hip-native",
+                              "variant": _pending_segment_tag(card)
+                                         or _hip_scaffold(card).get("variant") or "impl-hip-native",
                               "kernel_file": _hip_scaffold(card).get("kernel_file")
                                             or "(本卡还没有 HIP 脚手架)",
                               "build": _hip_scaffold(card).get("build")
                                        or "(本卡没有 kernels/build.sh)",
                               "run": ("python3 -I %s -C . run %s"
                                       % (ctx_engine_path(),
-                                         _hip_scaffold(card).get("variant") or "impl-hip-native")),
+                                         _pending_segment_tag(card)
+                                         or _hip_scaffold(card).get("variant") or "impl-hip-native")),
                               "note": ("变体已在 _common.VARIANTS 注册、候选已在队列、"
                                        "脚手架可编译：只需实现 kernels/moe_ops.cpp 的 "
                                        "moe_forward() → build → run。"
-                                       "kernel 失败会被判 impl-broken（不消耗方向预算）；也可走 cuda→hip 迁移（/workspace/SkillHub/skills/cuda-to-hip）或 lightop 换库（P0 快速通道，见 kernels/README.md）"),
+                                       "**只做分段替换（gemm1 单段），不要整层重写**；"
+                                       "kernel 失败会被判 impl-broken（不消耗方向预算）。"
+                                       "换库/lightop 通道不算 HIP 交付，禁止走。"),
                           })
 
     # ⑤' 强制 HIP（业主 2026-12-05，attempt-36 教训）：
