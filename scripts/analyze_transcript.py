@@ -220,8 +220,8 @@ def analyze(src: str) -> dict:
     nwt = out["tool_counts"].get("Write", 0) + out["tool_counts"].get("Edit", 0)
     if recs > 0 and nwt == 0:
         add("I-no-code", "有实测记录但本轮**没有改任何代码**（只重测）")
-    if out["writes"] == 0 and recs == 0:
-        add("J-idle", "无代码改动且无账本记录（空转）")
+    if out["writes"] == 0 and recs == 0 and out["tool_calls"] >= 20:
+        add("J-idle", "无代码改动且无账本记录（空转，≥20 次工具调用）")
     # 规则 L：重测 champion（用弱 base 也不行）
     champ_tag = None
     if att_dir:
@@ -246,7 +246,10 @@ def analyze(src: str) -> dict:
                 so = cand_so.stat().st_mtime
         except OSError:
             so = None
-    if so and recs == 0:
+    # 只有**本轮真的编译过**才判 M（repo 里的陈旧 .so 会被拷进每个 attempt）
+    _built_now = any(("build.sh" in c or "aicc" in c or "hipcc" in c)
+                     for c in cmds)
+    if so and recs == 0 and _built_now:
         add("M-built-not-run",
             "kernel 已编译（libmoe_ops.so 存在）但没有 impl-hip-native 记录："
             "编译成功 ≠ 跑过；必须 run 出记录才算闭环")

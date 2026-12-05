@@ -75,3 +75,6 @@ Plugins/ops/skills/zz-*
 Plugins/ops/skills/*/kernels/*.so
 # HIP 公式生成物（gen_hip_kernel.py 产物）
 Plugins/ops/skills/*/kernels/gen/
+kernels/*.so
+kernels/gen/*.so
+kernels/gen/*.o
