@@ -57,6 +57,22 @@ decode 每步只有一个 query，能并行的粒度只有
 
 import math
 
+import sys as _sys
+from pathlib import Path as _Path
+
+# ---- 机器常数单源（P2-D，2026-12-06）：CU 数 / 带宽档 只在
+# `Plugins/ops/engine/constants.py` 定义（它从 op-roofline/constants.yaml、
+# op-atlas/bw-ladder.yaml、op-hip-compile/inspect_so.py 读权威值）。
+# models/ 以文件路径被 derive.py 加载（不是包），所以按路径把 engine/ 挂上
+# sys.path 后按仓库约定导入；本文件不再写第二份字面量。
+_ENGINE = _Path(__file__).resolve().parents[3] / "engine"
+if str(_ENGINE) not in _sys.path:
+    _sys.path.insert(0, str(_ENGINE))
+from constants import (  # noqa: E402
+    CU_COUNT,
+    bw_peak_gbs,
+)
+
 MODEL_SPEC = {
     "fn": "analyze",
     "args": ["kv_len", "batch", "heads", "head_dim",
@@ -65,10 +81,8 @@ MODEL_SPEC = {
     "bound": "memory",
 }
 
-# ---- 机器常数（与 constants.yaml / 其它模型同源；取不到用这里的回退值）
-CU_COUNT = 64
-PEAK_BW_GBS = 1730.0       # bw-ladder 2_rw_2to1（decode 读主导但含 out 写）
-PEAK_TF_BF16 = 279.0       # 仅用于算出算力地板作对照；decode 永远是访存受限
+PEAK_BW_GBS = bw_peak_gbs("rw_2to1")   # decode 读主导但含 out 写（2 读 1 写档）
+PEAK_TF_BF16 = 279.0       # constants.yaml:compute.bf16_gemm_peak_tf（仅作算力地板对照）
 
 # ---- 经验式锚点（见文件头「预测公式从哪来」）
 W_HALF = 288.0             # 半饱和波数

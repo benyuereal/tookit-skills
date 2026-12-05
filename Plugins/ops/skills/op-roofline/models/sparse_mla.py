@@ -14,8 +14,29 @@
   并发上限 = 每 CU 驻留 CTA 数 × CU 数 × 每 CTA 的 wave 数（决定能有多少个独立依赖链同时在飞）
 """
 
-CU_FALLBACK = 64            # constants.yaml:compute.cu_count（gfx938 实测，2026-11-13 由 69 更正为 64）
-CU_FALLBACK_SOURCE = "constants.yaml:compute.cu_count"
+import sys as _sys
+from pathlib import Path as _Path
+
+# ---- 机器常数单源（P2-D，2026-12-06）：CU 数 / VGPR·LDS 预算 / wave 宽度 只在
+# `Plugins/ops/engine/constants.py` 定义（它从 op-roofline/constants.yaml、
+# op-atlas/bw-ladder.yaml、op-hip-compile/inspect_so.py 读权威值）。
+# models/ 以文件路径被 derive.py 加载（不是包），所以按路径把 engine/ 挂上
+# sys.path 后按仓库约定导入；本文件不再写第二份字面量。
+_ENGINE = _Path(__file__).resolve().parents[3] / "engine"
+if str(_ENGINE) not in _sys.path:
+    _sys.path.insert(0, str(_ENGINE))
+from constants import (  # noqa: E402
+    CU_COUNT,
+    LDS_BUDGET,
+    VGPR_BUDGET,
+    VGPR_BUDGET_NON_768,
+    WAVE_SIZE,
+    source_of,
+)
+
+CU_FALLBACK = CU_COUNT      # gfx938 实测，2026-11-13 由 69 更正为 64
+CU_FALLBACK_SOURCE = "engine/constants.py:cu_count（%s）" % (
+    source_of("cu_count") or "fallback")
 
 
 # derive.py 的动态分发契约。
@@ -54,16 +75,18 @@ MMA_PEAK_SOURCE = "constants.yaml:compute.mma_issue_peak（由实测 279 TF @135
 #   31.6 ← 由单轮采样的偶发高值 310 TF 反解，多轮采样后实际是 279
 #   25.2 ← 279 TF / (8192 × 1350 MHz)。与 fp8 标称 560 的 2:1 关系自洽（279/280=99.7%）
 CU = _cu_count()
-# 每 CU 的 VGPR 文件（32-bit 寄存器数）。本项目所有 kernel 都用
-# `-mllvm=-support-768-vgprs=true` 编译，故为 768 模式 = 4 SIMD × 64 lane × 768 = 196608；
-# 未开该 flag 时才是 4 × 64 × 256 = 65536。
-# 交叉验证（2026-11-13）：hbird-gemm prefill kernel 172 VGPR × 512 线程实测 2 CTA/CU，
-# 只有 196608 能复现（65536 会算出 0）；本仓库的 LDS 探针（28672→40960 强制 1 CTA）实测 +68%，
-# 也与「基线是 2 CTA/CU」一致。改回 65536 前先读这条。
-VF_LIMIT = 196608
-VF_LIMIT_NO768 = 65536
-LDS_PER_CU = 64 * 1024
-WAVE = 64
+# 每 CU 的 VGPR / LDS 预算与 wave 宽度全部来自 engine/constants.py 单源：
+# · VF_LIMIT = 768-VGPR 模式（4 SIMD × 64 lane × 768 = 196608）——本项目所有
+#   kernel 都用 `-mllvm=-support-768-vgprs=true` 编译；未开该 flag 时才是
+#   65536（VGPR_BUDGET_NON_768）。
+# · LDS_PER_CU = 64 KB；WAVE = 64。
+# 交叉验证（2026-11-13）：hbird-gemm prefill kernel 172 VGPR × 512 线程实测
+# 2 CTA/CU，只有 196608 能复现（65536 会算出 0）；本仓库的 LDS 探针
+# （28672→40960 强制 1 CTA）实测 +68%，也与「基线是 2 CTA/CU」一致。
+VF_LIMIT = VGPR_BUDGET
+VF_LIMIT_NO768 = VGPR_BUDGET_NON_768
+LDS_PER_CU = LDS_BUDGET
+WAVE = WAVE_SIZE
 
 
 def analyze(S, H, topk, d, bm, thr, bi, split, replicate_h=None,

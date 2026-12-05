@@ -67,6 +67,26 @@ grid < CU 时机器被钉在 ctas/cu 的占空上，换 tile 不改变能驻留�
 且每个输入都能用可数的量复核（FLOPs / 直方图 / tile / 实测耗时 / 同形状可达分母）。
 """
 
+import sys as _sys
+from pathlib import Path as _Path
+
+# ---- 机器常数单源（P2-D，2026-12-06）：CU 数 / LDS·VGPR 预算 / wave 宽度 / 带宽档 只在
+# `Plugins/ops/engine/constants.py` 定义（它从 op-roofline/constants.yaml、
+# op-atlas/bw-ladder.yaml、op-hip-compile/inspect_so.py 读权威值）。
+# models/ 以文件路径被 derive.py 加载（不是包），所以按路径把 engine/ 挂上
+# sys.path 后按仓库约定导入；本文件不再写第二份字面量。
+_ENGINE = _Path(__file__).resolve().parents[3] / "engine"
+if str(_ENGINE) not in _sys.path:
+    _sys.path.insert(0, str(_ENGINE))
+from constants import (  # noqa: E402
+    CU_COUNT,
+    LDS_BUDGET,
+    VGPR_PER_CU,
+    WAVE_SIZE,
+    bw_peak_gbs,
+    source_of,
+)
+
 MODEL_SPEC = {
     # derive.py 的动态分发契约：模型自己声明函数名与参数。
     # 注意 fn 不是 analyze —— grouped GEMM 需要 route_counts / tile / achievable_tf 这类
@@ -80,11 +100,11 @@ MODEL_SPEC = {
     "bound": "mixed",
 }
 
-# ---- 机器常数（必须与 constants.yaml 同源；读不到设备就走回退值并打印来源）----
-CU_FALLBACK = 64                    # constants.yaml:compute.cu_count（gfx938 实测）
-CU_FALLBACK_SOURCE = "constants.yaml:compute.cu_count"
-LDS_PER_CU = 65536                  # B，gfx938 每 CU 64 KB（constants.yaml:compute.lds_per_cu）
-WAVE_SIZE = 64                       # constants.yaml:compute.wave_size
+#: 设备查询失败时的回退（设备查询优先，见 `_cu_count`）；权威源见 constants。
+CU_FALLBACK = CU_COUNT
+CU_FALLBACK_SOURCE = "engine/constants.py:cu_count（%s）" % (
+    source_of("cu_count") or "fallback")
+LDS_PER_CU = LDS_BUDGET              # B，gfx938 每 CU 64 KB
 BF16_BYTES = 2
 MFMA_FLOPS = 8192                   # 16×16×16 bf16 一条 = 8192 FLOP
 # constants.yaml:compute.bf16_gemm_peak_tf：N=6144 大 GEMM 实测（achievable 口径，279 TF）。
@@ -107,8 +127,8 @@ OCCUPANCY_RATIO_1_CTA = 90.0 / 213.9
 # ---- 三轴 gap（advisory）用的带宽/颗粒常数 ----------------------------------
 # 与 constants.yaml / op-atlas/bw-ladder.yaml 同源；出处写在 gap_evidence 的 source 里。
 # 纪律：**达标率/利用率的分母只能是同口径实测值，不许用型号标称 1100 GB/s**。
-PEAK_READ_GBS = 1870.0      # constants.yaml:memory.stream_read_peak（纯读实测，sclk 1350）
-PEAK_WRITE_GBS = 1692.0     # constants.yaml:memory.measured_bandwidth.by_mode_gbs.write_only
+PEAK_READ_GBS = bw_peak_gbs("read_only")    # bw-ladder 2_read_only（纯读实测，sclk 1350）
+PEAK_WRITE_GBS = bw_peak_gbs("write_only")  # bw-ladder 2_write_only（纯写实测）
 DDR_GRANULE_B = 128        # constants.yaml:memory.ddr_access_granule（miss 项 × 128 B）
 GAP_AXES = ("compute", "memory", "latency")
 GAP_AXIS_DOC = {
@@ -681,7 +701,7 @@ def _pmc_crosscheck(pmc, tile, cu_count):
         "wgr_threads_pmc": wgr_pmc,
         "arch_vgpr_pmc": vgpr_pmc,
         "residency_by_lds": (LDS_PER_CU // lds_pmc) if lds_pmc else None,
-        "residency_by_vgpr": (65536 // (wgr_pmc * vgpr_pmc)
+        "residency_by_vgpr": (VGPR_PER_CU // (wgr_pmc * vgpr_pmc)
                               if wgr_pmc and vgpr_pmc else None),
         "vgpr_budget_note": "这里用 constants.yaml:vgpr_per_cu=65536（非 768-VGPR 模式）；"
                             "本仓 kernel 若走 768-VGPR 预算需重算，故只作信号不作结论",

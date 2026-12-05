@@ -34,6 +34,25 @@
 输出必带 `model_limit`，别拿它当「预测即事实」。
 """
 
+import sys as _sys
+from pathlib import Path as _Path
+
+# ---- 机器常数单源（P2-D，2026-12-06）：CU 数 / 带宽档 / VGPR·LDS 预算 只在
+# `Plugins/ops/engine/constants.py` 定义（它从 op-roofline/constants.yaml、
+# op-atlas/bw-ladder.yaml、op-hip-compile/inspect_so.py 读权威值）。
+# models/ 以文件路径被 derive.py 加载（不是包），所以按路径把 engine/ 挂上
+# sys.path 后按仓库约定导入；本文件不再写第二份字面量。
+_ENGINE = _Path(__file__).resolve().parents[3] / "engine"
+if str(_ENGINE) not in _sys.path:
+    _sys.path.insert(0, str(_ENGINE))
+from constants import (  # noqa: E402
+    CU_COUNT,
+    LDS_BUDGET,
+    VGPR_BUDGET,
+    WAVE_SIZE,
+    bw_peak_gbs,
+)
+
 MODEL_SPEC = {
     "fn": "analyze",
     "args": ["m", "n", "k", "bm", "bn", "bk", "warps", "stages", "split_k"],
@@ -41,13 +60,8 @@ MODEL_SPEC = {
     "bound": "compute",
 }
 
-# ---- 机器常数（与 constants.yaml 保持一致；取不到就用这里的回退值并标注）
+PEAK_BW_GBS = bw_peak_gbs("rw_2to1")   # bw-ladder 2_rw_2to1（GEMM 是 2 读 1 写）
 PEAK_TF_BF16 = 279.0            # constants.yaml compute.bf16_gemm_peak_tf（achievable）
-PEAK_BW_GBS = 1730.0            # bw-ladder 2_rw_2to1（GEMM 是 2读1写）
-LDS_PER_CU = 65536              # B
-VGPR_PER_CU = 196608            # 768-VGPR 模式
-CU_COUNT = 64
-WAVE_SIZE = 64
 MFMA_FLOPS = 8192               # 16x16x16 bf16
 
 # ---- 经验式用的锚点（见文件头「三个实测点」）
@@ -99,8 +113,8 @@ def _resources(bm, bn, bk, warps, stages, dtype_bytes, b_via_vgpr=True,
     acc = (bm * bn) // threads if threads else 0
     # 其余开销（A/B 片段、地址计算、循环变量）。保守取值，宁可高估。
     vgpr = acc + 64
-    by_vgpr = VGPR_PER_CU // (vgpr * threads) if vgpr * threads else 0
-    by_lds = LDS_PER_CU // lds if lds else 0
+    by_vgpr = VGPR_BUDGET // (vgpr * threads) if vgpr * threads else 0
+    by_lds = LDS_BUDGET // lds if lds else 0
     ctas = min(x for x in (by_vgpr, by_lds) if x > 0) if (by_vgpr or by_lds) else 0
     waves_per_cta = max(1, threads // WAVE_SIZE)
     return {"lds": lds, "vgpr": vgpr, "threads": threads,
@@ -111,9 +125,9 @@ def _resources(bm, bn, bk, warps, stages, dtype_bytes, b_via_vgpr=True,
 def _legality(m, n, k, bm, bn, bk, split_k, res):
     """硬约束。任一条不过 → illegal，并给出具体数字。"""
     errs = []
-    if res["lds"] > LDS_PER_CU:
+    if res["lds"] > LDS_BUDGET:
         errs.append("LDS=%d B > %d（BM=%d BN=%d BK=%d stages=%d）"
-                    % (res["lds"], LDS_PER_CU, bm, bn, bk, res["stages"] if "stages" in res else 0))
+                    % (res["lds"], LDS_BUDGET, bm, bn, bk, res["stages"] if "stages" in res else 0))
     if res["vgpr"] > 255:
         errs.append("VGPR≈%d > 255（累加器 %d + 开销 64）" % (res["vgpr"], res["vgpr"] - 64))
     if k % bk != 0:

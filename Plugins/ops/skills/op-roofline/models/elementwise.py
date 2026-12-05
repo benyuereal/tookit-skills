@@ -33,6 +33,23 @@
 输出必带 `model_limit`。
 """
 
+import sys as _sys
+from pathlib import Path as _Path
+
+# ---- 机器常数单源（P2-D，2026-12-06）：CU 数 / 带宽档 / 每 CU 寄存器预算 只在
+# `Plugins/ops/engine/constants.py` 定义（它从 op-roofline/constants.yaml、
+# op-atlas/bw-ladder.yaml、op-hip-compile/inspect_so.py 读权威值）。
+# models/ 以文件路径被 derive.py 加载（不是包），所以按路径把 engine/ 挂上
+# sys.path 后按仓库约定导入；本文件不再写第二份字面量。
+_ENGINE = _Path(__file__).resolve().parents[3] / "engine"
+if str(_ENGINE) not in _sys.path:
+    _sys.path.insert(0, str(_ENGINE))
+from constants import (  # noqa: E402
+    CU_COUNT,
+    VGPR_BUDGET,
+    bw_peak_gbs,
+)
+
 MODEL_SPEC = {
     "fn": "analyze",
     "args": ["M", "H", "reads", "dtype_bytes", "impl"],
@@ -42,13 +59,7 @@ MODEL_SPEC = {
     "bound": "memory",
 }
 
-# ---- 机器常数
-PEAK_BW_GBS = 1730.0          # contract.floor.peak（与其它模型同一分母）
-WAVE_SIZE = 64
-CU_COUNT = 64                    # gfx938；与 constants.yaml 一致
-#: 每 CU 资源预算（与 matmul.py 同一组常数，不另立一套）
-VGPR_PER_CU = 262144             # 64 CU × 65536 寄存器 × 4 lane
-LDS_PER_CU = 65536               # B
+PEAK_BW_GBS = bw_peak_gbs("rw_2to1")   # contract.floor.peak（与其它模型同一分母）
 BLOCK = 256                      # 每 CTA 线程数（triton 默认展开后的实际值）
 ELEMS_PER_THREAD = 8             # 每线程处理 8 个元素（BLOCK=8192 那档）
 
@@ -140,7 +151,12 @@ def analyze(M, H, reads=2, dtype_bytes=2, impl="triton", **kw):
     # 每线程 ~40 个 VGPR（8 个 bf16 输入 2 路 + 8 个中间量 + 地址/循环），
     # 这是编译产物的常见量级，**取整到 8 的倍数**避免伪精度。
     vgpr_per_thread = 40
-    by_vgpr = VGPR_PER_CU // (vgpr_per_thread * BLOCK) if BLOCK else 0
+    # 预算必须用 constants.VGPR_BUDGET（768-VGPR 模式 = 196608 = 4 SIMD×64 lane×768）。
+    # 2026-12-06 P2-D 更正：旧值 262144 是「64 CU × 65536 × 4 lane」的错误推导 ——
+    # 把 CU 数乘进了**每 CU** 的寄存器堆，不是任何模式的预算。本形状下 resident
+    # 仍由线程上限（2048/BLOCK=8）封顶，所以 cta_per_cu 预测不变；只有诊断量
+    # resources.by_vgpr 由 25 纠正为 19。
+    by_vgpr = VGPR_BUDGET // (vgpr_per_thread * BLOCK) if BLOCK else 0
     # 硬件每 CU 最多 2048 线程（gfx9 的 wave 上限），也算一道约束
     by_threads = 2048 // BLOCK if BLOCK else 0
     resident = max(1, min(x for x in (by_vgpr, by_threads) if x > 0))

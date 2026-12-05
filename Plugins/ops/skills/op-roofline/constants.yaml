@@ -4,6 +4,9 @@
 #   - 每个常数带 source + verified_on + status。status ∈ measured / derived / unverified。
 #   - 两个来源冲突时并列记录，**不取平均、不挑好看的那个**，并在 conflicts 里写清影响。
 #   - 这里只放物理常数与可由常数推出的量；具体形状的绝对耗时进 kb/op-opt/。
+#   - **唯一 Python 入口**是 `Plugins/ops/engine/constants.py`：engine/、scripts/ 与
+#     `models/*.py` 一律从它 import（P2-D，2026-12-06）。本 YAML 是它读的权威源之一，
+#     消费方不许再写第二份字面量；本文件只维护数值与出处，不承载 import 逻辑。
 
 chip:
   name: gfx938

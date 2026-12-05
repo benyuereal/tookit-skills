@@ -37,6 +37,23 @@
 输出必带 `model_limit`，别拿它当「预测即事实」。
 """
 
+import sys as _sys
+from pathlib import Path as _Path
+
+# ---- 机器常数单源（P2-D，2026-12-06）：带宽档 / LDS 预算 / wave 宽度 只在
+# `Plugins/ops/engine/constants.py` 定义（它从 op-roofline/constants.yaml、
+# op-atlas/bw-ladder.yaml、op-hip-compile/inspect_so.py 读权威值）。
+# models/ 以文件路径被 derive.py 加载（不是包），所以按路径把 engine/ 挂上
+# sys.path 后按仓库约定导入；本文件不再写第二份字面量。
+_ENGINE = _Path(__file__).resolve().parents[3] / "engine"
+if str(_ENGINE) not in _sys.path:
+    _sys.path.insert(0, str(_ENGINE))
+from constants import (  # noqa: E402
+    LDS_BUDGET,
+    WAVE_SIZE,
+    bw_peak_gbs,
+)
+
 MODEL_SPEC = {
     "fn": "analyze",
     "args": ["M", "H", "block_rows", "warps", "vec_width", "reduce_impl"],
@@ -44,10 +61,7 @@ MODEL_SPEC = {
     "bound": "memory",
 }
 
-# ---- 机器常数（与 constants.yaml / bw-ladder 1:1 档一致；取不到就用回退值并标注）
-PEAK_BW_GBS = 1680.0            # bw-ladder 1_rw_1to1（rmsnorm 是 1读1写 / 2读2写）
-LDS_PER_CU = 65536              # B，与 matmul.py 一致
-WAVE_SIZE = 64
+PEAK_BW_GBS = bw_peak_gbs("rw_1to1")   # bw-ladder 1_rw_1to1（rmsnorm 1读1写 / 2读2写）
 MAX_VEC_WIDTH = 4               # dwordx4 已是单指令上限，再大不再加分
 
 # ---- 三个实测锚点（同形状 M=8192 H=4096 bf16，见文件头）
@@ -149,9 +163,9 @@ def _legality(M, H, block_rows, warps, vec_width, outputs, reduce_impl, res):
     if _canon_impl(reduce_impl) is None:
         errs.append("reduce_impl=%r 未知（可选 %s）"
                     % (reduce_impl, sorted(REDUCE_ANCHOR)))
-    elif res["lds"] > LDS_PER_CU:
+    elif res["lds"] > LDS_BUDGET:
         errs.append("LDS=%d B > %d（block_rows=%d H=%d）"
-                    % (res["lds"], LDS_PER_CU, block_rows, H))
+                    % (res["lds"], LDS_BUDGET, block_rows, H))
     return errs
 
 

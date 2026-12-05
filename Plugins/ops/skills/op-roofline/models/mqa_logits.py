@@ -34,8 +34,21 @@
 该形状的实际峰值**未标定**。达成率的分子可信、分母不可信，引用时必须带这句。
 """
 
-CU_FALLBACK = 64            # constants.yaml:compute.cu_count（gfx938 实测，2026-11-13 由 69 更正为 64）
-CU_FALLBACK_SOURCE = "constants.yaml:compute.cu_count"
+import sys as _sys
+from pathlib import Path as _Path
+
+# ---- 机器常数单源（P2-D，2026-12-06）：CU 数 只在
+# `Plugins/ops/engine/constants.py` 定义（它从 op-roofline/constants.yaml、
+# op-atlas/bw-ladder.yaml、op-hip-compile/inspect_so.py 读权威值）。
+# models/ 以文件路径被 derive.py 加载（不是包），所以按路径把 engine/ 挂上
+# sys.path 后按仓库约定导入；本文件不再写第二份字面量。
+_ENGINE = _Path(__file__).resolve().parents[3] / "engine"
+if str(_ENGINE) not in _sys.path:
+    _sys.path.insert(0, str(_ENGINE))
+from constants import CU_COUNT as CU_FALLBACK, source_of  # noqa: E402
+
+CU_FALLBACK_SOURCE = "engine/constants.py:cu_count（%s）" % (
+    source_of("cu_count") or "fallback")
 
 
 # derive.py 的动态分发契约：模型声明自己需要什么输入、用哪个精度峰值。
