@@ -26,9 +26,30 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import sys
 import time
 from pathlib import Path
+
+#: C 类静默吞错的 fail-closed 开关（P2-C，2026-12-06）。默认关 = 旧行为；
+#: `OPS_FAILCLOSED=1/true/yes/on` 时把「静默吞错」变成 stderr 显式告警（必要时拒/记问题）。
+#: 开关默认关时，所有调用点必须与改动前逐字节同行为（真臂不回归）。
+FAILCLOSED_ENV = "OPS_FAILCLOSED"
+
+
+def _failclosed_warn(where: str, why: str) -> bool:
+    """开关开 → stderr 显式告警并返回 True；默认关 → 静默返回 False（旧行为）。
+
+    只负责「可见性」，是否改变返回值由调用点自己决定：C 类里证据链断的点
+    （如 isa_status）会据此返回显式错误；可恢复/会改判停语义的点只告警。
+    """
+    if str(os.environ.get(FAILCLOSED_ENV) or "").strip().lower() not in (
+            "1", "true", "yes", "on"):
+        return False
+    print("[FAILCLOSED] %s: %s" % (where, why), file=sys.stderr)
+    return True
+
 
 #: direction → 必需证据种类（"pmc" / "isa" / "trace"）
 #: 只列**优化方向**。baseline / swap-library 这类不是「改实现」的方向不要求，
@@ -265,8 +286,19 @@ def isa_status(card: Path):
             return {"ok": True, "record": str(fp.relative_to(card)),
                     "why": "sidecar 指纹一致（指向新 ISA）",
                     "n_records": len(sidecars)}
-    except Exception:                        # noqa: BLE001
-        pass
+    except Exception as e:                   # noqa: BLE001
+        # ★ C 类 #37（P2-C）：sidecar 扫描失败 → 原来静默退回 mtime 旧路径，
+        #   可能把旧 ISA 当成新证据（证据门 fail-open）。OPS_FAILCLOSED=1 时
+        #   证据链断 = 不可恢复 → 显式返回 ok=False（门会拦），不再退回 mtime。
+        if _failclosed_warn(
+                "perf_evidence.isa_status",
+                "ISA sidecar 扫描失败（%s: %s）—— 拒绝静默退回 mtime 旧路径"
+                % (type(e).__name__, e)):
+            return {"ok": False, "record": None,
+                    "why": "ISA sidecar 扫描失败（%s: %s）；"
+                           "OPS_FAILCLOSED=1 拒绝退回 mtime 旧路径"
+                           % (type(e).__name__, e),
+                    "n_records": 0}
     files = sorted(d.glob("*.ISA")) if d.is_dir() else []
     rec = _newest(files)
     if rec is None:

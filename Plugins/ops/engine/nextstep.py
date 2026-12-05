@@ -88,6 +88,20 @@ def _load(name):
     return _load_module("_ns_" + name, Path(__file__).resolve().parent / (name + ".py"))
 
 
+#: C 类静默吞错的 fail-closed 开关（P2-C，2026-12-06）。默认关 = 旧行为；
+#: `OPS_FAILCLOSED=1/true/yes/on` 时把「静默吞错」变成 stderr 显式告警（必要时拒/记问题）。
+FAILCLOSED_ENV = "OPS_FAILCLOSED"
+
+
+def _failclosed_warn(where: str, why: str) -> bool:
+    """开关开 → stderr 显式告警并返回 True；默认关 → 静默返回 False（旧行为）。"""
+    if str(os.environ.get(FAILCLOSED_ENV) or "").strip().lower() not in (
+            "1", "true", "yes", "on"):
+        return False
+    print("[FAILCLOSED] %s: %s" % (where, why), file=sys.stderr)
+    return True
+
+
 
 def _load_candidates(card):
     """`candidates.yaml` → candidate dict 列表（P0-B 回归修复）。
@@ -688,7 +702,16 @@ def preflight(card: Path, cand: dict, *, has_history: bool = False) -> dict:
                 continue
             try:
                 probs = f(cands, {cand.get("id")})
-            except Exception:                                # noqa: BLE001
+            except Exception as e:                       # noqa: BLE001
+                # ★ C 类 #30（P2-C）：单项自检函数抛错 → 原来静默跳过、自检仍报
+                #   「通过」。OPS_FAILCLOSED=1 时自检结论不可信 = 不能当通过 →
+                #   记一条问题（preflight.ok 变 False，next 会推 fix），默认不变。
+                if _failclosed_warn(
+                        "nextstep.preflight",
+                        "纪律门 %s 自检函数抛错（%s: %s）—— 记问题，不再当通过"
+                        % (label, type(e).__name__, e)):
+                    problems.append("%s：自检函数抛错（%s: %s），不能保证会跑通"
+                                    % (label, type(e).__name__, e))
                 continue
             if isinstance(probs, tuple):                     # cost_account 返回 (probs, refs)
                 probs = probs[0]
@@ -1020,7 +1043,12 @@ def _real_hip_candidates(card, cands) -> list:
     try:
         esc = _load("escalation")
         mismatch = getattr(esc, "_declared_language_mismatch", None)
-    except Exception:                                    # noqa: BLE001
+    except Exception as e:                               # noqa: BLE001
+        # 可恢复：加载失败→无法校验，但保持旧的「不校验」行为，只显式告警。
+        _failclosed_warn(
+            "nextstep._real_hip_candidates",
+            "escalation 加载失败（%s: %s）—— 无法校验声明/实现一致性"
+            % (type(e).__name__, e))
         mismatch = None
     for c in cands or []:
         if str(c.get("language") or "").strip().lower() not in ("hip", "asm"):
@@ -1029,8 +1057,15 @@ def _real_hip_candidates(card, cands) -> list:
             try:
                 if mismatch(card, c):
                     continue
-            except Exception:                            # noqa: BLE001
-                pass
+            except Exception as e:                       # noqa: BLE001
+                # ★ C 类 #31（P2-C）：mismatch 检查异常 → 原来当作「没有 mismatch」
+                #   放行（假声明能骗过 next）。OPS_FAILCLOSED=1 时不能验证就不算
+                #   已交付（跳过该候选），默认仍按旧行为放行。
+                if _failclosed_warn(
+                        "nextstep._real_hip_candidates",
+                        "声明/实现不一致检查抛错（候选 %r，%s: %s）—— "
+                        "不把它算作已交付" % (c.get("id"), type(e).__name__, e)):
+                    continue
         out.append(c)
     return out
 
