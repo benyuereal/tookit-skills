@@ -200,7 +200,16 @@ def analyze(src: str) -> dict:
         add("D-masked-stderr", "%d 条命令用 2>/dev/null 掩盖错误（可能误判环境缺失）"
             % out["masked_stderr_cmds"])
     if out["error_hits"].get("Permission denied", 0):
-        add("E-permission", "出现 Permission denied：参考路径/目录不可读")
+        # 系统目录（/etc、/opt/dtk/**_pycache_、/home 等）的权限噪声不算 workflow 缺陷
+        _benign = 0
+        for path_kw in ("/etc/", "/home/", "/root/", "__pycache__", "/opt/dtk/rocprofiler"):
+            _benign += all_results.count(path_kw)
+        if _benign >= out["error_hits"]["Permission denied"]:
+            add("E2-permission-benign",
+                "Permission denied 主要来自系统目录（/etc、/home、__pycache__ 等），"
+                "与卡/参考工程无关，不阻塞")
+        else:
+            add("E-permission", "出现 Permission denied：参考路径/目录不可读")
     if out["repeat_cmds"]:
         add("F-repeat", "有 ≥3 次重复命令：%s" % out["repeat_cmds"][0][:80])
     if out["tool_counts"].get("Read", 0) + out["tool_counts"].get("Grep", 0) \

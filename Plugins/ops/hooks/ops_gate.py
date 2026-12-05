@@ -648,6 +648,56 @@ def _write_path_gate(payload):
                    "最多提示 3 次）" % (raw, correct))
 
 
+def _repeat_run_gate(payload):
+    """同一 `loop.py run <tag>` 被重复执行 ≥3 次 → 拦一次（每次 attempt）。
+
+    attempt-46 实测：`run impl-hip-native` 被拒 6 次仍在重试；引擎拒绝原因
+    （change_scope/cost_account/language）没被消化。这里累计同一条 run 命令的
+    出现次数（按命令 sha1 记在 `.claude/ops_run_counts.json`），≥3 时拦一次并
+    提示「先读拒绝原因/改候选，而不是原样重试」。
+    """
+    import hashlib
+    import json as _json
+    if (payload.get("tool_name") or "") != "Bash":
+        return ALLOW, ""
+    ti = payload.get("tool_input") or {}
+    cmd = str(ti.get("command") or "")
+    if "loop.py" not in cmd or " run " not in cmd:
+        return ALLOW, ""
+    cwd = str(payload.get("cwd") or "")
+    if not cwd:
+        return ALLOW, ""
+    key = hashlib.sha1(cmd.encode("utf-8", "replace")).hexdigest()[:12]
+    root = pathlib.Path(cwd) / ".claude"
+    path = root / "ops_run_counts.json"
+    try:
+        data = _json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    except (OSError, ValueError):
+        data = {}
+    n = int(data.get(key) or 0) + 1
+    data[key] = n
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        path.write_text(_json.dumps(data), encoding="utf-8")
+    except OSError:
+        return ALLOW, ""
+    if n >= 3 and n % 3 == 0:      # 每 3 次提醒一次，不无限刷屏
+        tag = ""
+        try:
+            toks = cmd.split()
+            for i, t in enumerate(toks):
+                if t == "run" and i + 1 < len(toks):
+                    tag = toks[i + 1]
+                    break
+        except Exception:                            # noqa: BLE001
+            pass
+        return BLOCK, ("同一条 `run %s` 已重复 %d 次。先读引擎的拒绝原因"
+                       "（change_scope 单改动 / cost_account / language=hip / "
+                       "候选未登记），改候选或换目标再跑；**原样重试只会烧时间**。"
+                       % (tag or "<tag>", n))
+    return ALLOW, ""
+
+
 def _masked_stderr_gate(payload):
     """一次性提示：`ls/cat/find… 2>/dev/null` 会把权限/不存在错误一起吞掉。
 
@@ -1099,6 +1149,11 @@ def main():
     if _wrc == BLOCK:
         print(_wwhy, file=sys.stderr)
         _emit_decision(_wwhy)
+        return BLOCK
+    _rrg, _rrg_why = _repeat_run_gate(payload)
+    if _rrg == BLOCK:
+        print(_rrg_why, file=sys.stderr)
+        _emit_decision(_rrg_why)
         return BLOCK
     _wprc, _wpwhy = _write_path_gate(payload)
     if _wprc == BLOCK:
