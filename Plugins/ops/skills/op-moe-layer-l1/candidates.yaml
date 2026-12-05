@@ -701,3 +701,9 @@ refuted:
   reason: "attempt-18 实测：aiter ck_grouped_gemm_moe 适配后 2.566 ms vs base 0.1635 ms（15.7x 慢）—— 每 expert 张量切分 + host 取 counts 的开销吃掉了库调度优势"
   mechanism: "在 M=2048/E 较多的窄形状上，库要求每 expert 一个张量 → 切/散回与 host 同步的固定成本 O(E·M) 大于 grouped-GEMM 调度收益；该机制对标量级形状可迁移（aiter CK 更适大 M/单专家）"
   on: 2026-12-05
+- id: native-gate-route-hip
+  kind: mechanism
+  reason: "attempt-43 实测：把 gate_route 单独换成 HIP（wave/token + gate_w LDS + shuffle 归约）端到端 A/B 与 Triton mfma gate 相比无增益（0.15760 vs 0.15776，噪声内；pub-4096 反而 +0.15%）。combine 段的手写 HIP 已在冠军链里且有效。gate+combine 合计仅约 9% 层耗时，gemm1+gemm2 才是约 75% 的主战场。"
+  true: 2026-12-05
+  mechanism: "gate 在 Triton 已用 mfma（32 token/2 warps）；HIP 手写 wave-per-token 的归约/LDS 开销抵消了形态收益。分段优化的优先级应按 kernel_trace 占比：先做 gemm1（105us / 42.6%），再 gemm2。"
+  pmc_evidence: "attempt-43 report §11/§12；kernel_trace：gemm1 105us/42.6%、gate 13.6us/5.5%、combine 9.4us/3.8%"
