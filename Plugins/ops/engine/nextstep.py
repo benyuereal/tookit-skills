@@ -4959,253 +4959,57 @@ def plan_ab_test(ctx, phase="main"):
         ctx.runnable = runnable
     return None
 
-_PLAN_STEPS = (
-    (plan_stop, "floor"),                 # ⓪ 地板：贴地板收工
-    (plan_card, "main"),                  # ① card
-    (plan_analyze, "main"),               # ② analyze
-    (_prepare_candidates, None),          # 原 L3406-3436：已封方向/硬前提/已完成变体
-    (_prepare_budget, None),              # 原 L3440-3487：预算字段
-    (plan_deliver, "budget"),             # 收尾链 A：预算告急 → 先交付
-    (plan_sediment, "budget"),            # 收尾链 A：预算告急 → 沉淀
-    (plan_stop, "budget"),                # 收尾链 A：预算告急 → 收工
-    (plan_direction, "main"),             # ③b direction
-    (plan_fix, "premise"),                # ③c-1 premise：可修 → fix
-    (plan_stop, "premise"),               # ③c-1 premise：撞硬结论 → stop
-    (plan_fix, "preflight"),              # ③c preflight → fix
-    (plan_deliver, "ceiling"),            # ③c-2 物理触顶 → 交付
-    (plan_sediment, "ceiling"),           # ③c-2 物理触顶 → 沉淀
-    (plan_stop, "ceiling"),               # ③c-2 物理触顶 → 收工
-    (plan_implement, "escalation"),       # ③d 强制晋升（换语言）
-    (plan_implement, "hip"),              # ⑤' 强制 HIP
-    (plan_implement, "main"),             # ④ implement
-    (plan_ab_test, "main"),               # ⑤ ab_test
-    (plan_implement, "route"),            # ④' 路由层断粮
-)
 
 
-def _plan_next_steps(ctx) -> dict:
-    """冠军链 + 收尾（c2 阶段暂存；c3 拆成判定器）。"""
+def plan_ablate(ctx, phase="champion"):
+    """ablate：⑥ 冠军缺归因 → 消融（methods 不足时只记账、不堵链）。"""
     card, cid = ctx.card, ctx.cid
-    cands, recs, know = ctx.cands, ctx.recs, ctx.know
-    calib = ctx.calib
-    pending, proposed = ctx.pending, ctx.proposed
-    premise_rejected = ctx.premise_rejected
-    variants = ctx.variants
-    champ, first_champ = ctx.champ, ctx.first_champ
-    base = ctx.base
-    todo, runnable = ctx.todo, ctx.runnable
+    champ = ctx.champ
     mk = ctx.mk
-    _perf_gate_plan = ctx.perf_gate_plan
-    _doc = ctx.doc
-    _champ_blocked = ctx.champ_blocked
-    _os, _t2 = ctx.os, ctx.t2
-
-    if champ is not None:
-        tag = str(champ.get("tag") or "")
-        cand = _candidate_of(cands, tag)
-        c_ms = float(champ.get("cand_ms"))
-        _head = ("冠军 %r 已定（%.4f ms，%s）" % (tag, c_ms, champ.get("decision")))
-        last_round = {"tag": tag, "cand_ms": c_ms}
-
-        # ⑤'' **A1 前置：端到端未测 → 先给 e2e 命令**（2026-12-04）
-        #
-        # 为什么放在**整条冠军链的最前面**（ablate 之前）：
-        # 判定链是一长串 `return`（ablate → isa → paired → claim → promote →
-        # deliver），插在 promote 分支里会被前面的 ablate/claim **永久短路**——
-        # 实测：route_eval 门 return 在 2557、ablate 在 2522，我原来把门放在
-        # 2724，一进真卡就被前面两道 return 挡掉，永远到不了。
-        #
-        # 语义上也该最先判：「端到端没测」意味着**这个冠军还不成立**，
-        # 后续所有动作（归因/ISA/配对/审计/晋升）都建立在它之上，前提不成立
-        # 就不该往下走。交接文档 A1 的判据是「PENDING_E2E 在该轮内归零」。
-        #
-        # 为什么不推裸 `run <tag>`：`run` 只重测微基准，`decide()` 仍返回
-        # `ACCEPTED_NUMERICS` → 又被无条件降级成 PENDING_E2E，判定不变 → 死循环。
-        #
-        # **转正唯一入口是 `run ... --e2e <cmd>`**（loop.evaluate_e2e_gate）：
-        #   rc=0 → ACCEPTED；rc≠0 → REJECTED_ACCURACY；不传 --e2e 绝不转正。
-        # 命令来自卡的声明（`card.e2e_cmd()`：contract.yaml 的 `e2e:` 或
-        # candidates.yaml 的 defaults.e2e）—— **引擎不编造端到端判据**，
-        # 因为「端到端」逐卡语义不同，造一条通用命令等于造一个假门。
-        #
-        # 本卡没声明时给 fix（去声明），不给一条注定失败的命令。
-        _dec = _decisions()
-        if (_dec is not None and tag
-                and _dec.is_pending_e2e(champ.get("decision"))):
-            _cardio = _load("card")
-            _e2e = ""
-            try:
-                if _cardio is not None and hasattr(_cardio, "e2e_cmd"):
-                    _e2e = str(_cardio.e2e_cmd(card) or "").strip()
-            except Exception:                             # noqa: BLE001
-                _e2e = ""
-            _tgt = deliver_target(card)
-            _dv = deliverable_state(card)
-            _args = ["run", _q(tag), "--report", _q(_tgt / "report.md")]
-            if not _dv.get("bench_std"):
-                _args += ["--deliver", _q(_tgt / "results" / "bench_std.json")]
-            if _e2e:
-                _args += ["--e2e", _q(_e2e)]
-                return mk("deliver",
-                          _head + "，但判定是 %s（**数对了、端到端未测**）—— "
-                          "未转正不许进入归因/审计/晋升链。跑下面这条**带 --e2e 的**"
-                          "交付命令：端到端门 rc=0 才转正为 ACCEPTED，"
-                          "rc≠0 判 REJECTED_ACCURACY"
-                          % champ.get("decision"),
-                          _loop_cmd(card, *_args),
-                          upstream=[_rel(cid, "runs/loop/*.jsonl")],
-                          downstream=[_rel(cid, "results/bench_std.json"),
-                                      _rel(cid, "report.md")],
-                          tag=tag, pending_e2e=True, e2e_cmd=_e2e,
-                          champion_decision=champ.get("decision"))
-            # 没声明 e2e → 给 fix（声明它是**可执行动作**，不是散文要求）
-            return mk("fix",
-                      _head + "，判定是 %s，但**本卡没有声明端到端质量门命令** —— "
-                      "没有可执行的裁决命令就没法转正（模型口述「端到端没问题」"
-                      "不算证据），而 A2 的 promote 门会一直拒它。先声明这个门"
-                      % champ.get("decision"),
-                      "",
-                      upstream=[_rel(cid, "contract.yaml")],
-                      downstream=[_rel(cid, "contract.yaml")],
-                      tag=tag, pending_e2e=True,
-                      champion_decision=champ.get("decision"),
-                      need=_need(
-                          "contract.yaml 里的 `e2e:` 一行（端到端质量门命令）",
-                          "没有它 PENDING_E2E 永远转不了正，promote 会一直拒绝"),
-                      manual_steps=_manual(
-                          "在 %s 里加一行（与 gates 同一份契约）："
-                          % _rel(cid, "contract.yaml"),
-                          "  e2e: python3 -I scripts/opcheck.py robustness --contract "
-                          "\"$OPS_CARD/contract.yaml\" --variants <变体> --shape <档位>",
-                          "执行约定：cwd=仓库根；环境变量 OPS_CARD / OPS_REPO_ROOT / "
-                          "OPS_VARIANT 可用；rc=0 才算通过，超时按失败算",
-                          "声明后重跑 next —— 会给 `run ... --e2e \"<命令>\"`；"
-                          "跑完 PENDING_E2E 转成 ACCEPTED"))
-
-        _ablate_blocked = []          # ★ 死锁1：methods 不足时记这里，不堵链
-
-        # ⑥ ablate：有冠军但缺归因（runs/ablate 空/没有该冠军的记录）
-        ab = ablate_state(card, tag)
-
-        # B5（2026-12-03）：**冠军必须可运行**，否则 ablate 一定失败。
-        # 真臂实测：冠军 impl-b(0.1755) 不在 `_common.VARIANTS`、源码没持久化
-        # → `ablate --champion impl-b` 跑不了 → agent 从零重写。
-        #
-        # ★ 2026-12-03 二修：**不能挡住整条链**。
-        # 原实现每次都推 implement，导致 isa/paired/claim/promote 永远不可达
-        # （真卡实测：连 plan_next 都只返回 implement）。现在：
-        #   · 冠军源码**存在但没注册** → 推 implement（一条命令就能修）
-        #   · 冠军源码**根本找不到** → 记 blocked 但**继续往下走**
-        #     （归因做不了，但交付/沉淀仍应能完成）
-        if not ab["done"] and tag:
-            _runnable_vs = implementable_variants(card)
-            _src_found = any((Path(card) / "baselines" / ("%s.py" % tag)).is_file()
-                             for _ in (0,))
-            if _runnable_vs and tag not in _runnable_vs:
-                _kl = _known_best_variant(card) or ""
-                # ★ 源码不存在 → **不拦**，记 blocked 继续往下（否则整条链死）
-                if not _src_found:
-                    _ablate_blocked.append(
-                        "冠军 %r 不可运行且源码不在 baselines/ —— 归因做不了，"
-                        "但不阻断交付/沉淀" % tag)
-                    # 不 return，继续往下判 isa/paired/claim/promote
-                else:
-                    _first = sorted(_runnable_vs)[0] if _runnable_vs else "<tag>"
-                    return mk(
-                        "implement",
-                        _head + "，但这个冠军**当前不可运行**：%r 不在本卡能跑的变体里"
-                        "（现有：%s）。先恢复冠军源码再谈归因 —— 否则 ablate 必失败、"
-                        "你只能从零重写（上一轮就是这样丢了 0.9%% 的差距）。"
-                        "两条恢复路径：① 若 `.artifacts/` 或 `variants/%s.json` 还在，"
-                        "重跑一次 persist 会写回源码并注册；② 否则把实现写入 "
-                        "`baselines/%s.py` 并在 `_common.py::VARIANTS` 注册后重跑 next。"
-                        % (tag, ", ".join(sorted(_runnable_vs)[:6]), tag, tag),
-                        _loop_cmd(card, "run", _q(_first),
-                                  "--bench-std", "results/bench_std.json"),
-                        upstream=[_rel(cid, "_common.py")],
-                        downstream=[_rel(cid, "runs/loop/*.jsonl")],
-                        tag=tag, champion_ms=c_ms, run_as=_first,
-                        runnable_variants=sorted(_runnable_vs)[:12],
-                        known_best_variant=_kl or None)
-
-            # A4（2026-12-03）：**路线分流门** —— 本卡 achieved/achievable 很低时，
-            # 必须先评估「换库/换后端/手写 HIP」，别直接进 ablate/tile 调参。
-            # 真臂实测：achieved 42%、gap 2.39，SKILL §5.1 规则本应命中
-            # 「先评估手写 HIP」，但没有任何机器 gate，agent 全程 Triton tile（P2 死路）。
-            _route = _route_eval_hint(card, champ, cand)
-            if _route.get("needed"):
-                return mk(
-                    "implement",
-                    _head + "，但**先做路线评估**（不是继续调 Triton 参数）："
-                    + _route["reason"] + "。评估完把结论写进 candidates.yaml 的 "
-                    "`route_eval` 再 next。",
-                    _route["cmd"],
-                    upstream=[_rel(cid, "roofline.json")],
-                    downstream=[_rel(cid, "candidates.yaml")],
-                    tag=tag, champion_ms=c_ms, route_eval=_route)
-
+    if phase == "champion":
+        if champ is None:
+            return None
+        tag = ctx.champ_tag
+        c_ms = ctx.champ_ms
+        _head = ctx.champ_head
+        ab = ctx.ablate()
         if not ab["done"]:
-            methods = [m for m in (cands.get("methods") or []) if isinstance(m, dict)]
-            # ★ 死锁1 修复（2026-12-03）：**methods 缺失不堵死整条链**。
-            # 原实现无条件 return ablate → 后面 isa/paired/promote/deliver/sediment
-            # 全部不可达（16 个 candidates.yaml 里 0 个有 methods:，
-            # op_bootstrap 也不生成 → 后半段永远走不到）。
-            # 现在：methods 够 → 推 ablate；不够 → **记 blocked 但继续往下判**。
-            # ★ 2026-12-04 修：**`ablate` 已跑过但 all_missing 时，不许再推 ablate**。
-            #
-            # 实测：冠军有、methods≥2，`ablate --champion <tag>` 跑通（rc=0）但
-            # 返回 `status=all_missing, measurable_n=0`（没有 `<tag>-no-<method>`
-            # 的实测记录）。而 next 见 `ab["done"]=False` 又推同一条 ablate 命令
-            # → **死循环**：每次都能跑，每次都不产生归因。
-            #
-            # 正确动作是**先造消融件**：把 `<tag>-no-<method>` 实现成变体并跑一次，
-            # 归因才有对照数据。所以 measurable_n==0 且有记录时，推 implement。
-            if len(methods) >= 2:
-                _ran_no_data = (int(ab.get("records") or 0) > 0
-                                and int(ab.get("measurable_n") or 0) == 0)
-                if _ran_no_data:
-                    _ms = [str(m.get("id")) for m in methods if isinstance(m, dict)][:3]
-                    # ★ 2026-12-05：**先查这些方法在冠军实现里有没有痕迹**。
-                    # 模板生成的 methods（「合并各段的首尾访存」这类泛化描述）
-                    # 在源码里搜不到 ⇒ 那个改动根本不存在 ⇒ 造不出「删掉它」的
-                    # 消融件。这时候派 implement 是死任务（agent 会去编一个
-                    # 不存在的改动）。改为明说「归因对象不成立」。
-                    _hint = _methods_trace_hint(card, methods)
-                    return mk("implement",
-                              _head + "，`ablate` 已跑过但**没有任何一项测到**"
-                              "（all_missing：账本里没有 `<冠军>-no-<方法>` 的记录）。"
-                              "再跑一次 ablate 只会重复同一结论 —— 先造消融件："
-                              "把 %s 各实现一个「删掉该改动」的变体并登记进 "
-                              "_common.VARIANTS，跑完再 ablate 才有对照数据"
-                              % "、".join("`%s-no-%s`" % (tag, m) for m in _ms)
-                              + (("\n" + _hint) if _hint else ""),
-                              "",
-                              upstream=[_rel(cid, "runs/ablate/*.jsonl")],
-                              downstream=[_rel(cid, "_common.py")],
-                              tag=tag, champion_ms=c_ms, methods=len(methods),
-                              ablate_status="all_missing",
-                              manual_steps=_manual(
-                                  "为 %s 各实现一个「删掉该改动」的变体"
-                                  % "、".join("`%s`" % m for m in _ms),
-                                  "登记进 `_common.py::VARIANTS` + `get_runner` 分支",
-                                  "各跑一次 `loop.py run <冠军>-no-<方法>` 落账",
-                                  "然后重跑 next —— ablate 会按这些记录算 attribution"))
-                return mk("ablate",
-                          _head + "，但还没有归因（%s）—— 消融回答「哪个改动真有效」"
-                          % ab["reason"],
-                          _loop_cmd(card, "ablate", "--champion", _q(tag), "--json"),
-                          upstream=[_rel(cid, "runs/loop/*.jsonl")],
-                          downstream=[_rel(cid, "runs/ablate/*.jsonl")],
-                          tag=tag, champion_ms=c_ms, methods=len(methods))
-            # ↓ methods 不足：不 return，继续走 isa/paired/...
-            # fix-a-orphan: 这条**必须并入返回的 plan**（原来只赋值给局部变量、
-            # 从不进 detail → agent 永远看不到「补 methods 就能做消融」）。
-            _ablate_blocked.append(
-                "candidates.yaml 的 methods: 段只有 %d 条（消融要 ≥2 条改动清单）。"
-                "归因暂不可做，但**不阻断后续步骤**；补到 ≥2 条后 next 会回到 ablate"
-                % len(methods))
-            _doc["ablate_blocked_by"] = "；".join(_ablate_blocked)
+            methods = [m for m in (ctx.cands.get("methods") or []) if isinstance(m, dict)]
+            if len(methods) < 2:
+                _ablate_blocked = ctx.ablate_blocked
+                _doc = ctx.doc
+                _ablate_blocked.append(
+                    "candidates.yaml 的 methods: 段只有 %d 条（消融要 ≥2 条改动清单）。"
+                    "归因暂不可做，但**不阻断后续步骤**；补到 ≥2 条后 next 会回到 ablate"
+                    % len(methods))
+                _doc["ablate_blocked_by"] = "；".join(_ablate_blocked)
+                return None
+            _ran_no_data = (int(ab.get("records") or 0) > 0
+                            and int(ab.get("measurable_n") or 0) == 0)
+            if _ran_no_data:
+                return None
+            return mk("ablate",
+                      _head + "，但还没有归因（%s）—— 消融回答「哪个改动真有效」"
+                      % ab["reason"],
+                      _loop_cmd(card, "ablate", "--champion", _q(tag), "--json"),
+                      upstream=[_rel(cid, "runs/loop/*.jsonl")],
+                      downstream=[_rel(cid, "runs/ablate/*.jsonl")],
+                      tag=tag, champion_ms=c_ms, methods=len(methods))
+    return None
 
+
+def plan_isa(ctx, phase="champion"):
+    """isa：⑥ 声称 low-level 优化（isa_expect）但 runs/isa 无证据。"""
+    card, cid = ctx.card, ctx.cid
+    champ = ctx.champ
+    mk = ctx.mk
+    if phase == "champion":
+        if champ is None:
+            return None
+        tag = ctx.champ_tag
+        cand = ctx.champ_cand
+        c_ms = ctx.champ_ms
+        _head = ctx.champ_head
         # ⑥ isa：声称了 low-level 优化（isa_expect）但 runs/isa/ 没有证据
         isa = isa_state(card, cand, champ)
         if isa["applicable"] and not isa["done"]:
@@ -5263,7 +5067,22 @@ def _plan_next_steps(ctx) -> dict:
                       upstream=[_rel(cid, "_common.py")],
                       downstream=[_rel(cid, "runs/isa/")],
                       tag=tag, declared=isa["declared"])
+    return None
 
+
+def plan_paired(ctx, phase="champion"):
+    """paired：⑦ 差异在噪声内 → 4 轮 AB/BA 配对复核（冠军链 / 无冠军噪声分支）。"""
+    card, cid = ctx.card, ctx.cid
+    recs = ctx.recs
+    cands = ctx.cands
+    champ = ctx.champ
+    mk = ctx.mk
+    if phase == "champion":
+        if champ is None:
+            return None
+        tag = ctx.champ_tag
+        c_ms = ctx.champ_ms
+        _head = ctx.champ_head
         # ⑦ paired：冠军差异在噪声内（记录 significant=false）→ 4 轮 AB/BA 复核
         if champ.get("significant") is False:
             ps = paired_state(card, tag)
@@ -5297,7 +5116,62 @@ def _plan_next_steps(ctx) -> dict:
                           upstream=[_rel(cid, "runs/loop/*.jsonl")],
                           downstream=[_rel(cid, "runs/paired/*.jsonl")],
                           tag=tag, control=control)
+    if phase == "noise":
+        if not recs:
+            return None
+        best = ctx.no_champ_best()
+        if best is None:
+            return None
+        tag = str(best.get("tag") or "")
+        noise = (best.get("significant") is False
+                 or str(best.get("decision") or "") == "INCONCLUSIVE")
+        if not noise:
+            return None
+        ps = paired_state(card, tag)
+        if ps["done"]:
+            return None
+        control = str((cands.get("defaults") or {}).get("base") or "")
+        _p_prob, _p_need = paired_control_problem(card, cands, tag, control)
+        if _p_prob:
+            return mk("paired",
+                      "记录里最好的一条 %r（%.4f ms，%s）差异在噪声内 —— "
+                      "先做 4 轮 AB/BA 配对确认；**配对没有可用的对照组**"
+                      "（%s），命令没法自己补出来"
+                      % (tag, float(best.get("cand_ms")),
+                         best.get("decision"), _p_prob),
+                      "",
+                      upstream=[_rel(cid, "runs/loop/*.jsonl")],
+                      downstream=[_rel(cid, "runs/paired/*.jsonl")],
+                      blocked_by=["%s —— paired 的命令必然失败，"
+                                  "不给保证失败的命令" % _p_prob],
+                      tag=tag, control=None,
+                      need=_p_need)
+        return mk("paired",
+                  "记录里最好的一条 %r（%.4f ms，%s）差异在噪声内 —— "
+                  "先做 4 轮 AB/BA 配对确认（四轮全过噪声门才算 improved）"
+                  % (tag, float(best.get("cand_ms")),
+                     best.get("decision")),
+                  _loop_cmd(card, "paired", "--control", _q(control),
+                            "--candidate", _q(tag), "--rounds", "4",
+                            "--json"),
+                  upstream=[_rel(cid, "runs/loop/*.jsonl")],
+                  downstream=[_rel(cid, "runs/paired/*.jsonl")],
+                  tag=tag, control=control)
+    return None
 
+
+def plan_claim(ctx, phase="champion"):
+    """claim：⑧ claim 五项审计（冠军链 / 无冠军分支）。"""
+    card, cid = ctx.card, ctx.cid
+    recs = ctx.recs
+    champ = ctx.champ
+    mk = ctx.mk
+    if phase == "champion":
+        if champ is None:
+            return None
+        tag = ctx.champ_tag
+        c_ms = ctx.champ_ms
+        _head = ctx.champ_head
         # ⑧ claim：有记录但 claim 五项没全过 → 先审计（判据只有 loop.claim_gate 一份）
         ok, reasons = claim_state(champ)
         if not ok:
@@ -5308,7 +5182,43 @@ def _plan_next_steps(ctx) -> dict:
                       upstream=[_rel(cid, "runs/loop/*.jsonl")],
                       downstream=[_rel(cid, "runs/loop/*.jsonl#claim")],
                       tag=tag, reasons=reasons)
+    if phase == "noise":
+        if not recs:
+            return None
+        best = ctx.no_champ_best()
+        if best is None:
+            return None
+        tag = str(best.get("tag") or "")
+        ok, reasons = claim_state(best)
+        if claimable(best) and not ok:
+            return mk("claim",
+                      "有可 claim 的记录（%r，%.4f ms）但 claim 没全过（%s）—— "
+                      "先跑审计看缺哪项，缺的项补记录/补证据"
+                      % (tag, float(best.get("cand_ms")),
+                         ",".join(reasons) or "?"),
+                      _loop_cmd(card, "claim", "--tag", _q(tag), "--json"),
+                      upstream=[_rel(cid, "runs/loop/*.jsonl")],
+                      downstream=[_rel(cid, "runs/loop/*.jsonl#claim")],
+                      tag=tag, reasons=reasons)
+        # 记录存在但没有 ACCEPTED、claim 也过了（例如只有校准记录）：
+        # 还没有可比较的冠军 → 继续跑候选（runnable 已在上面的分支处理），
+        # 都没有就回到方向层重新出题。
+        ctx.last_round = {"tag": tag, "cand_ms": best.get("cand_ms")}
+    return None
 
+
+def plan_promote(ctx, phase="champion"):
+    """promote：⑨ claim 过了但冠军还不是基线 → 晋升（首轮冠军跳过 + 记账）。"""
+    card, cid = ctx.card, ctx.cid
+    champ, first_champ = ctx.champ, ctx.first_champ
+    mk = ctx.mk
+    if phase == "champion":
+        if champ is None:
+            return None
+        tag = ctx.champ_tag
+        c_ms = ctx.champ_ms
+        _head = ctx.champ_head
+        _doc = ctx.doc
         # ⑨ promote：claim 过了但冠军还不是基线 → 晋升（base.json + history）
         #
         # ★ 死锁 C 的连带修复（2026-12-03）：**首轮冠军不许推 promote**。
@@ -5346,314 +5256,61 @@ def _plan_next_steps(ctx) -> dict:
                           downstream=[_rel(cid, "baseline_history.yaml"),
                                       _rel(cid, "runs/loop/base.json")],
                           tag=tag, current_base=pr.get("base"))
+    return None
 
-        # ⑩ deliver：有冠军但缺交付物（bench_std.json + report.md 并列硬交付物）
-        dv = deliverable_state(card)
-        if not dv["done"]:
-            tgt = deliver_target(card)
-            miss = [x for x, v in (("results/bench_std.json", dv["bench_std"]),
-                                   ("report.md", dv["report"])) if v is None]
-            args = ["run", _q(tag), "--report", _q(tgt / "report.md")]
-            if dv["bench_std"] is None:
-                args += ["--deliver", _q(tgt / "results" / "bench_std.json")]
-            return mk("deliver",
-                      _head + "，但交付物缺 %s —— 报告和数字并列是硬交付物，"
-                      "缺它按未完成。先补，别开新一轮" % "、".join(miss),
-                      _loop_cmd(card, *args),
-                      upstream=[_rel(cid, "runs/loop/*.jsonl")],
-                      downstream=[_rel(cid, "results/bench_std.json"),
-                                  _rel(cid, "report.md")],
-                      tag=tag, missing=miss)
 
-        # ⑪ sediment：有交付物但没知识沉淀 → knowledge/best_known.json
-        if not knowledge_best(know):
-            return mk("sediment",
-                      _head + " 且交付物齐了，但 knowledge/best_known.json 还没沉淀 —— "
-                      "下一轮/下一臂看不到这张卡的历史最好成绩（会从零建基线）",
-                      "python3 -I %s --card %s" % (_q(_DISTILL), _q(card)),
-                      upstream=[_rel(cid, "runs/loop/*.jsonl")],
-                      downstream=[_rel(cid, "knowledge/best_known.json")],
-                      tag=tag)
 
-        # ⑫ 都齐了
-        #
-        # ★ 死锁6 修复（2026-12-03）：**「再跑一遍 analyze」没有出口**。
-        # 原实现无条件 `return mk("analyze", analyze_cmd(card))`，但 analyze 的
-        # 判据是 roofline.json 的 layer 可用 —— derive 重跑后 layer 不变，
-        # 于是「同一条命令 → 同一个 task_type」永远循环，后半段走完也出不去
-        # （实测：链已齐 → analyze → 跑 derive rc=0 → 仍 analyze → 同一命令）。
-        #
-        # 判据改为**产物时间戳**（不新增状态文件，幂等）：
-        #   · roofline.json 的 generated_at **早于**冠军记录 ts
-        #       ⇒ 分析确实过期了，重新分析有意义 → 仍然推 analyze
-        #   · 否则（分析已经覆盖了这一轮的最好记录）
-        #       ⇒ 不再推 analyze；换方向（direction）才是真正的下一步
-        #         —— 队列里已有候选就直接跑那条，由前面的分支接管。
-        _need_reanalyze = True
-        try:
-            import datetime as _dt
-            _rfl = json.loads((card / "roofline.json").read_text(encoding="utf-8"))
-            _gen = _rfl.get("generated_at")
-            _rec_ts = str(champ.get("ts") or "")
-            if _gen and _rec_ts:
-                def _parse_ts(_s):
-                    _s = str(_s).strip().replace("Z", "+00:00")
-                    try:
-                        return _dt.datetime.fromisoformat(_s)
-                    except ValueError:
-                        return None
-                _a, _b = _parse_ts(_gen), _parse_ts(_rec_ts)
-                if _a is not None and _b is not None:
-                    if _a.tzinfo is None and _b.tzinfo is not None:
-                        _b = _b.replace(tzinfo=None)
-                    elif _b.tzinfo is None and _a.tzinfo is not None:
-                        _a = _a.replace(tzinfo=None)
-                    # 分析时间 >= 冠军记录时间 ⇒ 已分析过这一轮
-                    _need_reanalyze = _a < _b
-        except (OSError, ValueError, TypeError):
-            _need_reanalyze = True       # 时间戳读不出来：保守，按原行为推 analyze
-        if _need_reanalyze:
-            return mk("analyze",
-                      _head + "，12 类产物链已齐 —— 分析产物比这次的冠军记录更旧，"
-                      "重算 roofline 看还有没有没打的空间；有就继续，没有才 stop",
-                      analyze_cmd(card),
-                      upstream=[_rel(cid, "shapes.yaml")],
-                      downstream=[_rel(cid, "roofline.json")],
-                      tag=tag, all_done=True, reanalyze_reason="roofline 早于冠军记录")
-        # 分析已覆盖本轮结果：链已齐，且没有新东西可分析 → 才考虑收工。
-        # 不再给同一条 derive 命令（那是死循环）。也**不给 direction**：
-        # 队列已空时 `explore --apply` 返回「没有候选可写」rc=1 且不改任何产物，
-        # 下一轮仍是 direction —— 那只是把环从 analyze 挪到 direction，没解决。
-        # `stop` 是契约里唯一允许给 `status` 的类，重复调用稳定（幂等）。
-        #
-        # ★ 2026-12-05：**「链齐」只是收工的必要条件，不是充分条件**。
-        #   业主真实失败（op-moe-layer-l1 第 7 轮）：链齐 + 交付齐 + 已沉淀 →
-        #   原实现在这里直接 stop，agent 照做收工；而 roofline 上
-        #   achieved_tf/achievable_tf = 41.9%、目标 0.70 —— 它把 42% 当 100% 交了。
-        #   现在先过性能目标门：未达标且未触顶 → 返回「继续优化 + 还差什么」。
-        _pplan, _pwhy, _pev = _perf_gate_plan(
-            _head + "，12 类产物链已齐、交付物齐",
-            tag,
-            upstream=[_rel(cid, "roofline.json"),
-                      _rel(cid, "results/bench_std.json")],
-            downstream=[_rel(cid, "candidates.yaml"), _rel(cid, "kernels/")],
-            all_done=True, chain_complete=True)
-        if _pplan is not None:
-            return _pplan
-        return mk("stop",
-                  _head + "，12 类产物链已齐，且 roofline 已覆盖这一轮的冠军记录"
-                  "（不重复跑 derive —— 同一命令跑完还是同一句；队列也空，"
-                  "explore 无候选可写）—— 性能目标：%s —— "
-                  "**这个臂能做的都做完了，收工**。"
-                  "要继续就换题/换方向（新卡），不是在这里再跑一遍分析的命令"
-                  % _pwhy,
-                  _command("status", loop=_LOOP_PY, card=card),
-                  upstream=[_rel(cid, "roofline.json")],
-                  downstream=[],
-                  tag=tag, all_done=True, chain_complete=True,
-                  perf_targets=_pdump(_pev))
+# ══════════════════════════════════════════════════════════════════════════
+# 调度器：顺序 = 原 `_plan_next_impl` 守卫链的顺序（行为契约）。
+# 每项 `(判定函数, phase)`；phase=None 表示「只计算、不判定」的预处理阶段。
+# ══════════════════════════════════════════════════════════════════════════
 
-    # ================================================================ 无冠军分支
-    # 有记录但还没产生 ACCEPTED 冠军：先看噪声（⑧ 之前的 ⑦），再看 claim。
-    if recs:
-        best = None
-        for r in recs:
-            ms = r.get("cand_ms")
-            if isinstance(ms, bool) or not isinstance(ms, (int, float)):
-                continue
-            if best is None or float(ms) < float(best.get("cand_ms")):
-                best = r
-        if best is not None:
-            tag = str(best.get("tag") or "")
-            noise = (best.get("significant") is False
-                     or str(best.get("decision") or "") == "INCONCLUSIVE")
-            if noise:
-                ps = paired_state(card, tag)
-                if not ps["done"]:
-                    control = str((cands.get("defaults") or {}).get("base") or "")
-                    # ★ 死锁 A：自比（control == candidate 解析到同一变体）与
-                    #   「没有 defaults.base」是同一类「命令必然失败」，合并判定。
-                    _p_prob, _p_need = paired_control_problem(card, cands, tag, control)
-                    if _p_prob:
-                        return mk("paired",
-                                  "记录里最好的一条 %r（%.4f ms，%s）差异在噪声内 —— "
-                                  "先做 4 轮 AB/BA 配对确认；**配对没有可用的对照组**"
-                                  "（%s），命令没法自己补出来"
-                                  % (tag, float(best.get("cand_ms")),
-                                     best.get("decision"), _p_prob),
-                                  "",
-                                  upstream=[_rel(cid, "runs/loop/*.jsonl")],
-                                  downstream=[_rel(cid, "runs/paired/*.jsonl")],
-                                  blocked_by=["%s —— paired 的命令必然失败，"
-                                              "不给保证失败的命令" % _p_prob],
-                                  tag=tag, control=None,
-                                  need=_p_need)
-                    return mk("paired",
-                              "记录里最好的一条 %r（%.4f ms，%s）差异在噪声内 —— "
-                              "先做 4 轮 AB/BA 配对确认（四轮全过噪声门才算 improved）"
-                              % (tag, float(best.get("cand_ms")),
-                                 best.get("decision")),
-                              _loop_cmd(card, "paired", "--control", _q(control),
-                                        "--candidate", _q(tag), "--rounds", "4",
-                                        "--json"),
-                              upstream=[_rel(cid, "runs/loop/*.jsonl")],
-                              downstream=[_rel(cid, "runs/paired/*.jsonl")],
-                              tag=tag, control=control)
-            ok, reasons = claim_state(best)
-            if claimable(best) and not ok:
-                return mk("claim",
-                          "有可 claim 的记录（%r，%.4f ms）但 claim 没全过（%s）—— "
-                          "先跑审计看缺哪项，缺的项补记录/补证据"
-                          % (tag, float(best.get("cand_ms")),
-                             ",".join(reasons) or "?"),
-                          _loop_cmd(card, "claim", "--tag", _q(tag), "--json"),
-                          upstream=[_rel(cid, "runs/loop/*.jsonl")],
-                          downstream=[_rel(cid, "runs/loop/*.jsonl#claim")],
-                          tag=tag, reasons=reasons)
-            # 记录存在但没有 ACCEPTED、claim 也过了（例如只有校准记录）：
-            # 还没有可比较的冠军 → 继续跑候选（runnable 已在上面的分支处理），
-            # 都没有就回到方向层重新出题。
-            last_round = {"tag": tag, "cand_ms": best.get("cand_ms")}
-
-    # ---- 第二个合法 stop 理由（V4.1 §3.12 / EXECUTION-PLAN §10）：
-    # 「没有前提成立的候选，不为填满预算制造改动」。没有冠军可收尾时才停。
-    if premise_rejected and not runnable and not todo and not proposed:
-        _lines = ["%s：%s" % (c.get("id"), probs[0])
-                  for c, probs in premise_rejected[:MAX_LISTED]]
-        base["n_premise_rejected"] = len(premise_rejected)
-        return mk("stop",
-                  "没有前提成立的候选（%d 条全部硬前提不成立）—— "
-                  "不为填满预算制造改动：%s"
-                  % (len(premise_rejected), "；".join(_lines)),
-                  _command("status", loop=_LOOP_PY, card=card),
-                  upstream=[_rel(cid, "candidates.yaml")], downstream=[],
-                  premise_rejected=[{"id": c.get("id"), "problems": p}
-                                    for c, p in premise_rejected[:MAX_LISTED]],
-                  self_checks=["修完前提（cost_account / 换掉撞硬结论的改法）后再 next；"
-                               "引擎不会为了跑满预算替你生成低价值方向"])
-
-    # ═══════════════════════════════════════════════════════ 收尾三分支（业主判据）
-    #
-    # ★ 2026-12-04 重写：原实现是 `_fresh`/`_has_value`/`_no_chain` 三个复合布尔
-    # 叠起来（为了让 21 个测试过），条件互相掩盖、读不出业务语义。
-    # 业主给出清晰三分支：
-    #
-    #   _queue_empty = not (pending or proposed)
-    #   _has_run     = bool(recs) or deliverable_state(card)["done"]
-    #
-    #   队列空 + 无冠军时：
-    #     ① 什么都没跑过        → direction（新卡该定方向，主路径）
-    #     ② 跑过但没沉淀        → sediment
-    #     ③ 跑过也沉淀了        → stop
-    #
-    # 「跑过」的判据只用**记录或交付物**（不看我之前加的 runs/ 目录存在性 ——
-    # 那会把「刚建好卡、runs/ 空目录在」也当成跑过）。
-    _queue_empty = not (pending or proposed)
-    # 「跑过」= 有记录 / 有交付物 / **有 runs/ 目录**（分析产物也算跑过）
-    # 只用前两个会把「跑过 analyze/ablate 但没跑 run」误判成新卡。
-    _has_run = (bool(recs)
-                or bool(deliverable_state(card).get("done"))
-                or (Path(str(card)) / "runs").is_dir())
-
-    # ★ 2026-12-04 修正：**去掉 `champ is None` 前置**。
-    #
-    # 实测 sediment/stop 用例：recs=208、champion=impl-b（有冠军），
-    # 但队列空 → 本该收尾，却因 `champ is None` 不成立而掉到 implement。
-    # 「有没有冠军」只影响**先交付再收尾**（冠军在就有交付物要保），
-    # 不该是收尾的前置条件。
-    if _queue_empty and not premise_rejected:
-        # 有冠军时：**知识沉淀优先于补交付**。
-        #
-        # 依据：交付物缺是「次数问题」（再跑一次 run 就有），
-        # 知识沉淀是「记忆问题」（不沉淀就永远丢）。
-        # 队列空/预算紧时先保住记忆更重要；沉淀命令只读 runs/loop 记录，
-        # 不依赖 bench_std（实测 deliverable_state 与 distill 无依赖）。
-        # 所以：知识没沉淀 → sediment（无论交付齐不齐）；
-        #       知识已沉淀才考虑补交付。
-        if champ is not None and knowledge_best(know):
-            _tpC = str(champ.get("tag") or "")
-            _dvC = deliverable_state(card)
-            if not _dvC.get("bench_std") or not _dvC.get("report"):
-                _tgtC = deliver_target(card)
-                _missC = [x for x, v in
-                          (("results/bench_std.json", _dvC.get("bench_std")),
-                           ("report.md", _dvC.get("report"))) if v is None]
-                _argsC = ["run", _q(_tpC), "--report", _q(_tgtC / "report.md")]
-                if _dvC.get("bench_std") is None:
-                    _argsC += ["--deliver", _q(_tgtC / "results" / "bench_std.json")]
-                return mk("deliver",
-                          "队列空但冠军 %r 的交付物缺 %s —— 先补交付再收尾"
-                          % (_tpC, "、".join(_missC)),
-                          _loop_cmd(card, *_argsC),
-                          upstream=[_rel(cid, "runs/loop/*.jsonl")],
-                          downstream=[_rel(cid, "results/bench_std.json"),
-                                      _rel(cid, "report.md")],
-                          tag=_tpC, missing=_missC)
-        if not _has_run:
-            # ① 新卡：交给下面的 ③b direction（不在这里 return，
-            #    让 direction 分支统一处理 cmd/need/blocked_by）
-            pass
-        elif not knowledge_best(know) and _has_run:
-            # ② 跑过但没沉淀 → sediment
-            return mk("sediment",
-                      "队列空（待做 0 / 拟做 0）且没有冠军，但**还没有知识沉淀** —— "
-                      "把已跑出来的成果先落到 knowledge/best_known.json，"
-                      "否则下一轮/下一臂看不到这张卡的历史最好成绩",
-                      "python3 -I %s --card %s" % (_q(_DISTILL), _q(card)),
-                      upstream=[_rel(cid, "runs/loop/*.jsonl")],
-                      downstream=[_rel(cid, "knowledge/best_known.json")],
-                      n_records=len(recs))
-        else:
-            # ③ 跑过也沉淀了 → stop
-            _leftTxt = ""
-            try:
-                _dlT = float(_os.environ.get("OPBENCH_DEADLINE_TS") or 0)
-                if _dlT > 0:
-                    _leftTxt = "；预算剩 %ds" % int(max(0.0, _dlT - _t2.time()))
-            except (TypeError, ValueError):
-                pass
-            # ★ 2026-12-05：有冠军时同样是「收工」，同样要过性能目标门。
-            #   没有冠军（champ is None）不改：那种状态没有"性能已达标"可言，
-            #   卡在缺数据上（且可达性用例 行6/行7 依赖这条出口）。
-            _pwhy2, _pev2 = "", {}
-            if champ is not None:
-                _pplan2, _pwhy2, _pev2 = _perf_gate_plan(
-                    "队列空（待做 0 / 拟做 0）+ 冠军 %r" % str(champ.get("tag") or ""),
-                    str(champ.get("tag") or ""),
-                    upstream=[_rel(cid, "roofline.json"),
-                              _rel(cid, "results/bench_std.json")],
-                    downstream=[_rel(cid, "candidates.yaml")])
-                if _pplan2 is not None:
-                    return _pplan2
-            return mk("stop",
-                      "队列空（待做 0 / 拟做 0）且没有可 claim 的冠军 —— 收工："
-                      "没有可跑的候选，引擎不为填满预算制造低价值方向"
-                      + (("；性能目标：%s" % _pwhy2) if _pwhy2 else "") + _leftTxt,
-                      _command("status", loop=_LOOP_PY, card=card),
-                      upstream=[_rel(cid, "candidates.yaml")], downstream=[],
-                      n_records=len(recs),
-                      self_checks=["review 已跑的记录与负结论（refuted 段），"
-                                   "把可复用的写进 knowledge；"
-                                   "要开新方向就自己往 candidates.yaml 加候选"])
-
-    # ================================================================ ⑫ 回到方向
-    # 队列空、没有冠军、也没有可 claim 的记录 → 回方向层重新出题。
-    # ★ 死锁 B：explore 自己也可能出不了题（缺档位/缺变体/缺地板来源）——
-    #   那种情况不给命令，改由 need 说明缺什么（不给保证失败的命令）。
-    # ★ 死锁 C3：账本里有弱基线记录却当不了首轮冠军时，`_champ_blocked` 非空，
-    #   必须把它作为 blocked_by 显式说出来 —— 否则 agent 会以为「链走完了」。
-    _kn = _knowledge_note(card, know, calib)
-    _dir = direction_plan(card, cid, variants)
-    return mk("direction",
-              "队列空（待做 0 / 拟做 0）且没有可 claim 的冠军 —— 回到方向层重新出题："
-              "看 roofline 还有没有没打的方向（生成的是拟做，还要你实现）"
-              + ((" " + _kn) if _kn else "") + _dir["why_suffix"],
-              _dir["cmd"],
-              upstream=[_rel(cid, "roofline.json")],
-              downstream=[_rel(cid, "candidates.yaml")],
-              blocked_by=_dir["blocked_by"] + _champ_blocked,
-              need=_dir["need"] + (need_current_best(card) if _champ_blocked else []))
-    raise AssertionError("_plan_next_steps: 守卫链没有出口（不应到达）")  # pragma: no cover
+_PLAN_STEPS = (
+    (plan_stop, "floor"),                 # ⓪ 地板：贴地板收工
+    (plan_card, "main"),                  # ① card
+    (plan_analyze, "main"),               # ② analyze
+    (_prepare_candidates, None),          # 原 L3406-3436：已封方向/硬前提/已完成变体
+    (_prepare_budget, None),              # 原 L3440-3487：预算字段
+    (plan_deliver, "budget"),             # 收尾链 A：预算告急 → 先交付
+    (plan_sediment, "budget"),            # 收尾链 A：预算告急 → 沉淀
+    (plan_stop, "budget"),                # 收尾链 A：预算告急 → 收工
+    (plan_direction, "main"),             # ③b direction
+    (plan_fix, "premise"),                # ③c-1 premise：可修 → fix
+    (plan_stop, "premise"),               # ③c-1 premise：撞硬结论 → stop
+    (plan_fix, "preflight"),              # ③c preflight → fix
+    (plan_deliver, "ceiling"),            # ③c-2 物理触顶 → 交付
+    (plan_sediment, "ceiling"),           # ③c-2 物理触顶 → 沉淀
+    (plan_stop, "ceiling"),               # ③c-2 物理触顶 → 收工
+    (plan_implement, "escalation"),       # ③d 强制晋升（换语言）
+    (plan_implement, "hip"),              # ⑤' 强制 HIP
+    (plan_implement, "main"),             # ④ implement
+    (plan_ab_test, "main"),               # ⑤ ab_test
+    (plan_implement, "route"),            # ④' 路由层断粮
+    (_prepare_champion, None),            # ⑥-⑫ 冠军链头部变量
+    (plan_deliver, "champion_e2e"),       # ⑤'' PENDING_E2E → 交付命令转正
+    (plan_fix, "champion_e2e"),           # ⑤'' 未声明 e2e → fix
+    (plan_implement, "champion_runnable"),  # ⑥ 冠军不可运行 → implement
+    (plan_implement, "champion_ablate"),  # ⑥ ablate all_missing → 先造消融件
+    (plan_ablate, "champion"),            # ⑥ ablate
+    (plan_isa, "champion"),               # ⑥ isa
+    (plan_paired, "champion"),            # ⑦ paired
+    (plan_claim, "champion"),             # ⑧ claim
+    (plan_promote, "champion"),           # ⑨ promote
+    (plan_deliver, "champion"),           # ⑩ deliver
+    (plan_sediment, "champion"),          # ⑪ sediment
+    (plan_analyze, "chain_done"),         # ⑫ 链齐：分析过期 → analyze
+    (plan_implement, "chain_done"),       # ⑫ 链齐：性能目标未达标 → implement
+    (plan_stop, "chain_done"),            # ⑫ 链齐 → stop
+    (plan_paired, "noise"),               # 无冠军分支：噪声 → paired
+    (plan_claim, "noise"),                # 无冠军分支：claim
+    (plan_stop, "premise_second"),        # 第二个合法 stop 理由
+    (_prepare_closing, None),             # 收尾三分支字段
+    (plan_deliver, "closing"),            # 收尾：补交付
+    (plan_sediment, "closing"),           # 收尾：沉淀
+    (plan_implement, "closing"),          # 收尾：性能目标未达标
+    (plan_stop, "closing"),               # 收尾：stop
+    (plan_direction, "fallback"),         # ⑫ 回到方向
+)
 
 
 def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
@@ -5681,7 +5338,7 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
         _plan = _fn(ctx) if _phase is None else _fn(ctx, _phase)
         if _plan is not None:
             return _plan
-    return _plan_next_steps(ctx)
+    raise AssertionError("_plan_next_impl: 守卫链没有出口（不应到达）")  # pragma: no cover
 
 def _remeasure_actions(card, recs) -> list:
     """账本里**可疑 INCONCLUSIVE** → `{"kind":"remeasure"...}` 动作（最多 3 条）。
