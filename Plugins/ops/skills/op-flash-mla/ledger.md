@@ -205,3 +205,35 @@ residency/layout/memory-path/isa-policy），而 shorten-max-chain 属 pipeline 
 **引用纪律**：写「maxn32 −5.4%」必须带 S=32；不得写成普适加速。
 生产 decode（M=32）落在小 S 侧，所以收益在真实场景里可用 —— 但那是 S=32 的功劳，
 不是这个 lever 的普适性。
+
+## 九、2026-12-05 实测：合并 softmax sum 归约的 barrier —— 无收益
+
+**动机**（看着很有道理）：主循环静态统计 8 条 mmac 却有 15 次 `__syncthreads`
+（每 1 条 MMA 摊 1.9 次全 block 同步）。其中 softmax 的 sum 归约是两次
+`AllReduce<SumOp, ..., SyncThreadsBarrier>` 夹一个 `__syncthreads`：
+
+    __syncthreads();
+    AllReduce<SumOp>(acc_s[0]);
+    __syncthreads();          ← 想删这个
+    AllReduce<SumOp>(acc_s[4]);
+    __syncthreads();
+
+两块用同一个 workspace、同一个 fragment 的两半，合并成一次同步完全合法。
+
+**实测**（S=32，卡 0 空闲，event_isolated，200 次中位）：
+
+| 版本 | 耗时 | 差 |
+|---|---|---|
+| 基线 | 217.9 µs | — |
+| 合并后 | 218.1 µs | **+0.1%** |
+
+数值逐位一致（max_abs 0.00087 / cos 0.9999979）。
+
+**结论**：那三次同步里的**中间一次不是瓶颈** —— 硬件/编译器已经把它和
+相邻的 LDS 等待重叠掉了。**「删 barrier 就该更快」的直觉在这里不成立。**
+
+这条与 §三「指令数是症状不是病因」（砍最大一块 VALU 只换回 1.1%）同源：
+静态指令计数**不能**推出关键路径。
+
+> 记账位置说明：该实验未登记为候选，按纪律不进 `impl-broken`（那要求先进队列），
+> 结论落在本文件。
