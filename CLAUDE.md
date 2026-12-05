@@ -2,7 +2,7 @@
 
 ## 第一件事：做算子优化，从这里进
 
-**唯一入口：`Plugins/ops/auto-iteration`**（子工具速查、六步建卡、`dcu-orchestrator` 的区别见 `docs/operations/HOW-TO-USE.md` §八）。
+**唯一入口：`Plugins/ops/skills/auto-iteration`**（子工具速查、六步建卡、`dcu-orchestrator` 的区别见 `docs/operations/HOW-TO-USE.md` §八）。
 
 ---
 
@@ -34,7 +34,7 @@
 
 ## 目录导航
 
-本文件 + `Plugins/ops/auto-iteration/SKILL.md` 起步；完整用法 `docs/operations/HOW-TO-USE.md`，架构边界 `docs/architecture/ENGINE.md`，技术债 D1–D24 `docs/judgment/DEBT.md`，历史决策 `updates/engineering-iteration/roadmap-history/`，交给评测方 `docs/operations/OPBENCH-USAGE.md`，其他 DCU 域 `AGENTS.md`。
+本文件 + `Plugins/ops/skills/auto-iteration/SKILL.md` 起步；完整用法 `docs/operations/HOW-TO-USE.md`，架构边界 `docs/architecture/ENGINE.md`，技术债 D1–D24 `docs/judgment/DEBT.md`，历史决策 `updates/engineering-iteration/roadmap-history/`，交给评测方 `docs/operations/OPBENCH-USAGE.md`，其他 DCU 域 `AGENTS.md`。
 
 ---
 
