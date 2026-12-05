@@ -251,6 +251,13 @@ def emit_json(a, r, model, clock, probed, clock_note, bw, kwargs=None, quiet=Fal
     # 拿模型预测自己比自己的预测，`util` 恒等于模型设定的 `UTIL_CEILING`。
     # 所以这里只写分母（峰值/同形状可达），`achieved_*` 留给**引擎从账本实测取**。
     _pg = _pick(r, ("peak_gbs",))
+    if _pg is None:
+        # sparse_mla 等模型不直接写 peak_gbs，而是给 (bytes, mem_us) 对；
+        # 峰值 = bytes / mem_us。这是**同一份分母**，不引入新假设。
+        _kb = _pick(r, ("kv_mb",))
+        _mu = _pick(r, ("mem_us",))
+        if _kb and _mu:
+            _pg = float(_kb) / float(_mu) * 1e3      # MB / µs × 1e3 = GB/s
     out["peak_bw_gbs"] = _pg
     # 模型自带的 util 是**预测值**，改名入库，别让下游误当实测。
     out["predicted_bw_util"] = _pick(r, ("util",))
