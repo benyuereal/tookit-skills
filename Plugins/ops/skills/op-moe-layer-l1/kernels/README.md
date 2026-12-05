@@ -96,3 +96,27 @@ waves_per_eu 压不动 VGPR），结构收益（90 → 133.7 TF）只能来自 H
 - 参数先用 `derive_hip_plan.py` 推（VGPR/tile），ISA 用 `isa_probe`、PMC 用
   `pmc_counters` 验证；目标 **≤1.5× base**（当前 0.157/0.261 ms），
   朴素版只算冒烟，不算交付。
+
+## 引导词：**参考当前 baseline，并超越它**
+
+- 先跑：`python3 -I kernels/port_baseline.py .` → 生成 `kernels/PORTING-SPEC.md`
+  （当前 base tag、后端、每段 CFG、kernel 清单、机械移植步骤、禁止项）
+- **按 baseline 的后端选移植方式**：
+  - baseline 是 **CUDA** → 直接 `hipify-perl`/`hipify-clang` 或按 API 映射表手改
+  - baseline 是 **Triton** → 把 `baselines/kernels.py` 的每个 kernel **逐行翻成 HIP**
+    （同样的 grid/block 映射、tile 128×128×64、LDS 暂存、边界处理、数值约定）
+- **参考 baseline**（不要求逐行 1:1）：先达到当前性能作底线，再**超越**；
+  性能分析数据见 `PORTING-SPEC.md`（TF/上限/驻留/VGPR/每段耗时）；
+  不允许「无依据地从零写」或每 token 一 block 的朴素版（attempt-38：19.55ms/124x）
+
+### 已验证的渐进 HIP（优先这条，不要从零写 GEMM）
+
+| 步骤 | 改法 | 实测 |
+|---|---|---|
+| impl-q | 去掉输出 `.clone()` + gate BM16 | −4.75%/−5.01% |
+| impl-hip | 只把 combine 换成手写 HIP（load_inline/hipcc，`moe_combine_k`，fp32 累加→bf16，block0 清 counts）；其余 Triton 不动 | 再 **−7.7%**（比 impl-q） |
+| impl-fastmath | ISA→fast sigmoid (v_rcp) | 再 −1.8%/−2.7% |
+| impl-kpack | Triton kpack=2 | 再 −3.2%/−3.6% |
+
+冠军链已含 HIP combine（impl-kpack→impl-fastmath→impl-hip→impl-q）。
+下一步优先：gate_route 换 HIP → epilogue 融合 → 最后 GEMM 主体（tiling/mfma）。

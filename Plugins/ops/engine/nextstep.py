@@ -3683,15 +3683,19 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
                   level="P3", language="hip", fast_lane=_fl,
                   manual_steps=_manual(
                       "① 推参数：`python3 -I kernels/derive_hip_plan.py --card .`",
-                      "② **以卡内现实现为参照 1:1 移植结构**：读 baselines/impl.py（CFG）"
-                      "与 baselines/kernels.py（gate_route/gemm1_swiglu/gemm2/combine 四段）；"
-                      "按 BM128×BN128×BK64、grouped block_map、LDS 双缓冲、SwiGLU 融合、"
-                      "mfma/MMA 写（参考 /workspace/hbird-gemm 模板）。"
-                      "**禁止**每 token 一 block 的朴素 GEMM（attempt-38 的 19.5ms/124x 教训）",
+                      "② **参考 baseline 并超越**：先 "
+                      "`python3 -I kernels/port_baseline.py .` 生成 PORTING-SPEC.md"
+                      "（含 TF/上限/驻留/VGPR/每段耗时 等性能分析数据）；"
+                      "baseline 是 CUDA → hipify，是 Triton → 读懂结构后用 HIP 实现"
+                      "（参考 hbird-gemm 的 MMA/LDS 模板）；先保底线（≥当前性能），"
+                      "目标是 **超过 baseline、冲 133.7 TF 方向**（不是 1:1 照抄）。"
+                      "禁止：无依据从零写、每 token 一 block 朴素版（attempt-38 124x 教训）",
                       "③ 编译：`bash kernels/build.sh`；注册/变体已预置",
                       "④ 跑：`run impl-hip-native`；**交付门槛 ≤1.5x base**"
                       "（当前 0.157/0.261 ms），不达标继续迭代 tile/LDS/MMA",
-                      "⑤ 参数用 derive_hip_plan；ISA 用 isa_probe、PMC 用 pmc_counters 验证"),
+                      "⑤ 优先「分段替换」而不是重写 GEMM：combine 已被 HIP 验证"
+                      "（impl-hip 比 impl-q −7.7%）；先 gate_route → epilogue → 最后 GEMM；"
+                      "参数用 derive_hip_plan，ISA 用 isa_probe、PMC 用 pmc_counters 验证"),
                   spec={"escalation": _rep_esc, "fast_lane": _fl})
 
     # ================================================================ ④ implement

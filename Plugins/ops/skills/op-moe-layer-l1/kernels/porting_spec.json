@@ -1,0 +1,157 @@
+{
+ "card": "op-moe-layer-l1",
+ "baseline": {
+  "tag": "impl-kpack",
+  "backend": "triton",
+  "ms": 0.15695899724960327,
+  "shape": "pub-2048",
+  "files": [
+   "baselines/impl-kpack.py",
+   "baselines/impl.py",
+   "baselines/kernels.py"
+  ]
+ },
+ "cfgs": {
+  "gate": {
+   "BM": 32,
+   "BK": 128,
+   "EP": 16,
+   "num_warps": 2,
+   "num_stages": 2
+  },
+  "g1": {
+   "BM": 128,
+   "BN": 128,
+   "BK": 64,
+   "num_warps": 8,
+   "num_stages": 2
+  },
+  "g2": {
+   "BM": 128,
+   "BN": 128,
+   "BK": 64,
+   "num_warps": 8,
+   "num_stages": 2
+  },
+  "comb": {
+   "BM": 32,
+   "BN": 128,
+   "num_warps": 4
+  }
+ },
+ "triton_kernels": [
+  "_gate_route",
+  "_block_map",
+  "_gemm1_swiglu",
+  "_gemm2",
+  "_combine"
+ ],
+ "perf": {
+  "achieved_tf": 89.67,
+  "achievable_tf": 213.9,
+  "ceiling": {
+   "max_tf_at_current_grid": 90.0,
+   "grid_bound_tf": 133.7,
+   "occupancy_bound_tf": 90.0,
+   "upgrade_path": "降 VGPR（BLOCK_M 256→128 或降低每线程累加器数）以提高 CTA/CU 驻留 —— PMC 实测 residency_by_vgpr=1 是瓶颈，residency_by_lds=2 说明 LDS 不是"
+  },
+  "binding": "occupancy",
+  "measured_us": 95.8,
+  "pmc": {
+   "arch_vgpr_pmc": 80,
+   "residency_by_vgpr": 4,
+   "residency_by_lds": 2,
+   "likely_limiter": "vgpr"
+  },
+  "derive": {
+   "residency_targets": [
+    {
+     "cta_per_cu": 1,
+     "vgpr_per_thread_max": 128,
+     "formula": "vgpr_per_cu/(1*threads)、上限 256"
+    },
+    {
+     "cta_per_cu": 2,
+     "vgpr_per_thread_max": 64,
+     "formula": "vgpr_per_cu/(2*threads)、上限 256"
+    },
+    {
+     "cta_per_cu": 4,
+     "vgpr_per_thread_max": 32,
+     "formula": "vgpr_per_cu/(4*threads)、上限 256"
+    }
+   ],
+   "tile_candidates": [
+    {
+     "BM": 64,
+     "BN": 64,
+     "warps": 4,
+     "threads": 256,
+     "estimated_vgpr_per_thread": 48,
+     "fits_2_cta_per_cu": true
+    },
+    {
+     "BM": 64,
+     "BN": 64,
+     "warps": 8,
+     "threads": 512,
+     "estimated_vgpr_per_thread": 36,
+     "fits_2_cta_per_cu": true
+    },
+    {
+     "BM": 64,
+     "BN": 64,
+     "warps": 16,
+     "threads": 1024,
+     "estimated_vgpr_per_thread": 30,
+     "fits_2_cta_per_cu": true
+    },
+    {
+     "BM": 64,
+     "BN": 128,
+     "warps": 8,
+     "threads": 512,
+     "estimated_vgpr_per_thread": 48,
+     "fits_2_cta_per_cu": true
+    },
+    {
+     "BM": 128,
+     "BN": 64,
+     "warps": 8,
+     "threads": 512,
+     "estimated_vgpr_per_thread": 48,
+     "fits_2_cta_per_cu": true
+    },
+    {
+     "BM": 64,
+     "BN": 128,
+     "warps": 16,
+     "threads": 1024,
+     "estimated_vgpr_per_thread": 36,
+     "fits_2_cta_per_cu": true
+    }
+   ],
+   "expected": {
+    "residency_2": {
+     "ideal_us": 47.9,
+     "ideal_speedup": 2.0,
+     "formula": "measured_us*cta_per_cu/2（假设线性于驻留，未计流水/带宽饱和）"
+    }
+   }
+  },
+  "segments": {}
+ },
+ "steps": [
+  "1) 定位 baseline 实现链（上面 files）：baselines/impl-kpack.py、baselines/impl.py、baselines/kernels.py",
+  "2) **参考 baseline**（不要求逐行 1:1）：cuda → hipify 后按下面性能数据改造；triton → 读懂每个 kernel 的 grid/block/tile/数值约定，再用 HIP 结构实现（可借鉴 hbird-gemm 的 MMA/LDS 模板）",
+  "3) 先对齐正确性（contract 容差）；性能底线 = 当前 baseline（不能更慢）",
+  "4) **目标是超越**：用下面的性能分析数据（TF/上限/驻留/VGPR/每段耗时）决定往哪打；冲 grid_bound（133.7 TF）方向，而不是只到 1.0x",
+  "5) 每步用 ISA（isa_probe）与 PMC（pmc_counters）验证，不猜；tile/LDS/mfma 参数用 kernels/derive_hip_plan.py 推"
+ ],
+ "forbidden": [
+  "无依据地从零写（不参考 baseline 的算法/结构/CFG）",
+  "每 token 一个 block 的朴素 GEMM（attempt-38：19.55ms = 124x base）",
+  "跳过正确性对齐直接调 tile（数值契约先过）",
+  "把「达到 baseline」当终点（目标是超越，底线只是过滤器）"
+ ]
+}
