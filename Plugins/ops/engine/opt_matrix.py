@@ -117,9 +117,16 @@ def parse_m(shapes: dict, roofline: dict, card=None) -> int | None:
     形状名里的数字（`decode-m1`/`pub-2048`/`prefill-8k`）。
     """
     import re as _re
+    # ★ 2026-12-05：**`S` 也算 M**。decode/attention 类卡的 shapes.yaml 用
+    # `S`（query token 数）而不是 `M`，两者在带宽分档里是同一个量。
+    # 原来只认 `M` ⇒ op-flash-mla（params 只有 S=32）恒解析出 None ⇒
+    # 带宽目标没有分档依据 ⇒ perf gate 判 unknown ⇒ 一律放行收工。
     for src in (roofline.get("shape") or {}, shapes or {}):
         if isinstance(src, dict):
-            v = src.get("M") or (src.get("params") or {}).get("M")
+            v = src.get("M") or src.get("S")
+            if not isinstance(v, int) or v <= 0:
+                p = src.get("params") or {}
+                v = p.get("M") or p.get("S")
             if isinstance(v, int) and v > 0:
                 return v
     name = ""

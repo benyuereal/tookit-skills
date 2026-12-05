@@ -236,6 +236,26 @@ def emit_json(a, r, model, clock, probed, clock_note, bw, kwargs=None, quiet=Fal
         "geometry": geo,
         "result": r,
     }
+    # ── 性能目标门的字段（2026-12-05）
+    #
+    # `engine/perf_targets.py` 读的是顶层 `bw_gbs` / `peak_bw_gbs` /
+    # `achieved_tf` / `achievable_tf`，而本函数此前只写 `bandwidth_gbs`（名字不同）
+    # 且把模型的 `achieved_gbs` 留在 `result` 里不外提。
+    # 后果：**四张卡的 perf gate 全部 status=unknown（目标不可判定）⇒ 一律放行收工**
+    # （实测 op-silu-mul 只跑到 R2W1 的 52.6% 却被判"链齐即可收工"）。
+    # 判据本身没写错，是**产出端没喂数据** —— 这里补齐，缺就是 None，不构造。
+    # ⚠️ **只提分母，不提分子**。
+    #
+    # 模型里的 `achieved_gbs = bytes_total / total_us`，而 `total_us` 是
+    # **模型预测**，不是实测。把它当"达成率"分子会变成循环论证：
+    # 拿模型预测自己比自己的预测，`util` 恒等于模型设定的 `UTIL_CEILING`。
+    # 所以这里只写分母（峰值/同形状可达），`achieved_*` 留给**引擎从账本实测取**。
+    _pg = _pick(r, ("peak_gbs",))
+    out["peak_bw_gbs"] = _pg
+    # 模型自带的 util 是**预测值**，改名入库，别让下游误当实测。
+    out["predicted_bw_util"] = _pick(r, ("util",))
+    # achievable 只能由同形状实测给出；模型没有就是 None（缺 = 未知，不是 0）。
+    out["achievable_tf"] = _pick(r, ("achievable_tf", "achievable_tf_measured"))
     # **统一几何口径**（2026-12-03 P0-B）：各模型对 launch 的叫法不同 ——
     #   matmul / reduce : r["grid"] + r["resources"]["ctas_per_cu"/"waves_per_cta"]
     #   sparse_mla      : r["ctas"] + r["cta_per_cu"] + r["waves_per_cu"]
