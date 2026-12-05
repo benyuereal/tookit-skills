@@ -253,12 +253,15 @@ def run_target_problems(cmd, cwd):
         force = None
     declared = _candidate_segment(card, tag).lower()
     lang = "hip" if "language: hip" in declared else ""
+    _next_steps = ("\n  现在唯一允许的动作：① `python3 -I kernels/derive_hip_plan.py --card .` "
+                   "② `python3 -I kernels/gen_hip_kernel.py --card . --out kernels/gen/moe_ops_gen.cpp` "
+                   "③ 填 `kernels/moe_ops.cpp` 的 gemm1 段（BM128/BN128/BK32 双缓冲，见 "
+                   "kernels/GEMM1-HIP-PLAN.md）④ `bash kernels/build.sh` "
+                   "⑤ `loop.py run impl-hip-gemm1`（或 impl-hip-native，≤1.5x base 才算交付）")
     if force == "hip" and tag != "impl-hip-native" and lang != "hip":
         probs.append(
             "强制 HIP 通道未完成：`run %s` 会被语言门拒（卡声明 force_language=hip）。"
-            "本轮只允许 `run impl-hip-native` —— 先按 brief 的 fast lane 实现 "
-            "kernels/moe_ops.cpp（derive→gen→build），或把候选声明 language: hip 并交付真 HIP 实现"
-            % tag)
+            "本轮只允许 HIP 实现。" % tag + _next_steps)
     # ①.5 有已登记的分段 HIP 候选 → 优先 run 它，别整层重写 impl-hip-native
     if force == "hip" and tag == "impl-hip-native":
         try:
@@ -269,8 +272,7 @@ def run_target_problems(cmd, cwd):
                 probs.append(
                     "卡里已登记分段候选 impl-hip-gemm1（gemm1 HIP，按 "
                     "kernels/GEMM1-HIP-PLAN.md）。**不要整层重写 impl-hip-native**"
-                    "（真臂 attempt-46 整层 dense-8× 实测 7.1× 慢）；"
-                    "本轮应实现 impl-hip-gemm1 并 `run impl-hip-gemm1`")
+                    "（真臂 attempt-46 整层 dense-8× 实测 7.1× 慢）。" + _next_steps)
         except OSError:
             pass
     # ② champion 重测（换弱 base 也不行）
@@ -283,9 +285,8 @@ def run_target_problems(cmd, cwd):
         champion = None
     if champion and str(tag) == str(champion) and "purpose: calibration" not in declared:
         probs.append(
-            "重测 champion `%s` 不产生新结论（换弱 base 也不行）—— "
-            "要么实现新候选/HIP，要么把候选 purpose 设为 calibration 做认证复测"
-            % champion)
+            "重测 champion `%s` 不产生新结论（换弱 base 也不行）。" % champion
+            + _next_steps)
     return probs
 
 
