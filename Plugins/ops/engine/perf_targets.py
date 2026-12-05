@@ -49,6 +49,31 @@ early-stop」。把卡里明示"advisory，不是判据"的字段抬成停收工
 
 **判据只有一份**：阈值/分档全部来自 `opt_matrix`（`bw_ceiling_for_m`、
 `_COMPUTE_CEILING`、`at_physical_ceiling`），本模块不另立一套。
+
+## 冻结口径（P0-A，2026-12-06；决策见 `docs/adr/ADR-001-roofline-denominator.md`）
+
+`achieved_tf` 近期三次变动 89.67 → 102.49 → 54.73，根因是**分子/分母的测量范围
+不是同一个**：`sync_achieved_from_ledger` 拿「同形状段（gemm1）的 FLOPs」除以
+「整层账本耗时」，算出一个既不是段、也不是整层的数。同时 brief/status/roofline
+各读各的字段。本版把口径冻结成**一个入口**：
+
+    view = roofline_view(card)   # achieved / achievable / ceiling / binding / util 全从这里出
+
+口径（写死，别处不许另算）：
+
+```
+achieved_tf   = FLOPs(该模型/该形状的测量范围) / measured_us(同一范围) / 1e6 / 1e12
+achievable_tf = 按 DENOMINATOR_POLICY 取（同形状实测 > · > 纯算力地板 > unknown）
+util          = achieved_tf / achievable_tf
+gap/headroom  = achievable_tf / achieved_tf
+断言          = achieved ≤ ceiling.max_tf ≤ achievable；0 ≤ util ≤ 1；
+                binding ∈ BINDING_VALUES；分母来源（source/path/quality）可追溯
+```
+
+`measured_us` 只认**声明过、与 FLOPs 同范围**的三个来源（`roofline_inputs.json`
+的 `shapes.<shape>.measured_us` → `roofline.t_actual_us/measured_us` →
+`roofline.binding_evidence.measured_us`）。**账本整层耗时不再当段算力的分母** ——
+范围不明就 `unknown`，绝不 fallback 到旧的不一致值（如 54.73）。
 """
 from __future__ import annotations
 
@@ -81,6 +106,88 @@ _METRIC_LABEL = {
     "achieved_ratio": "达成率",
     "latency_tail": "尾部",
 }
+
+
+# ══════════════════════════════════════════════════════════════════
+# 分母口径（冻结；ADR-001）—— 唯一声明，消费方只许解释，不许另挑
+# ══════════════════════════════════════════════════════════════════
+#: achievable（达成率分母）来源优先级。**列表顺序即优先级**（rank 越小越优先）。
+#: 每一档的 `accept` 是机器判据，`why` 是给人看的理由（含历史 bug 证据）。
+DENOMINATOR_POLICY = (
+    {
+        "rank": 1,
+        "source": "roofline_inputs.kwargs.same_shape_measured",
+        "path": "roofline_inputs.json:kwargs.achievable_tf",
+        "accept": "数值 > 0，且 kwargs.achievable_basis 为空或含 "
+                  "same_shape/measured/同形状",
+        "quality": "authoritative",
+        "why": "卡片自带的**同形状实测可达**输入。derive 的分母就从这里来，"
+               "换实现不会漂。最高优先级。",
+    },
+    {
+        "rank": 2,
+        "source": "achievable_tf_dense_reference",
+        "path": "roofline.json:achievable_tf_dense_reference",
+        "accept": "数值 > 0（新 schema：achievable_tf 是结构上限，不是分母）",
+        "quality": "authoritative（按 achievable_source 判质量）",
+        "why": "derive 写出的同形状 dense 参考；与 roofline_inputs 同源，"
+               "inputs 缺时用它。",
+    },
+    {
+        "rank": 3,
+        "source": "roofline.achievable_tf（旧 schema 兼容）",
+        "path": "roofline.json:achievable_tf",
+        "accept": "`achievable_tf_dense_reference` 缺/为 null（旧 schema 语义），"
+                  "且数值不等于结构上限",
+        "quality": "authoritative | lower_bound | unknown（按 achievable_source 判）",
+        "why": "旧卡只有这个字段，语义就是同形状可达。**新 schema 的 "
+               "achievable_tf（= 结构上限 90.0）绝不许当分母** —— 那是 attempt-19 "
+               "把 89.67/90 = 99.6% 误判「物理触顶」的老 bug。",
+    },
+    {
+        "rank": 4,
+        "source": "achievable_tf_pure_compute",
+        "path": "roofline.json:achievable_tf_pure_compute",
+        "accept": "数值 > 0",
+        "quality": "pure_compute",
+        "why": "只受**算力地板**约束（忽略内存地板），对 memory-bound 卡偏乐观；"
+               "只在前三档都缺时兜底，必须带 quality=pure_compute 供消费方降权。",
+    },
+)
+
+#: 四档全缺时的行为：显式 unknown（不猜、不回落历史/标称峰值）。
+DENOMINATOR_FALLBACK = "unknown"
+
+#: `binding` 合法枚举（消费方只许渲染/比较这个集合里的值；缺/非法 → unknown）。
+BINDING_VALUES = ("compute", "memory", "latency", "occupancy",
+                  "grid_quantization", "padding", "gather", "mixed", "unknown")
+
+#: 一致性断言的容差（相对误差 2%：实测噪声之外才算矛盾）。
+VIEW_TOL = 0.02
+
+
+def denominator_policy() -> dict:
+    """分母口径的唯一声明（ADR-001）。返回**新 dict**，调用方改不坏全局。"""
+    return {
+        "schema": 1,
+        "id": "ADR-001",
+        "frozen_at": "2026-12-06",
+        "achievable_priority": [dict(x) for x in DENOMINATOR_POLICY],
+        "fallback": DENOMINATOR_FALLBACK,
+        "achieved_formula": ("achieved_tf = FLOPs(scope) / (measured_us(scope) / 1e6)"
+                             " / 1e12；measured_us 必须与 FLOPs 同 scope，"
+                             "账本整层耗时不得当段算力分母"),
+        "util_formula": "util = achieved_tf / achievable_tf",
+        "gap_formula": "gap = achievable_tf / achieved_tf",
+        "assertions": [
+            "achieved_tf <= ceiling.max_tf（<= +2%）",
+            "ceiling.max_tf <= achievable_tf（<= +2%）",
+            "0 <= util <= 1",
+            "binding ∈ BINDING_VALUES",
+            "denominator.source/path/quality 非空（可追溯）",
+        ],
+        "binding_values": list(BINDING_VALUES),
+    }
 
 
 # ══════════════════════════════════════════════════════════════════
@@ -403,6 +510,526 @@ def _ceiling_tf(roof: dict) -> tuple:
 
 
 # ══════════════════════════════════════════════════════════════════
+# 冻结口径的唯一入口：`roofline_view(card)`
+#
+# achieved / achievable / ceiling / binding / util 全部只从这一个函数出。
+# brief / status / roofline 消费方不再各读各的字段（ADR-001）。
+# ══════════════════════════════════════════════════════════════════
+def _inputs_doc(card) -> dict:
+    """`<卡>/roofline_inputs.json`；读不到返回 {}（缺 = 未知，不构造）。"""
+    if card is None:
+        return {}
+    d = _read_json(Path(str(card)) / "roofline_inputs.json")
+    return d if isinstance(d, dict) else {}
+
+
+def _view_shape(roof: dict, inputs: dict) -> str:
+    """view 用的形状名：roofline.shape 优先；否则 inputs 只有单档时用它。"""
+    s = roof.get("shape")
+    if isinstance(s, str) and s.strip():
+        return s.strip()
+    shapes = inputs.get("shapes") if isinstance(inputs, dict) else {}
+    if isinstance(shapes, dict) and len(shapes) == 1:
+        return str(next(iter(shapes)))
+    return ""
+
+
+def _pick_measured_us(inputs: dict, shape: str) -> tuple:
+    """`(measured_us, path)`：**与 FLOPs 同范围**的实测输入（自我声明口径）。"""
+    shapes = inputs.get("shapes") if isinstance(inputs, dict) else {}
+    shapes = shapes if isinstance(shapes, dict) else {}
+    name = shape if isinstance(shape, str) else ""
+    entry = shapes.get(name) if name else None
+    if not isinstance(entry, dict) and len(shapes) == 1:
+        name = str(next(iter(shapes)))
+        entry = shapes.get(name)
+    if isinstance(entry, dict):
+        us = _f(entry.get("measured_us"))
+        if us is not None and us > 0:
+            return us, "roofline_inputs.json:shapes.%s.measured_us" % name
+    return None, ""
+
+
+def _den_quality(om, text) -> str:
+    """分母证据质量：`authoritative` / `lower_bound` / `unknown`。
+
+    判据复用 `opt_matrix._achievable_quality`（唯一声明），拿不到才用同款兜底；
+    不在这里另立一套关键词表。
+    """
+    fn = getattr(om, "_achievable_quality", None) if om is not None else None
+    if callable(fn):
+        try:
+            return str(fn(text) or "unknown")
+        except Exception:                                    # noqa: BLE001
+            pass
+    t = str(text or "").lower()
+    if any(k in t for k in ("[diag]", "diagnostic", "torch matmul",
+                            "torch.matmul", "未调优", "lower bound", "下界")):
+        return "lower_bound"
+    if any(k in t for k in ("hipblaslt", "graph replay", "opt-report", "vendor",
+                            "same_shape_measured", "同形状")):
+        return "authoritative"
+    return "unknown"
+
+
+def _is_structure_number(roof: dict, value) -> bool:
+    """这个 `achievable_tf` 是不是**结构上限**（而不是达成率分母）？
+
+    典型：新 schema 的 `achievable_tf` = `ceiling.occupancy_bound_tf` = 90.0
+    （attempt-19 拿它当分母 → 99.6% → 误判触顶）。判据：字段自述含「同结构 /
+    structure」，或数值与 ceiling 的结构上限在 2% 内相等。**不猜**：没有证据就 False。
+    """
+    v = _f(value)
+    if v is None or v <= 0:
+        return False
+    basis = str(roof.get("achievable_tf_basis")
+                or roof.get("achievable_source") or "").lower()
+    if any(k in basis for k in ("同结构", "structure", "结构上限",
+                                "structure_ceiling")):
+        return True
+    c = roof.get("ceiling") if isinstance(roof.get("ceiling"), dict) else {}
+    for key in ("max_tf_at_current_grid", "occupancy_bound_tf", "grid_bound_tf"):
+        b = _f(c.get(key))
+        if b is not None and b > 0 and abs(v - b) / b <= VIEW_TOL:
+            return True
+    return False
+
+
+def _denominator(roof: dict, inputs: dict, shape: str, om) -> dict:
+    """按 `DENOMINATOR_POLICY` 取 achievable_tf（严格逐档，缺了不猜）。"""
+    rejected = []
+
+    def _reject(rank, source, value, why):
+        rejected.append({"rank": rank, "source": source,
+                         "value": (round(float(value), 4)
+                                   if isinstance(value, (int, float)) and
+                                   not isinstance(value, bool) else value),
+                         "why": why})
+
+    # ── rank 1：roofline_inputs.kwargs (same_shape_measured) ─────────
+    kw = inputs.get("kwargs") if isinstance(inputs, dict) else {}
+    kw = kw if isinstance(kw, dict) else {}
+    v1 = _f(kw.get("achievable_tf"))
+    basis1 = str(kw.get("achievable_basis") or "")
+    src1 = str(kw.get("achievable_source") or "")
+    if v1 is not None and v1 > 0:
+        ok_basis = (not basis1) or any(
+            k in (basis1 + " " + src1).lower()
+            for k in ("same_shape", "measured", "同形状"))
+        if ok_basis:
+            q = _den_quality(om, " ".join((basis1, src1)))
+            if q == "unknown" and ok_basis:
+                q = "authoritative"
+            return {"tf": float(v1), "source": "roofline_inputs.kwargs.achievable_tf",
+                    "path": "roofline_inputs.json:kwargs.achievable_tf",
+                    "basis": basis1 or "same_shape_measured", "quality": q,
+                    "policy_rank": 1, "structure_ceiling_tf": None,
+                    "rejected": rejected}
+        _reject(1, "roofline_inputs.kwargs.achievable_tf", v1,
+                "achievable_basis=%r 不是同形状实测口径" % basis1)
+    elif v1 is not None:
+        _reject(1, "roofline_inputs.kwargs.achievable_tf", v1, "非正数")
+
+    # ── rank 2：roofline.achievable_tf_dense_reference ──────────────
+    v2 = _f(roof.get("achievable_tf_dense_reference"))
+    if v2 is not None and v2 > 0:
+        text2 = " ".join((str(roof.get("achievable_source") or ""),
+                          str(roof.get("achievable_tf_basis") or "")))
+        return {"tf": float(v2),
+                "source": "achievable_tf_dense_reference",
+                "path": "roofline.json:achievable_tf_dense_reference",
+                "basis": "dense_reference", "quality": _den_quality(om, text2),
+                "policy_rank": 2,
+                "structure_ceiling_tf": _f(roof.get("achievable_tf")),
+                "rejected": rejected}
+
+    # ── rank 3：旧 schema 的 achievable_tf（= 同形状可达）───────────
+    v3 = _f(roof.get("achievable_tf"))
+    if v3 is not None and v3 > 0:
+        # 新 schema（dense_reference 存在）下 achievable_tf 是结构上限；
+        # 或数值本身等于结构上限 → 都不能当分母。
+        if _is_structure_number(roof, v3):
+            _reject(3, "roofline.achievable_tf", v3,
+                    "该值是结构上限（新 schema 语义 / 等于 ceiling 上限），"
+                    "不是达成率分母")
+        else:
+            text3 = " ".join((str(roof.get("achievable_source") or ""),
+                              str(roof.get("achievable_tf_basis") or "")))
+            return {"tf": float(v3),
+                    "source": "roofline.achievable_tf（旧 schema 兼容）",
+                    "path": "roofline.json:achievable_tf",
+                    "basis": str(roof.get("achievable_tf_basis")
+                                 or "legacy_achievable_tf"),
+                    "quality": _den_quality(om, text3), "policy_rank": 3,
+                    "structure_ceiling_tf": None, "rejected": rejected}
+    elif v3 is not None:
+        _reject(3, "roofline.achievable_tf", v3, "非正数")
+
+    # ── rank 4：纯算力地板（偏乐观，只兜底）────────────────────────
+    v4 = _f(roof.get("achievable_tf_pure_compute"))
+    if v4 is not None and v4 > 0:
+        return {"tf": float(v4), "source": "achievable_tf_pure_compute",
+                "path": "roofline.json:achievable_tf_pure_compute",
+                "basis": str(roof.get("achievable_tf_basis") or "pure_compute"),
+                "quality": "pure_compute", "policy_rank": 4,
+                "structure_ceiling_tf": None, "rejected": rejected}
+    elif v4 is not None:
+        _reject(4, "achievable_tf_pure_compute", v4, "非正数")
+
+    return {"tf": None, "source": None, "path": None, "basis": None,
+            "quality": "unknown", "policy_rank": None,
+            "structure_ceiling_tf": None, "rejected": rejected}
+
+
+def _ceiling_block(roof: dict, den: dict) -> dict:
+    """结构上限（`ceiling.max_tf_at_current_grid`，缺了退 occupancy/grid 界）。"""
+    c = roof.get("ceiling") if isinstance(roof.get("ceiling"), dict) else {}
+    tf, src = _f(c.get("max_tf_at_current_grid")), \
+        "roofline.ceiling.max_tf_at_current_grid"
+    if tf is None:
+        for key in ("occupancy_bound_tf", "grid_bound_tf"):
+            v = _f(c.get(key))
+            if v is not None and v > 0:
+                tf = v
+                src = "roofline.ceiling.%s" % key
+                break
+    if tf is None and _f(den.get("structure_ceiling_tf")) is not None:
+        tf = _f(den["structure_ceiling_tf"])
+        src = "roofline.achievable_tf（新 schema：结构上限）"
+    return {"max_tf": tf, "source": src if tf is not None else "",
+            "kind": str(c.get("kind") or ""),
+            "upgrade_path": str(c.get("upgrade_path") or ""),
+            "note": str(c.get("note") or "")}
+
+
+def _flops_of(roof: dict):
+    """`(FLOPs, basis)`：模型算力分子；`mmas × 8192` 与 `flops` 二选一。"""
+    fl = _f(roof.get("flops"))
+    if fl is None:
+        fl = _f((roof.get("result") or {}).get("flops"))
+    if fl is not None:
+        return fl, "flops"
+    mm = _f((roof.get("result") or {}).get("mmas"))
+    if mm is not None and mm > 0:
+        return mm * 8192.0, "mmas×8192"
+    return None, ""
+
+
+def _achieved_candidates(roof: dict, shape: str, inputs: dict) -> list:
+    """achieved_tf 的候选来源，**按同步范围可信度排序**。
+
+    只认「FLOPs 与 measured_us 同范围」的来源；账本整层耗时**不在此列** ——
+    范围不明的高频错误正是 54.73 的来源（段 FLOPs ÷ 整层 ms）。
+    """
+    out = []
+    fl, fbasis = _flops_of(roof)
+    seen_us = set()
+
+    def _tf(us):
+        return (fl / float(us)) / 1e6 if (fl and us and us > 0) else None
+
+    if fl is not None:
+        us, path = _pick_measured_us(inputs, shape)
+        if us is not None:
+            tf = _tf(us)
+            if tf:
+                seen_us.add(round(float(us), 9))
+                out.append({"tf": tf, "scope": "measured_same_scope",
+                            "source": "roofline_inputs.shapes.<shape>.measured_us",
+                            "path": path, "measured_us": float(us),
+                            "flops": fl, "flops_basis": fbasis,
+                            "formula": "FLOPs / measured_us / 1e6"})
+        declared = _f(roof.get("t_actual_us"))
+        dpath = "roofline.json:t_actual_us"
+        if declared is None:
+            declared = _f(roof.get("measured_us"))
+            dpath = "roofline.json:measured_us"
+        if declared is not None and round(float(declared), 9) not in seen_us:
+            tf = _tf(declared)
+            if tf:
+                seen_us.add(round(float(declared), 9))
+                out.append({"tf": tf, "scope": "declared_roofline",
+                            "source": "roofline.t_actual_us/measured_us",
+                            "path": dpath, "measured_us": float(declared),
+                            "flops": fl, "flops_basis": fbasis,
+                            "formula": "FLOPs / measured_us / 1e6"})
+        be = _f((roof.get("binding_evidence") or {}).get("measured_us")) \
+            if isinstance(roof.get("binding_evidence"), dict) else None
+        if be is not None and round(float(be), 9) not in seen_us:
+            tf = _tf(be)
+            if tf:
+                seen_us.add(round(float(be), 9))
+                out.append({"tf": tf, "scope": "declared_binding_evidence",
+                            "source": "roofline.binding_evidence.measured_us",
+                            "path": "roofline.binding_evidence.measured_us",
+                            "measured_us": float(be), "flops": fl,
+                            "flops_basis": fbasis,
+                            "formula": "FLOPs / measured_us / 1e6"})
+    stored = _f(roof.get("achieved_tf"))
+    if stored is not None and stored > 0:
+        out.append({"tf": stored, "scope": "stored",
+                    "source": "roofline.achieved_tf",
+                    "path": "roofline.json:achieved_tf",
+                    "measured_us": None, "flops": fl,
+                    "flops_basis": fbasis, "formula": "原样（账本/derive 写入）"})
+    return out
+
+
+def _achieved_conflict(tf, ceiling_measured, achievable):
+    """候选 achieved 与**同范围**硬证据矛盾吗？返回原因（空=通过）。"""
+    v = _f(tf)
+    if v is None or v <= 0:
+        return "数值无效"
+    cm = _f(ceiling_measured)
+    if cm is not None and cm > 0 and abs(v - cm) / cm > VIEW_TOL:
+        return ("与 roofline.ceiling.measured_tf=%g 不一致（差 %.1f%%，"
+                "同一测量范围的硬记录）" % (cm, abs(v - cm) / cm * 100.0))
+    b = _f(achievable)
+    if b is not None and b > 0 and v > b * (1.0 + VIEW_TOL):
+        return "超过 achievable_tf=%g（物理上不可达）" % b
+    return ""
+
+
+def _achieved_block(roof: dict, den: dict, candidates: list) -> dict:
+    """按候选顺序取第一个**通过一致性检查**的 achieved；全不过 → unknown。
+
+    两类候选待遇不同（ADR-001）：
+      · **self-declared measured scope**（roofline_inputs / t_actual_us /
+        binding_evidence 的 measured_us + FLOPs）→ 直接采信：这是 derive 的
+        声明输入，分子分母同范围，**不拿别处的历史值去否它**（`ceiling.measured_tf`
+        本身可能正是被混合口径写坏的 102.49/54.73）；
+      · **stored** `roofline.achieved_tf` → 必须过 `_achieved_conflict`
+        （与 ceiling.measured_tf / achievable 对账），不一致就拒，绝不 fallback。
+    """
+    cm = _f((roof.get("ceiling") or {}).get("measured_tf")) \
+        if isinstance(roof.get("ceiling"), dict) else None
+    ach = den.get("tf")
+    rejected = []
+    for c in candidates:
+        if c.get("scope") in ("measured_same_scope", "declared_roofline",
+                              "declared_binding_evidence"):
+            return dict(c, rejected=rejected, why="")
+        why = _achieved_conflict(c["tf"], cm, ach)
+        if not why:
+            return dict(c, rejected=rejected, why="")
+        rejected.append({"source": c["source"],
+                         "tf": round(float(c["tf"]), 4), "why": why})
+    why = ("缺 FLOPs + 同范围 measured_us，且 roofline.achieved_tf 也没通过一致性"
+           "检查 → unknown（拒绝 fallback 到不一致的历史值）")
+    if rejected:
+        why = ("所有 achieved 候选都与口径矛盾 → unknown（**拒绝 fallback**）："
+               + "；".join("%s %g：%s" % (x["source"], x["tf"], x["why"])
+                           for x in rejected))
+    return {"tf": None, "scope": None, "source": None, "path": None,
+            "measured_us": None, "flops": None, "flops_basis": "",
+            "formula": "", "rejected": rejected, "why": why}
+
+
+def _mk_check(cid, label, ok, *, critical=False, detail="") -> dict:
+    return {"id": cid, "label": label,
+            "ok": (None if ok is None else bool(ok)),
+            "critical": bool(critical), "detail": detail}
+
+
+def roofline_view(card, *, roof=None, roofline_inputs=None) -> dict:
+    """**冻结口径的唯一入口**：achieved / achievable / ceiling / binding / util。
+
+    参数：
+      · `card`：卡目录（读 `roofline.json` / `roofline_inputs.json`）；
+      · `roof` / `roofline_inputs`：已读好的 dict（测试/批量消费方免二次读盘）。
+
+    返回（**所有字段都给，缺的就是 None/空；绝不构造数值**）：
+
+        achieved_tf / achievable_tf / ceiling_tf   float|None
+        util / achieved_ratio     achieved/achievable（0..1；算不出 None）
+        gap / headroom            achievable/achieved（「还差几倍」）
+        binding                   BINDING_VALUES 之一（缺/非法 → "unknown"）
+        achieved                  {tf, source, scope, path, measured_us, formula, rejected}
+        denominator               {tf, source, path, basis, quality, policy_rank, rejected}
+        ceiling                   {max_tf, source, kind, upgrade_path, note}
+        checks                    [{id, label, ok: true|false|null, critical, detail}]
+        consistent                bool（没有任何断言为 False）
+        status                    ok | partial | unknown
+        unknown / warnings        人话原因（缺什么 / 哪里不一致）
+
+    断言（S1 gate 的机器判据）：
+      ① achieved_tf ≤ ceiling.max_tf ≤ achievable_tf（各留 2% 容差）；
+      ② 0 ≤ util ≤ 1；
+      ③ binding ∈ BINDING_VALUES；
+      ④ denominator.source/path/quality 非空（可追溯）。
+    任一条为 False → `consistent=False`、`status=partial`；缺数据 → `unknown`
+    列表写明缺哪个字段，**不拿不一致的历史值兜底**（ADR-001 的 54.73 教训）。
+    """
+    card_p = Path(str(card)) if card is not None else None
+    if not isinstance(roof, dict):
+        roof = _read_json(card_p / "roofline.json") if card_p is not None else {}
+    if not isinstance(roofline_inputs, dict):
+        roofline_inputs = _inputs_doc(card_p)
+    om = _opt_matrix()
+    shape = _view_shape(roof, roofline_inputs)
+
+    den = _denominator(roof, roofline_inputs, shape, om)
+    ceil = _ceiling_block(roof, den)
+    ach = _achieved_block(roof, den, _achieved_candidates(roof, shape,
+                                                          roofline_inputs))
+    a, b, c = _f(ach.get("tf")), _f(den.get("tf")), _f(ceil.get("max_tf"))
+    util = (a / b) if (a is not None and b is not None and b > 0) else None
+    gap = (b / a) if (a is not None and b is not None and a > 0) else None
+
+    raw_binding = str(roof.get("binding") or "").strip().lower()
+    binding = raw_binding if raw_binding in BINDING_VALUES else "unknown"
+
+    unknown, warnings, checks = [], [], []
+
+    # ① 分母可追溯（缺 → unknown；不给「标称峰值/历史值」兜底）
+    if b is None:
+        checks.append(_mk_check(
+            "denominator_traceable", "分母来源", None, critical=True,
+            detail="DENOMINATOR_POLICY 四档全缺"))
+        unknown.append("achievable_tf 不可得：%s 四档全缺 → unknown"
+                       "（不用标称峰值/历史值兜底）"
+                       % " / ".join(x["source"] for x in DENOMINATOR_POLICY))
+    else:
+        checks.append(_mk_check(
+            "denominator_traceable", "分母来源", bool(den.get("path")
+                                                  and den.get("quality")),
+            critical=True,
+            detail="%s（rank %s，quality=%s）"
+                   % (den.get("source"), den.get("policy_rank"),
+                      den.get("quality"))))
+
+    # ② achieved 可追溯（缺 → unknown）
+    if a is None:
+        checks.append(_mk_check("achieved_traceable", "分子来源", None,
+                                critical=True, detail=ach.get("why") or ""))
+        unknown.append("achieved_tf 不可得：%s" % (ach.get("why") or "缺数据"))
+    else:
+        checks.append(_mk_check(
+            "achieved_traceable", "分子来源", True, critical=True,
+            detail="%s（%s）" % (ach.get("source"), ach.get("scope"))))
+
+    # ③ 硬一致性断言（S1 gate）
+    checks.append(_mk_check(
+        "achieved_le_ceiling", "achieved ≤ ceiling", None if (a is None or c is None)
+        else (a <= c * (1.0 + VIEW_TOL)), critical=False,
+        detail=("achieved=%s / ceiling=%s" % (_num(a), _num(c)))
+        if (a is not None and c is not None) else "缺数据，无法断言"))
+    checks.append(_mk_check(
+        "ceiling_le_achievable", "ceiling ≤ achievable",
+        None if (c is None or b is None) else (c <= b * (1.0 + VIEW_TOL)),
+        critical=False,
+        detail=("ceiling=%s / achievable=%s" % (_num(c), _num(b)))
+        if (c is not None and b is not None) else "缺数据，无法断言"))
+    in_range = None if util is None else (0.0 <= util <= 1.0)
+    checks.append(_mk_check(
+        "util_in_0_1", "0 ≤ util ≤ 1", in_range, critical=True,
+        detail="util=%s" % _pct(util) if util is not None else "缺数据"))
+    if util is not None and not in_range:
+        unknown.append("util=%0.3f 不在 [0,1]（achieved/achievable 口径矛盾）→"
+                       " util=unknown，不发布不一致比值" % util)
+        util = None
+
+    # ④ binding 合法
+    checks.append(_mk_check(
+        "binding_legal", "binding 合法",
+        None if not raw_binding else (raw_binding in BINDING_VALUES),
+        critical=False,
+        detail=("binding=%r" % raw_binding) if raw_binding else "roofline 未给 binding"))
+    if raw_binding and raw_binding not in BINDING_VALUES:
+        warnings.append("binding=%r 不在合法枚举 %s → 按 unknown 处理"
+                        % (raw_binding, list(BINDING_VALUES)))
+    elif not raw_binding:
+        warnings.append("roofline 没给 binding（view 输出 unknown，不猜）")
+
+    # ⑤ 附加对账（软判据，只报告）：ceiling.measured_tf / gaps
+    cm = _f((roof.get("ceiling") or {}).get("measured_tf")) \
+        if isinstance(roof.get("ceiling"), dict) else None
+    ok_cm = None
+    if a is not None and cm is not None and cm > 0:
+        ok_cm = abs(a - cm) / cm <= VIEW_TOL
+    checks.append(_mk_check(
+        "achieved_matches_ceiling_measured", "achieved ↔ ceiling.measured_tf",
+        ok_cm, detail=("achieved=%s / ceiling.measured_tf=%s（同范围硬记录）"
+                       % (_num(a), _num(cm)))
+        if ok_cm is not None else "缺其一，跳过"))
+    gaps = roof.get("gaps") if isinstance(roof.get("gaps"), dict) else {}
+    gc = _f(gaps.get("compute"))
+    ok_gc = None
+    if a is not None and b is not None and b > 0 and gc is not None:
+        ok_gc = abs((1.0 - a / b) - gc) <= VIEW_TOL
+    checks.append(_mk_check(
+        "achieved_matches_compute_gap", "achieved ↔ gaps.compute",
+        ok_gc, detail=("1-achieved/achievable=%s / gaps.compute=%s"
+                       % (_pct(1.0 - a / b) if (a is not None and b) else "—",
+                          _pct(gc) if gc is not None else "—"))
+        if ok_gc is not None else "缺其一，跳过"))
+    rg = _f(roof.get("gap"))
+    ok_rg = None
+    if gap is not None and rg is not None and rg > 0:
+        ok_rg = abs(gap - rg) / rg <= VIEW_TOL
+    checks.append(_mk_check(
+        "gap_matches_roofline_gap", "achievable/achieved ↔ roofline.gap",
+        ok_rg, detail=("重算 gap=%s / roofline.gap=%s"
+                       % (_num(gap), _num(rg))) if ok_rg is not None else "缺其一，跳过"))
+
+    # 存量字段漂移：`roofline.json:achieved_tf` 与冻结口径重算值不一致时**只告警**
+    # （数据本身不许改；所有渲染一律读 roofline_view，旧值不再进结论）。1.0 的漂移
+    # 正是「89.67→102.49→54.73」这类历史值，必须显式点名而不是静默忽略。
+    stored_a = _f(roof.get("achieved_tf"))
+    if (a is not None and stored_a is not None and stored_a > 0
+            and abs(a - stored_a) / stored_a > VIEW_TOL):
+        warnings.append(
+            "roofline.json:achieved_tf=%s 与冻结口径重算的 achieved=%s 差 %.0f%%"
+            " → 一律以 roofline_view 为准（旧值不再被 brief/status/roofline 渲染消费）"
+            % (_num(stored_a), _num(a),
+               abs(a - stored_a) / stored_a * 100.0))
+
+    # 汇总
+    for x in checks:
+        if x["ok"] is False:
+            warnings.append("一致性断言不成立：%s（%s）"
+                            % (x["label"], x.get("detail") or "—"))
+    if c is None:
+        warnings.append("ceiling.max_tf 缺失 → 无法断言 achieved ≤ ceiling ≤ achievable"
+                        "（不拿 achievable 冒充上限）")
+    if den.get("quality") == "pure_compute":
+        warnings.append("分母是 pure_compute（只受算力地板约束，偏乐观）：只可用于"
+                        "排序，判达标前应补同形状实测分母")
+    if isinstance(den.get("rejected"), list):
+        for r in den["rejected"]:
+            warnings.append("分母候选被拒（rank %s %s=%s）：%s"
+                            % (r.get("rank"), r.get("source"),
+                               r.get("value"), r.get("why")))
+    for r in ach.get("rejected") or []:
+        warnings.append("achieved 候选被拒（%s=%s）：%s"
+                        % (r.get("source"), r.get("tf"), r.get("why")))
+
+    failed = [x for x in checks if x["ok"] is False]
+    consistent = bool(a is not None and b is not None and util is not None
+                      and not failed)
+    if a is None or b is None or util is None:
+        status = "unknown"
+    elif failed or c is None:
+        status = "partial"
+    else:
+        status = "ok"
+
+    return {
+        "schema": 1, "card": card_p.name if card_p is not None else "",
+        "shape": shape,
+        "binding": binding, "binding_raw": raw_binding,
+        "achieved_tf": a, "achievable_tf": b, "ceiling_tf": c,
+        "util": util, "achieved_ratio": util,
+        "gap": gap, "headroom": gap,
+        "achieved": ach, "denominator": den, "ceiling": ceil,
+        "checks": checks, "consistent": consistent, "status": status,
+        "unknown": unknown, "warnings": warnings,
+        "policy_rank": den.get("policy_rank"),
+        "policy_id": "ADR-001",
+    }
+
+
+# ══════════════════════════════════════════════════════════════════
 # 主入口
 # ══════════════════════════════════════════════════════════════════
 def evaluate(card) -> dict:
@@ -427,6 +1054,12 @@ def evaluate(card) -> dict:
     contract = _read_yaml(card / "contract.yaml")
     shapes = _read_yaml(card / "shapes.yaml")
     shape_name, shape_entry = _pick_shape(shapes, roof)
+
+    # ★ 冻结口径（ADR-001，2026-12-06）：achieved / achievable / ceiling / binding /
+    #   util 只从 roofline_view 出 —— 本函数**不再**各自读字段重算。
+    #   之前 achieved_tf 三次变动（89.67→102.49→54.73）就是多源重算 + 分子分母
+    #   测量范围不一致造成的；统一入口后 brief/status/roofline 才能同源。
+    view = roofline_view(card, roof=roof)
 
     # ---- M（带宽目标的分档依据）------------------------------------
     m = None
@@ -489,31 +1122,9 @@ def evaluate(card) -> dict:
         blocks=_bw_blocks,
         lower_bound=bw_lb, unknown=bw_miss))
 
-    a_tf = _f(roof.get("achieved_tf"))
-    if a_tf is None:
-        # 与 bw 同一条退路：roofline 是静态模型，`achieved_tf` 通常空着；
-        # 真实达成率要用**账本实测耗时**去算（mmas × 8192 FLOP / 实测秒）。
-        # 没有 mmas 的模型（matmul 等）给 `flops`，同样算法。
-        _mm = _f((roof.get("result") or {}).get("mmas"))
-        _fl = _f(roof.get("flops")) or _f((roof.get("result") or {}).get("flops"))
-        _us = _ledger_best_us(card) if card is not None else None
-        if _us:
-            # FLOP/s → TFLOP/s 必须除 1e12（漏了会算出 1606 亿这种数）。
-            _sec = _us / 1e6
-            if _mm:
-                a_tf = (_mm * 8192.0 / _sec) / 1e12
-            elif _fl:
-                a_tf = (_fl / _sec) / 1e12
-    # 达成率分母：新 schema 用 `achievable_tf_dense_reference`（同形状 dense 可达），
-    # 旧卡回退 `achievable_tf`；`achievable_tf` 本身只当「同结构上限」用。
-    _ach_ref = {"tf": _f(roof.get("achievable_tf")), "basis": "achievable_tf",
-                "structure_ceiling_tf": None}
-    if om is not None and hasattr(om, "achievable_reference"):
-        try:
-            _ach_ref = om.achievable_reference(roof, card_dir=card) or _ach_ref
-        except Exception:                                # noqa: BLE001
-            pass
-    ach_tf = _ach_ref.get("tf")
+    # ---- achieved / achievable：唯一来源 = roofline_view（ADR-001）----
+    a_tf = _f(view.get("achieved_tf"))
+    ach_tf = _f(view.get("achievable_tf"))
     peak_tf = _f(roof.get("peak_tf"))
     if peak_tf is None:
         peak_tf = _f((roof.get("ceiling") or {}).get("peak_tf"))
@@ -522,31 +1133,34 @@ def evaluate(card) -> dict:
     if a_tf is not None and peak_tf:
         cu_actual = a_tf / peak_tf
         cu_basis = "hardware_peak"
-        cu_src = "roofline.achieved_tf/peak_tf（硬件峰值）"
+        cu_src = "roofline_view.achieved_tf/peak_tf（硬件峰值）"
         cu_miss = ""
     elif a_tf is not None and ach_tf:
         cu_actual = a_tf / ach_tf
         cu_basis = "same_shape_achievable"
-        cu_src = ("roofline.achieved_tf/%s（同形状可达口径）"
-                  % (_ach_ref.get("basis") or "achievable_tf"))
+        cu_src = ("roofline_view.achieved_tf/%s（同形状可达口径）"
+                  % ((view.get("denominator") or {}).get("source")
+                     or "achievable_tf"))
         cu_miss = ""
     else:
         cu_src = ""
-        cu_miss = "roofline 缺 achieved_tf/achievable_tf ⇒ 算力利用率算不出"
+        cu_miss = ("roofline_view 缺 achieved_tf/achievable_tf（或数据不一致）"
+                   "⇒ 算力利用率算不出")
     metrics.append(_metric(
         "compute_util", cu_actual, compute_target, "ge",
         source=cu_src, blocks=(cu_basis == "hardware_peak"),
         basis=cu_basis, unknown=cu_miss))
 
-    ar_actual = None
-    ar_miss = "roofline 缺 achieved_tf/achievable_tf ⇒ 达成率算不出"
-    if a_tf is not None and ach_tf:
-        ar_actual = a_tf / ach_tf
-        ar_miss = ""
+    ar_actual = _f(view.get("util"))
+    ar_miss = ""
+    if ar_actual is None:
+        ar_miss = ("roofline_view 缺 achieved_tf/achievable_tf ⇒ 达成率算不出（%s）"
+                   % ("；".join((view.get("unknown") or [])[:2]) or "缺数据"))
     metrics.append(_metric(
         "achieved_ratio", ar_actual, ACHIEVED_RATIO_TARGET, "ge",
-        source="roofline.achieved_tf/achievable_tf", blocks=True,
-        unknown=ar_miss))
+        source="roofline_view.achieved_tf/achievable_tf（%s）"
+               % ((view.get("denominator") or {}).get("source") or "achievable_tf"),
+        blocks=True, unknown=ar_miss))
 
     lat = _f((roof.get("gaps") or {}).get("latency"))
     lat_miss = "roofline 缺 gaps.latency ⇒ 尾部/固定开销占比算不出"
@@ -562,12 +1176,26 @@ def evaluate(card) -> dict:
     for x in metrics:
         if x["actual"] is None and x["unknown"]:
             unknown.append("%s：%s" % (x["label"], x["unknown"]))
+    # roofline_view 的 unknown/warning 也带进 evaluate 的「缺什么」清单
+    # （WARNING 不是 unknown，只记在 view["warnings"]，不改变 verdict）。
+    for _u in (view.get("unknown") or []):
+        if _u not in unknown:
+            unknown.append(_u)
 
     # ---- 物理触顶（优先级最高）------------------------------------
+    # ★ 用 view 冻结后的 achieved/achievable 判，而不是 raw roofline 字段：
+    #   否则 raw.achieved_tf=54.73 会把 util 压成 25.6%，physical-ceiling 的
+    #   判据与达成率门各看一套数（同一个病，ADR-001）。
     hit, why = False, ""
     if om is not None:
+        _hit_roof = dict(roof)
+        if a_tf is not None:
+            _hit_roof["achieved_tf"] = a_tf
+        if ach_tf is not None:
+            _hit_roof["achievable_tf"] = ach_tf
+            _hit_roof.pop("achievable_tf_dense_reference", None)
         try:
-            hit, why = om.at_physical_ceiling(roof, m=m)
+            hit, why = om.at_physical_ceiling(_hit_roof, m=m)
         except Exception:                                    # noqa: BLE001
             hit, why = False, ""
 
@@ -591,13 +1219,18 @@ def evaluate(card) -> dict:
     # ★ 分母质量门（真臂 attempt-27 教训，2026-12-05）：roofline 的 achievable
     #   若是 [diag]/torch matmul 这类**未调优下界**（且没能换成权威值），
     #   达成率只是上界，不得据此判 met —— 否则会把 44% 当成 71%「已达标」。
-    if verdict == "met" and str(_ach_ref.get("quality") or "") == "lower_bound":
+    #   质量判定随分母走 roofline_view（唯一入口），不再各处自己判。
+    _den = view.get("denominator") or {}
+    if verdict == "met" and str(_den.get("quality") or "") == "lower_bound":
         verdict = "unknown"
         unknown.append("denominator_lower_bound：达成率分母是 diag 下界（%s），"
                        "需换成高质量实现实测的可达值后再判定"
-                       % (_ach_ref.get("basis") or "achievable"))
+                       % (_den.get("source") or "achievable"))
 
-    max_tf, ckind, upgrade, cnote = _ceiling_tf(roof)
+    _ceil = view.get("ceiling") or {}
+    max_tf, ckind = _f(_ceil.get("max_tf")), str(_ceil.get("kind") or "")
+    upgrade, cnote = str(_ceil.get("upgrade_path") or ""), \
+        str(_ceil.get("note") or "")
     targets = {x["key"]: x["target"] for x in metrics}
     actual = {x["key"]: x["actual"] for x in metrics}
     return {
@@ -605,7 +1238,8 @@ def evaluate(card) -> dict:
         "status": ("ok" if not unknown else
                    ("unknown" if verdict == "unknown" else "partial")),
         "bound": str(roof.get("bound") or ""),
-        "binding": str(roof.get("binding") or ""),
+        "binding": str(view.get("binding")
+                       or roof.get("binding") or ""),
         "m": m,
         "shape": shape_name or (roof.get("shape") if isinstance(roof.get("shape"), str)
                                 else ""),
@@ -614,12 +1248,19 @@ def evaluate(card) -> dict:
         "metrics": metrics,
         "met": met, "short": short, "unknown_metrics": unknown_metrics,
         "achieved_tf": a_tf, "achievable_tf": ach_tf, "peak_tf": peak_tf,
-        "achievable_basis": _ach_ref.get("basis"),
-        "denominator_quality": _ach_ref.get("quality"),
-        "headroom": (ach_tf / a_tf) if (a_tf and ach_tf and a_tf > 0) else None,
+        "achievable_basis": (_den.get("source") or _den.get("basis")),
+        "denominator_quality": _den.get("quality"),
+        "denominator": {k: _den.get(k) for k in
+                        ("tf", "source", "path", "basis", "quality",
+                         "policy_rank")},
+        "denominator_policy_id": view.get("policy_id"),
+        "headroom": _f(view.get("headroom")),
         "ceiling_tf": max_tf, "ceiling_kind": ckind,
         "upgrade_path": upgrade, "ceiling_note": cnote,
-        "ceiling": {"hit": bool(hit), "why": why},
+        "ceiling": {"hit": bool(hit), "why": why,
+                    "max_tf": max_tf, "source": _ceil.get("source") or ""},
+        "view_status": view.get("status"),
+        "view_consistent": view.get("consistent"),
         "hardware": hardware_context(),
         "pmc": {
             "arch_vgpr": ((roof.get("pmc_crosscheck") or {}).get("arch_vgpr_pmc")),
@@ -830,7 +1471,7 @@ def _best_ledger_layer_us(card):
     return best
 
 
-def _sync_achieved_from_counts(roof, roof_p, new_us, ms, tag, ts) -> dict:
+def _sync_achieved_from_counts(roof, roof_p, new_us, ms, tag, ts, *, card=None) -> dict:
     """没有线性缩放参考点时，**直接从 mmas/flops 算** achieved_tf 并落盘。
 
     为什么需要（2026-12-05）：`sync_achieved_from_ledger` 依赖
@@ -840,6 +1481,12 @@ def _sync_achieved_from_counts(roof, roof_p, new_us, ms, tag, ts) -> dict:
 
     `mmas × 8192 FLOP / 实测秒 / 1e12` 不依赖任何历史参考值，
     只依赖「这条记录的 FLOP 数」和「实测耗时」两个独立事实。
+    **但两个事实必须同范围**（P0-A/ADR-001，2026-12-06）：模型的 FLOPs 可能
+    只覆盖一个段（如 MoE 的 gemm1），而账本 `cand_ms` 是整层耗时 —— 除出来的
+    54.73 既不是段 TF 也不是整层 TF，还和 `ceiling.measured_tf=89.67` 打架。
+    所以：卡片声明了 measured_us（与 FLOPs 同范围）而账本耗时与它差 >10% 时，
+    **拒绝同步**（`scope-mismatch`，不写盘），achieved 由 `roofline_view` 用
+    同范围实测重算。
     """
     import json as _j
     mm = _f((roof.get("result") or {}).get("mmas"))
@@ -847,6 +1494,26 @@ def _sync_achieved_from_counts(roof, roof_p, new_us, ms, tag, ts) -> dict:
     sec = new_us / 1e6
     if not sec:
         return {"status": "no-ref"}
+    # ★ 范围守卫（ADR-001）：不允许「段 FLOPs ÷ 整层账本耗时」
+    _flop = fl if fl is not None else (mm * 8192.0 if mm else None)
+    if card is not None and _flop is not None:
+        _inputs = _inputs_doc(card)
+        _shape = _view_shape(roof, _inputs)
+        _declared_us, _src = _pick_measured_us(_inputs, _shape)
+        if (_declared_us and
+                abs(new_us - _declared_us) / _declared_us > 0.10):
+            return {
+                "status": "scope-mismatch",
+                "reason": ("账本耗时 %.1f µs 与 roofline_inputs 声明的 "
+                           "measured_us %.1f µs 差 %.0f%%，不是同一测量范围；"
+                           "拒绝用整层耗时除段 FLOPs（会造出不一致的 "
+                           "achieved_tf，ADR-001 的 54.73 就是这种值）"
+                           % (new_us, _declared_us,
+                              abs(new_us - _declared_us) / _declared_us * 100.0)),
+                "declared_measured_us": _declared_us,
+                "declared_source": _src,
+                "ledger_us": new_us,
+            }
     tf = None
     if mm:
         tf = (mm * 8192.0 / sec) / 1e12
@@ -901,7 +1568,8 @@ def sync_achieved_from_ledger(card) -> dict:
         ref = {"tf": roof.get("achieved_tf"), "layer_us": base.get("layer_us")}
         if not (isinstance(ref["tf"], (int, float)) and ref["tf"] > 0
                 and isinstance(ref["layer_us"], (int, float)) and ref["layer_us"] > 0):
-            return _sync_achieved_from_counts(roof, roof_p, new_us, ms, tag, ts)
+            return _sync_achieved_from_counts(roof, roof_p, new_us, ms, tag, ts,
+                                              card=card)
         roof["achieved_ref"] = ref
     ref_us = ref["layer_us"]
     ref_tf = ref["tf"]
@@ -973,5 +1641,7 @@ def describe(ev: dict) -> dict:
 
 
 __all__ = ["TARGET_KEYS", "TOL", "ACHIEVED_RATIO_TARGET", "LATENCY_TAIL_MAX",
-           "STOP_REASONS", "evaluate", "gate", "headline", "notes",
+           "STOP_REASONS", "DENOMINATOR_POLICY", "DENOMINATOR_FALLBACK",
+           "BINDING_VALUES", "VIEW_TOL", "denominator_policy", "roofline_view",
+           "evaluate", "gate", "headline", "notes",
            "gap_text", "brief", "describe"]

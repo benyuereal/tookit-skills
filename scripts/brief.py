@@ -110,6 +110,48 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 SKILLS_REL = Path("Plugins") / "ops" / "skills"
 
+#: 工具单一真源（`Plugins/ops/tools/registry.py`，2026-12-06 P0-B）。
+#: 简报里的「工具读数行」不再手写工具名 —— 读数→工具的映射只在这份 registry 里。
+_REGISTRY = None
+
+
+def _tool_registry():
+    """按路径加载工具注册表（缺了返回 None：简报宁可不露工具名，也不编）。"""
+    global _REGISTRY
+    if _REGISTRY is not None:
+        return _REGISTRY
+    try:
+        import importlib.util
+        p = REPO / "Plugins" / "ops" / "tools" / "registry.py"
+        if not p.is_file():
+            return None
+        spec = importlib.util.spec_from_file_location("_ops_tool_registry_brief", str(p))
+        m = importlib.util.module_from_spec(spec)
+        sys.modules["_ops_tool_registry_brief"] = m
+        spec.loader.exec_module(m)
+        _REGISTRY = m
+        return m
+    except (OSError, ImportError, SyntaxError, AttributeError):
+        return None
+
+
+def _registry_reading_line() -> str:
+    """「读数 → 工具 id」一行（数据来自 registry.brief_readings，单一来源）。
+
+    为什么需要：简报把 PMC / ISA / trace / 推导的**原始读数**摆出来，但 agent 看到
+    「PMC 读数」不知道对应哪个 MCP 工具。工具名以前只散在各段注释里；registry 化后
+    在读数块末尾统一露出，且与 MCP 注册/`toolbox --show` 同源，不会三处对不上。
+    """
+    reg = _tool_registry()
+    readings = getattr(reg, "brief_readings", lambda: ())() if reg is not None else ()
+    if not readings:
+        return ""
+    by_tool = {}
+    for tid, label in readings:
+        by_tool.setdefault(str(tid), []).append(str(label))
+    return " · ".join("%s ← `%s`" % ("/".join(labels), tid)
+                      for tid, labels in by_tool.items())
+
 #: 硬上限。超过就没人读 —— 与 SKILL.md 的 240 行护栏同性质，只是更紧。
 LINE_LIMIT = 80
 #: 给**人工区**预留的余量：auto 区渲染完如果总行数超过 `LINE_LIMIT - MANUAL_HEADROOM`，
@@ -163,6 +205,69 @@ def _perf_ev():
         return m
     except Exception:                       # noqa: BLE001
         return None
+
+
+_PERF_TARGETS = None
+
+
+def _perf_targets():
+    """加载 `Plugins/ops/engine/perf_targets.py`（roofline 口径唯一入口）。
+
+    简报**不许自己再除** achieved/achievable：那正是 89.67→102.49→54.73
+    三个数打架的来源（ADR-001）。读数统一从 `roofline_view()` 拿。
+    """
+    global _PERF_TARGETS
+    if _PERF_TARGETS is not None:
+        return _PERF_TARGETS
+    try:
+        import importlib.util as _u
+        path = REPO / "Plugins" / "ops" / "engine" / "perf_targets.py"
+        if not path.is_file():
+            return None
+        spec = _u.spec_from_file_location("_ops_perf_targets_brief", str(path))
+        m = _u.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        _PERF_TARGETS = m
+        return m
+    except Exception:                       # noqa: BLE001
+        return None
+
+
+def _roofline_view(card: Path):
+    """`perf_targets.roofline_view(card)` 的只读包装（缺模块/异常 → None，不编）。"""
+    pt = _perf_targets()
+    if pt is None:
+        return None
+    try:
+        return pt.roofline_view(card)
+    except Exception:                       # noqa: BLE001
+        return None
+
+
+def _view_json(v) -> dict:
+    """`--json` 用的紧凑口径快照（机器可核；不含 rejected/warnings 全文）。"""
+    if not isinstance(v, dict):
+        return {}
+    den = v.get("denominator") or {}
+    ceil = v.get("ceiling") or {}
+
+    def _r4(x):
+        return round(float(x), 4) if isinstance(x, (int, float)) and not isinstance(x, bool) else x
+
+    return {
+        "achieved_tf": _r4(v.get("achieved_tf")),
+        "achievable_tf": _r4(v.get("achievable_tf")),
+        "ceiling_tf": _r4(v.get("ceiling_tf")),
+        "util": _r4(v.get("util")), "gap": _r4(v.get("gap")),
+        "binding": v.get("binding"), "status": v.get("status"),
+        "consistent": v.get("consistent"),
+        "achieved_source": (v.get("achieved") or {}).get("source"),
+        "denominator": {k: den.get(k) for k in
+                        ("source", "path", "quality", "policy_rank")},
+        "ceiling_source": ceil.get("source"),
+        "unknown": list(v.get("unknown") or []),
+        "warnings": list(v.get("warnings") or []),
+    }
 
 
 def _latest_isa(card: Path):
@@ -1309,6 +1414,45 @@ def render_summary(ctx: dict) -> list:
                    % (pl["file"], pl["n_tiles"], t0.get("BM"), t0.get("BN"),
                       t0.get("warps"), pl["ideal_us"], pl.get("ideal_speedup") or 0))
 
+    # ③e 工具读数行：读数 → 工具 id（`tools/registry.py` 单一来源，2026-12-06 P0-B）。
+    #     只在真有读数时露（没有产物就不该多一行空话，见 test_no_artifacts_no_bullets）。
+    _reading_line = _registry_reading_line()
+    _has_reading = any(dg.get(_k) for _k in ("pmc", "pmc_list", "isa", "trace", "plan"))
+    if _has_reading and _reading_line:
+        out.append("- **工具读数来源**（`Plugins/ops/tools/registry.py`）：%s"
+                   % _reading_line)
+
+
+    # ③f 可及率/差距：**唯一口径 = perf_targets.roofline_view**（ADR-001）。
+    #     以前 brief 里没有这行，agent 只能从 roofline.json 自己挑 achieved_tf /
+    #     achievable_tf 相除，于是同一张卡在 brief/status/roofline 出现三个数
+    #     （89.67→102.49→54.73）。这里只渲染 roofline_view 的结果：
+    #     · 有 util → 印可及率/差距/分母来源/结构上限；
+    #     · 无 util → 显式「未知」，绝不回落到历史值。
+    pv = ctx.get("perf")
+    _has_roof_metric = isinstance(pv, dict) and (
+        pv.get("achieved_tf") is not None or pv.get("achievable_tf") is not None)
+    if isinstance(pv, dict) and _has_roof_metric:
+        _den = pv.get("denominator") or {}
+        _cen = pv.get("ceiling") or {}
+        if pv.get("util") is not None:
+            _extra = ""
+            if _cen.get("max_tf") is not None:
+                _extra = "，结构上限 %.1f TF" % float(_cen["max_tf"])
+            out.append(
+                "- **可及率 %.1f%%**（achieved %.1f TF / achievable %.1f TF，"
+                "差距 %s×；分母 `%s`%s）— perf_targets.roofline_view（口径冻结）"
+                % (float(pv["util"]) * 100.0, float(pv["achieved_tf"]),
+                   float(pv["achievable_tf"]),
+                   ("%.2f" % float(pv["gap"])) if pv.get("gap") is not None else "?",
+                   _den.get("source") or "?", _extra))
+        else:
+            _why = "；".join((pv.get("unknown") or [])[:2]) or "缺 achievable/achieved"
+            out.append("- **可及率 未知**（%s；不回落历史值）"
+                       "— perf_targets.roofline_view（口径冻结）" % _why)
+        # 口径告警（例如 roofline.json 里存量 achieved_tf 是历史漂移值）
+        if pv.get("warnings"):
+            out.append("- ⚠️ roofline 口径：%s" % str(pv["warnings"][0])[:150])
 
     # ④ 候选与口径
     n_cand, base, mode = ctx["candidates"]
@@ -1566,6 +1710,8 @@ def build_ctx(card: Path, extra_roots=None) -> dict:
         # 工具产物摘要：agent 不会去调 pmc_counters / kernel_trace / derive，
         # 就把它们的输出摆到简报里（见 artifact_digest 的注释）
         "digest": artifact_digest(card),
+        # 可及率/差距/结构上限：唯一口径 roofline_view（ADR-001），brief 不自己除。
+        "perf": _roofline_view(card),
     }
 
 
@@ -1856,6 +2002,7 @@ def main(argv=None) -> int:
             # 命令门禁：reusable 区里每条 `loop.py run X` 的 X 都必须是候选 id。
             # 空列表 = 合规；非空 = 渲染出了必败命令（P0，agent 会照抄）。
             "reusable_problems": validate_reusable(ctx),
+            "roofline_view": _view_json(ctx.get("perf")),
             "persisted_variants": [
                 {"tag": e["tag"], "state": e["state"],
                  "candidate_id": e["candidate_id"]}
