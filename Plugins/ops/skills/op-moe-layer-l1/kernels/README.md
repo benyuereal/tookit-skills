@@ -31,3 +31,24 @@ waves_per_eu 压不动 VGPR），结构收益（90 → 133.7 TF）只能来自 H
 - `impl-broken`（编译/算错）不消耗方向预算；`direction-refuted`（机制层面不行）才封方向；
 - 换语言是**硬门**，不要求逐级（可直接从 triton 跳到 hip）；
 - 编译 flags 是测量的一部分：换 compiler/flags 要在候选 `change_scope` 里写清。
+
+## 其它可接受路线（业主 2026-12-05：「也接受 cuda→hip，看下这个项目和 lightop」）
+
+### A. CUDA → HIP 迁移（把现成 CUDA kernel 搬过来）
+
+- 迁移指南：`/workspace/SkillHub/skills/cuda-to-hip/SKILL.md`（10 步迁移 + API 映射 + 编译适配）
+- 参考实现：`/workspace/SkillHub/skills/cuda-to-hip/references/`
+- 优化手册：`/workspace/SkillHub/skills/kernel-hip-handbook/references/cuda-optimize.md`，
+  occupancy / memory-hierarchy / launch-and-refactor 三篇同目录
+- 例子：`/workspace/SkillHub/skills/kernel-hip-handbook/references/deformable_aggregation_cuda.cu`
+- 路线：hipify-perl/hipify-clang 或按指南手改 → `kernels/moe_ops.cpp` 或新 .cpp →
+  `bash kernels/build.sh` → 注册变体（language: hip）→ run
+
+### B. lightop 换库（P0 快速通道，不用写 kernel）
+
+- 已安装：`/usr/local/lib/python3.10/dist-packages/lightop`（0.6.0+dtk2604）
+- 可用 API：`lightop.gemm_ops.m_grouped_bf16_gemm_nt_masked`、`lightop.moe.fuse_groupgemm_permute_quant`、
+  `lightop.moe.moe_align_block_size`、`lightop.activation` / `fuse_bias_swiglu`
+- 适配器骨架：`baselines/impl_p0_lightop_moe_chain.py`（已生成，变体已注册）；
+  参考结构：`baselines/impl_p0_aiter_ck_moe.py`
+- P0 换库**不受层晋升门约束**（与 run 同判据）→ route 在 P3 也能跑

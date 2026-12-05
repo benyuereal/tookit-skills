@@ -302,7 +302,10 @@ def level_untouched(recs, card_or_doc, level: str) -> list:
         cdir = str(c.get("direction") or "")
         if cid and cid in tags:
             continue
-        if cdir and cdir in dirs:
+        # ★ 2026-12-05：P0 换库**不按 direction 去重** —— 不同库是不同机会
+        #   （aiter 失败不代表 lightop 失败）。按 direction 去重会让「同方向试过一个库」
+        #   把其余换库候选全判成 touched → P0 层永久关闭（真卡实测）。
+        if str(level).upper() != "P0" and cdir and cdir in dirs:
             continue
         out.append(c)
     return out
@@ -1875,6 +1878,24 @@ def _declared_language_mismatch(card, cand) -> bool:
     return not any(m in text for m in _HIP_IMPL_MARKERS)
 
 
+def _is_p0_swap(cand) -> bool:
+    """P0 换库（换实现栈）—— **不受 P 层晋升/跳级门约束**。
+
+    ## 为什么（业主 2026-12-05：「我们也接受其他路线，比如 cuda→hip、lightop」）
+
+    P0 是换实现栈（供应商库），它不按 P1..P4 的「改 kernel」阶梯走：
+    `route_level` 文档早就写「P0 不受 class 过滤」，`action_class` 门也已豁免；
+    但 P 轴/跳级门仍在拦 —— 真卡 route=P3 时 `p0-swap-lightop-moe-chain`
+    （已登记、有 coverage、有脚手架）永远排不到。修：与 action_class 同一判据。
+    """
+    if not isinstance(cand, dict):
+        return False
+    if str(cand.get("level") or "").upper() != "P0":
+        return False
+    return (str(cand.get("direction") or "") == "swap-library"
+            or bool(str(cand.get("library") or "").strip()))
+
+
 def gate_problems(card, tag: str) -> list:
     """`run` 的强制晋升门：返回问题清单（空 = 放行）。
 
@@ -1893,7 +1914,8 @@ def gate_problems(card, tag: str) -> list:
     _kind = str((_routing.get("bottleneck") or {}).get("kind") or "unknown")
     _blocked = bool(_routing.get("blocked"))
     lv = level_of(cand)
-    if req and lv and LEVEL_ORDER.index(lv) < LEVEL_ORDER.index(req):
+    _p0_swap = _is_p0_swap(cand)
+    if req and lv and not _p0_swap and LEVEL_ORDER.index(lv) < LEVEL_ORDER.index(req):
         reasons = [r for r in escalation_reasons(card) if r.startswith(("E1", "E4"))]
         _why = "；".join(reasons[:2]) or str(_routing.get("reason") or "")
         probs.append(
@@ -1915,7 +1937,7 @@ def gate_problems(card, tag: str) -> list:
         _low = ""             # 物理触顶：不再用跳级门拦，交给收尾分支
     elif _kind and _kind != "unknown" and req:
         _low = req
-    if _low and lv and LEVEL_ORDER.index(lv) > LEVEL_ORDER.index(_low):
+    if _low and lv and not _p0_swap and LEVEL_ORDER.index(lv) > LEVEL_ORDER.index(_low):
         _why = str(cand.get("skip_level_reason") or "").strip()
         _ev = str(cand.get("skip_level_evidence") or "").strip()
         if not _why:
@@ -1942,7 +1964,9 @@ def gate_problems(card, tag: str) -> list:
     lang, why = required_language(card, req or lv)
     cur = normalize_language(cand.get("language"))
     # ★ 2026-12-05（业主：必须强制 hip）：只豁免「当前冠军复测 / calibration」。
-    _exempt = _language_exempt(card, cand)
+    _exempt = _language_exempt(card, cand) or _is_p0_swap(cand)
+    # ^ P0 换库 = 换实现栈（vendor 库是 HIP 栈）：与 action_class 门同判据豁免；
+    #   否则 route=P3 时 lightop/aiter 换库候选永远过不了语言轴。
     if lang_rank(lang) > lang_rank(cur):
         if not _exempt:
             probs.append(

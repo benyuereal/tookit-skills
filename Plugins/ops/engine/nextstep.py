@@ -879,8 +879,20 @@ def _below_route(cand, req: str) -> bool:
     """
     if not req or req not in LEVEL_ORDER:
         return False
+    # P0 换库是换实现栈，不按层阶梯走（与 run 的 gate_problems 同判据）
+    if (str(cand.get("level") or "").upper() == "P0"
+            and (str(cand.get("direction") or "") == "swap-library"
+                 or str(cand.get("library") or "").strip())):
+        return False
     lv = _level_of(cand)
     return bool(lv) and LEVEL_ORDER.index(lv) < LEVEL_ORDER.index(req)
+
+
+def _is_p0_swap_cand(cand) -> bool:
+    """P0 换库候选（换实现栈）—— 不按层阶梯/层走完判据过滤。"""
+    return (str((cand or {}).get("level") or "").upper() == "P0"
+            and (str((cand or {}).get("direction") or "") == "swap-library"
+                 or bool(str((cand or {}).get("library") or "").strip())))
 
 
 def ctx_engine_path() -> str:
@@ -3538,7 +3550,7 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
                               "note": ("变体已在 _common.VARIANTS 注册、候选已在队列、"
                                        "脚手架可编译：只需实现 kernels/moe_ops.cpp 的 "
                                        "moe_forward() → build → run。"
-                                       "kernel 失败会被判 impl-broken（不消耗方向预算）"),
+                                       "kernel 失败会被判 impl-broken（不消耗方向预算）；也可走 cuda→hip 迁移（/workspace/SkillHub/skills/cuda-to-hip）或 lightop 换库（P0 快速通道，见 kernels/README.md）"),
                           })
 
     # ================================================================ ④ implement
@@ -3569,7 +3581,8 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
                   file=sys.stderr)
         todo = [x for x in todo if not _below_route(x, _gate_req)]
     _alt = [x for x in todo
-            if not (_level_of(x) and _route_done(_level_of(x)))]
+            if _is_p0_swap_cand(x)
+            or not (_level_of(x) and _route_done(_level_of(x)))]
     if _alt:
         # 有非走完层的候选可做 → 只在其中挑
         if len(_alt) < len(todo):
@@ -3584,7 +3597,7 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
         # 该由 ab_test 跑的），就不要继续往死层投实现 —— 清空 todo 让它落下去。
         _elsewhere = [x for x in (pending + proposed)
                       if x not in todo and _level_of(x)
-                      and not _route_done(_level_of(x))
+                      and (_is_p0_swap_cand(x) or not _route_done(_level_of(x)))
                       and not _below_route(x, _gate_req)]
         if _elsewhere:
             print("[level] 待实现的都在已走完的层；别处有 %d 条更高层候选 → 先跑它们"
@@ -3602,7 +3615,11 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
             if _x.get("variant") in variants and \
                     str(_x.get("variant")) not in done_variants and \
                     not _below_route(_x, _gate_req) and \
-                    _level_rank(_x) < _level_rank(todo[0]):
+                    (_level_rank(_x) < _level_rank(todo[0])
+                     # P0 换库：同层已有可跑的库变体 → 先跑它（换库候选之间
+                     # 实现成本低，跑了才知道；否则永远在实现下一个库）
+                     or (_is_p0_swap_cand(_x)
+                         and _level_rank(_x) <= _level_rank(todo[0]))):
                 _low.append(_x)
         if _low:
             todo = []        # 让 ⑤ ab_test 先跑更低/路由层
@@ -3696,7 +3713,8 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
         runnable = [x for x in runnable if not _below_route(x, _gate_req)]
     # 同理：走完的层不再跑（新判据；有替代时才过滤，保证只有该层时仍能推进）
     _ralt = [x for x in runnable
-             if not (_level_of(x) and _route_done(_level_of(x)))]
+             if _is_p0_swap_cand(x)
+             or not (_level_of(x) and _route_done(_level_of(x)))]
     if _ralt and len(_ralt) < len(runnable):
         runnable = _ralt
     if runnable:

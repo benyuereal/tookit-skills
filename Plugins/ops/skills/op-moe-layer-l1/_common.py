@@ -37,6 +37,7 @@ TOP_K = 2
 
 VARIANTS = (
     "impl-kpack",
+    "lightop-moe-chain",
     "impl-hip-native",
     "impl-hip",
     "impl-fastmath",
@@ -219,6 +220,8 @@ def get_runner(name, **kwargs):
     p = dict(kwargs or {})
     if name == "impl-kpack":
         return _load_impl_kpack()
+    if name == "lightop-moe-chain":
+        return _load_lightop_moe_chain()
     if name == "impl-hip-native":
         return _load_impl_hip_native()
     if name == "impl-hip":
@@ -385,5 +388,22 @@ def _load_impl_hip_native():
                                         base / "impl-hip-native.py")
     m = _ilu.module_from_spec(spec)
     _s.modules["_impl_hip_native"] = m
+    spec.loader.exec_module(m)
+    return lambda *a, **kw: m.moe_layer(*a)
+
+
+def _load_lightop_moe_chain():
+    """lightop-moe-chain：P0 换库适配器（baselines/impl_p0_lightop_moe_chain.py）。"""
+    import importlib.util as _ilu
+    import sys as _s
+    from pathlib import Path as _P
+
+    base = _P(__file__).resolve().parent / "baselines"
+    if str(base) not in _s.path:
+        _s.path.insert(0, str(base))
+    spec = _ilu.spec_from_file_location("_p0_lightop_moe_chain",
+                                        base / "impl_p0_lightop_moe_chain.py")
+    m = _ilu.module_from_spec(spec)
+    _s.modules["_p0_lightop_moe_chain"] = m
     spec.loader.exec_module(m)
     return lambda *a, **kw: m.moe_layer(*a)
