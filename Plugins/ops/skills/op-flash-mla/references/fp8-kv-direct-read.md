@@ -60,7 +60,7 @@
 - `Element = bfloat16_t`（Q 与计算域都是 bf16）
 - `dequant_fp8_to_bf16()`（`splitkv_mla.cuh:23`）：读 fp8 行 + 行内 scale，反量化成 bf16 后喂 MMA
 - 上层入口与开关：`SGLANG_DSA_FP8_NOPE512_DECODE=1`；完整步骤与坑见
-  [`../op-source-patch/references/engine-recipes.yaml`](../op-source-patch/references/engine-recipes.yaml)
+  [`../../op-source-patch/references/engine-recipes.yaml`](../../op-source-patch/references/engine-recipes.yaml)
   的 `sparse-mla-fp8-direct`
 
 ### 8.5 prefill：待验证与实现障碍

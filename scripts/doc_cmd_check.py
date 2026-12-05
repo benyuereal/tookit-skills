@@ -41,7 +41,13 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 
-SKIP_DIRS = {".git", ".artifacts", "node_modules", "__pycache__", ".pytest_cache"}
+#: 历史文档冻结区：写在里面的命令是**当时**的命令，不参与门禁。
+#: 为什么：基线只保证「从今天起不再新增」，不是「把历史改写成今天能跑」；
+#: 把归档/路线图历史纳入扫描，门禁会常年红 → 被整体忽略（被忽略的门禁=没有门禁）。
+#: `archive` 覆盖 docs/archive、updates/archive、updates/handoff/archive；
+#: `roadmap-history` 是 updates/engineering-iteration/ 下的历史路线图。
+SKIP_DIRS = {".git", ".artifacts", "node_modules", "__pycache__", ".pytest_cache",
+             "archive", "roadmap-history"}
 SAFE_PATH = re.compile(r"^[A-Za-z0-9_./-]+$")
 CMD = re.compile(r"python3\s+-I\s+([^\s`'\"()\[\],;]+)")
 
@@ -156,6 +162,18 @@ def _selftest():
         base = root / "base.json"
         base.write_text(json.dumps({"dead": ["scripts/nope.py"]}), encoding="utf-8")
         _case("基线内死链 → 0", lambda: (_report(run(root, str(base))), ""), 0)
+
+        # 5) 历史归档目录不参与门禁（冻结文档；基线不是「把历史改成今天能跑」）
+        md.write_text("跑 `python3 -I scripts/real.py`。\n", encoding="utf-8")
+        arch = root / "updates" / "handoff" / "archive" / "2026-11"
+        arch.mkdir(parents=True)
+        (arch / "old.md").write_text(
+            "跑 `python3 -I scripts/gone.py`。\n", encoding="utf-8")
+        roadmap = root / "updates" / "engineering-iteration" / "roadmap-history"
+        roadmap.mkdir(parents=True)
+        (roadmap / "r.md").write_text(
+            "跑 `python3 -I scripts/gone2.py`。\n", encoding="utf-8")
+        _case("历史归档目录 → 跳过", lambda: (_report(run(root)), ""), 0)
 
     print("SELFTEST", "OK" if ok else "FAIL")
     return 0 if ok else 1

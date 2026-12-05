@@ -7,8 +7,8 @@
 
 ```bash
 python3 -I Plugins/ops/skills/op-roofline/tools/hw_card.py        # 生成/更新
-python3 -I .../hw_card.py --print    # 只看不落盘
-python3 -I .../hw_card.py --check    # 与 constants.yaml 对账
+python3 -I Plugins/ops/skills/op-roofline/tools/hw_card.py --print    # 只看不落盘
+python3 -I Plugins/ops/skills/op-roofline/tools/hw_card.py --check    # 与 constants.yaml 对账
 ```
 
 ## 内容（每项带 source/caliber/provenance）
