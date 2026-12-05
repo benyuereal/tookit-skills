@@ -281,6 +281,55 @@ def _pick_shape(shapes: dict, roof: dict) -> tuple:
 # ══════════════════════════════════════════════════════════════════
 # 每个目标的 actual
 # ══════════════════════════════════════════════════════════════════
+def _ledger_best_us(card):
+    """账本里最快的一条**可 claim** 实测耗时（µs）。取不到返回 None。
+
+    与 `_leb_bw_from_ledger` 同一套筛选（acc_ok / significant / 口径可 claim），
+    只是返回耗时而不是带宽 —— 算力达成率用的是同一个「最快的有效测量」。
+    """
+    best = None
+    card = Path(str(card))
+    cands = []
+    try:
+        import loop as _loop
+        cands.append(Path(str(_loop.db_dir(card))))
+    except Exception:                                  # noqa: BLE001
+        pass
+    cands.append(card / "runs" / "loop")
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import measure_mode as _mm
+    except Exception:                                  # noqa: BLE001
+        _mm = None
+    for d in cands:
+        if not d.is_dir():
+            continue
+        for f in sorted(d.glob("*.jsonl")):
+            try:
+                for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        r = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(r, dict) or r.get("cand_ms") is None:
+                        continue
+                    if not r.get("acc_ok") or not r.get("significant"):
+                        continue
+                    if _mm is not None and not _mm.claimable(str(r.get("measure_mode") or "")):
+                        continue
+                    us = float(r["cand_ms"]) * 1000.0
+                    if us > 0 and (best is None or us < best):
+                        best = us
+            except OSError:
+                continue
+        if best is not None:
+            break
+    return best
+
+
 def _bw_actual(roof: dict, contract: dict, om, card=None) -> tuple:
     """`(actual, source, is_lower_bound, missing)`。
 
@@ -418,6 +467,20 @@ def evaluate(card) -> dict:
         lower_bound=bw_lb, unknown=bw_miss))
 
     a_tf = _f(roof.get("achieved_tf"))
+    if a_tf is None:
+        # 与 bw 同一条退路：roofline 是静态模型，`achieved_tf` 通常空着；
+        # 真实达成率要用**账本实测耗时**去算（mmas × 8192 FLOP / 实测秒）。
+        # 没有 mmas 的模型（matmul 等）给 `flops`，同样算法。
+        _mm = _f((roof.get("result") or {}).get("mmas"))
+        _fl = _f(roof.get("flops")) or _f((roof.get("result") or {}).get("flops"))
+        _us = _ledger_best_us(card) if card is not None else None
+        if _us:
+            # FLOP/s → TFLOP/s 必须除 1e12（漏了会算出 1606 亿这种数）。
+            _sec = _us / 1e6
+            if _mm:
+                a_tf = (_mm * 8192.0 / _sec) / 1e12
+            elif _fl:
+                a_tf = (_fl / _sec) / 1e12
     # 达成率分母：新 schema 用 `achievable_tf_dense_reference`（同形状 dense 可达），
     # 旧卡回退 `achievable_tf`；`achievable_tf` 本身只当「同结构上限」用。
     _ach_ref = {"tf": _f(roof.get("achievable_tf")), "basis": "achievable_tf",

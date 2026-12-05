@@ -263,6 +263,22 @@ def emit_json(a, r, model, clock, probed, clock_note, bw, kwargs=None, quiet=Fal
     out["predicted_bw_util"] = _pick(r, ("util",))
     # achievable 只能由同形状实测给出；模型没有就是 None（缺 = 未知，不是 0）。
     out["achievable_tf"] = _pick(r, ("achievable_tf", "achievable_tf_measured"))
+    if out["achievable_tf"] is None:
+        # sparse_mla 等模型不写 achievable_tf，但给了 (mmas, mma_us) ——
+        # 每条 MFMA 8192 FLOP，两者相除就是「算力地板对应的 TF」。
+        # 不补的话 `achieved_ratio` 这一项永远是 unknown ⇒ perf gate 拿不到
+        # 主判据，只剩 bw_util 一个指标拦着（实测 op-flash-mla）。
+        _mm2 = _pick(r, ("mmas",))
+        _mu2 = _pick(r, ("mma_us",))
+        if _mm2 and _mu2:
+            out["achievable_tf"] = float(_mm2) * 8192.0 / (float(_mu2) * 1e6)
+    # 本实现的算力：同样从墙钟推（实测 us 优先，否则用模型预测）。
+    out.setdefault("achieved_tf", _pick(r, ("achieved_tf",)))
+    if out["achieved_tf"] is None:
+        _mm3 = _pick(r, ("mmas",))
+        _ta = _pick(r, ("t_actual_us", "measured_us"))
+        if _mm3 and _ta:
+            out["achieved_tf"] = float(_mm3) * 8192.0 / (float(_ta) * 1e6)
     # **统一几何口径**（2026-12-03 P0-B）：各模型对 launch 的叫法不同 ——
     #   matmul / reduce : r["grid"] + r["resources"]["ctas_per_cu"/"waves_per_cta"]
     #   sparse_mla      : r["ctas"] + r["cta_per_cu"] + r["waves_per_cu"]
