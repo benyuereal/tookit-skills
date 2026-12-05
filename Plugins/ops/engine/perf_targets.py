@@ -424,7 +424,7 @@ def evaluate(card) -> dict:
                 "structure_ceiling_tf": None}
     if om is not None and hasattr(om, "achievable_reference"):
         try:
-            _ach_ref = om.achievable_reference(roof) or _ach_ref
+            _ach_ref = om.achievable_reference(roof, card_dir=card) or _ach_ref
         except Exception:                                # noqa: BLE001
             pass
     ach_tf = _ach_ref.get("tf")
@@ -502,6 +502,15 @@ def evaluate(card) -> dict:
     else:
         verdict = "met"
 
+    # ★ 分母质量门（真臂 attempt-27 教训，2026-12-05）：roofline 的 achievable
+    #   若是 [diag]/torch matmul 这类**未调优下界**（且没能换成权威值），
+    #   达成率只是上界，不得据此判 met —— 否则会把 44% 当成 71%「已达标」。
+    if verdict == "met" and str(_ach_ref.get("quality") or "") == "lower_bound":
+        verdict = "unknown"
+        unknown.append("denominator_lower_bound：达成率分母是 diag 下界（%s），"
+                       "需换成高质量实现实测的可达值后再判定"
+                       % (_ach_ref.get("basis") or "achievable"))
+
     max_tf, ckind, upgrade, cnote = _ceiling_tf(roof)
     targets = {x["key"]: x["target"] for x in metrics}
     actual = {x["key"]: x["actual"] for x in metrics}
@@ -519,6 +528,8 @@ def evaluate(card) -> dict:
         "metrics": metrics,
         "met": met, "short": short, "unknown_metrics": unknown_metrics,
         "achieved_tf": a_tf, "achievable_tf": ach_tf, "peak_tf": peak_tf,
+        "achievable_basis": _ach_ref.get("basis"),
+        "denominator_quality": _ach_ref.get("quality"),
         "headroom": (ach_tf / a_tf) if (a_tf and ach_tf and a_tf > 0) else None,
         "ceiling_tf": max_tf, "ceiling_kind": ckind,
         "upgrade_path": upgrade, "ceiling_note": cnote,

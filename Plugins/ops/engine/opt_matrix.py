@@ -347,7 +347,48 @@ def _is_hygon(roofline: dict, card) -> bool:
 # ══════════════════════════════════════════════════════════════════
 # 利用率（判据）
 # ══════════════════════════════════════════════════════════════════
-def achievable_reference(roof: dict) -> dict:
+def _achievable_quality(src) -> str:
+    """achievable 分母的证据质量：`authoritative` / `lower_bound` / `unknown`。
+
+    ## 为什么（真臂 attempt-27 实测，2026-12-05 08:44）
+
+    该轮 roofline 把 achievable_tf 写成 **131.3 TF**，来源是
+    「torch matmul `[diag]` 0.0654ms」—— 这是**未调优实现**测出的**下界**，
+    而卡片 `roofline_inputs.json` 记录的权威值是 **213.9 TF**
+    （同形状 dense graph replay 实测可达，`same_shape_measured`）。
+    用下界当分母 → 93.47/131.3 = 71.2% ≥ 70% → **过早判 met**（业主同日自己
+    提交「还有约 3 倍空间」，与此矛盾）。仓库纪律：分母要用**高质量实现**实测，
+    不能挑一个更低的下界把达成率做高。
+    """
+    t = str(src or "").lower()
+    if not t:
+        return "unknown"
+    if any(k in t for k in ("[diag]", "diagnostic", "torch matmul",
+                            "torch.matmul", "未调优", "lower bound", "下界")):
+        return "lower_bound"
+    if any(k in t for k in ("hipblaslt", "graph replay", "opt-report",
+                            "vendor", "same_shape_measured", "同形状")):
+        return "authoritative"
+    return "unknown"
+
+
+def _inputs_achievable(card_dir) -> dict:
+    """读 `<卡>/roofline_inputs.json` 的 achievable_tf（权威同形状实测可达）。"""
+    try:
+        p = Path(str(card_dir)) / "roofline_inputs.json"
+        d = json.loads(p.read_text(encoding="utf-8"))
+        kw = d.get("kwargs") or {}
+        v = kw.get("achievable_tf")
+        if isinstance(v, (int, float)) and float(v) > 0:
+            return {"tf": float(v),
+                    "source": str(kw.get("achievable_source") or ""),
+                    "basis": str(kw.get("achievable_basis") or "")}
+    except (OSError, ValueError, TypeError):
+        pass
+    return {}
+
+
+def achievable_reference(roof: dict, card_dir=None) -> dict:
     """达成率 / `compute_util` 的**同形状可达分母**（schema 兼容，单一真源）。
 
     ## 为什么（2026-12-05 真臂 attempt-19 实测：误判物理触顶）
@@ -372,17 +413,33 @@ def achievable_reference(roof: dict) -> dict:
         if ref is not None and float(ref) > 0:
             return {"tf": float(ref),
                     "basis": "achievable_tf_dense_reference",
+                    "quality": _achievable_quality(
+                        r.get("achievable_source") or r.get("achievable_tf_basis")),
                     "structure_ceiling_tf": _num_or_none(r.get("achievable_tf"))}
     except (TypeError, ValueError):
         pass
     a = r.get("achievable_tf")
     try:
         if a is not None and float(a) > 0:
+            quality = _achievable_quality(r.get("achievable_source")
+                                          or r.get("achievable_tf_basis"))
+            # 下界分母 → 优先用卡片 roofline_inputs 的权威同形状可达
+            if quality != "authoritative" and card_dir:
+                inp = _inputs_achievable(card_dir)
+                if inp and inp.get("tf"):
+                    iq = _achievable_quality(inp.get("source") or inp.get("basis"))
+                    if iq == "authoritative" or quality == "lower_bound":
+                        return {"tf": float(inp["tf"]),
+                                "basis": "roofline_inputs.achievable_tf"
+                                         "（roofline 分母=%s，拒用）" % quality,
+                                "quality": iq if iq != "unknown" else "authoritative",
+                                "structure_ceiling_tf": _num_or_none(a)}
             return {"tf": float(a), "basis": "achievable_tf",
-                    "structure_ceiling_tf": None}
+                    "quality": quality, "structure_ceiling_tf": None}
     except (TypeError, ValueError):
         pass
-    return {"tf": None, "basis": None, "structure_ceiling_tf": None}
+    return {"tf": None, "basis": None, "quality": "unknown",
+            "structure_ceiling_tf": None}
 
 
 def _num_or_none(x):
@@ -392,7 +449,7 @@ def _num_or_none(x):
         return None
 
 
-def utilizations(roofline: dict) -> dict:
+def utilizations(roofline: dict, card_dir=None) -> dict:
     """算 HBM 带宽利用率与算力利用率。**算不出来就标 unknown，不猜。**
 
     返回 `{compute_util, bw_util, source, unknown}`：
@@ -402,7 +459,7 @@ def utilizations(roofline: dict) -> dict:
     out = {"compute_util": None, "bw_util": None, "source": [], "unknown": []}
 
     a = roofline.get("achieved_tf")
-    _ref = achievable_reference(roofline)
+    _ref = achievable_reference(roofline, card_dir=card_dir)
     b = _ref["tf"]
     try:
         if a is not None and b:
