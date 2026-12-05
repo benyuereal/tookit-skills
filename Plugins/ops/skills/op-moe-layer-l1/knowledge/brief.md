@@ -12,6 +12,8 @@
 
 **优化策略**：hip-rewrite（baseline 后端=triton，util=0.479）—— Triton 实现有结构性天花板：分段替换/重写为 HIP（先小段后 GEMM），并按 ISA/PMC 迭代
 
+**卡目录**：`skill/Plugins/ops/skills/op-moe-layer-l1`（任务名 `moe-layer-l1-opt` **不是**卡名；不要自建 card / 不要用任务名当卡）
+
 **实现边界**：只允许**分段替换**冠军链（combine HIP 已有 → gemm1/gemm2）；**禁止整层重写成 dense-8×/rocBLAS 版**（8 倍算力，attempt-46 实测 7.1× 慢），也禁止用默认库 GEMM 顶替现有 Triton 段。
 
 **gemm1 实现要点**（照做，不要整层重写）：

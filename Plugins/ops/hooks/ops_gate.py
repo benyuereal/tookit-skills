@@ -737,6 +737,56 @@ def _repeat_run_gate(payload):
     return ALLOW, ""
 
 
+def _fake_card_gate(payload):
+    """禁止把**任务名**当卡目录（`op-X-opt`）或自建卡来绕过卡内候选/门。
+
+    attempt-50 实测：agent 在 attempt 里自建 `skills/op-moe-layer-l1-opt/`（任务名
+    不是卡名），然后在 -C 它下面跑 `impl-gate8`（校准旁路）——卡内 candidates、
+    force_language、PERF_FLOOR 全绕过了。正确卡目录是 `skills/op-moe-layer-l1`。
+    """
+    import re as _re
+    tool = payload.get("tool_name") or ""
+    ti = payload.get("tool_input") or {}
+    cwd = str(payload.get("cwd") or "")
+    if not cwd:
+        return ALLOW, ""
+    skills = pathlib.Path(cwd) / "skill" / "Plugins" / "ops" / "skills"
+    if not skills.is_dir():
+        return ALLOW, ""
+
+    def _bad(name):
+        name = str(name or "").strip("/")
+        if not name.endswith("-opt"):
+            return ""
+        base = name[:-4]
+        if (skills / name).is_dir() and (skills / base).is_dir():
+            return str(skills / base)
+        return ""
+
+    target = ""
+    if tool == "Bash":
+        cmd = str(ti.get("command") or "")
+        if "loop.py" not in cmd:
+            return ALLOW, ""
+        m = _re.search(r"(?:-C|--card)\s+(\S+)", cmd)
+        if m:
+            target = m.group(1)
+    elif tool in ("Write", "Edit", "NotebookEdit"):
+        target = str(ti.get("file_path") or "")
+    if not target:
+        return ALLOW, ""
+    norm = target.replace("\\", "/").strip("/")
+    parts = norm.split("/")
+    for i, seg in enumerate(parts):
+        good = _bad(seg)
+        if good:
+            return BLOCK, ("卡目录不能用任务名/自建卡：`%s` 不是卡。\n"
+                           "正确卡目录是：%s\n"
+                           "（卡内的 candidates/force_language/性能门只对这个目录生效；"
+                           "在别处跑等于绕过门禁）" % (seg, good))
+    return ALLOW, ""
+
+
 def _masked_stderr_gate(payload):
     """一次性提示：`ls/cat/find… 2>/dev/null` 会把权限/不存在错误一起吞掉。
 
@@ -1188,6 +1238,11 @@ def main():
     if _wrc == BLOCK:
         print(_wwhy, file=sys.stderr)
         _emit_decision(_wwhy)
+        return BLOCK
+    _fcg, _fcg_why = _fake_card_gate(payload)
+    if _fcg == BLOCK:
+        print(_fcg_why, file=sys.stderr)
+        _emit_decision(_fcg_why)
         return BLOCK
     _rrg, _rrg_why = _repeat_run_gate(payload)
     if _rrg == BLOCK:
