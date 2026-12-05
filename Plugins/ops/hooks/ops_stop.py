@@ -86,6 +86,106 @@ def _load_module_by_path(name: str, path: Path):
     return mod
 
 
+def _href(label, why):
+    """把判据变成「怎么修」的一行（Stop 闸的 reason 必须可执行）。"""
+    return "  · %s：%s" % (label, why)
+
+
+def _hip_artifact_state(card) -> dict:
+    """盘点本轮卡里**真 HIP 产物**是否已出现（骨架不算）。
+
+    ## 为什么（业主 2026-12-05：「必须强制 hip」）
+
+    真臂 attempt-26/30/32/33/34/35 里 agent 读了 HIP 文档、跑了几次基线，
+    但 `kernels/moe_ops.cpp` 一直是 TODO 骨架、lightop 适配器一直
+    `raise NotImplementedError` —— **没有一次真写 HIP**。
+    语言门只能拦「不该跑的」，拦不住「什么都不做然后收工」。
+
+    本函数只读盘：骨架有明确标记（TODO(agent)/NotImplementedError），
+    真产物 = 这些标记消失，或出现新的已实现 HIP 源，或有有效的
+    impl-hip-native 账本记录。
+    """
+    card = Path(str(card))
+    out = {"required": False, "stubs": [], "delivered": []}
+    # 是否需要 hip：问引擎（唯一真源）
+    eng = _engine_dir(card)
+    if eng is not None:
+        try:
+            esc = _load_module_by_path("_ops_stop_esc", eng / "escalation.py")
+            rep = esc.escalation_report(card) or {}
+            out["required"] = str(rep.get("required_language") or "") == "hip"
+        except Exception:                                    # noqa: BLE001
+            out["required"] = False
+    if not out["required"]:
+        return out
+    # 骨架文件
+    stub_paths = [
+        (card / "kernels" / "moe_ops.cpp", "TODO(agent)"),
+        (card / "baselines" / "impl_p0_lightop_moe_chain.py", "raise NotImplementedError"),
+    ]
+    for p, marker in stub_paths:
+        try:
+            text = p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if marker in text:
+            out["stubs"].append(p.name)
+        else:
+            out["delivered"].append(p.name)
+    # 新 HIP 源（.hip/.cpp，且不是骨架标记）
+    try:
+        for p in list((card / "kernels").glob("*.cpp")) + list((card / "kernels").glob("*.hip")):
+            try:
+                text = p.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if "TODO(agent)" not in text and ("hip_" in text or "__global__" in text):
+                if p.name not in out["delivered"]:
+                    out["delivered"].append(p.name)
+    except OSError:
+        pass
+    # 账本：impl-hip-native 的有效记录
+    try:
+        for f in (card / "runs" / "loop").glob("*.jsonl"):
+            for ln in f.read_text(encoding="utf-8", errors="replace").splitlines():
+                if '"impl-hip-native"' not in ln:
+                    continue
+                try:
+                    r = json.loads(ln)
+                except ValueError:
+                    continue
+                if str(r.get("decision") or "") not in ("", "ERROR"):
+                    out["delivered"].append("ledger:impl-hip-native")
+                    break
+    except OSError:
+        pass
+    return out
+
+
+def _hip_gate_reason(card) -> str:
+    """强制 HIP：需要 hip 的轮次，没交付真 HIP 产物 → 返回拦截文案。"""
+    st = _hip_artifact_state(card)
+    if not st["required"] or st["delivered"]:
+        return ""
+    lines = [
+        "交付闸（强制 HIP）：**本轮要求实现语言 = hip，但没有任何真 HIP 产物。**",
+        "",
+        "当前仍是骨架：%s" % ("、".join(st["stubs"]) or "（未找到骨架文件）"),
+        "",
+        "怎么算交付（任一）：",
+        _href("改 HIP kernel", "把 `kernels/moe_ops.cpp` 的 TODO 换成计算逻辑"
+              "（可先用 `kernels/derive_hip_plan.py` 推参数、"
+              "`kernels/gen_hip_kernel.py` 生成框架）"),
+        _href("换库适配器", "把 `baselines/impl_p0_lightop_moe_chain.py` 的"
+              " NotImplementedError 换成调 lightop API"),
+        _href("CUDA→HIP 移植", "按 /workspace/SkillHub/skills/cuda-to-hip 迁移一个 CUDA kernel"),
+        _href("跑通记录", "`run impl-hip-native` 产出非 ERROR 记录（慢也算，先有基线）"),
+        "",
+        "判据来源：engine `escalation_report(card).required_language == 'hip'`。",
+    ]
+    return "\n".join(lines)
+
+
 def _perf_gate_reason(card) -> str:
     """性能目标未达标 → 返回 Stop 拦截文案；空串 = 不拦。
 
@@ -386,6 +486,11 @@ def check(cwd: str) -> tuple:
             "重跑一条：\n"
             "  loop.py -C <卡> run <tag> --deliver results/bench_std.json --report report.md"
         )
+
+    # ③.5 强制 HIP 门：要求 hip 的轮次必须有真 HIP 产物（骨架不算）
+    hip_why = _hip_gate_reason(card)
+    if hip_why:
+        return BLOCK, hip_why
 
     # ④ 性能目标门：`short` 不许收工（真臂 attempt-11 实证）
     perf_why = _perf_gate_reason(card)
