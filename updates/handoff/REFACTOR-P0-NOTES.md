@@ -84,7 +84,7 @@
 
 ## B 轨（P0-B ToolRegistry 单源：20 工具 / 5 消费点）· 完成 / 交接
 
-**完成（commit `PENDING`）**
+**完成（commit `ce02f02`；补丁文件清单见 commit）**
 
 - 新增 `Plugins/ops/tools/registry.py`：**20 条 ToolSpec**（id / mcp_name / mcp_aliases /
   stages / collects / freshness / cost / prompt / owner_gate + toolbox 展示字段）。
