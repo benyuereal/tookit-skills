@@ -23,7 +23,7 @@ waves_per_eu 压不动 VGPR），结构收益（90 → 133.7 TF）只能来自 H
 | 编译配方（aicc + -mllvm flags） | `/workspace/hbird-gemm/scripts/build.sh` |
 | bf16 多 kernel 打一个 .so | `/workspace/hbird-gemm/scripts/build_bf16.sh` |
 | **grouped GEMM（最接近 MoE）** | `/workspace/hbird-gemm/grouped/kernels/grouped_fp8.hip` + `grouped/src/grouped_host.cpp` |
-| **本地 vendored 副本（权限安全，优先用）** | `kernels/reference/hbird-gemm/`（build.sh / build_bf16.sh / grouped_fp8.hip / grouped_host.cpp / dispatch_bf16.cpp） |
+| **仓库共享参考副本（权限安全，优先用；卡内不再带副本）** | `docs/reference/hbird-gemm/`（相对仓库根；真臂里用绝对路径 `/workspace/tookit-skills/docs/reference/hbird-gemm/`。内容：build.sh / build_bf16.sh / grouped_fp8.hip / grouped_host.cpp / dispatch_bf16.cpp） |
 | host dispatch 模式 | `/workspace/hbird-gemm/src/dispatch_bf16.cpp` |
 | MMAC/LDS 模板 | `/workspace/hbird-gemm/third_party/tl_templates` |
 | 设计与实测结论（occupancy/LDS 墙） | `/workspace/hbird-gemm/docs/`（bf16_decode_band.md 等） |
@@ -126,5 +126,7 @@ waves_per_eu 压不动 VGPR），结构收益（90 → 133.7 TF）只能来自 H
 
 > ⚠️ 权限提示（2026-12-05 真臂实测）：`/workspace/hbird-gemm` 属 root:root 750，
 > `opb_c` 曾**读不到**（agent 用 `2>/dev/null` 吞了 stderr，误以为参考工程不存在）。
-> 现已 `chmod o+rX` 修好，并把关键参考 **vendored 到 `kernels/reference/hbird-gemm/`**。
+> 现已 `chmod o+rX` 修好，并把关键参考 **vendored 到仓库共享目录 `docs/reference/hbird-gemm/`**
+> （2026-12-06 去重：卡内 `kernels/reference/` 的 hbird-gemm 副本已整体移出卡；真臂里用绝对路径
+> `/workspace/tookit-skills/docs/reference/hbird-gemm/`，不要再按卡内 `kernels/reference/` 找）。
 > **不要用 `2>/dev/null` 掩盖权限/报错** —— 先看错误再判断路径是否存在。

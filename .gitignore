@@ -71,6 +71,10 @@ Plugins/ops/skills/zz-*
 
 # persist 写回前的备份（时间戳命名，不入库）
 *.bak-persist-*
+# persist/写回类工具的**全部**时间戳备份命名 `原名.bak-<tool>-<ts>`（persist 只是其中一种）。
+# 2026-12-06 P0-C：卡内 candidates.yaml.bak-persist-* 2 个（52K）已删；这类残留在运行时
+# 随时产生（每轮 persist 都可能写），一律不入库，不入 `git status`。
+*.bak-*
 # HIP 构建产物（脚手架 build.sh 生成）
 Plugins/ops/skills/*/kernels/*.so
 # HIP 公式生成物（gen_hip_kernel.py 产物）

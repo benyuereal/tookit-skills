@@ -220,7 +220,7 @@ THRESHOLDS = {
 | 项 | 现在 | 处理 | 预计 |
 |---|---|---|---|
 | `cards/op-moe-layer-l1/runs/` | 24M（未跟踪） | 移到 `state/`；harness 不再拷 | −24M working |
-| `kernels/reference/hbird-gemm` | 1.3M（跟踪） | 移到共享 `skills/hip-kernel/reference/`（避免每卡重复） | −1.3M/卡 |
+| 卡内 `kernels/reference/`（hbird-gemm） | 1.3M（跟踪） | 已移到仓库共享 `docs/reference/hbird-gemm/`（2026-12-06 P0-C 执行；避免每卡重复） | −1.3M/卡 |
 | `candidates.yaml.bak-*` | 52K | 删除（persist 已留 history） | −52K |
 | `__pycache__`/`*.pyc` | 多 | .gitignore + 清理 | — |
 | `.git` 历史（含旧大文件） | 56M | 可选 filter-repo 清历史；至少 `git gc --aggressive` | 目标 ≤25M |

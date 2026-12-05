@@ -14,6 +14,10 @@ SRC=kernels/gen/moe_ops_gen.cpp OUT=kernels/gen/libmoe_gen.so bash kernels/build
 python3 -I ../../engine/loop.py -C . run impl-hip-native
 ```
 
+> 参考模板（仓库共享、卡内不再带副本）：`/workspace/tookit-skills/docs/reference/hbird-gemm/`
+> —— `build.sh` / `build_bf16.sh`（aicc 配方）、`kernels/decode128_bf16.hip`（bf16 稠密模板）、
+> `kernels/grouped_fp8.hip` + `src/grouped_host.cpp`（最接近 MoE 的 grouped GEMM）。
+
 ## gemm1 专项计划（PMC 推导，先读这页）
 
 ：靶子=LDS 延迟暴露（4.53 cyc/条）、目标 gemm1 ≤72µs、结构约束 BK=32 双缓冲（保持 2 CTA/CU）、验收看 SQ_WAIT_INST_LDS 降到 ≤1.5。
