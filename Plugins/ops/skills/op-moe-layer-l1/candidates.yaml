@@ -32,6 +32,12 @@ directions:
   level: P3
   status: exhausted
   refutes: 2
+- id: native-kernel-segment
+  class: pipeline
+  level: P3
+  status: open
+  refutes: 0
+  statement: 用 HIP 原生 kernel **只替换冠军链里的某一段**（gemm1/gemm2），其余段保持 Triton/已有 HIP；按 kernel_trace 占比优先 gemm1（~42.6%）。与整层重写（native-kernel，已封）区分。
 - id: native-kernel
   statement: HIP 原生 kernel 重写：参数（VGPR 预算/tile/warps）由 kernels/derive_hip_plan.py 从硬件公式与实测数据推导，agent 按模板实现；不预置优化答案
   class: residency
@@ -158,7 +164,7 @@ candidates:
 - id: impl-hip-gemm1
   variant: impl-hip-gemm1
   level: P3
-  direction: native-kernel
+  direction: native-kernel-segment
   class: pipeline
   action_class: pipeline-depth
   purpose: performance
