@@ -36,7 +36,7 @@ directions:
   class: pipeline
   level: P3
   status: open
-  refutes: 0
+  refutes: 1
   statement: 用 HIP 原生 kernel **只替换冠军链里的某一段**（gemm1/gemm2），其余段保持 Triton/已有 HIP；按 kernel_trace 占比优先 gemm1（~42.6%）。attempt-52 的两条 REJECTED（1.53x/1.57x）对应的是整层/结构走偏实现（reason 自述 dense-N×/多趟 HBM），**不是 async-copy 分段版**——该方法已由 refuted 机制条目覆盖，不封方向。
 - id: native-kernel
   statement: HIP 原生 kernel 重写：参数（VGPR 预算/tile/warps）由 kernels/derive_hip_plan.py 从硬件公式与实测数据推导，agent 按模板实现；不预置优化答案
@@ -215,6 +215,7 @@ candidates:
     fits: HIP 可表达 Triton 表达不了的 async copy/流水（Triton barrier/prefetch 方向已证伪）
     verdict: net_positive
     basis: gemm1 105us/42.6% + SQ_WAIT_INST_LDS 4.53 cyc/条；VGPR 暂存版已证伪，async copy 版尚未验证
+  isa_expect: ["mfma>=1"]
 - id: impl-hip-native
   variant: impl-hip-native
   status: pending
@@ -625,6 +626,11 @@ candidates:
   source: surfaces.yaml
 note: 由 op_bootstrap 生成。真实候选请按 auto-iteration 的方向预算补进 candidates；baseline-ref 只用于校准。
 refuted:
+- id: impl-hip-gemm1-lds
+  kind: direction
+  direction: native-kernel-segment
+  reason: 6 次 e2e 全部无收益（0.297-0.860ms vs base 0.157-0.261）；ISA 证明该路线机制上缺张量核：gemm1_kernel 3348 条指令 v_mfma=0、v_fmac_f32=2112，纯 SIMT 比 Triton matrix-core 版慢 21x
+  true: 2026-12-05
 - id: p3-vmem-vector-width
   kind: direction
   direction: vmem-vector-width

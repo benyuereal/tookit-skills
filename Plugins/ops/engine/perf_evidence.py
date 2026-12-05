@@ -294,13 +294,91 @@ def trace_status(card: Path):
 _STATUS = {"pmc": pmc_status, "isa": isa_status, "trace": trace_status}
 
 
+_ISA_EXPECT_RE = re.compile(r"^\s*([A-Za-z0-9_.\-]+)\s*(>=|<=|==|>|<)\s*(\d+)\s*$")
+
+
+def isa_expect_for(card, tag: str):
+    """候选声明的 ISA 期望（`isa_expect: ["mfma>=1"]`），没有返回 []。
+
+    为什么需要（2026-12-05 handoff）：证据门只要求「有 ISA」，attempt-59 拿着
+    `v_mfma = 0`（SIMT FMA 版，21× 慢）的 ISA 也放行了 —— 有证据≠证据支持该做法。
+    候选可以声明必须出现的指令/指令族，run 前用最新 ISA 对账。
+    """
+    try:
+        import yaml as _yaml
+        doc = _yaml.safe_load((Path(str(card)) / "candidates.yaml").read_text(
+            encoding="utf-8")) or {}
+    except Exception:                                    # noqa: BLE001
+        return []
+    want = str(tag or "")
+    for c in (doc.get("candidates") or []):
+        if not isinstance(c, dict):
+            continue
+        cid = str(c.get("id") or c.get("variant") or "")
+        if cid != want and str(c.get("variant") or "") != want:
+            continue
+        spec = c.get("isa_expect")
+        if isinstance(spec, str):
+            spec = [spec]
+        return [str(x).strip() for x in (spec or []) if str(x).strip()]
+    return []
+
+
+def _isa_text(card):
+    st = isa_status(Path(card))
+    if not st.get("ok") or not st.get("record"):
+        return ""
+    try:
+        return (Path(str(card)) / st["record"]).read_text(
+            encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def check_isa_expect(card, tag: str):
+    """按候选 isa_expect 对账最新 ISA；不满足返回问题（空 = 过）。"""
+    exprs = isa_expect_for(card, tag)
+    if not exprs:
+        return []
+    text = _isa_text(card)
+    if not text:
+        return []                         # 证据缺失由 check() 的 isa 项负责
+    hist = isa_histogram(Path(str(card)) / (isa_status(Path(card)).get("record") or ""))
+    problems = []
+    for expr in exprs:
+        m = _ISA_EXPECT_RE.match(expr)
+        if not m:
+            problems.append({"kind": "isa_expect", "soft": True,
+                             "why": "表达式无法解析：%r（形如 mfma>=1 / v_mfma>=16）" % expr,
+                             "hint": ""})
+            continue
+        op, cmp, want = m.group(1), m.group(2), int(m.group(3))
+        if hist and op in hist:
+            got = int(hist.get(op) or 0)
+        else:
+            got = len(re.findall(r"\b" + re.escape(op), text))
+        ok = {">=": got >= want, "<=": got <= want, "==": got == want,
+              ">": got > want, "<": got < want}[cmp]
+        if not ok:
+            problems.append({
+                "kind": "isa_expect", "soft": False,
+                "why": "ISA 对账失败：%s 实际 %d，不满足 `%s`" % (op, got, expr),
+                "hint": ("先按 kernels/GEMM1-HIP-PLAN.md 用 v_mfma(16x16x16) 写 kernel 再采 ISA；"
+                         "SIMT FMA(v_fmac) 版等于没用张量核（attempt-59：v_mfma=0 → 21× 慢）"),
+            })
+    return problems
+
+
 def required_for(direction: str):
     """该 direction 必需的证据种类；不要求则返回空元组。"""
     return tuple(DIRECTION_EVIDENCE.get(str(direction or ""), ()))
 
 
-def check(card, direction: str):
-    """返回问题清单（空 = 齐了）。每项 dict(kind, why, hint)。"""
+def check(card, direction: str, tag: str = ""):
+    """返回问题清单（空 = 齐了）。每项 dict(kind, why, hint)。
+
+    `tag` 给了才做候选 `isa_expect` 对账（否则只查证据新鲜度）。
+    """
     problems = []
     for kind in required_for(direction):
         try:
@@ -313,6 +391,12 @@ def check(card, direction: str):
         if not st.get("ok"):
             problems.append({"kind": kind, "why": st.get("why") or "无效",
                              "hint": COLLECT_HINT.get(kind, ""), "soft": False})
+    if tag:
+        try:
+            problems += check_isa_expect(card, str(tag))
+        except Exception:                # noqa: BLE001
+            problems.append({"kind": "isa_expect", "soft": True,
+                             "why": "isa_expect 判定异常", "hint": ""})
     return problems
 
 

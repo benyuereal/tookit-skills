@@ -1609,7 +1609,7 @@ def _perf_evidence_gate(payload):
     if mod is None:
         return ALLOW, ""                    # 模块缺失 = 门自己坏了，不误锁
     try:
-        problems = mod.check(str(card), direction)
+        problems = mod.check(str(card), direction, tag=tag)
         msg = mod.block_message(tag, direction, problems)
     except Exception:                       # noqa: BLE001
         return ALLOW, ""
