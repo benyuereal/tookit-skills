@@ -78,7 +78,9 @@ COLLECT_HINT = {
 
 #: ISA 直方图关注的指令族（49KB 原文不能整份进上下文，只摘计数）
 _ISA_FAMILIES = (
-    ("mfma", r"\bv_mfma"),
+    # gfx938/DCU 张量核是 v_mmac；v_mfma 是 CUDA 命名。两者都算 MMA。
+    ("mfma", r"\bv_m(?:fma|mac)"),
+    ("mmac", r"\bv_mmac"),
     ("lds_read", r"\bds_read"),
     ("lds_write", r"\bds_write"),
     ("global_load", r"\bglobal_load"),
@@ -231,6 +233,40 @@ def isa_status(card: Path):
     """
     card = Path(card)
     d = card / "runs" / "isa"
+    # 0) sidecar 优先：isa_probe 新落盘的 sidecar 指向哪个 .ISA，就以哪个为准
+    try:
+        sidecars = sorted(d.glob("*.json"), key=lambda q: q.stat().st_mtime,
+                          reverse=True) if d.is_dir() else []
+        for sc in sidecars:
+            data = _load(sc) or {}
+            if not isinstance(data, dict) or data.get("kind") != "isa":
+                continue
+            f, want = data.get("isa_file"), data.get("isa_sha256")
+            if not f or not want:
+                continue
+            fp = _resolve(card, str(f))
+            if fp is None or not fp.is_file() or _sha(fp) != want:
+                continue
+            bad = []
+            for it in (data.get("files") or []):
+                if not isinstance(it, dict):
+                    continue
+                rel, w = it.get("rel"), it.get("sha256")
+                if not rel or not w:
+                    continue
+                q = _resolve(card, rel, str(it.get("path") or ""))
+                got = _sha(q) if q is not None else None
+                if got != w:
+                    bad.append(rel)
+            if bad:
+                return {"ok": False, "record": str(fp.relative_to(card)),
+                        "why": "sidecar 记录的源码指纹对不上：%s" % "、".join(bad[:4]),
+                        "n_records": len(sidecars)}
+            return {"ok": True, "record": str(fp.relative_to(card)),
+                    "why": "sidecar 指纹一致（指向新 ISA）",
+                    "n_records": len(sidecars)}
+    except Exception:                        # noqa: BLE001
+        pass
     files = sorted(d.glob("*.ISA")) if d.is_dir() else []
     rec = _newest(files)
     if rec is None:
@@ -369,6 +405,10 @@ def check_isa_expect(card, tag: str):
         op, cmp, want = m.group(1), m.group(2), int(m.group(3))
         if hist and op in hist:
             got = int(hist.get(op) or 0)
+        elif op in ("mmac", "v_mmac"):
+            got = int((hist or {}).get("mmac") or (hist or {}).get("mfma") or 0)
+        elif op in ("mfma", "v_mfma"):
+            got = int((hist or {}).get("mfma") or 0)
         else:
             got = len(re.findall(r"\b" + re.escape(op), text))
         ok = {">=": got >= want, "<=": got <= want, "==": got == want,
@@ -377,7 +417,7 @@ def check_isa_expect(card, tag: str):
             problems.append({
                 "kind": "isa_expect", "soft": False,
                 "why": "ISA 对账失败：%s 实际 %d，不满足 `%s`" % (op, got, expr),
-                "hint": ("先按 kernels/GEMM1-HIP-PLAN.md 用 v_mfma(16x16x16) 写 kernel 再采 ISA；"
+                "hint": ("先按 kernels/GEMM1-HIP-PLAN.md 用 gfx938 张量核 intrinsic（v_mmac，不是 v_mfma）写 kernel 再采 ISA；"
                          "SIMT FMA(v_fmac) 版等于没用张量核（attempt-59：v_mfma=0 → 21× 慢）"),
             })
     return problems
@@ -488,9 +528,25 @@ def record_isa(card, kernel: str = "", text: str = "", isa_path=None):
     d = card / "runs" / "isa"
     d.mkdir(parents=True, exist_ok=True)
     if isa_path is None:
-        cands = sorted(d.glob("*.ISA"), key=lambda q: q.stat().st_mtime, reverse=True)
-        isa_path = cands[0] if cands else None
+        if text:
+            # 本轮新反汇编：落成卡内 .ISA（attempt-61 实测：旧实现直接拿 runs/isa 里
+            # 最旧的 .ISA 当证据，导致门读旧 ISA、新 kernel 既不能证真也不能证伪）
+            stem = kernel or ("isa_" + time.strftime("%Y%m%dT%H%M%S"))
+            isa_path = d / (stem + ".ISA")
+            isa_path.write_text(text, encoding="utf-8")
+        else:
+            cands = sorted(d.glob("*.ISA"), key=lambda q: q.stat().st_mtime, reverse=True)
+            isa_path = cands[0] if cands else None
     isa_path = Path(isa_path) if isa_path else None
+    if isa_path is not None and isa_path.is_file() and str(isa_path.parent) != str(d):
+        # 外部路径（如 /tmp）→ 复制进卡内，sidecar 才能被跨轮复核
+        dst = d / ((kernel or isa_path.stem) + ".ISA")
+        try:
+            dst.write_text(isa_path.read_text(encoding="utf-8", errors="replace"),
+                           encoding="utf-8")
+            isa_path = dst
+        except OSError:
+            pass
     files = []
     for q in _source_files(card):
         h = _sha(q)

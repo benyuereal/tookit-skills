@@ -1587,6 +1587,10 @@ def _perf_evidence_gate(payload):
     if (payload.get("tool_name") or "") != "Bash":
         return ALLOW, ""
     cmd = str((payload.get("tool_input") or {}).get("command") or "")
+    # 真臂实测（attempt-61）：`OPS_GATE_PERF_EVIDENCE=off <cmd>` 前缀只进被测命令的 env，
+    # hook 进程读不到 → 逃生口无效。这里同时认命令文本里的开关（测试/调试用）。
+    if "OPS_GATE_PERF_EVIDENCE=off" in cmd or "OPS_GATE_PERF_EVIDENCE=0" in cmd:
+        return ALLOW, ""
     if not cmd or "--help" in cmd:
         return ALLOW, ""
     m = re.search(r"loop[.]py[^\n]*?run[^\n]*?[ ]([A-Za-z0-9_.-]+)", cmd)
