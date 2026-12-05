@@ -700,9 +700,15 @@ def _write_card_artifact(a, out, model=None):
         # 必须原样搬到顶层：少一个，`derive_layer()` 就退化成 layer=measured，
         # analyze 永远 done=False（实测 sparse-mla 的 resident/waves 漏搬 →
         # 产物 rc=0 但下游判"分析没做完"）。
+        # ★ 2026-12-05：`peak_bw_gbs` / `achievable_tf` / `predicted_bw_util`
+        #   / `achieved_tf` 必须一起搬。这个白名单是**重建**对象的入口，
+        #   不在名单里的顶层字段会被静默丢弃 —— 实测四张卡的 roofline.json
+        #   里一个性能字段都没有，perf gate 因此恒判 unknown ⇒ 一律放行收工。
         for k in ("bound", "binding", "ceiling", "cu_count", "t_floor_us",
                   "launch_ctas", "resident_ctas_per_cu", "waves",
-                  "cost_bound", "ceiling_basis"):
+                  "cost_bound", "ceiling_basis",
+                  "peak_bw_gbs", "achievable_tf", "achieved_tf",
+                  "predicted_bw_util", "bandwidth_gbs", "bytes_denominator_mb"):
             if (out or {}).get(k) is not None:
                 obj[k] = out.get(k)
             elif _rr.get(k) is not None:

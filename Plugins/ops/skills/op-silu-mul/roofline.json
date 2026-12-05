@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "card": "op-silu-mul",
-  "shape": "s0",
-  "generated_at": "2026-12-05T01:13:13+08:00",
+  "shape": null,
+  "generated_at": "2026-12-05T08:31:32+08:00",
   "generated_by": "op-roofline/derive.py + elementwise",
   "result": {
     "op": "elementwise",
@@ -51,5 +51,8 @@
   "resident_ctas_per_cu": 8,
   "waves": 256.0,
   "cost_bound": "memory",
-  "ceiling_basis": "derive 重叠地板 = max(内存地板, 算力地板)"
+  "ceiling_basis": "derive 重叠地板 = max(内存地板, 算力地板)",
+  "peak_bw_gbs": 1730.0,
+  "predicted_bw_util": 0.5086,
+  "bandwidth_gbs": 1870.0
 }
