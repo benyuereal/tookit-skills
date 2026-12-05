@@ -350,7 +350,8 @@ def test_status_stage_block_uses_frozen_view(card, monkeypatch):
         def read_records(_card):
             return []
 
-    monkeypatch.setattr(loop, "_nextstep", lambda: _FakeNS)
+    # P3.3：_nextstep 随视图命令搬到 engine/loop_views.py（loop.py 只做 re-export）
+    monkeypatch.setattr(loop._MODS["views"], "_nextstep", lambda: _FakeNS)
     view = PT.roofline_view(card)
     buf = io.StringIO()
     with contextlib.redirect_stdout(buf):

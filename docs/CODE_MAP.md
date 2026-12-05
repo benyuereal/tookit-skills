@@ -44,7 +44,7 @@
 | 查「这个操作以前谁做过」 | `scripts/atlas_query.py` / `scripts/recall.py` | 图谱查询 / 跨卡检索 |
 | 算分：深度/覆盖/质量 | `scripts/scorecard.py` / `scripts/depth.py` | 三维可机检 |
 
-## 四、全量清单（按角色分组，共 157 个文件）
+## 四、全量清单（按角色分组，共 158 个文件）
 
 ### ① 驱动一次优化（入口）
 
@@ -59,6 +59,7 @@
 | `Plugins/ops/engine/loop_base.py` | loop 的 base 可信性层：best_known 读取、base 来源身份、降级判定、方向证伪回写、promote_base（P3.3 的 L4 层） |
 | `Plugins/ops/engine/loop_impl.py` | loop 的 impl 契约/报告渲染：报告片段、MCP 证据、证据门、base 健康检查、write_report（P3.3 附加层，计划 §3.2） |
 | `Plugins/ops/engine/loop_promote.py` | loop 的基线晋升：baseline_history、五元组核对、can_promote、cmd_promote、selfdev 预检（P3.3 附加层，计划 §3.2） |
+| `Plugins/ops/engine/loop_views.py` | loop 的视图/只读子命令：enumerate/resume/next/status/queue/do 的渲染与提示（P3.3 的 L5 层） |
 | `Plugins/ops/engine/strategy.py` | 优化策略分情况：baseline 后端（triton/cuda/hip/vendor）+ 性能等级（util）→ hip-rewrite / port-then-optimize / native-tune / vendor-tune |
 | `Plugins/ops/engine/deliverable.py` | 交付物校验（bench_std/口径/引擎指纹） |
 | `Plugins/ops/engine/paths.py` | 仓库/卡/产物路径解析 |
