@@ -14,6 +14,10 @@ SRC=kernels/gen/moe_ops_gen.cpp OUT=kernels/gen/libmoe_gen.so bash kernels/build
 python3 -I ../../engine/loop.py -C . run impl-hip-native
 ```
 
+## gemm1 专项计划（PMC 推导，先读这页）
+
+：靶子=LDS 延迟暴露（4.53 cyc/条）、目标 gemm1 ≤72µs、结构约束 BK=32 双缓冲（保持 2 CTA/CU）、验收看 SQ_WAIT_INST_LDS 降到 ≤1.5。
+
 ## 契约（只记这些就够）
 
 - 入口：`int moe_forward(const void* x, const void* gate_w, const void* w1,
