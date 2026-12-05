@@ -191,5 +191,10 @@ def test_forced_hip_prefers_segment_candidate():
     det = plan.get("detail") or {}
     if str(det.get("tag")) in ("", None):
         return                                    # 真实卡状态可能已变，软跳过
-    assert str(det.get("tag")) == "impl-hip-gemm1", (
-        "强制 HIP 应优先分段候选：%r" % (det,))
+    # 2026-12-05：断言要接受 **impl-hip-gemm1 系列**，不能锁死一个精确名。
+    # 实测 attempt-56 自己新建了 `impl-hip-gemm1-lds`（LDS 读形态变体）并回写了
+    # candidates.yaml —— 这条测试就红了，但语义上它仍然满足「优先分段候选」。
+    # 锁死精确名会把「agent 迭代出同族新变体」误判成回归。
+    tag = str(det.get("tag") or "")
+    assert tag.startswith("impl-hip-gemm1"), (
+        "强制 HIP 应优先分段候选（impl-hip-gemm1 系列）：%r" % (det,))

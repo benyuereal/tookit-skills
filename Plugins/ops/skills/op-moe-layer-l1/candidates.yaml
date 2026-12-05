@@ -161,6 +161,33 @@ directions:
   status: open
   refutes: 1
 candidates:
+- id: impl-hip-gemm1-lds
+  variant: impl-hip-gemm1-lds
+  level: P3
+  direction: native-kernel-segment
+  class: pipeline
+  action_class: pipeline-depth
+  purpose: performance
+  status: pending
+  priority: 1
+  language: hip
+  change_scope: kernels/moe_ops.cpp 的 gemm1 kernel 改为 **LDS 双缓冲分段**（BK=64，global→LDS 用 128B 行对齐合并读，LDS 读 mmac 片段时按 lane 分行 + padding 避免银行冲突），保留 register-fragment MFMA 与 fused SwiGLU
+  means: 本轮 no-LDS 版（见 runs/loop 里 impl-hip-gemm1 记录）实测 gemm1 0.676ms vs Triton 0.091ms（7.4x 慢），根因可定位：每 lane 的 A/B 片是 8B 连续 load，但一个 warp 的一次 load 跨 16 个行地址（行距 2 KB）→ 每指令 16 个 32B sector，LSU 事务率把它压在 ~670 GB/s（452 MB / 0.676 ms）。合并读（每行 128B）+ LDS 复用是把 transaction 数降 4 倍、并把 A/B 全局流量降到 Triton 同量级的唯一途径
+  expect: -30%
+  expect_basis: 0.676ms → 目标 ≤0.091ms×1.3；账：sector 数 ÷4 ⇒ 带宽上限 670→2500 GB/s 量级，gemm1 的 issued 流量 452MB ⇒ ~180µs，再靠 LDS 复用把 issued 流量降到 ~160MB ⇒ ~64µs
+  expect_confidence: low
+  precondition: kernels/libmoe_ops.so 可加载；LDS 里 B 片段读形态需 padding/或 swizzle 防 16-way bank conflict
+  precondition_check: bash kernels/build.sh
+  expected_evidence: runs/loop 里 tag=impl-hip-gemm1-lds 的同批 A/B + runs/pmc 的 SQ_LDS_BANK_CONFLICT
+  precise_target_evidence: runs/loop/*.jsonl 里 tag=impl-hip-gemm1-lds 的 cand_ms/base_ms
+  skip_level_reason: P0 swap-library 已 exhausted(refutes=2)：aiter/lightop/hipblaslt 均已证伪；P1/P2 结构方向也已封（layout-pack/barrier-width/prefetch-depth 各 refutes=2）；卡声明 force_language=hip，P3 分段 HIP 是当前唯一可行路线
+  skip_level_evidence: runs/loop/20261205.jsonl
+  cost_account:
+    saves: gemm1 占整层 42.8%（kernel_trace 实测 110.9µs/12 次），若 gemm1 回到 ≤1.3x Triton 才有意义；目标 -30%
+    adds: 需要 LDS 暂存 + 双缓冲 + padding，VGPR 需 ≤64 才保 2 CTA/CU（attempt-52 的 VGPR 暂存版 160µs 就是反例）
+    fits: 本轮已证明「不走 LDS」比 Triton 慢 7.4x，方向只在 LDS 分段这条路上
+    verdict: net_positive
+    basis: impl-hip-gemm1 实测 0.676ms（HIP，no-LDS）vs 0.0914ms（Triton gemm1），同窗口
 - id: impl-hip-gemm1
   variant: impl-hip-gemm1
   level: P3
