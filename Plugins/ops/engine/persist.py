@@ -1596,6 +1596,9 @@ def _render_faststart(ctx: dict) -> str:
                      _d.get("why") or "")]
     except Exception:                                    # noqa: BLE001
         pass
+    lines += ["", "**实现边界**：只允许**分段替换**冠军链（combine HIP 已有 → gemm1/gemm2）；"
+              "**禁止整层重写成 dense-8×/rocBLAS 版**（8 倍算力，attempt-46 实测 7.1× 慢），"
+              "也禁止用默认库 GEMM 顶替现有 Triton 段。"]
     lines += ["", "**速查卡**：`kernels/QUICKSTART.md`（三步命令+契约+禁止项，"
               "先看这页，再决定要不要读别的）"]
     lines += ["", "**不许**：① 重跑已测过的基线（账本里有）；② 用 lightop 换库/基线复测"

@@ -12,6 +12,8 @@
 
 **优化策略**：hip-rewrite（baseline 后端=triton，util=0.479）—— Triton 实现有结构性天花板：分段替换/重写为 HIP（先小段后 GEMM），并按 ISA/PMC 迭代
 
+**实现边界**：只允许**分段替换**冠军链（combine HIP 已有 → gemm1/gemm2）；**禁止整层重写成 dense-8×/rocBLAS 版**（8 倍算力，attempt-46 实测 7.1× 慢），也禁止用默认库 GEMM 顶替现有 Triton 段。
+
 **速查卡**：`kernels/QUICKSTART.md`（三步命令+契约+禁止项，先看这页，再决定要不要读别的）
 
 **不许**：① 重跑已测过的基线（账本里有）；② 用 lightop 换库/基线复测代替 HIP；③ 通读 docs/judgment / 引擎源码（本简报已汇总）；④ 自己写 /tmp 脚本代替引擎工具；⑤ 用 `2>/dev/null` 吞错误。

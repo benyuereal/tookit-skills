@@ -55,7 +55,7 @@ LDS 读形态（关键）：
 4. `SRC=... OUT=... bash kernels/build.sh` → `loop.py run impl-hip-gemm1`
 5. 记录 `runs/pmc/` 的 LDS wait/占用；A/B 同形状 ≥50 iters
 
-## 5. 不许
+## 5. 不许\n\n- **不许整层重写成 dense-8×/rocBLAS 版**：8 倍算力换占用必慢（attempt-46 实测 1.118ms，7.1×）；只做分段替换
 
 - 不许重测 champion（`run impl-kpack` 换弱 base 也不行）
 - 不许再单独重写 gate_route（已证伪，见 brief「已证伪·别重试」）
