@@ -3367,8 +3367,41 @@ def _budget_left_s():
     return None
 
 
+def _status_records(card):
+    """`status` 的账本视图：**与 `next` 同源**（本轮 `.artifacts` + 卡内历史）。
+
+    ## 为什么不能直接用 `read_records`（2026-12-05 实测）
+
+    `read_records()` 只读 `db_dir(card)`（本轮运行账），而 `next` 走
+    `nextstep.read_records()`（本轮 + 卡内历史，去重）。两个消费者读两个
+    路径 → 同一屏两个数：
+
+        op-moe-layer-l1: `status` 共记录 24 条 / `next` 记录 365 条
+
+    agent 以 `status` 为准就会以为「没跑过」，以 `next` 为准又会看到历史
+    混进本轮。这里统一到 `nextstep.read_records()`（`_run_ledger_dir` 那条路）。
+
+    ## 仍然丢掉无 `tag` 的行
+
+    `read_records()` 的既有契约（2026-12-05 op-flash-mla 实测：`queue` 按
+    `r["tag"]` 取值直接 KeyError）。`nextstep.read_records()` 不做这个过滤，
+    所以这里补上 —— 视图对齐不等于把 iteration 行也当测量。
+
+    取不到 nextstep（单文件部署）时退回原 `read_records()`，行为与改动前一致。
+    """
+    try:
+        ns = _nextstep()
+        if ns is not None:
+            return [r for r in ns.read_records(Path(str(card)))
+                    if isinstance(r, dict) and "tag" in r]
+    except Exception:                                 # noqa: BLE001
+        pass
+    return read_records(card)
+
+
 def cmd_status(a):
-    card, cands, recs = a.card, load_candidates(a.card), read_records(a.card)
+    card, cands = a.card, load_candidates(a.card)
+    recs = _status_records(card)
     pend = [c for c in cands["candidates"]
             if isinstance(c, dict) and c.get("status", "pending") == "pending"]
     _blk_printed = False
