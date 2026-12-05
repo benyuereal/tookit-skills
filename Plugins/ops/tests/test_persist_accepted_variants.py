@@ -186,3 +186,13 @@ def _rec_entries(ctx):
     for f in sorted(d.glob("*.jsonl")):
         out += [_json.loads(x) for x in f.read_text(encoding="utf-8").splitlines() if x.strip()]
     return out
+
+
+def test_champion_base_never_overwritten_here(tmp_path):
+    """当前冠军实现只由 promote_accepted 更新：这里不许用未晋升版本覆盖。"""
+    ctx, rc = _mk(tmp_path, [LEDGER])
+    (rc / "baselines" / "base.json").write_text(json.dumps(
+        {"base": "impl-x", "ms": 0.2, "shape": "pub-2048"}), encoding="utf-8")
+    r = P._step_accepted_variants(ctx)
+    assert r["status"] == "no-op", r
+    assert not (rc / "baselines" / "impl-x.py").exists()

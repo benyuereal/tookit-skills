@@ -64,6 +64,9 @@ def _mk(tmp_path, records, base_ms=0.16272):
     ld = (attempt / "skill" / ".artifacts" / "C"
           / ("%s_attempt-1" % CARD) / "runs" / "loop")
     ld.mkdir(parents=True, exist_ok=True)
+    (ac / "baselines" / "impl-x.py").write_text(
+        '"""impl-x: 晋升测试用实现。"""\n\n\ndef moe_layer(*a, **k):\n    return None\n',
+        encoding="utf-8")
     (ld / "20261205.jsonl").write_text(
         "".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records),
         encoding="utf-8")
@@ -84,6 +87,10 @@ def test_faster_accepted_promoted(tmp_path):
     assert doc["base"] == "impl-x" and abs(doc["ms"] - 0.15744) < 1e-9
     assert doc["prev"] == "impl-hip"
     assert doc["source"] == "persist:promote_accepted"
+    assert doc.get("shape") == "pub-2048", doc
+    # 晋升后必须把**被测量实现**写回（file sha == base.record_sha）
+    assert r["impl"]["status"] in ("written", "no-op"), r
+    assert (rc / "baselines" / "impl-x.py").is_file()
     hist = (rc / "baselines" / "baseline_history.jsonl").read_text(encoding="utf-8")
     assert "impl-x" in hist
 
@@ -142,3 +149,12 @@ def test_caliber_device_from_env_promotes(tmp_path):
     ctx, rc = _mk(tmp_path, [rec])
     r = P._step_promote_accepted(ctx)
     assert r["status"] == "written", r
+
+
+def test_cross_shape_not_promoted(tmp_path):
+    """pub-4096 的记录不能拿 pub-2048 的 base.ms 比较（跨形状必错）。"""
+    rec = _rec(0.15)
+    rec["shape"] = {"_name": "pub-4096"}
+    ctx, rc = _mk(tmp_path, [rec])
+    r = P._step_promote_accepted(ctx)
+    assert r["status"] == "no-op", r

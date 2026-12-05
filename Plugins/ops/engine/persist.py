@@ -1684,6 +1684,7 @@ def _step_accepted_variants(ctx: dict) -> dict:
     #   冠军实现覆盖成未测量版本（base 记录仍是 ec20b3…）→ 文件与证据不一致。
     #   判据收紧：只有当**某个 ACCEPTED 记录的 five_tuple/code impl_sha256
     #   正好等于该源码 sha**（= 这份代码真的被测量过）才允许写回。
+    _base_tag = _current_base_tag(ctx)
     measured = {}
     for r in recs:
         dec = str(r.get("decision") or "")
@@ -1705,6 +1706,15 @@ def _step_accepted_variants(ctx: dict) -> dict:
         if not src_sha:
             continue
         if _repo_variant_sha(ctx, tag) == src_sha:
+            continue
+        if _base_tag and tag == _base_tag:
+            # 冠军的实现只能由 promote_accepted（带"更好记录"证据）更新；
+            # 这里见过未晋升的新版本就直接写文件 → 文件与 base.record_sha 不一致
+            # （attempt-25/28 各踩一次）。
+            ctx["skipped"].append({
+                "what": "accepted_variant",
+                "reason": "%s 是当前冠军基线：未晋升的版本不写回（等 promote_accepted）"
+                          % tag})
             continue
         if src_sha not in measured:
             ctx["skipped"].append({
@@ -1733,6 +1743,23 @@ def _step_accepted_variants(ctx: dict) -> dict:
     wrote = any(v.get("status") in ("written", "would-write")
                 for v in done.values())
     return {"status": "written" if wrote else "no-op", "variants": done}
+
+
+def _rec_shape_name(rec: dict) -> str:
+    """记录的形状名（`shape._name` / `shape` 字符串；没有返回空）。"""
+    sh = (rec or {}).get("shape")
+    if isinstance(sh, dict):
+        return str(sh.get("_name") or sh.get("name") or "")
+    return str(sh or "")
+
+
+def _current_base_tag(ctx: dict) -> str:
+    """仓库当前冠军基线 tag（`baselines/base.json::base`；没有返回空）。"""
+    p = ctx["card_dir"] / BASELINES_REL / "base.json"
+    try:
+        return str((json.loads(p.read_text(encoding="utf-8")) or {}).get("base") or "")
+    except (OSError, ValueError):
+        return ""
 
 
 def _record_certifiable(rec: dict) -> tuple:
@@ -1791,6 +1818,7 @@ def _step_promote_accepted(ctx: dict) -> dict:
     except (OSError, ValueError):
         cur = {}
     cur_ms = cur.get("ms")
+    cur_shape = str(cur.get("shape") or "")
     best = None
     for r in recs:
         tag = str(r.get("tag") or "").strip()
@@ -1800,6 +1828,14 @@ def _step_promote_accepted(ctx: dict) -> dict:
             continue
         if dec == "ACCEPTED_VS_TASK_BASELINE":
             continue                    # 只赢题目基线的不晋升（防弱参照滚动）
+        # ★ 同形状才比较：base.json 的 ms 属于 `shape` 那一档。
+        #   跨形状比（pub-4096 的 0.26 对 pub-2048 的 0.157）永远不晋升/或必错。
+        _rshape = _rec_shape_name(r)
+        if cur_shape:
+            if _rshape and _rshape != cur_shape:
+                continue
+        elif _rshape and _rshape != "pub-2048":
+            continue                    # 历史 base.json 没记 shape → 只认主档 pub-2048
         ok, why = _record_certifiable(r)
         if not ok:
             continue
@@ -1815,6 +1851,7 @@ def _step_promote_accepted(ctx: dict) -> dict:
         return {"status": "no-op", "reason": "没有记录级审计通过且快于当前基线的 ACCEPTED 记录"}
     tag, r = best
     doc = {"base": tag, "ms": float(r.get("cand_ms")),
+           "shape": _rec_shape_name(r) or cur_shape or "pub-2048",
            "source_tag": tag, "evidence_kind": r.get("evidence_kind"),
            "prev": cur.get("base"),
            "ts": str(r.get("ts") or ""),
@@ -1830,7 +1867,18 @@ def _step_promote_accepted(ctx: dict) -> dict:
             f.write(json.dumps({**doc, "promoted_by": "persist"}, ensure_ascii=False) + "\n")
     except OSError as e:
         ctx["warnings"].append("baseline_history 追加失败：%s" % e)
-    return {"status": "written", "base": doc, "prev": cur.get("base")}
+    # 晋升的版本必须与被测量源码一致：写回实现 + variants（同 accepted_variants
+    # 管线的语义，但这里由"更好记录"驱动，可以覆盖冠军）。
+    impl = {"status": "skipped"}
+    try:
+        impl = _champion_pipeline(ctx, tag, doc, candidate_purpose="performance")
+    except Exception as e:                            # noqa: BLE001
+        ctx["warnings"].append("promote_accepted: 实现写回失败：%s" % e)
+    return {"status": "written", "base": doc, "prev": cur.get("base"),
+            "impl": {"status": impl.get("status"),
+                     "impl_path": impl.get("impl_path"),
+                     "sha256": impl.get("sha256"),
+                     "sha_matches_ledger": impl.get("sha_matches_ledger")}}
 
 
 def _yaml_list_item_lines(item: dict, indent: str) -> str:
