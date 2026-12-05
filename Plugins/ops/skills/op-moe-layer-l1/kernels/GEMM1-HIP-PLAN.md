@@ -60,3 +60,4 @@ LDS 读形态（关键）：
 - 不许重测 champion（`run impl-kpack` 换弱 base 也不行）
 - 不许再单独重写 gate_route（已证伪，见 brief「已证伪·别重试」）
 - 不许把 tile 扫描当进展（tile 方向已封）
+\n## 6. attempt-52 实测（2026-12-05）：第一版为什么慢\n\n- 实现：HIP gemm1 用 **VGPR 暂存 + 单 barrier**，未用 async LDS copy；66 VGPR（8 warp 版）→ **1 CTA/CU**。\n- 诊断实测：gemm1 **160 µs（8 warp）/ 176 µs（16 warp） vs Triton 99 µs** → 慢 60%+；candidate cost_account 判 net_negative → 引擎 REFUTED_COST_ACCOUNT（未消耗实验轮次）。\n- 结论：**必须用 async LDS copy 做双缓冲**（gfx938 支持 `global_load_lds`/`buffer_load … lds` 形式的 global→LDS 直写），保持 ≤64 VGPR 与 32KB LDS → 2 CTA/CU；VGPR 暂存会把占用打到 1 CTA/CU，必慢。\n- 验收顺序：先看 `residency=2 CTA/CU` 与 VGPR/LDS，再看 gemm1 段耗时是否 ≤ Triton 99µs，最后才看整层。\n

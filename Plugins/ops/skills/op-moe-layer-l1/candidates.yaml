@@ -719,3 +719,9 @@ refuted:
   true: 2026-12-05
   mechanism: "gate 在 Triton 已用 mfma（32 token/2 warps）；HIP 手写 wave-per-token 的归约/LDS 开销抵消了形态收益。分段优化的优先级应按 kernel_trace 占比：先做 gemm1（105us / 42.6%），再 gemm2。"
   pmc_evidence: "attempt-43 report §11/§12；kernel_trace：gemm1 105us/42.6%、gate 13.6us/5.5%、combine 9.4us/3.8%"
+- id: gemm1-hip-vgpr-staging
+  kind: mechanism
+  reason: "attempt-52 实测：gemm1 HIP 第一版用 VGPR 暂存 + 单 barrier（未用 async LDS copy），66 VGPR → 1 CTA/CU，gemm1 160-176µs vs Triton 99µs（慢 60%+），cost_account 判 net_negative。"
+  true: 2026-12-05
+  mechanism: "global→LDS 必须用 async copy（global_load_lds/buffer_load…lds）直写 LDS 做双缓冲；VGPR 暂存会涨寄存器、把驻留打到 1 CTA/CU，即使流水写好也慢。判据：先测 residency 与 VGPR 是否符合 2 CTA/CU/≤64，再谈优化。"
+  pmc_evidence: "attempt-52 cost_account + kernel 实测：gemm1 HIP 160µs(8w)/176µs(16w) vs Triton 99µs；66 VGPR→1 CTA/CU"
