@@ -60,6 +60,9 @@ BLOCK = 2
 #: 同一 attempt 最多拦几次（防无限循环；超过就让它带着失败结束）
 MAX_BLOCKS_PER_ATTEMPT = 3
 
+#: HIP 交付性能门槛：HIP 记录 cand/base 比值必须 <= 该值（朴素版只算冒烟）
+HIP_MAX_RATIO = 1.5
+
 
 def _engine_dir(card) -> Path | None:
     """从卡目录往上找 `<repo>/Plugins/ops/engine`（找不到返回 None，不猜）。"""
@@ -146,7 +149,9 @@ def _hip_artifact_state(card) -> dict:
                     out["delivered"].append(p.name)
     except OSError:
         pass
-    # 账本：impl-hip-native 的有效记录
+    # 账本：impl-hip-native 的**性能达标**记录（attempt-38 教训：非 BROKEN 但
+    # 19.55ms = 124x base 的朴素版也被当成交付 → agent 机械地交朴素实现就收工）
+    best = None
     try:
         for f in (card / "runs" / "loop").glob("*.jsonl"):
             for ln in f.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -157,13 +162,23 @@ def _hip_artifact_state(card) -> dict:
                 except ValueError:
                     continue
                 _dec = str(r.get("decision") or "")
-                # ★ IMPL_BROKEN 不是交付（attempt-33 的 impl-hip-native 记录就是
-                # IMPL_BROKEN，却被当成交付 → 强制门失效）
-                if _dec not in ("", "ERROR") and "BROKEN" not in _dec:
-                    out["delivered"].append("ledger:impl-hip-native")
-                    break
+                if _dec in ("", "ERROR") or "BROKEN" in _dec:
+                    continue
+                try:
+                    c = float(r.get("cand_ms"))
+                    b = float(r.get("base_ms"))
+                except (TypeError, ValueError):
+                    continue
+                if b > 0:
+                    ratio = c / b
+                    out.setdefault("hip_ratios", []).append(round(ratio, 2))
+                    best = ratio if best is None else min(best, ratio)
     except OSError:
         pass
+    if best is not None and best <= HIP_MAX_RATIO:
+        out["delivered"].append("ledger:impl-hip-native:%.2fx" % best)
+    elif best is not None:
+        out["slow_ratio"] = round(best, 1)
     return out
 
 
@@ -172,6 +187,20 @@ def _hip_gate_reason(card) -> str:
     st = _hip_artifact_state(card)
     if not st["required"] or st["delivered"]:
         return ""
+    if st.get("slow_ratio"):
+        return "\n".join([
+            "交付闸（强制 HIP）：**HIP 有实现但性能不达标（%.1fx base，门槛 ≤%.1fx）。**"
+            % (st["slow_ratio"], HIP_MAX_RATIO),
+            "",
+            "朴素分块/每 token 一 block 的版本只算「冒烟通过」，不是交付。",
+            "往上走（按顺序）：",
+            "  1. 分块 tiling（BM×BN×BK）+ LDS 双缓冲，去掉每 token 一次 GEMM；",
+            "  2. 用 mfma/MMA 指令替代标量点积（参考 /workspace/hbird-gemm/kernels/*.hip、"
+            "grouped/kernels/grouped_fp8.hip 的 MMA/LDS 结构）；",
+            "  3. 参数用 `kernels/derive_hip_plan.py` 推（VGPR/tile），"
+            "ISA 用 `isa_probe`、PMC 用 `pmc_counters` 验证；",
+            "  4. 目标是 ≤%.1fx base（当前 base 0.157/0.261 ms）。" % HIP_MAX_RATIO,
+        ])
     lines = [
         "交付闸（强制 HIP）：**本轮要求实现语言 = hip，但没有任何真 HIP 产物。**",
         "",

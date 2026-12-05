@@ -74,3 +74,25 @@ waves_per_eu 压不动 VGPR），结构收益（90 → 133.7 TF）只能来自 H
     # 3) 编译（可加载、可迭代）
     SRC=kernels/gen/moe_ops_gen.cpp OUT=kernels/gen/libmoe_gen.so bash kernels/build.sh
     # 4) 填 compute（MMA/LDS swizzle/流水）后真臂跑：run impl-hip-native
+
+## 移植基准：以卡内现实现（Triton）为参照，**不要写朴素版**
+
+真臂 attempt-38 教训：agent 写了「每 token 一个 block」的朴素 HIP GEMM
+→ 19.55 ms（**124× 慢于 Triton**），因为门只要「HIP 源存在」就放行。
+
+**正确做法：先 1:1 移植卡内现有实现的结构与配置，再做 HIP 级优化。**
+参照文件：`baselines/impl.py`（CFG）+ `baselines/kernels.py`（四个 Triton kernel）。
+
+| 段 | 现实现 CFG（`impl.py`） | HIP 移植要点 |
+|---|---|---|
+| gate_route | BM=32, BK=128, EP=16, warps=2, stages=2 | 先在 fp32 里算 logits/softmax/top2 + 按专家压实 |
+| gemm1_swiglu | BM=128, BN=128, BK=64, warps=8, stages=2 | grouped 按 expert `block_map`；LDS 双缓冲；`silu(x@w1)*(x@w3)` 融合在 epilogue |
+| gemm2 | BM=128, BN=128, BK=64, warps=8, stages=2 | grouped；路由权重在 epilogue 乘 |
+| combine | BM=32, BN=128, warps=4 | `y = c3[2m] + c3[2m+1]` |
+
+- 初版就按 **BM×BN×BK tiling + LDS 双缓冲 + mfma/MMA** 的结构写（骨架可参考
+  `/workspace/hbird-gemm/kernels/*.hip`、`grouped/kernels/grouped_fp8.hip`），
+  不要「每 token 一 block / 标量点积」的朴素版；
+- 参数先用 `derive_hip_plan.py` 推（VGPR/tile），ISA 用 `isa_probe`、PMC 用
+  `pmc_counters` 验证；目标 **≤1.5× base**（当前 0.157/0.261 ms），
+  朴素版只算冒烟，不算交付。

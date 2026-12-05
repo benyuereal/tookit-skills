@@ -76,6 +76,9 @@ _REPO = Path(__file__).resolve().parents[3]
 FLOOR_STOP = 0.10          # 剩余空间低于这个就别再抠（与 advance.AT_FLOOR 同源）
 MAX_LISTED = 3
 
+#: HIP 交付性能门槛（cand/base）；朴素版只算冒烟，不算交付
+HIP_MAX_RATIO = 1.5
+
 # 知识层：卡作者维护的「已知最好成绩」。**不是证据**，见 read_knowledge 的说明。
 KNOWLEDGE_REL = Path("knowledge") / "best_known.json"
 
@@ -957,6 +960,9 @@ def _hip_delivered(card) -> bool:
                 return True
     except OSError:
         pass
+    # ★ attempt-38 教训：非 BROKEN 但 19.55ms = 124x base 的朴素版也算「交付」
+    #   → agent 机械交朴素实现就收工。HIP 交付要求性能 <= 1.5x base。
+    best = None
     try:
         for f in (card / "runs" / "loop").glob("*.jsonl"):
             for ln in f.read_text(encoding="utf-8", errors="replace").splitlines():
@@ -967,11 +973,17 @@ def _hip_delivered(card) -> bool:
                 except ValueError:
                     continue
                 _dec = str(r.get("decision") or "")
-                if _dec not in ("", "ERROR") and "BROKEN" not in _dec:
-                    return True
+                if _dec in ("", "ERROR") or "BROKEN" in _dec:
+                    continue
+                try:
+                    c = float(r.get("cand_ms")); b = float(r.get("base_ms"))
+                except (TypeError, ValueError):
+                    continue
+                if b > 0:
+                    best = (c / b) if best is None else min(best, c / b)
     except OSError:
         pass
-    return False
+    return best is not None and best <= HIP_MAX_RATIO
 
 
 def ctx_engine_path() -> str:
@@ -3655,7 +3667,7 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
                     % (ctx_engine_path(), _sc.get("variant") or "impl-hip-native")),
             "note": ("强制 HIP：这轮**不许**用 lightop 换库/基线复测代替；"
                      "先 derive→gen→填 compute→build→run。"
-                     "kernel 失败判 impl-broken（不耗方向预算），但必须有 HIP 源。"),
+                     "交付门槛 ≤1.5x base；朴素 per-token 版只算冒烟。以 baselines/kernels.py 现实现为结构参照 1:1 移植后再优化。"),
         }
         return mk("implement",
                   "**强制 HIP**（硬标准，不是建议：E 条件命中 required_language=hip）。"
@@ -3671,12 +3683,15 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
                   level="P3", language="hip", fast_lane=_fl,
                   manual_steps=_manual(
                       "① 推参数：`python3 -I kernels/derive_hip_plan.py --card .`",
-                      "② 生成框架：`python3 -I kernels/gen_hip_kernel.py --card . "
-                      "--out kernels/gen/moe_ops_gen.cpp`（compute 段 TODO）",
-                      "③ 填 compute：MMA/LDS/流水（参考 /workspace/hbird-gemm 与 "
-                      "/workspace/SkillHub/skills/kernel-hip-handbook）",
-                      "④ 编译：`bash kernels/build.sh`；注册/变体已预置",
-                      "⑤ 跑：`run impl-hip-native`（慢也算交付，先有 HIP 基线）"),
+                      "② **以卡内现实现为参照 1:1 移植结构**：读 baselines/impl.py（CFG）"
+                      "与 baselines/kernels.py（gate_route/gemm1_swiglu/gemm2/combine 四段）；"
+                      "按 BM128×BN128×BK64、grouped block_map、LDS 双缓冲、SwiGLU 融合、"
+                      "mfma/MMA 写（参考 /workspace/hbird-gemm 模板）。"
+                      "**禁止**每 token 一 block 的朴素 GEMM（attempt-38 的 19.5ms/124x 教训）",
+                      "③ 编译：`bash kernels/build.sh`；注册/变体已预置",
+                      "④ 跑：`run impl-hip-native`；**交付门槛 ≤1.5x base**"
+                      "（当前 0.157/0.261 ms），不达标继续迭代 tile/LDS/MMA",
+                      "⑤ 参数用 derive_hip_plan；ISA 用 isa_probe、PMC 用 pmc_counters 验证"),
                   spec={"escalation": _rep_esc, "fast_lane": _fl})
 
     # ================================================================ ④ implement

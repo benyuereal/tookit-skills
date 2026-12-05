@@ -6,11 +6,11 @@
 //                   int M, int H, int I, cudaStream_t stream)
 // 返回 0 = 成功；非 0 = 失败（引擎会判 impl-broken，不消耗方向预算）。
 //
-// 待实现（TODO）：
-//   1) gemm1: [M,H] x [H,I] -> gate/up；SwiGLU 合并
-//   2) gemm2: [M,I] x [I,H] -> y
-//   3) 目标：同 tile（BM128/BN128/BK64）下 2 CTA/CU 驻留（VGPR <= 64/线程），
-//      参考 roofline.ceiling.upgrade_path 与 kernels/README.md
+// **结构参照**（不要写朴素版）：baselines/impl.py 的 CFG 与
+//   baselines/kernels.py 的四段 Triton kernel（gate_route / gemm1_swiglu /
+//   gemm2 / combine）。1:1 移植 grouped + BM128xBN128xBK64 + LDS 双缓冲 +
+//   SwiGLU 融合 + mfma/MMA，再按 derive_hip_plan 推的参数优化。
+//   目标：2 CTA/CU 驻留（VGPR <= 64/线程）；交付门槛 <=1.5x base。
 #include <hip/hip_runtime.h>
 
 extern "C" int moe_forward(const void* x, const void* gate_w,

@@ -90,11 +90,23 @@ def test_impl_broken_record_does_not_count(tmp_path):
     assert "强制 HIP" in why, why
 
 
-def test_passes_with_ledger_record(tmp_path):
+def test_passes_with_fast_ledger_record(tmp_path):
+    """HIP 有记录且性能达标（<=1.5x base）才算交付。"""
     card = _mk(tmp_path, ledger=[{"tag": "impl-hip-native",
                                   "decision": "REJECTED_NO_GAIN",
-                                  "cand_ms": 0.5, "base_ms": 0.16}])
+                                  "cand_ms": 0.20, "base_ms": 0.16}])
     assert H._hip_gate_reason(card) == ""
+
+
+def test_slow_hip_record_still_blocked(tmp_path):
+    """attempt-38 教训：19.55ms = 124x base 的朴素版不是交付。"""
+    card = _mk(tmp_path, ledger=[{"tag": "impl-hip-native",
+                                  "decision": "REJECTED_NO_GAIN",
+                                  "cand_ms": 19.55, "base_ms": 0.1576}])
+    why = H._hip_gate_reason(card)
+    assert "性能不达标" in why, why
+    assert "mfma" in why.lower() or "MMA" in why, why
+    assert "124.0x" in why, "慢的倍数必须写清（可审计）"
 
 
 def test_not_required_passes(tmp_path):
