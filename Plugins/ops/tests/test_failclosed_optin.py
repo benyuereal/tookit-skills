@@ -39,6 +39,13 @@ def _load(name, filename):
 
 pe = _load("_fc_perf_evidence", "perf_evidence.py")
 ns = _load("_fc_nextstep", "nextstep.py")
+deliv = _load("_fc_deliverable", "deliverable.py")
+esc = _load("_fc_escalation", "escalation.py")
+pt = _load("_fc_perf_targets", "perf_targets.py")
+loop = _load("_fc_loop", "loop.py")
+loop.MEMORY_WRITE = False                    # 防回归：临时卡记录不许灌进真实 memory/ledger
+
+_ALL_MODS = (pe, ns, deliv, esc, pt, loop)
 
 
 def _fc_on(monkeypatch):
@@ -59,14 +66,14 @@ def _fc_off(monkeypatch):
 ])
 def test_flag_value_semantics(monkeypatch, value, expected):
     monkeypatch.setenv(FC_ENV, value)
-    for mod in (pe, ns):
+    for mod in _ALL_MODS:
         assert mod.FAILCLOSED_ENV == FC_ENV
         assert mod._failclosed_warn("test", "msg") is expected
 
 
 def test_flag_unset_is_legacy(monkeypatch):
     _fc_off(monkeypatch)
-    for mod in (pe, ns):
+    for mod in _ALL_MODS:
         assert mod._failclosed_warn("test", "msg") is False
 
 
@@ -210,4 +217,241 @@ def test_real_hip_candidates_legacy_off(monkeypatch, capsys):
     cands = [{"id": "hip-x", "language": "hip"}]
     # 旧行为：mismatch 异常被吞，当作「没有 mismatch」放行
     assert ns._real_hip_candidates(None, cands) == cands
+    assert "[FAILCLOSED]" not in capsys.readouterr().err
+
+
+# ══════════════════════════════════════════════════════════════════
+# #6 deliverable._impl_from_variant_runner：反射失败 → 开关开显式告警
+#    （交付语义不改：仍跳过 + 走调用方兜底，只让「impl 退化」可见）
+# ══════════════════════════════════════════════════════════════════
+
+def _common_card(tmp_path):
+    card = tmp_path / "op-fixture"
+    card.mkdir()
+    (card / "_common.py").write_text(
+        "def get_runner(name):\n    raise RuntimeError('runner boom')\n",
+        encoding="utf-8")
+    return card
+
+
+def test_impl_from_variant_runner_failclosed_on(monkeypatch, tmp_path, capsys):
+    card = _common_card(tmp_path)
+    _fc_on(monkeypatch)
+    assert deliv._impl_from_variant_runner(card, ["v1"]) == (None, None)
+    err = capsys.readouterr().err
+    assert "[FAILCLOSED]" in err and "v1" in err
+
+
+def test_impl_from_variant_runner_legacy_off(monkeypatch, tmp_path, capsys):
+    card = _common_card(tmp_path)
+    _fc_off(monkeypatch)
+    assert deliv._impl_from_variant_runner(card, ["v1"]) == (None, None)
+    assert "[FAILCLOSED]" not in capsys.readouterr().err
+
+
+# ══════════════════════════════════════════════════════════════════
+# #7 escalation._utilization：utilizations() 失败 → 开关开显式告警
+#    （不改返回值/不改升级判据）
+# ══════════════════════════════════════════════════════════════════
+
+class _BoomUtilOM:
+    @staticmethod
+    def utilizations(roof):
+        raise RuntimeError("util boom")
+
+
+def _install_util_boom(monkeypatch):
+    monkeypatch.setattr(esc, "_opt_matrix", lambda: _BoomUtilOM())
+    monkeypatch.setattr(esc, "_perf_view", lambda roof, card: {})
+
+
+def test_utilization_failclosed_on(monkeypatch, capsys):
+    _install_util_boom(monkeypatch)
+    _fc_on(monkeypatch)
+    out = esc._utilization({}, None)
+    assert out == {"bw_util": None, "compute_util": None, "achieved_ratio": None}
+    err = capsys.readouterr().err
+    assert "[FAILCLOSED]" in err and "utilizations" in err
+
+
+def test_utilization_legacy_off(monkeypatch, capsys):
+    _install_util_boom(monkeypatch)
+    _fc_off(monkeypatch)
+    out = esc._utilization({}, None)
+    assert out == {"bw_util": None, "compute_util": None, "achieved_ratio": None}
+    assert "[FAILCLOSED]" not in capsys.readouterr().err
+
+
+# ══════════════════════════════════════════════════════════════════
+# #8 escalation._bottleneck：物理天花板判定失败 → 开关开显式告警
+#    （不改判据/不改判停语义：仍按「未触顶」）
+# ══════════════════════════════════════════════════════════════════
+
+class _BoomCeilOM:
+    @staticmethod
+    def parse_m(doc, roof, card):
+        raise RuntimeError("ceiling boom")
+
+    @staticmethod
+    def utilizations(roof):
+        return {"bw_util": 0.11, "compute_util": 0.22}
+
+
+def _ceiling_card(tmp_path):
+    card = tmp_path / "op-fixture"
+    card.mkdir()
+    (card / "roofline.json").write_text(
+        json.dumps({"binding": "memory"}), encoding="utf-8")
+    return card
+
+
+def _install_ceil_boom(monkeypatch):
+    monkeypatch.setattr(esc, "_opt_matrix", lambda: _BoomCeilOM())
+    monkeypatch.setattr(esc, "_perf_view", lambda roof, card: {})
+
+
+def test_bottleneck_failclosed_on(monkeypatch, tmp_path, capsys):
+    card = _ceiling_card(tmp_path)
+    _install_ceil_boom(monkeypatch)
+    _fc_on(monkeypatch)
+    out = esc._bottleneck(card, doc={}, recs=[])
+    assert out["kind"] == "memory"
+    err = capsys.readouterr().err
+    assert "[FAILCLOSED]" in err and "物理天花板" in err
+
+
+def test_bottleneck_legacy_off(monkeypatch, tmp_path, capsys):
+    card = _ceiling_card(tmp_path)
+    _install_ceil_boom(monkeypatch)
+    _fc_off(monkeypatch)
+    out = esc._bottleneck(card, doc={}, recs=[])
+    assert out["kind"] == "memory"
+    assert "[FAILCLOSED]" not in capsys.readouterr().err
+
+
+# ══════════════════════════════════════════════════════════════════
+# #26 loop._bump_direction_refutes：回写校验失败 → 开关开显式告警
+#    （回写语义不变：仍跳过该方向）
+# ══════════════════════════════════════════════════════════════════
+
+class _BoomYaml:
+    @staticmethod
+    def safe_load(text):
+        raise RuntimeError("yaml boom")
+
+
+def _refute_card(tmp_path):
+    card = tmp_path / "op-fixture"
+    card.mkdir()
+    (card / "candidates.yaml").write_text(
+        "directions:\n  - id: native-kernel\n    refutes: 0\n"
+        "candidates: []\n", encoding="utf-8")
+    return card
+
+
+def _install_refute(monkeypatch, tmp_path):
+    card = _refute_card(tmp_path)
+    monkeypatch.setattr(
+        loop, "_bump_direction_in_text",
+        lambda text, direction, maxn: (text + "\n# bumped\n", 1, False, True))
+    monkeypatch.setitem(sys.modules, "yaml", _BoomYaml)
+    declared = {"c1": {"direction": "native-kernel", "level": "P2",
+                       "variant": "v1"}}
+    recs = {"v1": [{"decision": "REJECTED_NO_GAIN"}]}
+    return card, declared, recs
+
+
+def test_bump_direction_refutes_failclosed_on(monkeypatch, tmp_path, capsys):
+    card, declared, recs = _install_refute(monkeypatch, tmp_path)
+    _fc_on(monkeypatch)
+    assert loop._bump_direction_refutes(card, {}, declared, recs, ["v1"]) == []
+    err = capsys.readouterr().err
+    assert "[FAILCLOSED]" in err and "回写校验失败" in err
+
+
+def test_bump_direction_refutes_legacy_off(monkeypatch, tmp_path, capsys):
+    card, declared, recs = _install_refute(monkeypatch, tmp_path)
+    _fc_off(monkeypatch)
+    assert loop._bump_direction_refutes(card, {}, declared, recs, ["v1"]) == []
+    assert "[FAILCLOSED]" not in capsys.readouterr().err
+
+
+# ══════════════════════════════════════════════════════════════════
+# #38 perf_targets._leb_bw_from_ledger：loop.db_dir 取不到 → 开关开告警
+# #40 perf_targets._ledger_best_us：同上（账本 best 缺失）
+#    （分母/返回值语义不变：仍退回卡内 runs/loop）
+# ══════════════════════════════════════════════════════════════════
+
+def _no_loop_import(monkeypatch):
+    """让函数内 `import loop` 抛 ImportError（None in sys.modules）。"""
+    monkeypatch.setitem(sys.modules, "loop", None)
+
+
+def test_leb_bw_from_ledger_failclosed_on(monkeypatch, tmp_path, capsys):
+    card = tmp_path / "op-fixture"
+    card.mkdir()
+    _no_loop_import(monkeypatch)
+    _fc_on(monkeypatch)
+    assert pt._leb_bw_from_ledger(card, {"bytes_denominator_mb": 4.0}) == (None, "")
+    err = capsys.readouterr().err
+    assert "[FAILCLOSED]" in err and "loop.db_dir" in err
+
+
+def test_leb_bw_from_ledger_legacy_off(monkeypatch, tmp_path, capsys):
+    card = tmp_path / "op-fixture"
+    card.mkdir()
+    _no_loop_import(monkeypatch)
+    _fc_off(monkeypatch)
+    assert pt._leb_bw_from_ledger(card, {"bytes_denominator_mb": 4.0}) == (None, "")
+    assert "[FAILCLOSED]" not in capsys.readouterr().err
+
+
+def test_ledger_best_us_failclosed_on(monkeypatch, tmp_path, capsys):
+    card = tmp_path / "op-fixture"
+    card.mkdir()
+    _no_loop_import(monkeypatch)
+    _fc_on(monkeypatch)
+    assert pt._ledger_best_us(card) is None
+    err = capsys.readouterr().err
+    assert "[FAILCLOSED]" in err and "loop.db_dir" in err
+
+
+def test_ledger_best_us_legacy_off(monkeypatch, tmp_path, capsys):
+    card = tmp_path / "op-fixture"
+    card.mkdir()
+    _no_loop_import(monkeypatch)
+    _fc_off(monkeypatch)
+    assert pt._ledger_best_us(card) is None
+    assert "[FAILCLOSED]" not in capsys.readouterr().err
+
+
+# ══════════════════════════════════════════════════════════════════
+# #43 perf_targets.gate：achieved_tf 账本同步失败 → 开关开告警
+#    （判据/返回值语义不变：仍用旧 achieved_tf）
+# ══════════════════════════════════════════════════════════════════
+
+def _install_gate_boom(monkeypatch, tmp_path):
+    monkeypatch.setattr(
+        pt, "sync_achieved_from_ledger",
+        lambda card: (_ for _ in ()).throw(RuntimeError("sync boom")))
+    ev = {"verdict": "unknown"}
+    monkeypatch.setattr(pt, "evaluate", lambda card: ev)
+    monkeypatch.setattr(pt, "brief", lambda e: "brief")
+    return ev
+
+
+def test_gate_sync_failclosed_on(monkeypatch, tmp_path, capsys):
+    ev = _install_gate_boom(monkeypatch, tmp_path)
+    _fc_on(monkeypatch)
+    blocked, reason, out = pt.gate(tmp_path)
+    assert (blocked, reason) == (False, "brief") and out is ev
+    err = capsys.readouterr().err
+    assert "[FAILCLOSED]" in err and "achieved_tf" in err
+
+
+def test_gate_sync_legacy_off(monkeypatch, tmp_path, capsys):
+    ev = _install_gate_boom(monkeypatch, tmp_path)
+    _fc_off(monkeypatch)
+    blocked, reason, out = pt.gate(tmp_path)
+    assert (blocked, reason) == (False, "brief") and out is ev
     assert "[FAILCLOSED]" not in capsys.readouterr().err

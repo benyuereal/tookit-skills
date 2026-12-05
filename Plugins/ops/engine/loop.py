@@ -1842,6 +1842,20 @@ def _bump_direction_in_text(text: str, direction: str, max_refutes: int) -> tupl
     return "".join(lines), new_n, sealed, True
 
 
+#: C 类静默吞错的 fail-closed 开关（P2-C，2026-12-06）。默认关 = 旧行为；
+#: `OPS_FAILCLOSED=1/true/yes/on` 时把「静默吞错」变成 stderr 显式告警（必要时拒/记问题）。
+FAILCLOSED_ENV = "OPS_FAILCLOSED"
+
+
+def _failclosed_warn(where: str, why: str) -> bool:
+    """开关开 → stderr 显式告警并返回 True；默认关 → 静默返回 False（旧行为）。"""
+    if str(os.environ.get(FAILCLOSED_ENV) or "").strip().lower() not in (
+            "1", "true", "yes", "on"):
+        return False
+    print("[FAILCLOSED] %s: %s" % (where, why), file=sys.stderr)
+    return True
+
+
 def _bump_direction_refutes(card, cands, declared, recs_by_tag, tags) -> list:
     """把本轮**确证证伪**的候选方向回写入 `<卡>/candidates.yaml`（每 tag 一次）。
 
@@ -1930,7 +1944,14 @@ def _bump_direction_refutes(card, cands, declared, recs_by_tag, tags) -> list:
                      for x in (new_doc.get("directions") or []) if isinstance(x, dict)}
             if new_n.get(direction) != old_n.get(direction, 0) + 1:
                 continue
-        except Exception:                                # noqa: BLE001
+        except Exception as e:                           # noqa: BLE001
+            # ★ C 类 #26（P2-C）：yaml 重解析/增量校验失败 → 原来静默跳过该
+            #   方向回写（记账可能没生效）。开关开时显式告警；回写语义不变。
+            _failclosed_warn(
+                "loop._bump_direction_refutes",
+                "方向 %r 回写校验失败（%s: %s）—— 跳过该方向回写，"
+                "本次方向预算记账可能没生效"
+                % (direction, type(e).__name__, e))
             continue
         text = new_text
         bumped[direction] = (n, sealed)

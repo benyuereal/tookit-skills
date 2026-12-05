@@ -78,12 +78,30 @@ gap/headroom  = achievable_tf / achieved_tf
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))   # Plugins/ops
 sys.path.insert(0, str(Path(__file__).resolve().parent))       # engine/
 from _loader import load_module as _load_module  # noqa: E402
+
+#: C 类静默吞错的 fail-closed 开关（P2-C，2026-12-06）。默认关 = 旧行为；
+#: `OPS_FAILCLOSED=1/true/yes/on` 时把「静默吞错」变成 stderr 显式告警（必要时拒/记问题）。
+FAILCLOSED_ENV = "OPS_FAILCLOSED"
+
+
+def _failclosed_warn(where: str, why: str) -> bool:
+    """开关开 → stderr 显式告警并返回 True；默认关 → 静默返回 False（旧行为）。
+
+    这里只做可见性：perf_targets 的分母/判据直接决定 stop 门，改返回值会动
+    判停语义（P2-C 明确禁止）—— 所以 C 类 #38/#40/#43 只告警、不改判据。
+    """
+    if str(os.environ.get(FAILCLOSED_ENV) or "").strip().lower() not in (
+            "1", "true", "yes", "on"):
+        return False
+    print("[FAILCLOSED] %s: %s" % (where, why), file=sys.stderr)
+    return True
 
 #: 四个目标的规范名（顺序 = 首屏显示顺序 = 报告表顺序）。
 TARGET_KEYS = ("bw_util", "compute_util", "achieved_ratio", "latency_tail")
@@ -264,8 +282,13 @@ def _leb_bw_from_ledger(card: Path, roof: dict) -> tuple:
     try:
         import loop as _loop                           # 复用 db_dir 的单点定义
         cands.append(Path(str(_loop.db_dir(card))))
-    except Exception:                                  # noqa: BLE001
-        pass
+    except Exception as e:                             # noqa: BLE001
+        # ★ C 类 #38（P2-C）：loop.db_dir 拿不到 → 账本目录候选缺失（分母少
+        #   一条账本来源）。开关开时显式告警；仍按旧布局退回卡内 runs/loop。
+        _failclosed_warn(
+            "perf_targets._leb_bw_from_ledger",
+            "账本路径无法从 loop.db_dir 取得（%s: %s）—— 分母少一条账本来源，"
+            "退回卡内 runs/loop" % (type(e).__name__, e))
     cands.append(card / "runs" / "loop")
     best = None
     for d in cands:
@@ -400,8 +423,13 @@ def _ledger_best_us(card):
     try:
         import loop as _loop
         cands.append(Path(str(_loop.db_dir(card))))
-    except Exception:                                  # noqa: BLE001
-        pass
+    except Exception as e:                             # noqa: BLE001
+        # ★ C 类 #40（P2-C）：同 #38，账本 best 缺失。开关开时显式告警；
+        #   仍退回卡内 runs/loop，返回值语义不变。
+        _failclosed_warn(
+            "perf_targets._ledger_best_us",
+            "账本路径无法从 loop.db_dir 取得（%s: %s）—— 账本 best 可能缺失，"
+            "退回卡内 runs/loop" % (type(e).__name__, e))
     cands.append(card / "runs" / "loop")
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -1605,8 +1633,13 @@ def gate(card) -> tuple:
             print("[roofline] achieved_tf 同步：%s → %s（账本 %s/%s）"
                   % (_sync.get("old_tf"), _sync.get("new_tf"),
                      _sync.get("tag"), _sync.get("ledger_ms")))
-    except Exception:                                    # noqa: BLE001
-        pass
+    except Exception as e:                               # noqa: BLE001
+        # ★ C 类 #43（P2-C）：achieved_tf 从账本同步失败 → 原来静默仍用旧值
+        #   放行（数字口径可能过期）。开关开时显式告警；判据照旧用旧值。
+        _failclosed_warn(
+            "perf_targets.gate",
+            "achieved_tf 账本同步失败（%s: %s）—— 仍按旧 achieved_tf 判据，"
+            "数字口径可能过期" % (type(e).__name__, e))
     """**收工门**：`(blocked, reason, ev)`。
 
     blocked=True ⇒ **不许 stop**，reason 已写成能给 agent 看的一句话

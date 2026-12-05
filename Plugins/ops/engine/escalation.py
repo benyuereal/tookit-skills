@@ -70,8 +70,26 @@ from __future__ import annotations
 # ══════════════════════════════════════════════════════════════════
 
 import json
+import os
 import sys
 from pathlib import Path
+
+#: C 类静默吞错的 fail-closed 开关（P2-C，2026-12-06）。默认关 = 旧行为；
+#: `OPS_FAILCLOSED=1/true/yes/on` 时把「静默吞错」变成 stderr 显式告警（必要时拒/记问题）。
+FAILCLOSED_ENV = "OPS_FAILCLOSED"
+
+
+def _failclosed_warn(where: str, why: str) -> bool:
+    """开关开 → stderr 显式告警并返回 True；默认关 → 静默返回 False（旧行为）。
+
+    这里只做可见性：escalation 的输出直接喂晋升/判停判据，改返回值会动判停
+    语义（P2-C 明确禁止）—— 所以 C 类 #7/#8 只告警、不改判据。
+    """
+    if str(os.environ.get(FAILCLOSED_ENV) or "").strip().lower() not in (
+            "1", "true", "yes", "on"):
+        return False
+    print("[FAILCLOSED] %s: %s" % (where, why), file=sys.stderr)
+    return True
 
 #: 优化层级（低层先做）。与 nextstep / loop 共用，**单点定义**。
 LEVEL_ORDER = ("P0", "P1", "P2", "P3", "P4")
@@ -702,8 +720,13 @@ def _utilization(roof: dict, card=None) -> dict:
             u = om.utilizations(roof)
             out["bw_util"] = _num(u.get("bw_util"))
             out["compute_util"] = _num(u.get("compute_util"))
-        except Exception:                                # noqa: BLE001
-            pass
+        except Exception as e:                           # noqa: BLE001
+            # ★ C 类 #7（P2-C）：utilizations() 失败 → 原来静默留空，升级判据
+            #   少一维。开关开时显式告警（不改返回值/不改判停语义）。
+            _failclosed_warn(
+                "escalation._utilization",
+                "opt_matrix.utilizations() 失败（%s: %s）—— 利用率字段留空，"
+                "升级判据少一维" % (type(e).__name__, e))
     for k in ("bandwidth_utilization", "bandwidth_util"):
         v = _num(roof.get(k))
         if v is not None:
@@ -795,8 +818,13 @@ def _bottleneck(card, doc=None, recs=None) -> dict:
             out["compute_ceiling"] = getattr(om, "_COMPUTE_CEILING", 0.75)
             hit, why = om.at_physical_ceiling(roof, m=m)
             out["ceiling"], out["ceiling_why"] = bool(hit), str(why or "")
-        except Exception:                                # noqa: BLE001
-            pass
+        except Exception as e:                           # noqa: BLE001
+            # ★ C 类 #8（P2-C）：物理天花板判定失败 → 原来静默按「未触顶」继续
+            #   （该停不停）。开关开时显式告警（不改判据/不改判停语义）。
+            _failclosed_warn(
+                "escalation._bottleneck",
+                "物理天花板判定失败（%s: %s）—— 按「未触顶」继续，升级判据可能漏停"
+                % (type(e).__name__, e))
 
     # ② 利用率（卡的实测 vs 目标）—— 达成率走 roofline_view（P1-D）
     u = _utilization(roof, card)

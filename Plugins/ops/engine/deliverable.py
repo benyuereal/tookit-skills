@@ -21,6 +21,19 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))       # engine/
 from _loader import REPO_ROOT, sibling  # noqa: E402
 
+#: C 类静默吞错的 fail-closed 开关（P2-C，2026-12-06）。默认关 = 旧行为；
+#: `OPS_FAILCLOSED=1/true/yes/on` 时把「静默吞错」变成 stderr 显式告警（必要时拒/记问题）。
+FAILCLOSED_ENV = "OPS_FAILCLOSED"
+
+
+def _failclosed_warn(where: str, why: str) -> bool:
+    """开关开 → stderr 显式告警并返回 True；默认关 → 静默返回 False（旧行为）。"""
+    if str(os.environ.get(FAILCLOSED_ENV) or "").strip().lower() not in (
+            "1", "true", "yes", "on"):
+        return False
+    print("[FAILCLOSED] %s: %s" % (where, why), file=sys.stderr)
+    return True
+
 
 def _card_mod():
     return sibling("card")
@@ -301,7 +314,15 @@ def _impl_from_variant_runner(card, variants):
         for _tag in sorted(set(variants)):
             try:
                 _fn = _get(_tag)
-            except Exception:                          # noqa: BLE001
+            except Exception as e:                     # noqa: BLE001
+                # ★ C 类 #6（P2-C）：反射取不到 runner → 原来静默跳过该变体。
+                #   交付语义不改（仍跳过 + 走调用方兜底），开关开时显式告警，
+                #   让「交付物 impl 退化成 _common.py:get_runner」可见。
+                _failclosed_warn(
+                    "deliverable._impl_from_variant_runner",
+                    "变体 %r 的 runner 反射失败（%s: %s）—— 跳过该变体，"
+                    "交付物 impl 可能退回 _common.py 兜底"
+                    % (_tag, type(e).__name__, e))
                 continue
             _code = getattr(_fn, "__code__", None)
             if _code is None:
@@ -331,7 +352,12 @@ def _impl_from_variant_runner(card, variants):
                     _of = getattr(_oc, "co_filename", None) if _oc else None
                     if _of and Path(_of).resolve() == Path(_vf).resolve():
                         return Path(_vf), _n
-    except Exception:                                  # noqa: BLE001
+    except Exception as e:                             # noqa: BLE001
+        # 可恢复：整体反解失败 → 保持旧兜底返回值，只显式告警（不改交付语义）。
+        _failclosed_warn(
+            "deliverable._impl_from_variant_runner",
+            "实现反解整体失败（%s: %s）—— 交付物 impl 退回 _common.py 兜底"
+            % (type(e).__name__, e))
         return None, None
     return None, None
 
