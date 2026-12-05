@@ -1899,6 +1899,15 @@ def _bump_direction_refutes(card, cands, declared, recs_by_tag, tags) -> list:
             continue                     # baseline/performance 等不计方向预算
         if direction in bumped:
             continue                     # 同一方向本轮只 +1（多 shape 不重复计）
+        # ★ 2026-12-05：**结构性走偏**（整层换库/dense-N×/多趟 HBM/1.5x 硬上限）
+        #   不能用来封"分段替换"方向 —— attempt-52 实测：整层 dense 版 1.53x/1.57x
+        #   被算成 native-kernel-segment 的 refute，直接把 gemm1 分段路线封死。
+        _reasons = " ".join(str(r.get("reason") or "") for r in recs)
+        _structural = any(k in _reasons for k in
+                          ("整层换库", "dense-N×", "多趟 HBM", "D2H",
+                           "1.5x 硬上限", "结构性走偏"))
+        if _structural and direction == "native-kernel-segment":
+            continue
         new_text, n, sealed, changed = _bump_direction_in_text(
             text, direction, MAX_DIRECTION_REFUTES)
         if not changed:
