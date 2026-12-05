@@ -597,6 +597,28 @@ class ImplContractError(ValueError):
     """交付物的 `impl` 字段不满足 `path:entry` 契约 —— fail-closed，不写交付物。"""
 
 
+def _harness_impl_base():
+    """harness 解析交付物 `impl` 的基准目录 —— 必须与 harness 的 cwd 一致。
+
+    harness `launch.py::enforce_accuracy` 的解析链（attempt-62 实测原文）：
+        rel 是绝对路径 → 直接用；
+        否则           → ipath = os.path.join(cwd, rel)，cwd = **臂的 attempt 根**
+
+    而 `loop.py run` 常被 agent 从**卡目录**调起（`python3 -I ../../engine/loop.py
+    -C . run ...`），于是原来写 cwd 相对的 `baselines/impl.py` 在 attempt 根下
+    解析不到 → `accuracy.ok=false`（attempt-62 真臂：整轮交付物判无效）。
+    这里按 harness 的语义取基准：臂内 `REPO_ROOT` 找不到 `.git`（`_loader`
+    回落到 `parents[3]` = `<attempt>/skill`），它的父目录就是 attempt 根；
+    仓内直接跑（无 harness）沿用 cwd，保住老的 `scripts/x.py` 写法。
+    """
+    try:
+        if not (Path(REPO_ROOT) / ".git").exists():
+            return Path(REPO_ROOT).parent.resolve()
+    except OSError:
+        pass
+    return Path.cwd().resolve()
+
+
 def _resolve_impl_file(card, rel):
     """把 impl 的路径部分解析成真实文件：绝对路径 > cwd > 卡根 > 仓库根。
 
@@ -828,12 +850,32 @@ def _verify_impl_contract(card, impl_str, variants):
             "impl 入口 %r 在 %s 里不存在（必须是真实定义的顶层函数/类属性；ast "
             "解析未找到 —— 写了不存在的函数名，复测方 import 时必炸）"
             % (entry, p))
-    # 写**可解析**的路径：cwd 下就写 cwd 相对（opbench 从工作目录解析），否则
-    # 用绝对路径（同机可解析）。绝不写一个从任何地方都解析不到的假路径。
-    try:
-        out_rel = str(p.relative_to(Path.cwd().resolve()))
-    except (ValueError, OSError):
+    # 写 **harness 可解析** 的路径（P1-C，2026-12-06 修）：
+    # attempt-62 实测交付物写的是 `baselines/impl-hip-gemm1.py`（相对卡根），
+    # 而 harness 按 **attempt 根**（cwd）解析 → 「impl 文件不存在」→ accuracy FAIL。
+    # 规则：优先相对 harness 基准（臂内 = attempt 根；仓内 = cwd）；相对化不了就
+    # 写绝对路径（harness 有 isabs 分支，同机可解析）。写之前**自证**按 harness
+    # 的方式能落地，否则 fail-closed —— 坏交付物比没有交付物更糟。
+    _hbase = _harness_impl_base()
+    _hkind = "attempt_root" if _hbase != Path.cwd().resolve() else "cwd"
+    out_rel = None
+    for _b in (_hbase, Path.cwd().resolve()):
+        try:
+            _cand_rel = p.relative_to(_b).as_posix()
+        except (ValueError, OSError):
+            continue
+        if (_b / _cand_rel).is_file():
+            out_rel = _cand_rel
+            _hkind = "attempt_root" if _b == _hbase else "cwd"
+            break
+    if out_rel is None:
         out_rel = str(p)
+        _hkind = "absolute"
+    _probe = Path(out_rel) if Path(out_rel).is_absolute() else (_hbase / out_rel)
+    if not _probe.is_file():
+        raise ImplContractError(
+            "impl 路径按 harness 语义解析不到：%r（harness 基准 %s，落点 %s 不存在）"
+            % (out_rel, _hbase, _probe))
     text = "%s:%s" % (out_rel, entry)
     if note:
         text += "  —  " + note
@@ -842,7 +884,7 @@ def _verify_impl_contract(card, impl_str, variants):
     except OSError:
         sha = None
     return text, {"path": out_rel, "entry": entry, "sha256": sha,
-                  "resolved": str(p)}
+                  "resolved": str(p), "path_base": _hkind}
 
 
 def write_bench_std(out_path, card, ab, variants, denominator=None, stamp=None,
@@ -1056,6 +1098,169 @@ def _keep_better(path, doc):
         det["upsert"]["note"] = ("同一 impl 下取最快；被丢弃的那次仍在 "
                                  "runs/loop/*.jsonl 里，可追溯")
     return kept
+
+# =====================================================================
+# 交付数字的「可 claim」判定（P1-C，2026-12-06）
+# =====================================================================
+# 背景（attempt-62 真臂实测）：`write_bench_std` 在**判定之前**就写盘
+# （"测到了就该留痕"），于是 REJECTED_ACCURACY 那版（max_abs=5.13 /
+# cosine=0.783，算错）的 0.2232/0.3837 ms 照样进了 results/bench_std.json；
+# agent 随后把实现回退，harness 精度门再跑**回退后的代码**是过的 →
+# 一份「数值正确 + 数字来自错实现」的交付物，下游拿它 claim 就是假账。
+# INCONCLUSIVE（脏分母熔断）同理：数字本身不可信。
+#
+# 铁律：**只有 ACCEPTED* 的实测数字才有资格留在可交付 bench_std 里**。
+# CALIBRATION_ONLY（校准基线）是真实数值，保留；但它不算收益主张。
+# 非 claim 的形状由 `finalize_bench_std` 从 shapes[] 撤下（全撤则把文件
+# 改名为 bench_std.rejected.json —— harness 只认 bench_std.json，数字不再可 claim）。
+
+#: 判定前缀 / 白名单：命中即「数字可 claim」
+_CLAIMABLE_DECISIONS = ("ACCEPTED", "CALIBRATION_ONLY")
+
+#: 非 claim 判定的原因（人读；测试按关键词断言）
+_NON_CLAIMABLE_WHY = {
+    "REJECTED_ACCURACY": ("精度门判定实现输出错误 —— 这次测的是算错的实现，"
+                          "数字不可 claim"),
+    "REJECTED_NO_GAIN": ("没有收益（显著更慢/无差异）—— 方向已被证伪，"
+                         "不产出可 claim 数字"),
+    "INCONCLUSIVE": "分母/噪声不可信（脏分母熔断等）—— 本轮不出结论",
+    "ERROR": "测量失败，没有可信数字",
+    "DIRECTION_REFUTED": "方向已被证伪，没有可 claim 数字",
+}
+
+
+def is_claimable_decision(decision):
+    """判定 → (可 claim?, 原因)。见本节背景：非 ACCEPTED 一律不可 claim。"""
+    d = str(decision or "").strip()
+    if not d:
+        return False, "没有判定（无法证明这数是 ACCEPTED 的实测）"
+    if d.startswith("ACCEPTED") or d in _CLAIMABLE_DECISIONS:
+        return True, ""
+    if d in _NON_CLAIMABLE_WHY:
+        return False, _NON_CLAIMABLE_WHY[d]
+    if d.startswith("invalid"):
+        return False, "交付/证据已判 %s —— 数字不可 claim" % d
+    return False, "非 ACCEPTED 判定（%s）—— 不可 claim" % d
+
+
+def _match_row_record(row, records):
+    """把 bench_std 的一档和本轮账本记录对上（按 median_ms 精确匹配）。
+
+    为什么按**数值**匹配而不是名字：bench_std 的 uuid 可能是题面映射后的名字
+    （`--bench-uuid-map`），而账本记录里是卡内 shape 名，两套名字不一致；
+    但两边数字来自同一次 ab 输出 → 逐位相等，匹配可靠。
+    """
+    try:
+        ms = float(row.get("median_ms"))
+    except (TypeError, ValueError):
+        return None
+    best = None
+    for r in records or []:
+        if not isinstance(r, dict) or r.get("cand_ms") is None:
+            continue
+        try:
+            cms = float(r["cand_ms"])
+        except (TypeError, ValueError):
+            continue
+        if ms == cms or abs(ms - cms) <= 1e-12 * max(1.0, abs(ms)):
+            # 同值时优先 shape 名也对得上的那条（同值的不同档不会互相顶替）
+            if best is None or str(r.get("shape") or "") == str(row.get("uuid") or ""):
+                best = r
+                if str(r.get("shape") or "") == str(row.get("uuid") or ""):
+                    break
+    return best
+
+
+def finalize_bench_std(out_path, records=None):
+    """按**最终判定**给交付物对账：非 ACCEPTED 的形状撤下（P1-C）。
+
+    参数：
+      out_path —— `write_bench_std` 写出的路径（相对路径按 cwd 解析，同写入）
+      records  —— 本轮账本记录 list（含 cand_ms / decision / shape）
+
+    行为：
+      · 只处理**能对上本轮记录**的档（按 median_ms 精确匹配）；对不上的是盘上
+        上一轮留下的（`_keep_better` 保住的），原样保留、记进 `unmatched`。
+      · 非 claim 档：从 `shapes[]` 撤下，原因写 `detail.non_claimable`（审计）；
+        逐档判定写 `detail.verdicts`。
+      · 全撤 → 文件改名 `bench_std.rejected.json`（harness 只认 bench_std.json，
+        数字不再可 claim，但审计留得住）。返回 removed=True。
+      · 一档都没撤 → 标 `claimable=True`（仅说明，不改数值/键名，schema 兼容）。
+
+    这是 `write_bench_std` 的**后置**环节：交付物写在判定之前（测到就留痕），
+    判定出来之后再收回不可 claim 的数字。见本节背景（attempt-62 假账）。
+    """
+    p = Path(str(out_path))
+    if not p.is_absolute():
+        p = Path.cwd() / p
+    res = {"path": str(p), "kept": [], "dropped": [], "unmatched": [],
+           "removed": False, "audit_path": None}
+    if not p.is_file():
+        res["missing"] = True
+        return res
+    try:
+        doc = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise ValueError("交付物读不了（%s）：%s" % (p, e))
+    if not isinstance(doc, dict) or not isinstance(doc.get("shapes"), list):
+        raise ValueError("交付物没有 shapes[]（%s）" % p)
+    recs = [r for r in (records or []) if isinstance(r, dict)]
+    kept, dropped, unmatched, verdicts = [], [], [], {}
+    for row in doc.get("shapes") or []:
+        uuid = str((row or {}).get("uuid") or "")
+        rec = _match_row_record(row or {}, recs)
+        if rec is None:
+            # 不是本轮测的数：保留（可能是上一轮 ACCEPTED 留下的交付物）
+            kept.append(row)
+            unmatched.append(uuid)
+            continue
+        decision = rec.get("decision")
+        ok, why = is_claimable_decision(decision)
+        verdicts[uuid] = {"decision": decision, "claimable": bool(ok),
+                          "why": why}
+        if ok:
+            kept.append(row)
+        else:
+            dropped.append({"uuid": uuid,
+                            "median_ms": (row or {}).get("median_ms"),
+                            "decision": decision, "why": why})
+    res["kept"] = [str((r or {}).get("uuid") or "") for r in kept]
+    res["dropped"] = dropped
+    res["unmatched"] = unmatched
+    if not dropped:
+        # 全是可 claim 的（或对不上账的旧档）：只补说明，不动任何数值
+        doc["claimable"] = True
+        det = doc.setdefault("detail", {})
+        det["claim_policy"] = ("只有 ACCEPTED*/CALIBRATION_ONLY 的实测数字可 claim"
+                               "（P1-C）")
+        if verdicts:
+            det["verdicts"] = verdicts
+        p.write_text(json.dumps(doc, ensure_ascii=False, indent=2), encoding="utf-8")
+        return res
+    # 有非 claim 档：从 shapes[] 撤下并留审计
+    doc["shapes"] = kept
+    doc["claimable"] = False
+    det = doc.setdefault("detail", {})
+    det["claim_policy"] = ("只有 ACCEPTED*/CALIBRATION_ONLY 的实测数字可 claim"
+                           "（P1-C）")
+    det["non_claimable"] = dropped
+    if verdicts:
+        det["verdicts"] = verdicts
+    text = json.dumps(doc, ensure_ascii=False, indent=2)
+    if not kept:
+        # 没有可 claim 的形状：交付物改名（保留审计，harness 不再读数）
+        audit = p.with_name("bench_std.rejected.json")
+        audit.write_text(text, encoding="utf-8")
+        try:
+            p.unlink()
+        except OSError:
+            pass
+        res["removed"] = True
+        res["audit_path"] = str(audit)
+        return res
+    p.write_text(text, encoding="utf-8")
+    return res
+
 
 #: 变体名 → 候选 id 的反查（loop 里是 `_cid_of`，依赖 `_V2C` 缓存表）。
 #: 用注入而不是 import loop：loop 会反向加载本模块，import 就成环了。
