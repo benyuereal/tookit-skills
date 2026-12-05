@@ -171,7 +171,7 @@ candidates:
   status: pending
   priority: 1
   language: hip
-  change_scope: kernels/moe_ops.cpp 增加 gemm1（w1/w3 grouped GEMM + SwiGLU）HIP 原生 kernel：BM128/BN128/BK64，mfma_16x16x16 bf16，LDS 双缓冲 + 显式预取，K-major 读 LDS 以减少 LDS 延迟暴露
+  change_scope: kernels/moe_ops.cpp 增加 gemm1 HIP 原生 kernel：BM128/BN128/BK32 双缓冲、mfma_16x16x16（kPack=2 swizzle）、async copy（global_load_lds 直写 LDS）、K-major 读 LDS、SwiGLU epilogue；仅替换 gemm1 段，其余段保持冠军链
   means: 以 PMC 实测的 LDS 延迟暴露为靶（gemm1 SQ_WAIT_INST_LDS=2.93M、4.63 cyc/inst；真实驻留 2 CTA/CU、约束=LDS 不是 VGPR）。HIP 侧可控制流水（双缓冲/预取深度）与 LDS 读形态，Triton 表达不了（barrier/prefetch 方向 Triton 已证伪）。不改算法、不改访存流量。
   expect: -20%
   expect_basis: dense 等价物 B 预转置 -14%（p1-layout-pack 实测）+ 流水深度收益；gemm1 占整层 42.6%，-20% 约整层 -8%
@@ -182,6 +182,12 @@ candidates:
   precise_target_evidence: runs/*/loop/*.jsonl 里 tag=impl-hip-gemm1 的 cand_ms/base_ms
   skip_level_reason: "P0 swap-library 已 exhausted(refutes=2)：aiter/lightop/hipblaslt 均已证伪；P1/P2 结构方向也已封；卡声明 force_language=hip，P3 分段 HIP 是当前唯一可行路线"
   skip_level_evidence: "runs/loop/20261202.jsonl"
+  cost_account:
+    saves: gemm1 占整层约 42.6%（105us）；LDS wait 4.53 cyc/条，async copy 双缓冲隐藏等待，预期 gemm1 段 -20%~-33%（105→70-84us），整层 -8%~-13%
+    adds: HIP 侧要自己搬 global→LDS 并做双缓冲；VGPR 暂存会涨到 1 CTA/CU（attempt-52 实证 160us 比 Triton 99us 慢），必须 async copy + ≤64 VGPR/32KB LDS
+    fits: HIP 可表达 Triton 表达不了的 async copy/流水（Triton barrier/prefetch 方向已证伪）
+    verdict: net_positive
+    basis: gemm1 105us/42.6% + SQ_WAIT_INST_LDS 4.53 cyc/条；VGPR 暂存版已证伪，async copy 版尚未验证
 - id: impl-hip-native
   variant: impl-hip-native
   status: pending
