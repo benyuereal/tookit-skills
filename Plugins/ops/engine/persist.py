@@ -470,6 +470,99 @@ def _step_receipts(ctx: dict) -> dict:
             "total": len(existing | set(added))}
 
 
+# ─────────────────── 沉淀回写（2026-12-05）：闭环的最后一段
+#
+# ## 断点
+#
+# `_step_knowledge` 只回写 `knowledge/best_known.json` **一个文件**（见本文件
+# 顶部回写表第 3 行）。而 agent 的机制沉淀落在别处：
+#   · `kernels/COMPILE-FAQ.md` —— ISA 语义 / 编译坑（attempt-52 的
+#     「mmac 算的是 C = A @ Bᵀ、B 不需转置」本该写这里）
+#   · `knowledge/` 下其它 md —— 资源约束、已证伪假设
+# 这些**不在白名单里**，persist 结束就随 attempt 目录一起沉没。
+# 实测 attempt-52：`written.knowledge = false`，副本与主仓库的 COMPILE-FAQ
+# md5 相同（都没被更新过），brief 的 md5 不同（brief 由 _step_brief 重新生成）。
+#
+# ## 铁律：只回写「本轮新增/改动」的文档，不许整目录覆盖
+#
+# 覆盖式回写会把手工维护的内容冲掉（brief 就是引擎生成 + 人工段落混排的）。
+# 判据三条：
+#   ① 只认文档类后缀（.md/.txt）—— .hip/.cpp/.so 是交付物，不回写
+#   ② 只回写 attempt 里**比仓库新**的文件（mtime 比较）
+#   ③ 同名但内容不同且 attempt 更旧 ⇒ 跳过并记 skipped，不覆盖
+#
+# ## 为什么不用「整目录 diff 合并」
+#
+# 文档是人工可读文本，机器合并会破坏结构。宁可少回写，不可回写坏。
+#: 沉淀回写的目录（相对卡根）。
+SEDIMENT_DIRS = ("knowledge", "kernels")
+#: 只认这些后缀 —— 实现源码与编译产物不是沉淀。
+SEDIMENT_SUFFIXES = (".md", ".txt")
+
+
+def _step_sediment(ctx: dict) -> dict:
+    """把 attempt 里新增/更新的机制沉淀文档回写仓库卡。
+
+    返回 {"status", "wrote": [相对路径...], "skipped": [...]}。
+    """
+    src_card = ctx["attempt_card"]
+    tgt_card = ctx["card_dir"]
+    wrote, skipped = [], []
+
+    for d in SEDIMENT_DIRS:
+        sbase = src_card / d
+        tbase = tgt_card / d
+        if not sbase.is_dir():
+            continue
+        for src in sorted(sbase.rglob("*")):
+            try:
+                if not src.is_file():
+                    continue
+            except OSError:
+                continue
+            if src.suffix.lower() not in SEDIMENT_SUFFIXES:
+                continue                      # .hip/.cpp/.so 是交付物
+            rel = src.relative_to(src_card)
+            tgt = tgt_card / rel
+            try:
+                s_bytes = src.read_bytes()
+                s_mtime = src.stat().st_mtime
+            except OSError as e:
+                skipped.append({"what": str(rel), "reason": "读 attempt 失败：%s" % e})
+                continue
+            if tgt.is_file():
+                try:
+                    t_bytes = tgt.read_bytes()
+                    t_mtime = tgt.stat().st_mtime
+                except OSError as e:
+                    skipped.append({"what": str(rel), "reason": "读仓库失败：%s" % e})
+                    continue
+                if t_bytes == s_bytes:
+                    continue                  # 一致，无需写
+                if s_mtime <= t_mtime:
+                    # attempt 更旧 ⇒ 仓库那份是后来改的，不许拿旧的盖它
+                    skipped.append({
+                        "what": str(rel),
+                        "reason": "attempt 版本不晚于仓库（仓库那份更新，拒绝覆盖）"})
+                    continue
+            if ctx.get("dry_run"):
+                wrote.append(str(rel))
+                continue
+            try:
+                tgt.parent.mkdir(parents=True, exist_ok=True)
+                _write_bytes(tgt, s_bytes)
+                wrote.append(str(rel))
+            except (OSError, PersistError) as e:
+                skipped.append({"what": str(rel), "reason": "写仓库失败：%s" % e})
+
+    for it in skipped:
+        ctx["skipped"].append({"what": "sediment", "reason": "%s：%s"
+                               % (it["what"], it["reason"])})
+    return {"status": "ok" if wrote else "no-op",
+            "wrote": wrote, "skipped": skipped,
+            "count": len(wrote)}
+
+
 def _step_knowledge(ctx: dict) -> dict:
     """knowledge：**只在 attempt 的 `updated` 严格更新时**才覆盖仓库那份。"""
     src = ctx["attempt_card"] / KNOWLEDGE_REL / "best_known.json"
@@ -2726,6 +2819,9 @@ def persist_attempt(attempt_dir, card_name, *, dry_run=False, repo_root=None) ->
                     ("candidates_merge", _step_candidates_merge),
                     ("receipts", _step_receipts),
                      ("knowledge", _step_knowledge),
+                     # 机制沉淀文档回写（COMPILE-FAQ.md 等）：必须排在 brief 之前 ——
+                     # brief 派生自刚写回的账本/知识/沉淀。
+                     ("sediment", _step_sediment),
                      ("base", _step_base),
                      # ★ ACCEPTED（非冠军）实现也要记住：冠军管线只管 base，
                      #   实测 attempt-22 的 impl-kpack（-4.1%）就是这样丢的。
