@@ -895,6 +895,47 @@ def _is_p0_swap_cand(cand) -> bool:
                  or bool(str((cand or {}).get("library") or "").strip())))
 
 
+def _hip_delivered(card) -> bool:
+    """卡里是否已有**真 HIP 产物**（HIP 本体源或 impl-hip-native 有效记录）。
+
+    注意：lightop 换库适配器**不算**（attempt-36 教训：那会变成绕开 HIP 的捷径）。
+    """
+    card = Path(str(card))
+    try:
+        text = (card / "kernels" / "moe_ops.cpp").read_text(
+            encoding="utf-8", errors="replace")
+        if "TODO(agent)" not in text:
+            return True
+    except OSError:
+        pass
+    try:
+        for p in list((card / "kernels").glob("*.cpp")) + \
+                list((card / "kernels").glob("*.hip")):
+            try:
+                t = p.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            if "TODO(agent)" not in t and ("hip_" in t or "__global__" in t):
+                return True
+    except OSError:
+        pass
+    try:
+        for f in (card / "runs" / "loop").glob("*.jsonl"):
+            for ln in f.read_text(encoding="utf-8", errors="replace").splitlines():
+                if '"impl-hip-native"' not in ln:
+                    continue
+                try:
+                    r = __import__("json").loads(ln)
+                except ValueError:
+                    continue
+                _dec = str(r.get("decision") or "")
+                if _dec not in ("", "ERROR") and "BROKEN" not in _dec:
+                    return True
+    except OSError:
+        pass
+    return False
+
+
 def ctx_engine_path() -> str:
     """本引擎 loop.py 的绝对路径（快速公路命令要用，agent 复制即跑）。"""
     return str(Path(__file__).resolve().parent / "loop.py")
@@ -3552,6 +3593,49 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
                                        "moe_forward() → build → run。"
                                        "kernel 失败会被判 impl-broken（不消耗方向预算）；也可走 cuda→hip 迁移（/workspace/SkillHub/skills/cuda-to-hip）或 lightop 换库（P0 快速通道，见 kernels/README.md）"),
                           })
+
+    # ⑤' 强制 HIP（业主 2026-12-05，attempt-36 教训）：
+    #   required_language=hip 且还没有真 HIP 产物时，**不再派任何别的动作**
+    #   （含 lightop 换库、基线复测）—— 否则 agent 会挑最省事的那条（写个
+    #   换库适配器就算交差），HIP kernel 永远不写。
+    try:
+        _esc_mod = _load("escalation")
+        _rep_esc = (_esc_mod.escalation_report(card) or {}) if _esc_mod else {}
+    except Exception:                                    # noqa: BLE001
+        _rep_esc = {}
+    if (str(_rep_esc.get("required_language") or "") == "hip"
+            and not _hip_delivered(card)):
+        _fl = {
+            "variant": "impl-hip-native",
+            "kernel_file": "kernels/moe_ops.cpp",
+            "build": "bash kernels/build.sh",
+            "run": ("python3 -I %s -C . run impl-hip-native "
+                    "--base-impl impl-kpack" % ctx_engine_path()),
+            "note": ("强制 HIP：这轮**不许**用 lightop 换库/基线复测代替；"
+                     "先 derive→gen→填 compute→build→run。"
+                     "kernel 失败判 impl-broken（不耗方向预算），但必须有 HIP 源。"),
+        }
+        return mk("implement",
+                  "**强制 HIP**（硬标准，不是建议：E 条件命中 required_language=hip）。"
+                  "当前卡里没有真 HIP 产物（moe_ops.cpp 仍是 TODO 骨架，"
+                  "也没有 impl-hip-native 有效记录）—— "
+                  "这轮只接受 HIP 实现，lightop 换库适配器不算 HIP 交付。",
+                  "",
+                  upstream=[_rel(cid, "kernels/derive_hip_plan.py"),
+                            _rel(cid, "kernels/gen_hip_kernel.py")],
+                  downstream=[_rel(cid, "kernels/moe_ops.cpp"),
+                              _rel(cid, "kernels/libmoe_ops.so")],
+                  tag="impl-hip-native", variant="impl-hip-native",
+                  level="P3", language="hip", fast_lane=_fl,
+                  manual_steps=_manual(
+                      "① 推参数：`python3 -I kernels/derive_hip_plan.py --card .`",
+                      "② 生成框架：`python3 -I kernels/gen_hip_kernel.py --card . "
+                      "--out kernels/gen/moe_ops_gen.cpp`（compute 段 TODO）",
+                      "③ 填 compute：MMA/LDS/流水（参考 /workspace/hbird-gemm 与 "
+                      "/workspace/SkillHub/skills/kernel-hip-handbook）",
+                      "④ 编译：`bash kernels/build.sh`；注册/变体已预置",
+                      "⑤ 跑：`run impl-hip-native`（慢也算交付，先有 HIP 基线）"),
+                  spec={"escalation": _rep_esc, "fast_lane": _fl})
 
     # ================================================================ ④ implement
     todo = []

@@ -119,9 +119,11 @@ def _hip_artifact_state(card) -> dict:
     if not out["required"]:
         return out
     # 骨架文件
+    # ★ 2026-12-05 收紧（attempt-36 实测）：lightop 适配器**不算 HIP 交付** ——
+    #   它是另一条「换库」路线；agent 写了适配器（lightop 实测 0.529ms，3.3x 慢）
+    #   就被 Stop 闸放过，HIP kernel 一行没写。业主：「怎么还是没有写 hip」。
     stub_paths = [
         (card / "kernels" / "moe_ops.cpp", "TODO(agent)"),
-        (card / "baselines" / "impl_p0_lightop_moe_chain.py", "raise NotImplementedError"),
     ]
     for p, marker in stub_paths:
         try:
@@ -154,7 +156,10 @@ def _hip_artifact_state(card) -> dict:
                     r = json.loads(ln)
                 except ValueError:
                     continue
-                if str(r.get("decision") or "") not in ("", "ERROR"):
+                _dec = str(r.get("decision") or "")
+                # ★ IMPL_BROKEN 不是交付（attempt-33 的 impl-hip-native 记录就是
+                # IMPL_BROKEN，却被当成交付 → 强制门失效）
+                if _dec not in ("", "ERROR") and "BROKEN" not in _dec:
                     out["delivered"].append("ledger:impl-hip-native")
                     break
     except OSError:
@@ -176,9 +181,9 @@ def _hip_gate_reason(card) -> str:
         _href("改 HIP kernel", "把 `kernels/moe_ops.cpp` 的 TODO 换成计算逻辑"
               "（可先用 `kernels/derive_hip_plan.py` 推参数、"
               "`kernels/gen_hip_kernel.py` 生成框架）"),
-        _href("换库适配器", "把 `baselines/impl_p0_lightop_moe_chain.py` 的"
-              " NotImplementedError 换成调 lightop API"),
         _href("CUDA→HIP 移植", "按 /workspace/SkillHub/skills/cuda-to-hip 迁移一个 CUDA kernel"),
+        _href("注", "lightop 换库**不算 HIP 交付**（那是另一条路线，单独记录）；"
+              "本门只认 HIP 本体源或 impl-hip-native 有效记录"),
         _href("跑通记录", "`run impl-hip-native` 产出非 ERROR 记录（慢也算，先有基线）"),
         "",
         "判据来源：engine `escalation_report(card).required_language == 'hip'`。",

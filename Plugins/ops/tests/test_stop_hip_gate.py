@@ -64,7 +64,7 @@ def test_blocks_when_only_stubs(tmp_path):
     why = H._hip_gate_reason(card)
     assert "强制 HIP" in why, why
     # reason 必须给出可执行路径
-    assert "moe_ops.cpp" in why and "lightop" in why and "cuda-to-hip" in why, why
+    assert "moe_ops.cpp" in why and "cuda-to-hip" in why, why
 
 
 def test_passes_when_hip_source_implemented(tmp_path):
@@ -75,9 +75,19 @@ def test_passes_when_hip_source_implemented(tmp_path):
     assert H._hip_gate_reason(card) == ""
 
 
-def test_passes_when_lightop_adapter_implemented(tmp_path):
+def test_lightop_adapter_does_not_count_as_hip(tmp_path):
+    """attempt-36 教训：lightop 换库适配器写好了 ≠ HIP 交付，仍要拦。"""
     card = _mk(tmp_path, lightop="def moe_layer(*a, **k):\n    return None\n")
-    assert H._hip_gate_reason(card) == ""
+    why = H._hip_gate_reason(card)
+    assert "强制 HIP" in why, why
+
+
+def test_impl_broken_record_does_not_count(tmp_path):
+    """IMPL_BROKEN 是「没写成」，不是交付（attempt-33 的 impl-hip-native 记录）。"""
+    card = _mk(tmp_path, ledger=[{"tag": "impl-hip-native",
+                                  "decision": "IMPL_BROKEN"}])
+    why = H._hip_gate_reason(card)
+    assert "强制 HIP" in why, why
 
 
 def test_passes_with_ledger_record(tmp_path):
