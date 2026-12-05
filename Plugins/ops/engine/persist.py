@@ -1561,6 +1561,20 @@ def _render_faststart(ctx: dict) -> str:
                 ("要求语言 `%s`" % lang) if lang else "")]
     except Exception:                                    # noqa: BLE001
         pass
+    # 优化策略（按 baseline 分情况：CUDA/hipBLAS/native 不强制换语言）
+    try:
+        import importlib.util as _ilu_s
+        _sp = _ilu_s.spec_from_file_location(
+            "_faststart_strategy", str(eng / "strategy.py"))
+        _st = _ilu_s.module_from_spec(_sp)
+        _sp.loader.exec_module(_st)
+        _d = _st.detect(ctx["card_dir"])
+        lines += ["", "**优化策略**：%s（baseline 后端=%s，%s）—— %s"
+                  % (_d.get("strategy"), _d.get("backend"),
+                     "util=%s" % ((_d.get("performance") or {}).get("util")),
+                     _d.get("why") or "")]
+    except Exception:                                    # noqa: BLE001
+        pass
     lines += ["", "**不许**：① 重跑已测过的基线（账本里有）；② 用 lightop 换库/基线复测"
               "代替 HIP；③ 通读 docs/judgment / 引擎源码（本简报已汇总）；"
               "④ 自己写 /tmp 脚本代替引擎工具。"]

@@ -3656,7 +3656,18 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
         _rep_esc = (_esc_mod.escalation_report(card) or {}) if _esc_mod else {}
     except Exception:                                    # noqa: BLE001
         _rep_esc = {}
-    if (str(_rep_esc.get("required_language") or "") == "hip"
+    _strategy = "auto"
+    try:
+        import importlib.util as _ilu_s
+        _sp = _ilu_s.spec_from_file_location(
+            "_ns_strategy", str(Path(__file__).resolve().parent / "strategy.py"))
+        _st = _ilu_s.module_from_spec(_sp)
+        _sp.loader.exec_module(_st)
+        _strategy = str((_st.detect(card) or {}).get("strategy") or "auto")
+    except Exception:                                    # noqa: BLE001
+        _strategy = "auto"
+    if (_strategy == "hip-rewrite"
+            and str(_rep_esc.get("required_language") or "") == "hip"
             and not _hip_delivered(card)):
         _sc = _hip_scaffold(card)
         _fl = {

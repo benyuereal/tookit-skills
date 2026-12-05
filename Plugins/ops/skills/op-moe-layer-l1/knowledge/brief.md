@@ -3,10 +3,18 @@
 <!-- auto:begin faststart -->
 ## ⚡ 本轮第一件事（自动生成：照做，不要先通读其它文档）
 
-- 任务类型：`implement` · tag=`p1-fusion-boundary`
-- 为什么：候选 'p1-fusion-boundary' 已登记但变体 'auto-p1-fusion-boundary' 不可用 —— 这是唯一必须你来做的步骤：把它实现出来并登记进 _common.VARIANTS，之后 loop.py 接管度量与判定
+- 任务类型：`implement` · tag=`impl-hip-native`
+- 为什么：**强制 HIP**（硬标准，不是建议：E 条件命中 required_language=hip）。当前卡里没有真 HIP 产物（moe_ops.cpp 仍是 TODO 骨架，也没有 impl-hip-native 有效记录）—— 这轮只接受 HIP 实现，lightop 换库适配器不算 HIP 交付。
 
-**硬约束**：最低可做层 `P0`；要求语言 `triton`
+**快速公路**（变体/候选已预置，只需实现 kernel 体）：
+- 实现文件：`kernels/moe_ops.cpp`
+- 编译：`bash kernels/build.sh`
+- 跑：`python3 -I /workspace/tookit-skills/Plugins/ops/engine/loop.py -C . run impl-hip-native`
+- 说明：强制 HIP：这轮**不许**用 lightop 换库/基线复测代替；先 derive→gen→填 compute→build→run。交付门槛 ≤1.5x base；朴素 per-token 版只算冒烟。以 baselines/kernels.py 现实现为结构参照 1:1 移植后再优化。
+
+**硬约束**：最低可做层 `P0`；要求语言 `hip`
+
+**优化策略**：hip-rewrite（baseline 后端=triton，util=0.419）—— Triton 实现有结构性天花板：分段替换/重写为 HIP（先小段后 GEMM），并按 ISA/PMC 迭代
 
 **不许**：① 重跑已测过的基线（账本里有）；② 用 lightop 换库/基线复测代替 HIP；③ 通读 docs/judgment / 引擎源码（本简报已汇总）；④ 自己写 /tmp 脚本代替引擎工具。
 <!-- auto:end faststart -->

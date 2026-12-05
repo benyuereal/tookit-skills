@@ -1676,6 +1676,13 @@ def asm_needed(card) -> tuple:
                   % hit[0])
 
 
+def _lang_rank_safe(lang) -> int:
+    try:
+        return lang_rank(normalize_language(lang))
+    except Exception:                                    # noqa: BLE001
+        return -1
+
+
 def required_language(card, level: str = "") -> tuple:
     """对外入口：先算**理想档位**，再按本机可用性校正。
 
@@ -1690,6 +1697,36 @@ def required_language(card, level: str = "") -> tuple:
     # 「整卡证据」（E2/E3/E7），不是只看当前路由层；需要层上下文的调用方
     # （gate_problems / escalation_report / next）都会显式传 level。
     lang, why = _required_language_ideal(card, level)
+    # ★ 2026-12-05：卡可声明 `defaults.force_language`（业主强制路线）。
+    #   一旦声明就**粘性生效**：不因后来某轮 REJECTED_NO_GAIN 把语言要求打回 triton
+    #   （attempt-38 后实测：一次朴素 HIP 失败让要求回退 triton，强制门失效）。
+    try:
+        _doc = _load_candidates(card) or {}
+        _forced = str((_doc.get("defaults") or {}).get("force_language") or "").strip()
+    except Exception:                                    # noqa: BLE001
+        _forced = ""
+    if _forced and _lang_rank_safe(_forced) > _lang_rank_safe(lang):
+        lang, why = _forced, (why + "；卡声明 force_language=%s（业主强制路线）" % _forced)
+    # ★ 2026-12-05：按 baseline 分情况（业主：CUDA/hipBLAS/flash-mla 不重写 HIP）
+    try:
+        import importlib.util as _ilu
+        _sp = _ilu.spec_from_file_location("_esc_strategy",
+                                           str(Path(__file__).resolve().parent
+                                               / "strategy.py"))
+        _st = _ilu.module_from_spec(_sp)
+        _sp.loader.exec_module(_st)
+        _strat = _st.detect(card)
+    except Exception:                                    # noqa: BLE001
+        _strat = {"strategy": "auto", "backend": "unknown", "why": ""}
+    if _strat.get("strategy") in ("native-tune", "vendor-tune"):
+        return ("triton",
+                "策略=%s（baseline=%s）：不强制换语言 —— %s"
+                % (_strat.get("strategy"), _strat.get("backend"),
+                   _strat.get("why") or ""))
+    if _strat.get("strategy") == "port-then-optimize" and _lang_rank_safe(lang) < 3:
+        lang, why = "hip", (why + "；策略=port-then-optimize：hipify 后按原结构优化")
+    if _strat.get("strategy") == "hip-rewrite":
+        why = why + "；策略=hip-rewrite（baseline=Triton，结构性天花板）"
     real, note = _step_up_available(lang)
     if real != lang:
         return real, why + note
@@ -1921,7 +1958,8 @@ def gate_problems(card, tag: str) -> list:
     _kind = str((_routing.get("bottleneck") or {}).get("kind") or "unknown")
     _blocked = bool(_routing.get("blocked"))
     lv = level_of(cand)
-    _p0_swap = _is_p0_swap(cand)
+    _p0_swap = _is_p0_swap(cand) or (
+        str(cand.get("variant") or cand.get("id") or "") == "impl-hip-native")
     if req and lv and not _p0_swap and LEVEL_ORDER.index(lv) < LEVEL_ORDER.index(req):
         reasons = [r for r in escalation_reasons(card) if r.startswith(("E1", "E4"))]
         _why = "；".join(reasons[:2]) or str(_routing.get("reason") or "")
