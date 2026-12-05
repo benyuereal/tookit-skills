@@ -584,6 +584,62 @@ def _read_loop_gate(payload):
     return ALLOW, ""
 
 
+def _write_path_gate(payload):
+    """写 kernel 却写到**卡外目录** → 拦，并给正确绝对路径。
+
+    attempt-44 实测：cwd=attempt 根（不是卡目录），agent 写
+    `attempt-44/kernels/moe_ops.cpp`（成功但写错地方）→ 卡内 moe_ops.cpp 不动、
+    后续 build/run 全落空。路径里出现 `/kernels/*.cpp|hip|cu` 但不在
+    `.../skills/<卡>/` 下时拦；最多拦 3 次防死循环。
+    """
+    tool = payload.get("tool_name") or ""
+    if tool not in ("Write", "Edit", "NotebookEdit"):
+        return ALLOW, ""
+    ti = payload.get("tool_input") or {}
+    raw = str(ti.get("file_path") or "")
+    cwd = str(payload.get("cwd") or "")
+    if not raw or not cwd:
+        return ALLOW, ""
+    norm = raw.replace("\\", "/")
+    if "/kernels/" not in norm:
+        return ALLOW, ""
+    if not re.search(r"\.(cpp|hip|cu|cuh)$", norm):
+        return ALLOW, ""
+    if "/Plugins/ops/skills/" in norm:
+        return ALLOW, ""
+    skills = pathlib.Path(cwd) / "skill" / "Plugins" / "ops" / "skills"
+    if not skills.is_dir():
+        return ALLOW, ""
+    cards = [d.name for d in skills.iterdir()
+             if d.is_dir() and (d / "contract.yaml").is_file()]
+    if not cards:
+        return ALLOW, ""
+    card = "op-moe-layer-l1" if "op-moe-layer-l1" in cards else cards[0]
+    try:
+        p = pathlib.Path(raw)
+        if not p.is_absolute():
+            p = pathlib.Path(cwd) / raw
+    except (OSError, ValueError):
+        return ALLOW, ""
+    correct = skills / card / "kernels" / p.name
+    marker = pathlib.Path(cwd) / ".claude" / "ops_wpath_blocks"
+    try:
+        n = int(marker.read_text().strip() or "0") if marker.is_file() else 0
+    except (OSError, ValueError):
+        n = 0
+    if n >= 3:
+        return ALLOW, ""
+    try:
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(str(n + 1), encoding="utf-8")
+    except OSError:
+        return ALLOW, ""
+    return BLOCK, ("写 kernel 的路径不在卡内：%s\n"
+                   "正确路径是：%s\n"
+                   "（卡内 kernels 才参与 build.sh / run；写到卡外等于白写。"
+                   "最多提示 3 次）" % (raw, correct))
+
+
 def _masked_stderr_gate(payload):
     """一次性提示：`ls/cat/find… 2>/dev/null` 会把权限/不存在错误一起吞掉。
 
@@ -1035,6 +1091,11 @@ def main():
     if _wrc == BLOCK:
         print(_wwhy, file=sys.stderr)
         _emit_decision(_wwhy)
+        return BLOCK
+    _wprc, _wpwhy = _write_path_gate(payload)
+    if _wprc == BLOCK:
+        print(_wpwhy, file=sys.stderr)
+        _emit_decision(_wpwhy)
         return BLOCK
     _rrc, _rwhy = _read_loop_gate(payload)
     if _rrc == BLOCK:

@@ -1614,6 +1614,25 @@ def _apply_faststart(ctx: dict, target: Path) -> bool:
     return False
 
 
+def _step_roofline(ctx: dict) -> dict:
+    """把账本最快成绩同步进 roofline.achieved_tf（修「判据永远 short」）。
+
+    根因：perf_targets 分母读 roofline.achieved_tf，roofline 只在 derive 时写；
+    derive 需要 roofline_inputs.measured_us，而该输入没有任何调用点 →
+    账本里更快的成绩从未反映，gate 永远 short（真臂 attempt-28~43 同一句提示）。
+    """
+    import importlib.util as _ilu
+    eng = Path(__file__).resolve().parent
+    try:
+        spec = _ilu.spec_from_file_location("_persist_pt", str(eng / "perf_targets.py"))
+        pt = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(pt)
+        return pt.sync_achieved_from_ledger(ctx["card_dir"])
+    except Exception as e:                               # noqa: BLE001
+        ctx["warnings"].append("roofline 同步失败（不影响写回）：%s" % e)
+        return {"status": "error", "reason": str(e)}
+
+
 def _step_brief(ctx: dict) -> dict:
     """brief：用**卡里已有的数据**重新派生 `knowledge/brief.md` 的 auto 区。
 
@@ -2659,6 +2678,8 @@ def persist_attempt(attempt_dir, card_name, *, dry_run=False, repo_root=None) ->
 
     # ── ③ 五类产物逐个写回（每步失败显式记错，不静默跳过）
     for name, fn in (("ledger", _step_ledger),
+                     # roofline 的 achieved_tf 要跟着账本走（否则 perf gate 永远 short）
+                     ("roofline", _step_roofline),
                      # 方向计数（证伪回写）在账本之后：它是账本决策的派生物。
                     ("direction_counts", _step_direction_counts),
                     # agent 新登记的候选/方向/证伪条目：只追加、按 id 去重

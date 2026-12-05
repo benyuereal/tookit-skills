@@ -22,7 +22,7 @@
  "waves": 5,
  "cu_count": 64,
  "cta_per_cu": 0.625,
- "achieved_tf": 89.67,
+ "achieved_tf": 102.49,
  "achievable_tf": 213.9,
  "gap": 2.39,
  "ceiling": {
@@ -33,7 +33,7 @@
   "grid_bound_basis": "cta_per_cu = ctas_block_dim / CU（block 维打包上界）；**不是 launch grid 上界** —— launch_ctas 已 ≥ CU，grid 不是短板",
   "grid_bound_tf": 133.7,
   "occupancy_bound_tf": 90.0,
-  "measured_tf": 89.67,
+  "measured_tf": 102.49,
   "residual_pct": -0.4,
   "upgrade_path": "降 VGPR（BLOCK_M 256→128 或降低每线程累加器数）以提高 CTA/CU 驻留 —— PMC 实测 residency_by_vgpr=1 是瓶颈，residency_by_lds=2 说明 LDS 不是",
   "note": "occupancy 上限来自「1 CTA/CU 时 ALU/MFMA 占空比约 42%%」这个**实测经验锚点**，不是从 cta_per_cu 算出来的；2 CTA/CU 档本形状**无实测** ⇒ 不发布上限、不线性外推。换 tile/换卡必须重测锚点",
@@ -212,5 +212,17 @@
   "model_limit": "只建模 行 padding + occupancy（1 CTA/CU 占空锚点）+ 真实 launch grid + 同形状可达算力地板；LDS bank conflict、非 MMA 指令发射/等待、DRAM 延迟与流水线填充、epilogue、sclk 档位、L2 复用均未建模（not_accounted，非 0）。口径：ctas/ctas_block_dim 是 M-block 维（=cdiv(nslot,BM)+E），真实 launch 是ctas_block_dim×n_n_tiles；padding_waste_64row(0.078) 是登记口径，padding_waste_block(0.156) 是 BM 块级真浪费（binding 用后者）。**占空锚点只有两个已知点**：1 CTA/CU → ~90 TF（opt 反推 + 实测验证）；2 CTA/CU → **unknown**（本形状无实测，不线性外推、不写「看起来 2 倍」）。反证：BK32/LDS32KB 变体（按 LDS 模型可驻 2）实测反而慢 2.2% ⇒ 只降 LDS 不够，occupancy 上限不能当精确预测。layer 的「tile 全平」若无 tile_sweep 实测则是结构性推断。不做绝对耗时预测；换形状/精度/卡/时钟必须重标 achievable_tf 与锚点。三轴 gaps 只用于排序（advisory），不是 bound 判据、不构成 early-stop；是否到顶由 op-gate 的两级天花板门另判（四个分母齐全才允许说）。"
  },
  "binding_evidence_corrected": "resident=2 CTA/CU（由 LDS 32768B 决定，不是 1）。原 layer_why 的「真因是 VGPR 占用 / 降 VGPR 抬驻留」不成立：80 VGPR 在 768-VGPR 模式下允许 4 CTA/CU，离上限很远。实测 89.67 TF 已贴当前结构 90 TF 上限，剩余差距在依赖链/指令发射（Triton 控制不了），需要 HIP 级 ISA 调度。（本条已按 moe 卡自身 PMC 证据重写，删除从其它卡拷贝的 QK/PV 结论）",
- "achieved_scope_note": "achieved_tf=89.67 是**gemm1 单段**（8.59 GF / 95.8us）；整层是 71.8 TF（12.88 GF / 179.4us，2026-12-05 实测）。与 achievable_tf=213.9 同口径比较时用 gemm1 那个：89.67/213.9 = 42%。"
+ "achieved_scope_note": "achieved_tf=89.67 是**gemm1 单段**（8.59 GF / 95.8us）；整层是 71.8 TF（12.88 GF / 179.4us，2026-12-05 实测）。与 achievable_tf=213.9 同口径比较时用 gemm1 那个：89.67/213.9 = 42%。",
+ "achieved_synced_at": {
+  "from_ledger": {
+   "ms": 0.15695899724960327,
+   "tag": "impl-kpack",
+   "ts": "2026-12-05T03:56:53"
+  },
+  "formula": "89.67 * 179.4 / 156.96"
+ },
+ "achieved_ref": {
+  "tf": 89.67,
+  "layer_us": 179.4
+ }
 }

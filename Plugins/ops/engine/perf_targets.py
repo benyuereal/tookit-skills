@@ -716,7 +716,105 @@ def brief(ev: dict) -> str:
     return "达标：%s%s" % (txt, ("（另：%s）" % "；".join(extra)) if extra else "")
 
 
+def _best_ledger_layer_us(card):
+    """账本里**可采纳**记录的最快整层耗时（ms→us）；没有返回 None。"""
+    import glob as _glob
+    import json as _json
+    best = None
+    for f in _glob.glob(str(Path(card) / "runs" / "loop" / "*.jsonl")):
+        try:
+            lines = Path(f).read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for ln in lines:
+            if not ln.strip() or "cand_ms" not in ln:
+                continue
+            try:
+                r = _json.loads(ln)
+            except ValueError:
+                continue
+            if not str(r.get("decision") or "").startswith("ACCEPTED"):
+                continue
+            try:
+                ms = float(r.get("cand_ms"))
+            except (TypeError, ValueError):
+                continue
+            if best is None or ms < best[0]:
+                best = (ms, str(r.get("tag") or ""), str(r.get("ts") or ""))
+    return best
+
+
+def sync_achieved_from_ledger(card) -> dict:
+    """把账本最快成绩同步进 roofline.achieved_tf（修「判据永远 short」）。
+
+    根因（并行 Claude 缺陷清单 + 真臂史）：perf_targets 的分母读
+    roofline.achieved_tf，而 roofline 只在 derive 时写；derive 需要
+    roofline_inputs.measured_us，而那个又没有任何调用点 →
+    achieved_tf 停在 2026-12-02，账本里更快的成绩（0.15696）从未反映。
+
+    线性缩放（只在层耗时变快时更新）：
+        new_tf = ref_tf * ref_layer_us / new_layer_us
+    参考点：roofline.ceiling.measured_clean_2026_12_05.layer_us 与当时的 achieved_tf。
+    幂等：变化 <0.5% 不写。
+    """
+    import json as _json
+    card = Path(str(card))
+    roof_p = card / "roofline.json"
+    try:
+        roof = _json.loads(roof_p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {"status": "absent"}
+    best = _best_ledger_layer_us(card)
+    if not best:
+        return {"status": "no-ledger"}
+    ms, tag, ts = best
+    new_us = ms * 1000.0
+    # 稳定参考点：首次同步时把 (ref_tf, ref_layer_us) 固化到 `achieved_ref`，
+    # 之后一直用它换算 —— 否则第二次会拿"已放大过的 achieved_tf"当参考 → 复合放大。
+    ref = roof.get("achieved_ref") or {}
+    if not (ref.get("tf") and ref.get("layer_us")):
+        base = ((roof.get("ceiling") or {}).get("measured_clean_2026_12_05") or {})
+        ref = {"tf": roof.get("achieved_tf"), "layer_us": base.get("layer_us")}
+        if not (isinstance(ref["tf"], (int, float)) and ref["tf"] > 0
+                and isinstance(ref["layer_us"], (int, float)) and ref["layer_us"] > 0):
+            return {"status": "no-ref"}
+        roof["achieved_ref"] = ref
+    ref_us = ref["layer_us"]
+    ref_tf = ref["tf"]
+    if not (isinstance(ref_us, (int, float)) and ref_us > 0
+            and isinstance(ref_tf, (int, float)) and ref_tf > 0):
+        return {"status": "no-ref"}
+    old_tf = float(roof.get("achieved_tf") or ref_tf)   # 当前值
+    new_tf = float(ref_tf) * float(ref_us) / new_us
+    if abs(new_tf - old_tf) / old_tf < 0.005:
+        return {"status": "fresh", "achieved_tf": old_tf, "ledger_ms": ms}
+    roof["achieved_tf"] = round(new_tf, 2)
+    ceil = roof.get("ceiling") or {}
+    ceil["measured_tf"] = round(new_tf, 2)
+    roof["ceiling"] = ceil
+    roof["achieved_synced_at"] = {
+        "from_ledger": {"ms": ms, "tag": tag, "ts": ts},
+        "formula": "%s * %s / %s" % (old_tf, ref_us, new_us),
+    }
+    try:
+        roof_p.write_text(_json.dumps(roof, ensure_ascii=False, indent=1) + chr(10),
+                          encoding="utf-8")
+    except OSError as e:
+        return {"status": "error", "reason": str(e)}
+    return {"status": "synced", "old_tf": old_tf, "new_tf": round(new_tf, 2),
+            "ledger_ms": ms, "tag": tag}
+
+
 def gate(card) -> tuple:
+    # ★ 2026-12-05：先把账本最快成绩同步进 roofline（否则判据永远停在旧 achieved_tf）
+    try:
+        _sync = sync_achieved_from_ledger(card)
+        if _sync.get("status") == "synced":
+            print("[roofline] achieved_tf 同步：%s → %s（账本 %s/%s）"
+                  % (_sync.get("old_tf"), _sync.get("new_tf"),
+                     _sync.get("tag"), _sync.get("ledger_ms")))
+    except Exception:                                    # noqa: BLE001
+        pass
     """**收工门**：`(blocked, reason, ev)`。
 
     blocked=True ⇒ **不许 stop**，reason 已写成能给 agent 看的一句话
