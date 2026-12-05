@@ -138,8 +138,11 @@ def _case_test_summary_line_counts():
 def _case_test_isa_evidence_recording_signature_kept():
     """2026-12-06 协调：ISA 落盘 bug 由 perf_evidence 侧修，MCP 侧函数必须保留。"""
     src = (ROOT / "scripts/mcp_toolbox_server.py").read_text(encoding="utf-8", errors="replace")
-    assert "def _record_isa_evidence(so_path, kernel: str, text: str)" in src
-    assert "record_isa(str(card), kernel=kernel, text=text)" in src
+    import re
+    assert re.search(
+        r"def _record_isa_evidence\(so_path, kernel: str, text: str(?:, isa_path=None)?\)",
+        src), src[:400]
+    assert "record_isa(str(card), kernel=kernel, text=text" in src
 
 
 def test_module_cases():

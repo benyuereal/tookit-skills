@@ -198,8 +198,8 @@ def _case_test_forced_hip_prefers_segment_candidate():
     spec.loader.exec_module(ns)
     plan = ns.plan_next(card)
     det = plan.get("detail") or {}
-    if str(det.get("tag")) in ("", None):
-        return                                    # 真实卡状态可能已变，软跳过
+    if det.get("tag") in (None, ""):
+        return                                    # 真实卡状态可能已变（方向封/无 pending），软跳过
     # 2026-12-05：断言要接受 **impl-hip-gemm1 系列**，不能锁死一个精确名。
     # 实测 attempt-56 自己新建了 `impl-hip-gemm1-lds`（LDS 读形态变体）并回写了
     # candidates.yaml —— 这条测试就红了，但语义上它仍然满足「优先分段候选」。
