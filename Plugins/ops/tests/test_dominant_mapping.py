@@ -17,7 +17,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-REF = REPO / "Plugins/ops/auto-iteration/references"
+REF = REPO / "Plugins/ops/skills/auto-iteration/references"
 
 DOMINANTS = {"hbm", "l2-miss", "lds-conflict", "vgpr-spill", "issue-stall"}
 

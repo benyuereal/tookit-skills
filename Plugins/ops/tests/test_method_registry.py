@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[3]          # 仓库根
 REF = ROOT / "Plugins" / "ops" / "references"
 REG = REF / "method_registry.json"
 CAT = REF / "method_catalog.md"
-SKILL = ROOT / "Plugins" / "ops" / "auto-iteration" / "SKILL.md"
+SKILL = ROOT / "Plugins" / "ops" / "skills" / "auto-iteration" / "SKILL.md"
 OPTS = ROOT / "scripts" / "method_options.py"
 
 AXES = ("compute", "memory", "latency")

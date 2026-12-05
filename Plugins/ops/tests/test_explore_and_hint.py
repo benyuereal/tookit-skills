@@ -134,7 +134,7 @@ def test_explore_direction_comes_from_surfaces(flash_mla):
     """方向不许发明：必须能在 surfaces.yaml 里找到。"""
     import yaml
     surfs = set()
-    p = REPO / "Plugins/ops/auto-iteration/references/surfaces.yaml"
+    p = REPO / "Plugins/ops/skills/auto-iteration/references/surfaces.yaml"
     if p.is_file():
         d = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
         ss = d.get("surfaces") if isinstance(d, dict) else d

@@ -33,7 +33,7 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[3]
 ENGINE = REPO / "Plugins" / "ops" / "engine"
-REFS = REPO / "Plugins" / "ops" / "auto-iteration" / "references"
+REFS = REPO / "Plugins" / "ops" / "skills" / "auto-iteration" / "references"
 
 
 def _load(name, path):

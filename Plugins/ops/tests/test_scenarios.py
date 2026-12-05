@@ -18,7 +18,7 @@ import re
 import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
-REF = REPO / "Plugins/ops/auto-iteration/references"
+REF = REPO / "Plugins/ops/skills/auto-iteration/references"
 SCEN = REF / "scenarios.yaml"
 SURF = REF / "surfaces.yaml"
 

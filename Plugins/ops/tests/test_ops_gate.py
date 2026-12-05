@@ -142,12 +142,12 @@ class Fixture:
         hookdir.mkdir(parents=True)
         self.hook = hookdir / "ops_gate.py"
         shutil.copy(HOOK, self.hook)
-        opt = self.root / "Plugins" / "ops" / "auto-iteration"
+        opt = self.root / "Plugins" / "ops" / "skills" / "auto-iteration"
         opt.mkdir(parents=True)
         # 这个测试模拟装好的插件布局：hook 期望 <skills>/auto-iteration/loop.py 存在。
         # 实现现在在 engine/，但**装好后的布局仍需要那个路径**（shim 的作用），
         # 所以把 shim 拷过去，而不是 engine 实现。
-        shutil.copy(REPO / "Plugins" / "ops" / "auto-iteration" / "loop.py",
+        shutil.copy(REPO / "Plugins" / "ops" / "skills" / "auto-iteration" / "loop.py",
                     opt / "loop.py")
         # shim 转发到 engine/loop.py，模拟布局里也要有它，否则 shim 会 sys.exit
         eng = self.root / "Plugins" / "ops" / "engine"

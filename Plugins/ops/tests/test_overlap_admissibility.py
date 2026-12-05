@@ -14,7 +14,7 @@ import pathlib
 import unittest
 
 REPO = pathlib.Path(__file__).resolve().parents[3]
-CASE = REPO / "Plugins/ops/auto-iteration/cases/002-moe-pipeline/stage4_shared.py"
+CASE = REPO / "Plugins/ops/skills/auto-iteration/cases/002-moe-pipeline/stage4_shared.py"
 
 
 def _load():
