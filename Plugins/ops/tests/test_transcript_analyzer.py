@@ -52,7 +52,7 @@ def _write_transcript(tmp_path, events, cwd=None):
 def test_counts_and_masked_stderr(tmp_path):
     events = [
         ("use", ("Bash", {"command": "ls 2>/dev/null"})),
-        ("res", "Permission denied"),
+        ("res", "Permission denied: /workspace/tookit-skills/skill/Plugins/ops/skills/x"),
         ("use", ("Bash", {"command": "cat x 2>/dev/null"})),
         ("use", ("Bash", {"command": "grep y 2>/dev/null"})),
         ("use", ("Bash", {"command": "python3 loop.py -C . run impl-kpack"})),
@@ -92,3 +92,14 @@ def test_remeasure_champion_rule(tmp_path):
     r = A.analyze(str(tmp_path))                  # attempt 是子目录（skill/）
     codes = {d["code"] for d in r["defects"]}
     assert "L-remeasure-champion" in codes, r["defects"]
+
+
+def test_benign_permission_not_flagged(tmp_path):
+    """`find /` 撞到 /home、/etc 等系统目录的 Permission denied 不应报 E。"""
+    events = [
+        ("use", ("Bash", {"command": "find / -name x"})),
+        ("res", "find: '/home/opb_a': Permission denied\nfind: '/etc/ssl/private': Permission denied"),
+    ]
+    r = A.analyze(_write_transcript(tmp_path, events))
+    codes = {d["code"] for d in r["defects"]}
+    assert "E-permission" not in codes, r["defects"]
