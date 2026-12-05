@@ -814,12 +814,14 @@ class TestDoneWhen(unittest.TestCase):
 
     def _case_test_verify_timeout_is_a_failure_not_a_pass(self):
         self._with_done_when("sleep 5")
-        old = loop.VERIFY_TIMEOUT_S
-        loop.VERIFY_TIMEOUT_S = 0.2
+        # P3.3：verify/_done_when 搬到 engine/loop_actions.py（loop.py 只做 re-export）
+        _actions = loop._MODS["actions"]
+        old = _actions.VERIFY_TIMEOUT_S
+        _actions.VERIFY_TIMEOUT_S = 0.2
         try:
             rc, out = self._quiet(loop.cmd_verify, SimpleNamespace(card=self.card, tag="maxn32"))
         finally:
-            loop.VERIFY_TIMEOUT_S = old
+            _actions.VERIFY_TIMEOUT_S = old
         self.assertEqual(rc, 1, out)
         self.assertEqual(self._status(), "pending")
         rec = [r for r in loop.read_records(self.card) if r["decision"] == "VERIFY_FAILED"][0]

@@ -148,7 +148,7 @@ class TestJsonContract(unittest.TestCase):
 
     # ---------------------------------------------------------------- record
     def _case_test_record_json_path_exists(self):
-        with mock.patch.object(loop, "_env_fingerprint",
+        with mock.patch.object(loop._MODS["actions"], "_env_fingerprint",
                                return_value={"torch": "stub", "device": "cpu"}):
             rc, out, _err = self._main(
                 "record", "--tag", "c1", "--impl", "bench/ab.py:f",

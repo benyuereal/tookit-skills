@@ -207,7 +207,9 @@ class TestClaimPerfGate(unittest.TestCase):
         tmp = Path(tempfile.mkdtemp(prefix="claimperf-"))
         try:
             card = _card(tmp, SHORT_ROOF)
-            with mock.patch.object(self.loop, "_engine", lambda name: None):
+            # P3.3：cmd_claim 搬到 engine/loop_actions.py，补丁要打在实现模块上
+            with mock.patch.object(self.loop._MODS["actions"], "_engine",
+                                   lambda name: None):
                 rc, out = self._claim(card)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
