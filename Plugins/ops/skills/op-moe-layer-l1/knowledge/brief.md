@@ -10,7 +10,7 @@
 
 **已证伪·别重试**：p1-layout-pack（预转置 B 的收益真实存在但在 Triton 分组 GEMM 上不可达，已实测两条：(a) 同栈稠密 matmul，B ）；p4-precision-drop（契约直接排除，不需要跑实验：本卡 contract.yaml 的 vs_fp32_ref 是 rtol=0.02 + m）；p0-aiter-grouped-moe（attempt-18 实测：aiter ck_grouped_gemm_moe 适配后 2.566 ms vs base）；native-gate-route-hip（attempt-43 实测：把 gate_route 单独换成 HIP（wave/token + gate_w LDS ）；gemm1-hip-vgpr-staging（attempt-52 实测：gemm1 HIP 第一版用 VGPR 暂存 + 单 barrier（未用 async LD）；gemm1-hip-mixed-structural（attempt-52 第二次尝试（据 reason：整层换库/dense-N×/多趟 HBM）整层 0.2405/0.4）
 
-**优化策略**：hip-rewrite（baseline 后端=triton，util=0.479）—— Triton 实现有结构性天花板：分段替换/重写为 HIP（先小段后 GEMM），并按 ISA/PMC 迭代
+**优化策略**：hip-rewrite（baseline 后端=triton，util=0.256）—— Triton 实现有结构性天花板：分段替换/重写为 HIP（先小段后 GEMM），并按 ISA/PMC 迭代
 
 **卡目录**：`skill/Plugins/ops/skills/op-moe-layer-l1`（任务名 `moe-layer-l1-opt` **不是**卡名；不要自建 card / 不要用任务名当卡）
 
@@ -48,11 +48,10 @@
 - **当前最强（event_batched 口径）**：pub-2048 **0.1570 ms**（`impl-kpack`，比 base 快 15.6%）— runs/loop/20261205.jsonl:37
 - 参考（旧口径 event_isolated，**不可混比**）：0.1571 ms（impl-kpack）— knowledge/best_known.json:10
 - pub-4096 **0.2607 ms** — knowledge/best_known.json:27
-- 账本 364 条 / 105 轮（重跑 259）· 最近 2026-12-05T12:57:18 impl-hip-gemm1-lds REJECTED_NO_GAIN — runs/loop/20261205.jsonl:69
-- 分析层记录 binding=occupancy bound=mixed layer=implementation；实测 95.80 µs vs 地板 95.44 µs（**分析输出，非定论**）— roofline.json:7,56,55
-- ⚠️ **分析数据可能不准（自己核对，别直接采信）**：① `layer_why`/`task.md` 的 LDS 叙述与 `roofline.json` 的 `pmc_crosscheck` **不一致**（模型 64 KB vs PMC 实测 32 KB）；② 里面还有 `residency_by_lds` / `residency_by_vgpr` / `likely_limiter` 几个实测数。**先把两边对一遍再定方向** — roofline.json:pmc_crosscheck
-- **PMC 读数**（`runs/pmc/20261205T223325.json` @ 20261205T223325，kernel `_gemm1_swiglu`×13）：LDS 32KB · VGPR 80 · grd 163840 / wgr 512 · 每条 LDS 均等 4.55 周期 · bank conflict 12% —— 原值，判定自己做
-- **PMC 对照**（最近 3 份，归因消融用；✗=已过期需重采）：20261205T223325 `_gemm1_swiglu` ✓ ｜ 20261205T222504 `_gemm1_swiglu` ✓ ｜ 20261205T204521 `_gemm1_swiglu` ✓
+- 账本 366 条 / 106 轮（重跑 260）· 最近 2026-12-05T15:34:39 impl-hip-gemm1-lds DIRECTION_REFUTED — runs/loop/20261205.jsonl:71
+- 分析层记录 binding=occupancy bound=mixed layer=implementation；实测 95.80 µs vs 地板 95.44 µs（**分析输出，非定论**）— roofline.json:7,46,45
+- **PMC 读数**（`runs/pmc/20261206T001232.json` @ 20261206T001232，kernel `_gemm1_swiglu`×13）：LDS 32KB · VGPR 80 · grd 163840 / wgr 512 · 每条 LDS 均等 4.62 周期 · bank conflict 12% —— 原值，判定自己做
+- **PMC 对照**（最近 3 份，归因消融用；✗=已过期需重采）：20261206T001232 `_gemm1_swiglu` ✓ ｜ 20261205T223325 `_gemm1_swiglu` ✓ ｜ 20261205T222504 `_gemm1_swiglu` ✓
 - **ISA 直方图**（`runs/isa/gemm1_swiglu.ISA`，⚠️ 已过期：ISA 早于被测源码（gemm1_swiglu.ISA 之后 kernel 又改）：mfma 0 · lds_read 38 · lds_write 18 · global_load 0 · valu 587 —— 原文 800 行不进上下文，按需自己读
 - **kernel_trace 读数**（`runs/kernel-trace/trace.json` @ 2026-12-03T22:47:47+08:00）：总 1483.5 µs，_gemm1_swiglu.kd 42.5% / _gemm2.kd 25.1% / 'lambda' 19.3% —— 占比是读数
 - **推导区间**（`runs/hip-plan/20261205T202036.json`，公式推导**非实测**）：可行 tile 10 组，首组 BM64/BN64/warps4；residency×2 理想 47.9 µs（2.0x）
@@ -71,7 +70,7 @@
 - ⚠️ 上表另有 `impl-q` 无候选：**这些不能直接 run**（原因见上）
 - 源码：`baselines/impl-kpack.py`（入口 `moe_layer`）
 - ⚠️ **`impl-kpack` 是起点，不是终点**：目标是**超越它** —— pub-2048 < 0.15712、pub-4096 < 0.26072（**从 best_known 推算，非任务硬阈值**；task 里没写 `must_beat`）。直接交它的数字不算完成。
-- 上一轮：`impl-hip-gemm1` pub-4096 → **INCONCLUSIVE**，cand 1.8877 ms — runs/loop/20261205.jsonl:60
+- 上一轮：`impl-hip-gemm1-lds` ? → **DIRECTION_REFUTED**，cand - ms — runs/loop/20261205.jsonl:71
 <!-- auto:end reusable -->
 
 ## 这张卡是什么（**人工维护**）
@@ -102,9 +101,9 @@ MoE 整层前向（E=8, topk=2, H=1024, I=512）：`x[M,1024] / gate_w[8,1024] /
 <!-- auto:end tried -->
 
 <!-- auto:begin rounds -->
-- 2026-12-05T11:28:56 `impl-hip-gemm1-lds` pub-2048 → **INCONCLUSIVE**，cand 0.9335 ms，+78.8% vs base 0.5220 ms（event_batched）— runs/loop/20261205.jsonl:57
 - 2026-12-05T11:29:11 `impl-hip-gemm1-lds` pub-4096 → **REJECTED_NO_GAIN**，cand 0.8432 ms，+222.1% vs base 0.2618 ms（event_batched）— runs/loop/20261205.jsonl:58
 - 2026-12-05T11:10:44 `impl-hip-gemm1` pub-4096 → **INCONCLUSIVE**，cand 1.8877 ms，+601.6% vs base 0.2690 ms（event_batched）— runs/loop/20261205.jsonl:60
+- 2026-12-05T15:34:39 `impl-hip-gemm1-lds` ? → **DIRECTION_REFUTED**，cand - ms（口径未记）— runs/loop/20261205.jsonl:71
 <!-- auto:end rounds -->
 
 ## 怎么改（**人工维护**）

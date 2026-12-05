@@ -55,9 +55,11 @@ class TestP0SwapRoutes(unittest.TestCase):
         assert bad == [], bad
 
     def test_below_route_exempt(self):
+        """`_below_route` 是纯层语义（P0 < P3 → True）；P0 换库的豁免由
+        plan 层的策略包装负责（vendor/port 策略才豁免，见 nextstep._below2）。"""
         cand = {"level": "P0", "library": "lightop-moe-chain",
                 "direction": "swap-library"}
-        assert ns._below_route(cand, "P3") is False
+        assert ns._below_route(cand, "P3") is True
 
     def test_untouched_p0_not_deduped_by_direction(self, tmp_path=None):
         doc = {"directions": [{"id": "swap-library", "status": "open"}],

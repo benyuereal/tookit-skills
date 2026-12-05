@@ -294,6 +294,14 @@ def trace_status(card: Path):
 _STATUS = {"pmc": pmc_status, "isa": isa_status, "trace": trace_status}
 
 
+#: 方向级默认 ISA 期望：手写 native kernel 必须真的用张量核（v_mfma），
+#: 否则就是 attempt-59 的 SIMT FMA 版（21× 慢）。候选可显式 `isa_expect: []` 关掉。
+DIRECTION_ISA_EXPECT = {
+    "native-kernel": ("mfma>=1",),
+    "native-kernel-segment": ("mfma>=1",),
+}
+
+
 _ISA_EXPECT_RE = re.compile(r"^\s*([A-Za-z0-9_.\-]+)\s*(>=|<=|==|>|<)\s*(\d+)\s*$")
 
 
@@ -311,17 +319,23 @@ def isa_expect_for(card, tag: str):
     except Exception:                                    # noqa: BLE001
         return []
     want = str(tag or "")
+    _explicit = None
+    _direction = ""
     for c in (doc.get("candidates") or []):
         if not isinstance(c, dict):
             continue
         cid = str(c.get("id") or c.get("variant") or "")
         if cid != want and str(c.get("variant") or "") != want:
             continue
+        _direction = str(c.get("direction") or "")
         spec = c.get("isa_expect")
         if isinstance(spec, str):
             spec = [spec]
-        return [str(x).strip() for x in (spec or []) if str(x).strip()]
-    return []
+        _explicit = [str(x).strip() for x in (spec or []) if str(x).strip()]
+        break
+    if _explicit is not None:
+        return _explicit
+    return list(DIRECTION_ISA_EXPECT.get(_direction, ()))
 
 
 def _isa_text(card):

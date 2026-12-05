@@ -188,6 +188,7 @@ candidates:
     fits: 本轮已证明「不走 LDS」比 Triton 慢 7.4x，方向只在 LDS 分段这条路上
     verdict: net_positive
     basis: impl-hip-gemm1 实测 0.676ms（HIP，no-LDS）vs 0.0914ms（Triton gemm1），同窗口
+  isa_expect: ["mfma>=1"]
 - id: impl-hip-gemm1
   variant: impl-hip-gemm1
   level: P3
@@ -631,6 +632,8 @@ refuted:
   direction: native-kernel-segment
   reason: 6 次 e2e 全部无收益（0.297-0.860ms vs base 0.157-0.261）；ISA 证明该路线机制上缺张量核：gemm1_kernel 3348 条指令 v_mfma=0、v_fmac_f32=2112，纯 SIMT 比 Triton matrix-core 版慢 21x
   true: 2026-12-05
+  mechanism: "gemm1 HIP 第一版没有用张量核：ISA 实测 gemm1_kernel 3348 条指令里 v_mfma=0、v_fmac_f32=2112 → 纯 SIMT FMA，只到 ~10 TF，而冠军 Triton 走 matrix core ~90 TF，因此慢 21×。判据可迁移：手写 kernel 的 ISA 里 v_mfma 计数为 0 时，性能不可能接近 tensor-core 实现，先修指令选择再谈流水/访存。"
+  pmc_evidence: "attempt-59 ISA：v_mfma=0 / v_fmac_f32=2112（3348 条指令）；对照 attempt-52 有 mfma → 0.2405ms（1.53x）"
 - id: p3-vmem-vector-width
   kind: direction
   direction: vmem-vector-width
