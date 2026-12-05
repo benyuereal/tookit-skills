@@ -70,6 +70,31 @@ def _load_yaml(p: Path) -> Dict[str, Any]:
     return d if isinstance(d, dict) else {}
 
 
+_PERF_VIEW_KEY = "_stage_prompt_perf_targets"
+
+
+def _roofline_view(card: Path):
+    """`perf_targets.roofline_view(card)` —— gap/可及率的**唯一口径**（ADR-001）。
+
+    P1-D（2026-12-06）：status 的 stage 块原来从 `plan.detail.route_eval`
+    拿 ratio/gap（那是 nextstep 自己挑 roofline.json 字段算的旧口径）。
+    现在直接读冻结视图：同一屏的「可及率」必须和 brief/status 的
+    「性能目标」行是**同一个数**。取不到 → None，由调用方写「—」，不猜。
+    """
+    try:
+        import importlib.util as _ilu
+        pt = sys.modules.get(_PERF_VIEW_KEY)
+        if pt is None:
+            p = Path(__file__).resolve().parent / "perf_targets.py"
+            spec = _ilu.spec_from_file_location(_PERF_VIEW_KEY, str(p))
+            pt = _ilu.module_from_spec(spec)
+            sys.modules[_PERF_VIEW_KEY] = pt
+            spec.loader.exec_module(pt)
+        return pt.roofline_view(Path(card))
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
 def _ledger_n(card: Path) -> Optional[int]:
     n = 0
     hit = False
@@ -182,6 +207,12 @@ def build_fields(
             best_shape = ""
     best_shape = best_shape or "—"
 
+    # gap / 可及率：唯一口径 = roofline_view（P1-D）。route_eval 只作旧字段兜底
+    # （迁移期间外部 plan 可能还是老结构；view 有数时永远以 view 为准）。
+    _view = _roofline_view(card)
+    _vgap = _view.get("gap") if isinstance(_view, dict) else None
+    _vutil = _view.get("util") if isinstance(_view, dict) else None
+
     args_json = json.dumps(tool_args or {}, ensure_ascii=False)
 
     return {
@@ -193,8 +224,9 @@ def build_fields(
         "best_tag": best_tag,
         "best_ms": best_ms,
         "shape": best_shape,
-        "gap": _dash(route.get("gap"), "{}"),
-        "achieve_ratio": _dash(route.get("ratio"), "{}"),
+        "gap": _dash(_vgap if _vgap is not None else route.get("gap"), "{}"),
+        "achieve_ratio": _dash(
+            _vutil if _vutil is not None else route.get("ratio"), "{}"),
         "bottleneck": "%s（limiter=%s）" % (binding, limiter),
         "criterion": str(criterion)[:60],
         "dead_ends": _dead_ends(cand, plan),

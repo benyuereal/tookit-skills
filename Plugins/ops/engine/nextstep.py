@@ -2662,6 +2662,21 @@ def _known_best_variant(card) -> str | None:
     return None
 
 
+def _route_perf_view(card):
+    """A4 路线门用的**冻结口径**（`perf_targets.roofline_view`）。
+
+    返回 view dict；模块不可用/抛错 → None（调用方按「不可判定」处理，
+    **不回落**到 roofline.json 的旧字段 —— ADR-001）。
+    """
+    pt = _load("perf_targets")
+    if pt is None:
+        return None
+    try:
+        return pt.roofline_view(card)
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
 def _route_eval_hint(card, champ=None, cand=None) -> dict:
     """A4（2026-12-03）· **路线分流门** —— achieved/achievable 太低时必须先做路线评估。
 
@@ -2674,8 +2689,11 @@ def _route_eval_hint(card, champ=None, cand=None) -> dict:
 
     ## 判据
 
-    读 `roofline.json` 的 `achieved_tf` / `achievable_tf` / `gap`：
-    `ratio = achieved/achievable`；`ratio < 0.90` 且 `gap > 1.2` → 需要路线评估。
+    `ratio = perf_targets.roofline_view(card)["util"]`（= achieved/achievable，
+    ADR-001 冻结口径）；`gap = view["gap"]`。**卡片在 roofline.json 声明了
+    `gap`**（SKILL.md §5.1 的契约字段）且 `ratio < 0.90` 且 `gap > 1.2`
+    → 需要路线评估。比值不再直读 roofline.json 的存量字段：那些值一漂移
+    （54.73/102.49 那类）这道门就跟着误判（P1-D，2026-12-06）。
 
     ## 产出
 
@@ -2696,32 +2714,38 @@ def _route_eval_hint(card, champ=None, cand=None) -> dict:
     except (OSError, ValueError, AttributeError):
         pass
 
+    # ★ 口径单源（P1-D，2026-12-06）：ratio/gap 只认 `roofline_view`。
+    #   旧实现直读 roofline.json 的 achieved_tf/achievable_tf/gap 三字段 ——
+    #   那正是「同一张卡三个分母」的旧口径；ADR-001 后一律走唯一入口。
+    view = _route_perf_view(card)
+    if not isinstance(view, dict):
+        return {"needed": False,
+                "reason": "perf_targets.roofline_view 不可用（不拿旧字段兜底）"}
+    ratio, gapf = view.get("util"), view.get("gap")
+    if ratio is None or gapf is None:
+        return {"needed": False, "ratio": ratio, "gap": gapf,
+                "reason": "achieved/achievable 不可得（roofline_view=unknown，不猜）"}
+    # 触发条件沿用**卡片契约**：A4 规则要求卡片在 roofline.json 里声明 `gap`
+    # （SKILL.md §5.1）。没声明 = 该卡没有这条规则，不触发 —— 与迁移前一致
+    # （迁移前还直读 achieved/achievable 相除；现在数值全部来自 view）。
     try:
-        d = json.loads((card / "roofline.json").read_text(encoding="utf-8"))
+        _d = json.loads((card / "roofline.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return {"needed": False}
-    if not isinstance(d, dict):
-        return {"needed": False}
-    try:
-        able = float(d.get("achievable_tf_dense_reference")
-                     if d.get("achievable_tf_dense_reference") is not None
-                     else d.get("achievable_tf"))
-        ach = float(d.get("achieved_tf"))
-        ratio = ach / able if able > 0 else None
-    except (TypeError, ValueError):
-        return {"needed": False}
-    try:
-        gapf = float(d.get("gap")) if d.get("gap") is not None else None
-    except (TypeError, ValueError):
-        gapf = None
-    if ratio is None or ratio >= 0.90 or gapf is None or gapf <= 1.2:
-        return {"needed": False, "ratio": ratio, "gap": gapf}
+        _d = {}
+    _declared_gap = _d.get("gap") if isinstance(_d, dict) else None
+    if _declared_gap is None:
+        return {"needed": False, "ratio": ratio, "gap": gapf,
+                "source": "perf_targets.roofline_view（卡未声明 gap，A4 不触发）"}
+    if ratio >= 0.90 or gapf <= 1.2:
+        return {"needed": False, "ratio": ratio, "gap": gapf,
+                "source": "perf_targets.roofline_view"}
     _lim = "-"
-    if isinstance(d.get("pmc_crosscheck"), dict):
-        _lim = str(d["pmc_crosscheck"].get("likely_limiter") or "-")
+    if isinstance(_d, dict) and isinstance(_d.get("pmc_crosscheck"), dict):
+        _lim = str(_d["pmc_crosscheck"].get("likely_limiter") or "-")
     return {
-        "needed": True, "ratio": round(ratio, 4), "gap": gapf,
-        "binding": d.get("binding"), "limiter": _lim,
+        "needed": True, "ratio": round(float(ratio), 4), "gap": gapf,
+        "binding": view.get("binding"), "limiter": _lim,
+        "source": "perf_targets.roofline_view",
         "reason": ("achieved/achievable=%.2f（<0.90）且 gap=%.2f（>1.2）—— "
                 "按路线分流规则，**先评估换库/换后端/手写 HIP**，再考虑 Triton 内调参"
                 % (ratio, gapf)),

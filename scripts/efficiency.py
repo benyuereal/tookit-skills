@@ -43,6 +43,20 @@ import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
+
+# 硬件常数单源（P1-D）：CU 数 / 每 CU 的 VGPR·LDS 预算 / 768 模式单线程上限
+# 只在 `Plugins/ops/engine/constants.py` 定义（它从 constants.yaml 与
+# inspect_so.py 读权威值）。本文件不再写死，消费方一律 import。
+sys.path.insert(0, str(REPO / "Plugins" / "ops" / "engine"))
+from constants import (  # noqa: E402
+    CU_COUNT,
+    LDS_BUDGET,
+    VGPR_BUDGET,
+    WAVE_CAP_PER_CU,
+    WAVE_SIZE,
+    bw_peak_gbs,
+)
+
 DEFAULT_CONSTANTS = REPO / "Plugins/ops/skills/op-roofline/constants.yaml"
 DEFAULT_LADDER = REPO / "Plugins/ops/op-atlas/bw-ladder.yaml"
 CARDS_DIR = REPO / "Plugins/ops/op-atlas/cards"
@@ -433,7 +447,8 @@ def _grid_ctas(val):
     return None
 
 
-def derive_occupancy(placement, cu=64, vgpr_budget=196608, lds_budget=65536):
+def derive_occupancy(placement, cu=CU_COUNT, vgpr_budget=VGPR_BUDGET,
+                     lds_budget=LDS_BUDGET):
     """从 grid/vgpr/lds 推出 ctas_per_cu 与 waves_per_cu。**推导，不是猜。**
 
     公式（与 inspect_so.py 同一口径）：
@@ -452,13 +467,13 @@ def derive_occupancy(placement, cu=64, vgpr_budget=196608, lds_budget=65536):
         if cands:
             out["ctas_per_cu"] = min(cands)
     if out.get("ctas_per_cu") and isinstance(placement.get("wave_size"), int):
-        threads = placement.get("threads_per_cta") or 64
+        threads = placement.get("threads_per_cta") or WAVE_SIZE
         ws = placement["wave_size"]
         waves = out["ctas_per_cu"] * (threads // ws if ws else 1)
         # 每 CU 的 wave 上限：gfx938 是 40 waves/CU（10 waves/EU × 4 EU）。
         # 超过上限说明是"理论可以但硬件放不下"，不能原样报出去——
         # 第一版算出 128 waves/CU 还当成真值，那是公式对但物理不对。
-        wave_cap = placement.get("wave_cap", 40)
+        wave_cap = placement.get("wave_cap", WAVE_CAP_PER_CU)
         if waves > wave_cap:
             out["waves_per_cu"] = wave_cap
             out["waves_per_cu_capped"] = (
@@ -690,8 +705,8 @@ def selftest():
 
     r = compute_mbu(1108, "rw_1to1")
     assert "error" not in r, r
-    assert abs(r["mbu"] - 1108 / 1680.0) < 1e-6, r
-    assert r["denominator"]["value"] == 1680.0, r
+    assert abs(r["mbu"] - 1108 / bw_peak_gbs("rw_1to1")) < 1e-6, r
+    assert r["denominator"]["value"] == bw_peak_gbs("rw_1to1"), r
     assert r["denominator"]["date"] == "2026-11-23", r
     checks.append("[ok] rw_1to1：1108 / 1680 = %.6f" % r["mbu"])
 

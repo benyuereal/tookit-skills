@@ -59,14 +59,23 @@ PLACEMENT_REQUIRED = ("grid", "ctas_per_cu", "vgpr", "lds_per_cta", "waves_per_c
 PLACEMENT_OPTIONAL = ("threads_per_cta", "wave_size")
 PLACEMENT_FIELDS = PLACEMENT_REQUIRED + PLACEMENT_OPTIONAL
 
-# 本机（BW1100 / gfx938）64 CU；只用于「每 CU 能驻多少」的合理性判断。
-CU_COUNT = 64
-# inspect_so.py 用的每 CU LDS 预算（64 KiB），保持一致。
-LDS_BUDGET = 64 * 1024
-# 768-VGPR 模式下单线程 VGPR 上限；超过它只可能是字段填错。
-VGPR_MAX = 768
-
 REPO = Path(__file__).resolve().parents[1]
+
+# 硬件常数单源（P1-D）：CU 数 / LDS 预算 / 768-VGPR 预算只在
+# `Plugins/ops/engine/constants.py` 定义（它从 op-roofline/constants.yaml +
+# op-hip-compile/inspect_so.py 读权威值）。本文件不再写死，消费方一律 import。
+sys.path.insert(0, str(REPO / "Plugins" / "ops" / "engine"))
+from constants import (  # noqa: E402
+    CU_COUNT,
+    LDS_BUDGET,
+    VGPR_BUDGET,
+    VGPR_PER_THREAD_768,
+    WAVE_CAP_PER_CU,
+)
+
+# 768-VGPR 模式下单线程 VGPR 上限；超过它只可能是字段填错。
+VGPR_MAX = VGPR_PER_THREAD_768
+
 INSPECT_SO = REPO / "Plugins/ops/skills/op-hip-compile/inspect_so.py"
 
 _MISSING = object()
@@ -115,8 +124,8 @@ def _grid_ctas(val):
     return None
 
 
-def _derive_one(plc, field, cu=64, vgpr_budget=196608, lds_budget=65536,
-                wave_cap=40):
+def _derive_one(plc, field, cu=CU_COUNT, vgpr_budget=VGPR_BUDGET,
+                lds_budget=LDS_BUDGET, wave_cap=WAVE_CAP_PER_CU):
     """从已有 placement 字段推 ctas_per_cu / waves_per_cu。推不出返回 None。
 
     口径与 inspect_so.py / efficiency.py 一致：

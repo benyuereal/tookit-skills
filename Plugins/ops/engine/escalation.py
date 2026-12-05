@@ -537,6 +537,44 @@ def _opt_matrix():
     return _OPT_MATRIX_CACHE
 
 
+_PERF_TARGETS_CACHE = None
+_PERF_TARGETS_TRIED = False
+
+
+def _perf_targets():
+    """懒加载 `perf_targets`（冻结口径 `roofline_view` 的唯一入口，ADR-001）。
+
+    和 `_opt_matrix` 一样模块级单次加载、失败返回 None（保持容错语义）。
+    """
+    global _PERF_TARGETS_CACHE, _PERF_TARGETS_TRIED
+    if _PERF_TARGETS_TRIED:
+        return _PERF_TARGETS_CACHE
+    _PERF_TARGETS_TRIED = True
+    try:
+        import importlib.util as _ilu
+        _p = Path(__file__).resolve().parent / "perf_targets.py"
+        _sp = _ilu.spec_from_file_location("_perf_targets_for_esc", str(_p))
+        _pt = _ilu.module_from_spec(_sp)
+        _sp.loader.exec_module(_pt)
+        _PERF_TARGETS_CACHE = _pt
+    except Exception:                                    # noqa: BLE001
+        _PERF_TARGETS_CACHE = None
+    return _PERF_TARGETS_CACHE
+
+
+def _perf_view(roof: dict, card=None):
+    """`roofline_view(card, roof=roof)`；无卡/模块不可用/抛错 → None。"""
+    if card is None:
+        return None
+    pt = _perf_targets()
+    if pt is None:
+        return None
+    try:
+        return pt.roofline_view(Path(card), roof=roof)
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
 _BOUND_TO_CLASS_CACHE = None
 
 
@@ -644,12 +682,16 @@ def _roofline_bound(roof: dict) -> tuple:
     return "", "", ""
 
 
-def _utilization(roof: dict) -> dict:
+def _utilization(roof: dict, card=None) -> dict:
     """带宽 / 算力利用率与达成率 → `{bw_util, compute_util, achieved_ratio}`。
 
-    口径**复用 `opt_matrix.utilizations()`**（不另立第二套）：
-      · `bw_util`      = bw_gbs / peak_bw_gbs
-      · `compute_util` = achieved_tf / achievable_tf（同形状实测可达，不是标称峰值）
+    口径**单源**（P1-D，2026-12-06）：
+      · `bw_util`       = bw_gbs / peak_bw_gbs（`opt_matrix.utilizations()`）
+      · `compute_util`  = `perf_targets.roofline_view().util`（ADR-001 冻结口径；
+        view 不可得时才退回 `opt_matrix` 的同名字段）
+      · `achieved_ratio` = **只认** `roofline_view().util` —— 旧实现自己挑
+        `achieved_tf/achievable_tf` 相除，存量值一漂移就和 summary/brief 打架
+        （54.73/102.49 那类），P1-D 删除该计算。
     卡显式写了 `bandwidth_utilization` / `compute_utilization` 时以卡的为准
     （业主点名的字段）。
     """
@@ -672,12 +714,14 @@ def _utilization(roof: dict) -> dict:
         if v is not None:
             out["compute_util"] = v
             break
-    # 同口径：优先 dense_reference（新 schema），旧卡回退 achievable_tf
-    _able = _num(roof.get("achievable_tf_dense_reference")) or \
-        _num(roof.get("achievable_tf"))
-    ach = _num(roof.get("achieved_tf"))
-    if ach is not None and _able:
-        out["achieved_ratio"] = ach / _able
+    # ★ 达成率/算力利用率：只认 `roofline_view`（ADR-001 冻结口径）。
+    #   旧实现对 achieved_tf/achievable_tf 自己相除 —— 那是旧口径残留，
+    #   同一张卡在 brief/status/escalation 会出现不同比值（P1-D 迁移点）。
+    view = _perf_view(roof, card)
+    vu = _num(view.get("util")) if isinstance(view, dict) else None
+    if vu is not None:
+        out["achieved_ratio"] = vu
+        out["compute_util"] = vu
     return out
 
 
@@ -754,8 +798,8 @@ def _bottleneck(card, doc=None, recs=None) -> dict:
         except Exception:                                # noqa: BLE001
             pass
 
-    # ② 利用率（卡的实测 vs 目标）
-    u = _utilization(roof)
+    # ② 利用率（卡的实测 vs 目标）—— 达成率走 roofline_view（P1-D）
+    u = _utilization(roof, card)
     out.update({k: u.get(k) for k in ("bw_util", "compute_util",
                                       "achieved_ratio")})
 

@@ -117,6 +117,32 @@ def _backend_of(texts) -> str:
     return "unknown"
 
 
+_ROOFLINE_VIEW_KEY = "_strategy_perf_targets"
+
+
+def _roofline_view(card):
+    """`perf_targets.roofline_view(card)`（ADR-001 唯一口径）；失败 → None。
+
+    性能等级判据（util 决定要不要换语言）用的数必须和 brief/status 同源。
+    旧实现自己读 roofline.json 挑 achieved/achievable 相除：存量 achieved_tf
+    一漂移（54.73 那类）就得到 0.256，而 summary 显示 0.419 —— 同一个问题
+    两块屏两个答案（P1-D，2026-12-06）。
+    """
+    try:
+        import importlib.util as _ilu
+        import sys as _sys
+        pt = _sys.modules.get(_ROOFLINE_VIEW_KEY)
+        if pt is None:
+            path = Path(__file__).resolve().parent / "perf_targets.py"
+            spec = _ilu.spec_from_file_location(_ROOFLINE_VIEW_KEY, str(path))
+            pt = _ilu.module_from_spec(spec)
+            _sys.modules[_ROOFLINE_VIEW_KEY] = pt
+            spec.loader.exec_module(pt)
+        return pt.roofline_view(card)
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
 def detect(card) -> dict:
     """判定本卡的优化策略。返回 {backend, strategy, why, baseline}。"""
     card = Path(str(card))
@@ -154,26 +180,22 @@ def detect(card) -> dict:
         ek = str(base.get("evidence_kind") or "")
         if ek == "vendor_library":
             backend = "vendor"
-    # 性能等级（同形状 achievable 口径）：决定「要不要换语言」的硬判据
+    # 性能等级（同形状 achievable 口径）：决定「要不要换语言」的硬判据。
+    # ★ 口径单源（P1-D，2026-12-06）：util 只从 `roofline_view` 取（ADR-001），
+    #   本文件不再自己挑 achieved/achievable 字段相除。
     perf = {}
     util = None
-    try:
-        roof = json.loads(_read(card / "roofline.json") or "{}")
-        achieved = roof.get("achieved_tf")
-        achievable = roof.get("achievable_tf")
-        if not achievable:
-            # 新 schema：dense reference 优先（与 opt_matrix.achievable_reference 同口径）
-            achievable = roof.get("achievable_tf_dense_reference")
-        if not achieved:
-            achieved = (roof.get("ceiling") or {}).get("measured_tf")
-        if isinstance(achieved, (int, float)) and isinstance(achievable, (int, float)) \
-                and achievable > 0:
-            util = float(achieved) / float(achievable)
-        perf = {"achieved_tf": achieved, "achievable_tf": achievable,
+    view = _roofline_view(card)
+    if isinstance(view, dict):
+        u = view.get("util")
+        util = (float(u) if isinstance(u, (int, float))
+                and not isinstance(u, bool) else None)
+        perf = {"achieved_tf": view.get("achieved_tf"),
+                "achievable_tf": view.get("achievable_tf"),
                 "util": round(util, 3) if util is not None else None,
-                "ceiling": (roof.get("ceiling") or {}).get("upgrade_path")}
-    except (OSError, ValueError, TypeError):
-        pass
+                "ceiling": (view.get("ceiling") or {}).get("upgrade_path"),
+                "denominator": (view.get("denominator") or {}).get("source"),
+                "source": "perf_targets.roofline_view"}
     try:
         thr = float(defaults.get("strategy_threshold") or 0.7)
     except (TypeError, ValueError):
