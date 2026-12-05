@@ -46,9 +46,11 @@ def test_write_resets_nudge(tmp_path):
 
 
 def test_non_read_tools_allowed(tmp_path):
+    """非只读 Bash（无 cat/sed/ls 等）不计入读-loop。"""
     g = _load()
     for _ in range(40):
-        assert g._read_loop_gate(_p(tmp_path, "Bash", command="ls"))[0] == g.ALLOW
+        assert g._read_loop_gate(
+            _p(tmp_path, "Bash", command="python3 x.py --flag"))[0] == g.ALLOW
 
 
 def test_bash_readonly_counts_as_read(tmp_path):
