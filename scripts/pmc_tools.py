@@ -364,12 +364,39 @@ def gpu_fingerprint(device=None):
     return out
 
 
+#: 卡内「被测实现」的源码后缀。PMC 的指纹必须覆盖它们。
+#:
+#: ## 为什么必须补（2026-12-05 实测）
+#:
+#: 原来只认三份：pmc_kernel_driver.py + baselines/impl.py + baselines/kernels.py。
+#: 但 impl.py 是 **ctypes 适配器** —— 内容稳定，只负责加载 kernels/lib*.so。
+#: 真正跑在 GPU 上的是 kernels/ 下的 .hip/.cpp 编出来的 .so。
+#:
+#: 后果（op-moe-layer-l1 实测）：kernels/moe_ops.cpp 被改过（13:23），
+#: 但它不在 profiled_files 里，PMC 的 profiled_source_sha256 一直是
+#: 02679bad... 不变 —— **数据可能已失效，指纹却说它有效**，失效检测失灵。
+#:
+#: 补上 kernels/ 下源码与产物后，任何 kernel 改动都会让指纹变，
+#: 「这份 PMC 测的是哪份 kernel」才真正可复核。
+SRC_SUFFIXES = (".hip", ".cpp", ".cu", ".cc", ".c", ".so")
+
+
 def _card_source_files(card_dir):
     """被采集的源码文件 + sha256。**不是随便一个 .so**：只认驱动真正加载的那几份。"""
     files = []
     cands = [KERNEL_DRIVER,
              os.path.join(card_dir, "baselines", "impl.py"),
              os.path.join(card_dir, "baselines", "kernels.py")]
+    # 卡内 kernels/：impl.py 通过 ctypes 加载的 .so 及其源码，都在指纹覆盖内。
+    # 只取一层（不递归）——`reference/` 是参考资料不参与编译，纳入只会搅动指纹。
+    try:
+        kdir = os.path.join(card_dir, "kernels")
+        for name in sorted(os.listdir(kdir)):
+            fp = os.path.join(kdir, name)
+            if os.path.isfile(fp) and name.lower().endswith(SRC_SUFFIXES):
+                cands.append(fp)
+    except OSError:
+        pass
     for p in cands:
         if os.path.isfile(p):
             files.append({"path": os.path.abspath(p),

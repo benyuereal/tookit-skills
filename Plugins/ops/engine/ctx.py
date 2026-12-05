@@ -121,6 +121,48 @@ TOOL_LEDGER_KEY = "tool_ledger"
 MAX_TOOL_ENTRIES = 30
 
 
+#: 卡内「被测实现」源码后缀。PMC / trace 数据只对生成它的那份代码成立。
+#: 刻意不含 .so —— 产物变化必源于源码变化，要求 .so 存在会让 staging 后
+#: 尚未编译的轮次被误判失效。
+KERNEL_SRC_SUFFIXES = (".hip", ".cpp", ".cu", ".cc", ".c")
+
+
+def _kernel_source_snapshot(card):
+    """kernels/ 下源码的 {文件名: sha256} 快照。
+
+    ## 为什么要它（2026-12-05 实测）
+
+    `tool_evidence_fresh` 原先只比对「候选方向指纹」（candidates.yaml 的
+    direction）。方向不变但**实现改了**的情况它完全看不见：
+      · 同一 direction 下调 tile / 改 swizzle / 换 LDS 布局
+      · 这些改动会让 PMC 的时间分布**整体变化**，旧数据不再代表当前实现
+
+    实测 op-moe-layer-l1：`kernels/moe_ops.cpp` 在 13:23 被改过，而
+    `runs/pmc/*.json` 的 `profiled_files` 只含 driver + impl.py + kernels.py，
+    **压根不覆盖 moe_ops.cpp** —— PMC 指纹始终不变，失效检测失灵。
+
+    所以台账自己在记录时刻快照一份源码 hash，判定时逐文件比对。
+    比依赖 PMC 的 profiled_files 更可靠：后者受采集脚本的覆盖范围限制，
+    前者由台账自己保证。
+    """
+    out = {}
+    try:
+        kdir = Path(card) / "kernels"
+        if not kdir.is_dir():
+            return out
+        import hashlib
+        for f in sorted(kdir.iterdir()):
+            try:
+                if not f.is_file() or f.suffix.lower() not in KERNEL_SRC_SUFFIXES:
+                    continue
+                out[f.name] = hashlib.sha256(f.read_bytes()).hexdigest()[:16]
+            except OSError:
+                continue
+    except OSError:
+        pass
+    return out
+
+
 def _direction_fingerprint(card):
     """候选方向的指纹（8 位）。读不到就返回 None（不因缺文件失效）。"""
     import hashlib
@@ -157,6 +199,9 @@ def record_tool_use(card, *, tool, evidence="", summary="", why="",
                              else int(valid_until_iter)),
         # 记录时刻的候选方向指纹：方向一变，时间分布必然变，台账自动失效。
         "direction_fp": _direction_fingerprint(card),
+        # 记录时刻的 kernel 源码快照：**同方向但改了实现**时，方向指纹看不出来，
+        # 靠这份快照判。空 dict 表示卡里没有 kernels/（不因此失效）。
+        "source_snapshot": _kernel_source_snapshot(card),
     }
     led = list(ctx.get(TOOL_LEDGER_KEY) or [])
     led.append(entry)
@@ -176,7 +221,8 @@ def tool_evidence_fresh(card, tool, *, need_why=False) -> tuple:
       ③ 未过声明期限（valid_until_iter 为 None 视为「本轮内有效」，
          即 iter 必须等于当前 iteration）
       ④ 方向未变（台账记录时的 candidates 方向指纹 == 现在）
-      ⑤ need_why=True 时，why 不能为空
+      ⑤ 源码未变（台账记录时的 kernels/ 源码快照 == 现在 —— 同方向改实现也拦得住）
+      ⑥ need_why=True 时，why 不能为空
 
     返回理由字符串，供门禁直接贴给 agent（说清为什么算/不算够用）。
     """
@@ -209,6 +255,19 @@ def tool_evidence_fresh(card, tool, *, need_why=False) -> tuple:
                                % (until, cur_iter)), e
         except (TypeError, ValueError):
             pass
+    # 源码快照比对：同方向但实现改了 ⇒ 时间分布不再成立。
+    snap0 = e.get("source_snapshot")
+    if snap0:
+        snap1 = _kernel_source_snapshot(card)
+        if snap1:
+            changed = sorted(k for k in set(snap0) | set(snap1)
+                             if snap0.get(k) != snap1.get(k))
+            if changed:
+                return False, (
+                    "台账记录后 kernel 源码变了（%s）—— PMC/时间分布只对"
+                    "生成它的那份代码成立，改了实现必须重测"
+                    % "、".join(changed[:4]) + (" 等" if len(changed) > 4 else "")
+                ), e
     fp0 = e.get("direction_fp")
     if fp0 is not None:
         fp1 = _direction_fingerprint(card)

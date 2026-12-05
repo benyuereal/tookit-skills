@@ -1266,6 +1266,51 @@ def _mcp_seen(payload):
     return False
 
 
+def _ctx_mod():
+    """加载 `engine/ctx.py`（工具台账）。失败返回 None —— 不锁死（同 _guard_mod）。"""
+    p = pathlib.Path(__file__).resolve().parents[1] / "engine" / "ctx.py"
+    if not p.is_file():
+        return None
+    try:
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("_op_engine_ctx", str(p))
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+    except Exception:                       # noqa: BLE001
+        return None
+
+
+#: 能替代「现采一次」的工具：台账里有任一条有效记录，就不逼它重调。
+TRACE_TOOLS = ("kernel_trace", "pmc_counters", "att_trace", "kernel_stack")
+
+
+def _reusable_trace_reason(card_dir):
+    """台账里有可复用时间分布 → 返回理由；没有/已失效 → 返回空串。
+
+    ## 两个方向都要判（2026-12-05 业主提的反例）
+    · 只查「本轮调没调过」→ 卡里明明有数据也要重采（实测 56 被逼重调 kernel_trace，
+      而卡里 runs/pmc 已有 478 项）
+    · 只查「有没有数据」→ **算子更新后拿旧 PMC 给新实现归因**。moe_ops.cpp 一改，
+      时间分布整体变，旧 trace 不再代表当前实现。
+
+    判定权交给 `ctx.tool_evidence_fresh`，它比对四件事：
+      证据文件在不在 / 声明有效期过没过 / 候选方向变没变 / **kernel 源码变没变**。
+    这里只消费结论。
+    """
+    mod = _ctx_mod()
+    if mod is None or not card_dir:
+        return ""
+    for tool in TRACE_TOOLS:
+        try:
+            ok, why, _ = mod.tool_evidence_fresh(card_dir, tool)
+        except Exception:                   # noqa: BLE001
+            continue
+        if ok:
+            return "卡里已有可复用时间分布：%s" % why
+    return ""
+
+
 def _tool_gate(payload):
     """调用型门（2026-12-03 实测）：status 里写「先调工具」不够用。
 
@@ -1274,6 +1319,12 @@ def _tool_gate(payload):
     立刻调用成功。结论：需要硬拦一次，让它必须先把工具调用落下来。
 
     只拦**一次**（marker 文件）：万一 MCP 不可用，重试即可放行，不会死锁。
+
+    ## 2026-12-05 补：卡里已有有效数据时不拦
+    旧实现只查「本轮有没有 mcp__ 调用」，于是卡里有数据也要重采。
+    现在先问 `ctx.tool_evidence_fresh`：证据文件 / 声明有效期 / 候选方向 /
+    **kernel 源码指纹** 四项都对才认可复用。算子一更新，源码指纹变 ⇒ 台账失效
+    ⇒ 照旧逼重采（这是业主提的反例：PMC 会随算子更新而失效）。
     """
     # 测试/调试开关：`OPS_GATE_TOOL_GATE=off` 时跳过。
     # 为什么需要：test_ops_gate 的夹具测的是**硬门**（契约/重建/写权），
@@ -1290,6 +1341,17 @@ def _tool_gate(payload):
         return ALLOW, ""
     if _mcp_seen(payload):
         return ALLOW, ""
+    # 台账复用（2026-12-05）：卡里已有**有效**时间分布就不逼重调。
+    # 算子更新（kernel 源码变）⇒ 台账失效 ⇒ 照旧逼重采，避免拿旧 PMC 归因新实现。
+    try:
+        _cwd = payload.get("cwd") or os.getcwd()
+        _card = _find_card_dir(_cwd)
+    except Exception:                       # noqa: BLE001
+        _card = None
+    if _card:
+        _why = _reusable_trace_reason(_card)
+        if _why:
+            return ALLOW, ""
     marker = os.path.join(os.getcwd(), ".tool_gate_once")
     try:
         if os.path.exists(marker):
