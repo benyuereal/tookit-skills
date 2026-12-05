@@ -115,3 +115,27 @@ def test_declared_hip_with_real_hip_markers_passes(tmp_path):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+# ── ⑤ nextstep：假 hip 声明不能骗过「已有 hip 候选」判断 ──────────
+def test_nextstep_real_hip_filter(tmp_path):
+    """把 Triton 候选写成 language: hip 不该让 next 认为已有 hip 候选。"""
+    import importlib.util
+    import sys
+    from pathlib import Path
+    ENGINE = REPO / "Plugins/ops/engine"
+    spec = importlib.util.spec_from_file_location(
+        "_ns_force_hip", str(ENGINE / "nextstep.py"))
+    ns = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = ns
+    spec.loader.exec_module(ns)
+    card = _card(tmp_path, {"id": "fake", "level": "P1",
+                            "direction": "baseline", "status": "pending",
+                            "variant": "fake", "language": "hip"},
+                 files={"fake.py": "import triton\\n",
+                        "real.py": '"""hipcc"""\\nHIP_SRC = "#include <hip/hip_runtime.h>"\\n'})
+    got = ns._real_hip_candidates(card, [
+        {"id": "fake", "variant": "fake", "language": "hip"},
+        {"id": "real", "variant": "real", "language": "hip"},
+    ])
+    assert [c["id"] for c in got] == ["real"], got

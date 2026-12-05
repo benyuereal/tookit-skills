@@ -258,7 +258,7 @@ candidates:
   status: pending
   priority: 1
   level: P3
-  language: hip
+  language: triton
   direction: lds-read-form
   class: isa-policy
   action_class: reduce-flops

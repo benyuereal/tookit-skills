@@ -883,6 +883,33 @@ def _below_route(cand, req: str) -> bool:
     return bool(lv) and LEVEL_ORDER.index(lv) < LEVEL_ORDER.index(req)
 
 
+def _real_hip_candidates(card, cands) -> list:
+    """真正交付了 HIP 实现的候选（声明 hip 且实现体不是 Triton 伪装）。
+
+    真臂 2026-12-05 实测：把 impl-fastmath 候选写成 `language: hip`
+    （实现是 Triton）就能让 next 以为「已有 hip 候选」→ 不再派强制换语言动作。
+    `run` 已被「声明与实现不符」门拦住，但 `next` 也必须同源判断，
+    否则方向指引被假声明带偏。
+    """
+    out = []
+    try:
+        esc = _load("escalation")
+        mismatch = getattr(esc, "_declared_language_mismatch", None)
+    except Exception:                                    # noqa: BLE001
+        mismatch = None
+    for c in cands or []:
+        if str(c.get("language") or "").strip().lower() not in ("hip", "asm"):
+            continue
+        if mismatch is not None:
+            try:
+                if mismatch(card, c):
+                    continue
+            except Exception:                            # noqa: BLE001
+                pass
+        out.append(c)
+    return out
+
+
 def _candidate_sort_key(cand, recs, base_priority=None, req=None,
                         level_done=None):
     """挑候选的排序键：**低于路由层的排最后** → 该层是否走完 → 层级 → priority。
@@ -3467,8 +3494,11 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
         _reasons = _rep.get("reasons") or []
         # 换语言硬标准命中、且没有任何候选声明了该语言 → 强制给换语言配方
         if _need_lang and _need_lang != "triton" and _reasons:
-            _has = [c for c in (pending + proposed)
-                    if str(c.get("language") or "").strip().lower() == _need_lang]
+            if _need_lang == "hip":
+                _has = _real_hip_candidates(card, pending + proposed)
+            else:
+                _has = [c for c in (pending + proposed)
+                        if str(c.get("language") or "").strip().lower() == _need_lang]
             if not _has:
                 return mk("implement",
                           "**强制换语言**（硬标准命中，不是建议）：%s"
