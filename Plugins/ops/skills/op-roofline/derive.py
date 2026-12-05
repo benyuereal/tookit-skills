@@ -270,9 +270,38 @@ def emit_json(a, r, model, clock, probed, clock_note, bw, kwargs=None, quiet=Fal
         # 主判据，只剩 bw_util 一个指标拦着（实测 op-flash-mla）。
         _mm2 = _pick(r, ("mmas",))
         _mu2 = _pick(r, ("mma_us",))
+        _mem2 = _pick(r, ("mem_us",))
         if _mm2 and _mu2:
-            out["achievable_tf"] = float(_mm2) * 8192.0 / (float(_mu2) * 1e6)
+            # ★ 分母必须取 **max(算力地板, 内存地板)**，不能只用算力地板。
+            #
+            # 用纯算力地板（36.2µs）当分母 ⇒ achievable=237.4 TF ⇒ 达成率 16.1%；
+            # 但对 memory-bound 的卡（内存地板 71.8µs > 算力地板），真实可达
+            # 上限是 119.7 TF ⇒ 达成率 31.9%。
+            #
+            # 差别不是小数点：拿 237.4 当分母时，**70% 目标对应 51.7µs，
+            # 比内存地板 71.8 还快** —— 要求一个物理不可能的数，卡会被永久锁死
+            # （与上轮修的 bw_util 85% 是同一个病：分母口径不对）。
+            _floor_us = max(float(_mu2), float(_mem2 or 0.0))
+            out["achievable_tf"] = float(_mm2) * 8192.0 / (_floor_us * 1e6)
+            out["achievable_tf_basis"] = (
+                "mmas×8192 / max(mma_us, mem_us) —— 受**瓶颈侧地板**约束")
+            out["achievable_tf_pure_compute"] = float(_mm2) * 8192.0 / (float(_mu2) * 1e6)
     # 本实现的算力：同样从墙钟推（实测 us 优先，否则用模型预测）。
+    #
+    # ★ 2026-12-05：**保留旧文件里已同步的 achieved_tf / achieved_synced_at**。
+    # `achieved_tf` 是 `sync_achieved_from_ledger` 从账本实测算出来回写的，
+    # 而 derive 是纯模型、算不出它。每次重跑 derive 都把它清成 None ⇒
+    # perf gate 的主判据 `achieved_ratio` 又变 unknown ⇒ 卡在 stop/implement
+    # 之间反复横跳（实测 op-flash-mla 连跑两次 analyze 就复现）。
+    try:
+        import json as _js
+        _pre = _js.loads(Path(str(getattr(a, "card", "") or "")).joinpath(
+            "roofline.json").read_text(encoding="utf-8"))
+        for _k in ("achieved_tf", "achieved_synced_at", "achieved_ref"):
+            if _pre.get(_k) is not None:
+                out[_k] = _pre[_k]
+    except Exception:                                  # noqa: BLE001
+        pass
     out.setdefault("achieved_tf", _pick(r, ("achieved_tf",)))
     if out["achieved_tf"] is None:
         _mm3 = _pick(r, ("mmas",))
@@ -731,6 +760,7 @@ def _write_card_artifact(a, out, model=None):
                   "launch_ctas", "resident_ctas_per_cu", "waves",
                   "cost_bound", "ceiling_basis",
                   "peak_bw_gbs", "achievable_tf", "achieved_tf",
+                  "achievable_tf_basis", "achievable_tf_pure_compute",
                   "predicted_bw_util", "bandwidth_gbs", "bytes_denominator_mb"):
             if (out or {}).get(k) is not None:
                 obj[k] = out.get(k)
