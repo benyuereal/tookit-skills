@@ -8,7 +8,7 @@
 
 **硬约束**：最低可做层 `P3`；要求语言 `hip`
 
-**已证伪·别重试**：p2-occupancy（roofline 的 occupancy 绑定判据算错了，所以这个方向的前提不成立。原判「resident=1 CTA/）；p1-table-miss（本卡没有可命中的调优表：它跑的是自己写的 Triton grouped GEMM（baselines/kernels.p）；p1-layout-pack（预转置 B 的收益真实存在但在 Triton 分组 GEMM 上不可达，已实测两条：(a) 同栈稠密 matmul，B ）；p4-precision-drop（契约直接排除，不需要跑实验：本卡 contract.yaml 的 vs_fp32_ref 是 rtol=0.02 + m）；p0-aiter-grouped-moe（attempt-18 实测：aiter ck_grouped_gemm_moe 适配后 2.566 ms vs base）；native-gate-route-hip（attempt-43 实测：把 gate_route 单独换成 HIP（wave/token + gate_w LDS ）
+**已证伪·别重试**：p1-table-miss（本卡没有可命中的调优表：它跑的是自己写的 Triton grouped GEMM（baselines/kernels.p）；p1-layout-pack（预转置 B 的收益真实存在但在 Triton 分组 GEMM 上不可达，已实测两条：(a) 同栈稠密 matmul，B ）；p4-precision-drop（契约直接排除，不需要跑实验：本卡 contract.yaml 的 vs_fp32_ref 是 rtol=0.02 + m）；p0-aiter-grouped-moe（attempt-18 实测：aiter ck_grouped_gemm_moe 适配后 2.566 ms vs base）；native-gate-route-hip（attempt-43 实测：把 gate_route 单独换成 HIP（wave/token + gate_w LDS ）；gemm1-hip-vgpr-staging（attempt-52 实测：gemm1 HIP 第一版用 VGPR 暂存 + 单 barrier（未用 async LD）
 
 **优化策略**：hip-rewrite（baseline 后端=triton，util=0.479）—— Triton 实现有结构性天花板：分段替换/重写为 HIP（先小段后 GEMM），并按 ISA/PMC 迭代
 
@@ -19,7 +19,8 @@
 **gemm1 实现要点**（照做，不要整层重写）：
 - 只改 `kernels/moe_ops.cpp` 的 gemm1 段：BM128/BN128/**BK32 双缓冲**（LDS 32KB 保持 2 CTA/CU）、`mfma_16x16x16`、K-major 读 LDS、SwiGLU epilogue 用 fast sigmoid
 - `_common.py` 注册 `VARIANTS["impl-hip-gemm1"]`（ctypes 读 `kernels/libmoe_ops.so` 的 `moe_forward`）
-- 验收：gemm1 **≤0.75x**（≈72µs）或整层 **<0.15696 ms**；PMC 看 `SQ_WAIT_INST_LDS/SQ_INSTS_LDS` ≤1.5
+- **async copy 是硬要求**：global→LDS 用 `buffer_load … lds` / `global_load_lds` 直写 LDS 做双缓冲；**不要 VGPR 暂存**（attempt-52 实测 66 VGPR→1 CTA/CU、gemm1 160µs vs Triton 99µs）
+- 验收：先看 `residency=2 CTA/CU`（≤64 VGPR/32KB LDS）→ gemm1 **≤0.75x**（≈72µs）或整层 **<0.15696 ms** → PMC `SQ_WAIT_INST_LDS/SQ_INSTS_LDS` ≤1.5
 - 参考 `kernels/GEMM1-HIP-PLAN.md` + `kernels/COMPILE-FAQ.md`
 
 **速查卡**：`kernels/QUICKSTART.md`（三步命令+契约+禁止项，先看这页，再决定要不要读别的）

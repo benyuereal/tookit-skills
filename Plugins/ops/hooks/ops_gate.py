@@ -787,6 +787,49 @@ def _fake_card_gate(payload):
     return ALLOW, ""
 
 
+def _yaml_guard(payload):
+    """写 `candidates.yaml` 前校验 YAML 可解析（attempt-52 自行编坏卡 YAML）。
+
+    attempt-52 实测：agent 编辑 candidates.yaml 后缩进/层级错误，yaml.safe_load 失败
+    → 该轮 next/persist 全挂。这里在 Write/Edit 时用"替换后的文本"预校验，
+    不可解析就拦下并给错误位置。
+    """
+    tool = payload.get("tool_name") or ""
+    if tool not in ("Write", "Edit", "NotebookEdit"):
+        return ALLOW, ""
+    ti = payload.get("tool_input") or {}
+    raw = str(ti.get("file_path") or "")
+    if not raw.endswith("candidates.yaml"):
+        return ALLOW, ""
+    try:
+        import yaml as _yaml
+    except Exception:                                    # noqa: BLE001
+        return ALLOW, ""
+    cwd = str(payload.get("cwd") or "")
+    p = pathlib.Path(raw)
+    if not p.is_absolute():
+        p = pathlib.Path(cwd) / raw
+    if tool == "Write":
+        text = str(ti.get("content") or "")
+    else:
+        try:
+            base = p.read_text(encoding="utf-8")
+        except OSError:
+            return ALLOW, ""
+        old = str(ti.get("old_string") or "")
+        new = str(ti.get("new_string") or "")
+        if not old or old not in base:
+            return ALLOW, ""
+        text = base.replace(old, new, 1)
+    try:
+        _yaml.safe_load(text)
+    except Exception as e:                               # noqa: BLE001
+        return BLOCK, ("`candidates.yaml` 编辑后已不是合法 YAML（%s）。"
+                       "先修缩进/层级再写；坏 YAML 会让本轮 next/persist 全挂。\n%s"
+                       % (type(e).__name__, str(e)[:300]))
+    return ALLOW, ""
+
+
 def _masked_stderr_gate(payload):
     """一次性提示：`ls/cat/find… 2>/dev/null` 会把权限/不存在错误一起吞掉。
 
@@ -1238,6 +1281,11 @@ def main():
     if _wrc == BLOCK:
         print(_wwhy, file=sys.stderr)
         _emit_decision(_wwhy)
+        return BLOCK
+    _yg, _yg_why = _yaml_guard(payload)
+    if _yg == BLOCK:
+        print(_yg_why, file=sys.stderr)
+        _emit_decision(_yg_why)
         return BLOCK
     _fcg, _fcg_why = _fake_card_gate(payload)
     if _fcg == BLOCK:

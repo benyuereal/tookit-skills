@@ -1608,7 +1608,11 @@ def _render_faststart(ctx: dict) -> str:
                   "SwiGLU epilogue 用 fast sigmoid",
                   "- `_common.py` 注册 `VARIANTS[\"impl-hip-gemm1\"]`（ctypes 读 "
                   "`kernels/libmoe_ops.so` 的 `moe_forward`）",
-                  "- 验收：gemm1 **≤0.75x**（≈72µs）或整层 **<0.15696 ms**；PMC 看 "
+                  "- **async copy 是硬要求**：global→LDS 用 `buffer_load … lds` / "
+                  "`global_load_lds` 直写 LDS 做双缓冲；**不要 VGPR 暂存**"
+                  "（attempt-52 实测 66 VGPR→1 CTA/CU、gemm1 160µs vs Triton 99µs）",
+                  "- 验收：先看 `residency=2 CTA/CU`（≤64 VGPR/32KB LDS）→ gemm1 "
+                  "**≤0.75x**（≈72µs）或整层 **<0.15696 ms** → PMC "
                   "`SQ_WAIT_INST_LDS/SQ_INSTS_LDS` ≤1.5",
                   "- 参考 `kernels/GEMM1-HIP-PLAN.md` + `kernels/COMPILE-FAQ.md`"]
     lines += ["", "**速查卡**：`kernels/QUICKSTART.md`（三步命令+契约+禁止项，"
