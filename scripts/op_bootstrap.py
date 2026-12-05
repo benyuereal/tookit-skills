@@ -1681,6 +1681,8 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--name", help="算子 id（建卡用）")
+    ap.add_argument("--force-new-card", action="store_true",
+                    help="卡已存在且带知识资产时仍强制重建（历史会丢）")
     ap.add_argument("--title", default="", help="中文标题")
     ap.add_argument("--family", help="validate.py 的 FAMILIES 之一")
     ap.add_argument("--math", default="TODO: 写出数学", help="数学表达式")
@@ -1744,6 +1746,52 @@ def main(argv=None):
     segments = parse_segments(a.segments) if a.segments else None
     if segments and a.pattern != "layer":
         ap.error("--segments 只对 --pattern layer 有意义（现在是 %r）" % a.pattern)
+
+    # ── P3（2026-12-05）：卡名冲突守卫 ──
+    #
+    # 实测 attempt-50：它跑 `--from-task tasks/moe-layer-l1-opt`，
+    # bootstrap 按 task 目录名建了**空卡** `op-moe-layer-l1-opt`
+    # （knowledge/ 空、无 kernels/、无 memory/ledger.jsonl），
+    # 而带全部知识的老卡 `op-moe-layer-l1` 就在同一个 skill 树里。
+    # 后果：它花了 20+ 次工具调用去 attempt-26/29 手工搬 champion
+    # impl-kpack 的 baseline + adapter，才让 kernel_trace 跑通 ——
+    # 整轮预算（2400s）大半花在填自己挖的坑上。
+    #
+    # 铁律：**同名卡已有知识资产时，不许覆盖成空卡**。
+    # 判定依据是「有没有真资产」，不是「目录在不在」：
+    #   · knowledge/ 下有文件、或 memory/ledger.jsonl 存在 ⇒ 有资产 ⇒ 拒建
+    #   · 只有骨架（SKILL.md/_common.py 等 bootstrap 自己会写的）⇒ 允许重建
+    #
+    # 逃生口：`--force-new-card`（确实要另起一张干净卡时用）。
+    if not a.dry_run and not getattr(a, "force_new_card", False):
+        _existing = SKILLS / ("op-%s" % a.name)
+        _assets = []
+        _kdir = _existing / "knowledge"
+        if _kdir.is_dir():
+            _assets += ["knowledge/%s" % f.name for f in sorted(_kdir.iterdir())[:3]]
+        _ledger = _existing / "memory" / "ledger.jsonl"
+        if _ledger.is_file():
+            try:
+                _n = sum(1 for _ in _ledger.open(encoding="utf-8", errors="replace")
+                         if _.strip())
+            except OSError:
+                _n = 0
+            if _n:
+                _assets.append("memory/ledger.jsonl（%d 条历史）" % _n)
+        _kernels = _existing / "kernels"
+        if _kernels.is_dir() and any(_kernels.iterdir()):
+            _assets.append("kernels/")
+        if _assets:
+            print("拒绝：卡 op-%s 已存在且带知识资产 —— 重建会把它清成空卡。\n"
+                  "已有资产：%s\n"
+                  "该卡的历史（已证伪清单 / champion / 账本）就在这些文件里，"
+                  "覆盖掉等于让 agent 从零开始。\n"
+                  "怎么办：\n"
+                  "  · 要接着优化这张卡 → **不要跑 bootstrap**，直接用现有卡：\n"
+                  "      python3 -I <skill>/Plugins/ops/engine/loop.py -C %s status\n"
+                  "  · 确实要另起一张干净卡 → 加 --force-new-card（历史会丢）"
+                  % (a.name, "、".join(_assets), _existing), file=sys.stderr)
+            return 1
 
     try:
         r = generate(a.name, a.title or a.name, a.family, a.math, a.shape,
