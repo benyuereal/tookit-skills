@@ -130,4 +130,4 @@ floor_inputs:
   t_actual_us: 772.8
   t_source: results
   basis: 1读1写 2×8×2048×32×128×2B=268.4MB；t=0.7728 ms 是 B=8 S=2048 的 median_ms
-  evidence: Plugins/ops/auto-iteration/cases/003-rope-bandwidth/results/rope-bandwidth.json
+  evidence: Plugins/ops/skills/auto-iteration/cases/003-rope-bandwidth/results/rope-bandwidth.json

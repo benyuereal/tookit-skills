@@ -48,7 +48,7 @@ REPO_ROOT = next((p for p in Path(__file__).resolve().parents if (p / ".git").ex
                  Path(__file__).resolve().parents[1])
 ENGINE_DIR = REPO_ROOT / "Plugins/ops/engine"
 ENGINE_LOOP = ENGINE_DIR / "loop.py"
-SURFACES_PATH = REPO_ROOT / "Plugins/ops/auto-iteration/references/surfaces.yaml"
+SURFACES_PATH = REPO_ROOT / "Plugins/ops/skills/auto-iteration/references/surfaces.yaml"
 
 def _engine(name):
     """按路径加载 engine/<name>.py（见 engine/loop.py::_engine 的说明）。

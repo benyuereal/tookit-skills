@@ -44,7 +44,7 @@
       ],
       "loop": {
         "candidates": "Plugins/ops/skills/op-sparse-mla/candidates.yaml",
-        "driver": "Plugins/ops/auto-iteration/loop.py",
+        "driver": "Plugins/ops/skills/auto-iteration/loop.py",
         "records": "<card>/runs/loop/*.jsonl（不入库）"
       },
       "machine_model": {
@@ -99,7 +99,7 @@
       "best_variant": "aiter gemm_a8w8_opus（gfx938 专用，实测 49.8 TF）",
       "floor_status": "compute_bound，但分母是 aiter 实现上限而非硬件上限；fp8/bf16=0.19（比 bf16 慢 5.3×）",
       "last_verified": "2026-11-23",
-      "evidence": "Plugins/ops/auto-iteration/cases/010-fp8-gemm-ceiling/（bench.py + README + results/fp8-gemm.json）",
+      "evidence": "Plugins/ops/skills/auto-iteration/cases/010-fp8-gemm-ceiling/（bench.py + README + results/fp8-gemm.json）",
       "open_questions": [
         "gfx938 的 fp8 硬件峰值未标定（需打满 MMA 的实现）",
         "tilelang fp8 路径未跑通"

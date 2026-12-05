@@ -158,5 +158,5 @@ floor_inputs:
   missing_evidence: q/k/v 各 8×2048×32×128×2B=134.2MB，合计 402.7MB；t=1.780 ms 取自卡片的 ratio.vs（causal 1.780 / non-causal 2.961）——同 case 004 文件里 S=2048 causal 是 0.947ms（B=4），本卡 B=8 故用卡片记录值
   basis: q/k/v 各 8×2048×32×128×2B=134.2MB，合计 402.7MB；t=1.780 ms 取自卡片的 ratio.vs（causal 1.780 / non-causal 2.961）——同 case 004 文件里 S=2048 causal 是 0.947ms（B=4），本卡 B=8 故用卡片记录值；**causal 的真实工作量约为满阵的一半**，这里按满阵计以与卡片
     ratio 同口径（卡片 0.69 也用满阵），故该 ceiling 偏松约 2×；按半阵重算 remaining 会翻倍，口径统一前不许拿它下「还有多少空间」的结论
-  evidence: Plugins/ops/auto-iteration/cases/004-mha-prefill-ceiling/results/mha-prefill.json
+  evidence: Plugins/ops/skills/auto-iteration/cases/004-mha-prefill-ceiling/results/mha-prefill.json
   t_actual_us: 1780.0

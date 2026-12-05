@@ -188,7 +188,7 @@ STOP_MECHANISM_WORDS = ("⇒", "因为", "由于", "机制", "说明", "证明",
 def _check_next_probe(cards_dir, repo):
     """E26 实现。"""
     surf_ids = set()
-    sp = repo / "Plugins/ops/auto-iteration/references/surfaces.yaml"
+    sp = repo / "Plugins/ops/skills/auto-iteration/references/surfaces.yaml"
     if sp.is_file():
         try:
             import yaml
@@ -1317,7 +1317,7 @@ def _check_surface_laws(repo, atlas):
     ——定律本体悬空，`law` 变成装饰性编号，「判死要能追溯到机制」成了空话。
     现在的约定是 `<file>#<anchor>`，anchor 必须在那个文件里有对应标题。
     """
-    sp = repo / "Plugins/ops/auto-iteration/references/surfaces.yaml"
+    sp = repo / "Plugins/ops/skills/auto-iteration/references/surfaces.yaml"
     if not sp.is_file():
         warn("E9", str(sp), "surfaces.yaml 不存在，跳过定律校验")
         return
@@ -1329,7 +1329,7 @@ def _check_surface_laws(repo, atlas):
         err("E9", sp.name, "顶层应为列表")
         return
 
-    refs_dir = repo / "Plugins/ops/auto-iteration/references"
+    refs_dir = repo / "Plugins/ops/skills/auto-iteration/references"
     for s in data:
         if not isinstance(s, dict):
             continue

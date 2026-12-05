@@ -8,7 +8,7 @@ dcu-core/dcu-orchestrator 的 auto-iteration 工作流、dcu-perf/dcu-op-optimiz
 
 收敛后的约定：
   - 判定与状态只有一处实现：Plugins/ops/engine/loop.py（M2/M3 迁移后）
-  - 旧路径 Plugins/ops/auto-iteration/loop.py 只做 shim 转发，不含实现
+  - 旧路径 Plugins/ops/skills/auto-iteration/loop.py 只做 shim 转发，不含实现
   - 方向预算常量（MAX_DIRECTION_REFUTES / MAX_IMPL_FAILS）只允许在 engine 版定义
   - 其他位置只能「路由到它」，不能自己定义一套
 
@@ -20,7 +20,7 @@ import unittest
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
-LOOP_DIR = REPO / "Plugins/ops/auto-iteration"
+LOOP_DIR = REPO / "Plugins/ops/skills/auto-iteration"
 
 # 冻结的存量重复：{相对路径: 迁移说明}。
 # 清掉一处就从这里删一行；不要往里加新条目。
@@ -156,7 +156,9 @@ class TestEngineMigration(unittest.TestCase):
     # parents[1] = Plugins/ops（parents[3] 是仓库根，会算错）
     _OPS = Path(__file__).resolve().parents[1]
     ENGINE = _OPS / "engine" / "loop.py"
-    SHIM = _OPS / "auto-iteration" / "loop.py"
+    # 2026-12-05：auto-iteration 搬进 skills/（否则 Claude Code 扫不到它，
+    # 实测 attempt-55 报 `Unknown skill: ops:auto-iteration`）。
+    SHIM = _OPS / "skills" / "auto-iteration" / "loop.py"
 
     def test_shim_has_no_implementation(self):
         txt = self.SHIM.read_text(encoding="utf-8")

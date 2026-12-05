@@ -84,7 +84,7 @@ _SANDBOX_INCLUDE = (
     "Plugins/ops/skills/op-roofline",
     # bound-to-class.yaml / surfaces 在 auto-iteration 下：缺了它，preflight 的
     # 瓶颈归因门会报「bound 没有映射」，plan 就判成 fix —— 整个矩阵会跑偏。
-    "Plugins/ops/auto-iteration",
+    "Plugins/ops/skills/auto-iteration",
     "data/ops",
 )
 _SANDBOX_FILES = ("Plugins/ops/SKILL.md",)

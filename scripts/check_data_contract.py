@@ -625,7 +625,7 @@ def check_surfaces_and_source() -> Result:
     return Result("缺失3-4", "surfaces level + 候选 source", "PASS" if ok else "FAIL",
                   detail, crit,
                   "原文两条判据合并成一行输出。检查对象：\n"
-                  "     · `surfaces.yaml` 取 `Plugins/ops/auto-iteration/references/surfaces.yaml`\n"
+                  "     · `surfaces.yaml` 取 `Plugins/ops/skills/auto-iteration/references/surfaces.yaml`\n"
                   "       （17 条；op-atlas 的 `bottleneck-surfaces.yaml` 是瓶颈表，不是手法表，\n"
                   "       不在本判据范围内）；\n"
                   "     · 候选取 `Plugins/ops/skills/*/candidates.yaml` 的 `candidates`，\n"

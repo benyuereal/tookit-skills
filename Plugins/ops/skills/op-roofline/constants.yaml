@@ -215,7 +215,7 @@ compute:
     source: >
       本机 aiter.gemm_a8w8_opus（gfx938 opus kernel）实测 49.8 TF（4096³），
       六形状 47.8~49.7 TF 收敛。这只是**这一条实现**的值。
-    reproduce: Plugins/ops/auto-iteration/cases/010-fp8-gemm-ceiling/bench.py
+    reproduce: Plugins/ops/skills/auto-iteration/cases/010-fp8-gemm-ceiling/bench.py
     note: >
       **这个数只代表 aiter 的 opus 实现族，不代表硬件 fp8 上限。**
       同库的 bf16（gemm_a16w16_opus）只有 24.7 TF，比 hipBLASLt 的 310 TF 慢 8.8×
@@ -243,7 +243,7 @@ compute:
         2048³: 0.7315/0.4616 ms → 耗时比 0.631 ⇒ fp8 快 1.58×
       耗时比 ≈0.5 说明是**原生 fp8 MMA**（2× 吞吐）；
       若是 dequant 回退，两边都跑 bf16 MMA，比值应 ≈1.0。
-    reproduce: Plugins/ops/auto-iteration/cases/010-fp8-gemm-ceiling/bench.py
+    reproduce: Plugins/ops/skills/auto-iteration/cases/010-fp8-gemm-ceiling/bench.py
     note: >
       **本机有原生 fp8 路径**，不是 dequant 回退。这条是上面那个误判的直接否证。
       但「有原生路径」不等于「有高质量实现」——aiter opus 族整体慢（bf16 也只有 24.7 TF），

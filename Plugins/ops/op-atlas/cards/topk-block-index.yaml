@@ -54,7 +54,7 @@ shapes:
 - prefill-8k
 last_verdict:
   status: measured
-  kb_path: Plugins/ops/auto-iteration/cases/009-topk-block-index/README.md
+  kb_path: Plugins/ops/skills/auto-iteration/cases/009-topk-block-index/README.md
   ratio:
     kind: ratio_other
     unit: x
@@ -69,7 +69,7 @@ last_verdict:
   conclusion: 耗时约等于空 kernel（0.79×），已无优化空间；比 torch.topk 快 3~5×
   verified_on: '2026-11-23'
   evidence:
-  - path: Plugins/ops/auto-iteration/cases/009-topk-block-index/results/topk-block-index.json
+  - path: Plugins/ops/skills/auto-iteration/cases/009-topk-block-index/results/topk-block-index.json
     sha256: c59dcdcdceaf50317f2bfbebf2aa32ec27aa268766cd48a174d96c849f637735
     verified_on: '2026-11-23'
   next_probe:
@@ -154,5 +154,5 @@ floor_inputs:
   t_source: results
   launch_us: 43
   basis: scores 32×8192×2B=0.52MB（idx 输出 32×2048×4B=0.26MB 量级相同）；t=0.0342 ms 是 B=32 的 median_ms。字节小到地板由 launch 决定：搬运 0.3µs + launch 43µs
-  evidence: Plugins/ops/auto-iteration/cases/009-topk-block-index/results/topk-block-index.json
+  evidence: Plugins/ops/skills/auto-iteration/cases/009-topk-block-index/results/topk-block-index.json
   bytes_mb: 0.52

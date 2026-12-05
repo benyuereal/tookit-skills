@@ -54,7 +54,7 @@ shapes:
 - prefill-8k
 last_verdict:
   status: measured
-  kb_path: Plugins/ops/auto-iteration/cases/004-mha-prefill-ceiling/README.md
+  kb_path: Plugins/ops/skills/auto-iteration/cases/004-mha-prefill-ceiling/README.md
   ratio:
     kind: utilization
     unit: ratio
@@ -69,7 +69,7 @@ last_verdict:
   conclusion: flash_attn causal prefill 达实测峰值的 0.62（S=8192）；瓶颈在算力侧，不在 KV 读
   verified_on: '2026-11-23'
   evidence:
-  - path: Plugins/ops/auto-iteration/cases/004-mha-prefill-ceiling/results/mha-prefill.json
+  - path: Plugins/ops/skills/auto-iteration/cases/004-mha-prefill-ceiling/results/mha-prefill.json
     sha256: d5b9715b4ed57eef649486e8b980df3663f3a3bbaa6f476e2cd1a27d44f0fd5e
     verified_on: '2026-11-23'
   next_probe:
@@ -152,4 +152,4 @@ floor_inputs:
   t_actual_us: 11454.1
   t_source: results
   basis: q/k/v 各 4×8192×32×128×2B=268.4MB，合计 805.3MB；t=11.4541 ms 是 causal S=8192 的 ms；**causal 的真实工作量约为满阵的一半**，这里按满阵计以与卡片 ratio 同口径（卡片 0.69 也用满阵），故该 ceiling 偏松约 2×；按半阵重算 remaining 会翻倍，口径统一前不许拿它下「还有多少空间」的结论
-  evidence: Plugins/ops/auto-iteration/cases/004-mha-prefill-ceiling/results/mha-prefill.json
+  evidence: Plugins/ops/skills/auto-iteration/cases/004-mha-prefill-ceiling/results/mha-prefill.json

@@ -13,7 +13,7 @@ import runpy
 import sys
 
 _HERE = pathlib.Path(__file__).resolve()
-_TARGET = _HERE.parents[1] / "engine" / "loop.py"   # parents[1]=Plugins/ops（搬出 skills/ 后比原来浅一层）
+_TARGET = _HERE.parents[2] / "engine" / "loop.py"   # parents[2]=Plugins/ops（2026-12-05 搬进 skills/，深一层）
 
 if not _TARGET.is_file():
     sys.exit("ERROR: 找不到 %s —— ENGINE 迁移未完成" % _TARGET)

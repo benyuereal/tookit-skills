@@ -33,7 +33,7 @@ SKILLS = REPO / "Plugins" / "ops" / "skills"
 #: 非 skills/ 下的编排入口（2026-12-05 从 skills/op-optimize 搬成 ops/auto-iteration）。
 #: 它对外仍是入口文档，所以**照样要过文档真值门** —— 不放进这个集合，它的链接
 #: 就没人验了（搬家本身最容易留下的就是死链）。
-ENTRY = REPO / "Plugins" / "ops" / "auto-iteration"
+ENTRY = REPO / "Plugins" / "ops" / "skills" / "auto-iteration"
 OPS_ENTRY = REPO / "Plugins" / "ops" / "SKILL.md"
 REGISTRY = REPO / "data" / "ops" / "registry.json"
 
@@ -248,7 +248,11 @@ class TestRegistry(unittest.TestCase):
 
     def test_entry_index_lists_every_skill(self):
         text = OPS_ENTRY.read_text(encoding="utf-8")
-        indexed = set(re.findall(r"(?m)^\|\s*`(op-[\w-]+)`\s*\|", text))
+        # 2026-12-05：auto-iteration 从 Plugins/ops/ 搬进 skills/（否则 Claude Code
+        # 扫不到它 —— 实测 attempt-55 报 `Unknown skill: ops:auto-iteration`，
+        # 白丢一次 Skill 调用）。它进了 skills/ 就得被索引门覆盖到。
+        indexed = set(re.findall(
+            r"(?m)^\|\s*`((?:op-|auto-iteration)[\w-]*)`\s*\|", text))
         actual = {p.name for p in _skill_dirs()}
         self.assertEqual(indexed - actual, set(), "ops/SKILL.md 索引里有不存在的 skill")
         self.assertEqual(actual - indexed, set(), "ops/SKILL.md 索引漏登记 skill")

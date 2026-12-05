@@ -23,7 +23,7 @@ from pathlib import Path
 import yaml
 
 REPO = Path("/workspace/tookit-skills")
-REG = REPO / "Plugins/ops/auto-iteration/references/implementations/registry.yaml"
+REG = REPO / "Plugins/ops/skills/auto-iteration/references/implementations/registry.yaml"
 CARDS = [REPO / "Plugins/ops/skills/op-moe-layer-l1-opt-nofeed",
          REPO / "Plugins/ops/skills/op-moe-layer-l1"]
 

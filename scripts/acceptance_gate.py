@@ -42,7 +42,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 ENGINE = REPO / "Plugins" / "ops" / "engine"
 CARD = REPO / "Plugins" / "ops" / "skills" / "op-moe-layer-l1"
-IMPL = REPO / "Plugins" / "ops" / "auto-iteration" / "references" / "implementations"
+IMPL = REPO / "Plugins" / "ops" / "skills" / "auto-iteration" / "references" / "implementations"
 DOC = REPO / "docs" / "architecture" / "HBIRD-GEMM-PIPELINE.md"
 CLAUDE = os.environ.get("OPS_GATE_CLAUDE", "/opt/opbench-node/bin/claude")
 AGENT_USER = os.environ.get("OPS_GATE_USER", "opb_c")

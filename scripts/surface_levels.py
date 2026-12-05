@@ -11,7 +11,7 @@ import yaml
 
 VALID = ("P0", "P1", "P2", "P3", "P4")
 P = (Path(__file__).resolve().parents[1]
-     / "Plugins/ops/auto-iteration/references/surfaces.yaml")
+     / "Plugins/ops/skills/auto-iteration/references/surfaces.yaml")
 
 
 def load() -> list:
