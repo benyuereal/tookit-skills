@@ -237,6 +237,19 @@ def analyze(src: str) -> dict:
             add("L-remeasure-champion",
                 "有 %d 条 run 指向当前 champion `%s`（换弱 base 重测不产生新结论）"
                 % (len(wr), champ_tag))
+    # 规则 M：HIP 已编译但没有 impl-hip-native 记录（写完不跑 = 没闭环）
+    so = None
+    if att_dir:
+        cand_so = att_dir / "skill/Plugins/ops/skills/op-moe-layer-l1/kernels/libmoe_ops.so"
+        try:
+            if cand_so.is_file():
+                so = cand_so.stat().st_mtime
+        except OSError:
+            so = None
+    if so and recs == 0:
+        add("M-built-not-run",
+            "kernel 已编译（libmoe_ops.so 存在）但没有 impl-hip-native 记录："
+            "编译成功 ≠ 跑过；必须 run 出记录才算闭环")
     rejected = out["error_hits"].get("拒绝跑", 0)
     if rejected >= 3 and recs == 0:
         add("K-gate-friction", "被门拒绝 %d 次且无记录：候选纪律字段/语言门反复不通过"
