@@ -12,7 +12,7 @@ defaults:
   - --base
   - torch-native
   - --measure-mode
-  - event_isolated
+  - event_batched
   - --rounds
   - '8'
 bottleneck:
@@ -56,7 +56,6 @@ candidates:
   expect_confidence: low
   expect_basis: 2026-12-04 实测 231.5us
   level: P1
-
 - id: baseline-ref
   direction: baseline
   status: pending
@@ -77,10 +76,8 @@ candidates:
   hypothesis: 参考实现产生 2 个中间张量（sigmoid 输出、乘 x1 的输出），每个都是一趟完整读写；合成单趟能把 5 趟压到 3 趟
   expect: -40%
   expect_confidence: low
-  expect_basis: 按达成率 13% 反推：地板 116.4µs、实测 909µs，差额里主要就是多趟往返；5 趟压到 3 趟理论上是 1.67×，取
-    -40% 作保守预期。**未实测**
-  note: 实现方式不限（Triton / torch.compile / HIP 都行），只要语义与 reference() 一致并被 _common.VARIANTS
-    收录
+  expect_basis: 按达成率 13% 反推：地板 116.4µs、实测 909µs，差额里主要就是多趟往返；5 趟压到 3 趟理论上是 1.67×，取 -40% 作保守预期。**未实测**
+  note: 实现方式不限（Triton / torch.compile / HIP 都行），只要语义与 reference() 一致并被 _common.VARIANTS 收录
 - id: vec0-no-fusion.single_pass
   variant: split-2
   direction: fusion-boundary
@@ -90,22 +87,18 @@ candidates:
   action_class: reduce-bytes
   means: 消融件：去掉单趟融合，silu 与乘拆成两个 kernel（多 2 趟中间张量 HBM 往返）
   hypothesis: 若单趟融合真的有效，去掉它应该显著变慢
-  expect: "未实测：融合版 vs 非融合版 的同批 A/B 尚未做（+42% 是 split-2 对照，不是融合收益）"
-  expect_basis: "2026-12-04 实测：单趟 224.6us vs split-2 319.2us（+42%）—— 该数来自 split-2 对照，不是融合版同语义对照，故 expect 本身不给数"
-  expect_confidence: low
-  expect_confidence: low
+  expect: 未实测：融合版 vs 非融合版 的同批 A/B 尚未做（+42% 是 split-2 对照，不是融合收益）
   expect_basis: 2026-12-04 实测：单趟 224.6us vs split-2 319.2us（+42%）
+  expect_confidence: low
   cost_account:
     saves: （消融件）不省任何东西：它是对照组，用于量化 fusion.single_pass 的贡献
     adds: 多 2 趟中间张量的 HBM 读写（每趟 M*H*2B）
     fits: 无额外资源需求（两个独立的简单 kernel）
     verdict: unknown
-    basis: 消融件：它对**自己**不省钱（拆开融合必然更慢），但它测出来的 Δ 就是 fusion.single_pass 的贡献。verdict 记
-      unknown 是因为这个 Δ 还没测
+    basis: 消融件：它对**自己**不省钱（拆开融合必然更慢），但它测出来的 Δ 就是 fusion.single_pass 的贡献。verdict 记 unknown 是因为这个 Δ 还没测
   change_scope: 单方向改动：把融合 kernel 拆成 silu + mul 两个
   expected_evidence: runs/loop 里 tag=vec0-no-fusion.single_pass 的 cand_ms 高于 vec0
-  precise_target_evidence: runs/loop/*.jsonl tag=vec0-no-fusion.single_pass 的 cand_ms
-    与 vec0 的差值
+  precise_target_evidence: runs/loop/*.jsonl tag=vec0-no-fusion.single_pass 的 cand_ms 与 vec0 的差值
   fusion_check:
     saves: 不省：它是「去掉融合」的对照，多 2 趟中间张量
     adds: 多 M*H*2B × 2 的 HBM 读写（写 tmp + 读 tmp）
@@ -113,24 +106,11 @@ candidates:
     recompute_vs_store: store：中间结果必须落 HBM（这正是被消融掉的成本）
     concurrency_real: 并发收益为负：kernel 数从 1 变 2，发射开销翻倍
 refuted:
-- id: approx-exp
-  kind: direction
-  direction: fusion-boundary
-  reason: "计算近似在带宽受限算子上不改变任何东西。本卡实测 152.7 us vs 地板 116.4 us（1730 GB/s 的 76.4%），而且 HIP 版把 load/compute/store 全展开后速度不变（1300 GB/s）⇒ 瓶颈是 HBM 往返，不是 exp。把 sigmoid 换成 exp2 或更低精度的近似，省的是 VALU 周期 —— 那些周期本来就被访存等待盖住。另外它违反契约的逐位一致不变量（determinism 要求同输入 5 次一致，近似是确定性的所以这条能过，但 vs_fp32_ref 的 max_abs 会从 3.12e-2 变差，容差 2.0e-3 本就靠 bf16 舍入撑着）。"
-  on: 2026-12-05
-- id: lds-tile
-  kind: direction
-  direction: fusion-boundary
-  reason: "结构性不可能有收益：本算子是逐元素 2 读 1 写，每个元素只被读一次、算一次、写一次，**不存在复用**。LDS 分块的价值全部来自「同一份数据被多次读」，这里没有可复用的对象 ⇒ 走 LDS 只会把 HBM→寄存器 变成 HBM→LDS→寄存器，多一次片上往返。同时实测已证明这条链路本身已到 76%（Triton 1322/1730），任何再加一层搬运只会掉速。"
-  on: 2026-12-05
-note: 由 op_bootstrap 生成。真实候选请按 auto-iteration 的方向预算补进 candidates；baseline-ref 只用于校准。
-refuted:
 - id: vec4-single-pass
   kind: direction
   direction: fusion-boundary
-  reason: "与本次 vmem-vector-width 证伪同一机制：向量宽度已到硬件上限，本卡 Triton 1322 GB/s、HIP 1300 GB/s 都贴着 16B/线程；这条候选要的「换个向量宽度写法」不会改变任何字节数或调度，所以不成立。"
-  mechanism: "纯带宽算子一旦贴到硬件单条访存上限（16B/线程），改变向量宽度的写法
-    就不再改变任何字节数 —— 收益恒为 0，与实现语言无关。判据可迁移：先算
-    gap = 实测/R2W1峰值；若已 >70% 且宽度已满，此类方向直接关。"
-  pmc_evidence: "Triton 1322 GB/s、HIP 1300 GB/s 都贴着 16B/线程；R2W1 分母 1730。"
-  on: 2026-12-05
+  reason: 与本次 vmem-vector-width 证伪同一机制：向量宽度已到硬件上限，本卡 Triton 1322 GB/s、HIP 1300 GB/s 都贴着 16B/线程；这条候选要的「换个向量宽度写法」不会改变任何字节数或调度，所以不成立。
+  mechanism: 纯带宽算子一旦贴到硬件单条访存上限（16B/线程），改变向量宽度的写法 就不再改变任何字节数 —— 收益恒为 0，与实现语言无关。判据可迁移：先算 gap = 实测/R2W1峰值；若已 >70% 且宽度已满，此类方向直接关。
+  pmc_evidence: Triton 1322 GB/s、HIP 1300 GB/s 都贴着 16B/线程；R2W1 分母 1730。
+  true: 2026-12-05
+note: 由 op_bootstrap 生成。真实候选请按 auto-iteration 的方向预算补进 candidates；baseline-ref 只用于校准。
