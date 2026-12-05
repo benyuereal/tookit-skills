@@ -52,3 +52,15 @@ waves_per_eu 压不动 VGPR），结构收益（90 → 133.7 TF）只能来自 H
 - 适配器骨架：`baselines/impl_p0_lightop_moe_chain.py`（已生成，变体已注册）；
   参考结构：`baselines/impl_p0_aiter_ck_moe.py`
 - P0 换库**不受层晋升门约束**（与 run 同判据）→ route 在 P3 也能跑
+
+## 不预置答案：模板 + 公式推导
+
+业主 2026-12-05：「不要预置答案，但是符合流程的是可以的 —— 有一套 hip 模板，
+或者根据公式推导出来一个 hip 代码」。
+
+- `kernels/derive_hip_plan.py`：只读卡内实测数据/硬件常量，按公式推出
+  每线程 VGPR 预算、可行 tile/warps 组合、占用率理论加速（**不产 kernel 代码**）。
+  用法：`python3 -I kernels/derive_hip_plan.py --card . --json > runs/hip-plan/plan.json`
+- `kernels/moe_ops.cpp`：**编译通过的模板**（签名/构建/加载链路齐全，kernel 逻辑待填）；
+  参数按上一步推导结果取，而不是照抄某个「优化好的实现」。
+- 现实里没有现成答案：流程 = 公式推导参数 → 模板实现 → 编译 → `run` 实测 → 判定/归因。

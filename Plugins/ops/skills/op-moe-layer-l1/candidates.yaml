@@ -25,7 +25,7 @@ bottleneck:
   derive_evidence: bootstrap 按访问模式 layer 算出的分母：33.571 MB
 directions:
 - id: native-kernel
-  statement: HIP 原生 kernel 重写（按 hbird-gemm grouped GEMM 模板；显式 VGPR 预算 ≤64/线程 → 2 CTA/CU 驻留；不改算法/不改访存流量）
+  statement: HIP 原生 kernel 重写：参数（VGPR 预算/tile/warps）由 kernels/derive_hip_plan.py 从硬件公式与实测数据推导，agent 按模板实现；不预置优化答案
   class: residency
   level: P3
   status: open
@@ -160,15 +160,15 @@ candidates:
   source: force-hip-fastlane
   counts_as_optimization: true
   change_scope: kernels/moe_ops.cpp 里把 gemm1 与 gemm2 重写为 HIP 原生 kernel（occupancy 目标：VGPR≤64/线程 → 2 CTA/CU，不改算法）
-  means: 用 HIP 重写 gemm1/gemm2：同 tile 几何（BM128/BN128/BK64）+ 显式 VGPR 预算（≤64/线程）→ 2 CTA/CU 驻留；不改算法、不改访存流量（融合类改法已被 combine-fusion 结论证伪，不在本候选范围）
+  means: 用 HIP 重写 gemm1/gemm2；**参数不预置**：先跑 `kernels/derive_hip_plan.py` 由公式推出 VGPR 预算与可行 tile/warps 组合（2 CTA/CU 是假设，需实测验证），再按 `kernels/moe_ops.cpp` 模板实现；不改算法、不改访存流量（融合类改法已被 combine-fusion 结论证伪）
   cost_account:
     saves: 占用率翻倍（VGPR≤64 → 2 CTA/CU），对应 roofline grid bound 133.7 TF 方向；当前 93.5 TF 的 1.43x 空间
     adds: 一次性 HIP 维护成本与编译时间；kernel 需按 hbird-gemm 模板维护
     fits: 结构级 occupancy 只能 HIP 表达（Triton 压不动 VGPR：waves_per_eu 1-4 恒 79，已实测）
     verdict: net_positive
     basis: roofline.ceiling.upgrade_path + PMC arch_vgpr=80/residency_by_vgpr=4
-  expect: "-10~-30%"
-  expect_basis: roofline binding=occupancy（measured 0.15744 ms，ceiling upgrade_path=降 VGPR 抬驻留）；hbird-gemm 同机 bf16 实测 93.5→204 TF 级（decode 档）
+  expect: "-25%"                   # 公式推导的保守值（derive_hip_plan：理想 2x，带宽/流水截断）
+  expect_basis: roofline binding=occupancy + kernels/derive_hip_plan.py 的占用率公式（2 CTA/CU 理想 2x，实际受带宽/流水截断 → 保守 -25%）；hbird-gemm 同机 bf16 decode 档实测 204 TF 作旁证，不是本候选答案
   expect_confidence: medium
   precondition: "kernels/libmoe_ops.so 能加载（bash kernels/build.sh 成功）"
   precondition_check: "bash kernels/build.sh"
