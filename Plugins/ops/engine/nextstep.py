@@ -895,6 +895,38 @@ def _is_p0_swap_cand(cand) -> bool:
                  or bool(str((cand or {}).get("library") or "").strip())))
 
 
+def _hip_scaffold(card) -> dict:
+    """这张卡**实际**有哪些 HIP 脚手架。缺失的键不返回（不编造路径）。
+
+    为什么需要（2026-12-05）：`kernels/moe_ops.cpp` / `kernels/build.sh` /
+    `impl-hip-native` 是**按 moe 卡写死**的。换到 op-flash-mla 时引擎照样
+    让 agent 去填 `kernels/moe_ops.cpp`，而那个文件在卡里根本不存在
+    （flash-mla 的手写实现是 `dev/sparse_mla_hip_glm.hip`）⇒ 指令不可执行。
+    这里按实际文件推断，没有就不给。
+    """
+    card = Path(str(card))
+    out = {}
+    # 源码：优先 kernels/*.cpp|*.hip，其次 dev/*.hip
+    for pat in ("kernels/*.cpp", "kernels/*.hip", "kernels/*.cu", "dev/*.hip"):
+        hits = sorted(p for p in card.glob(pat) if p.is_file())
+        if hits:
+            out["kernel_file"] = str(hits[0].relative_to(card))
+            break
+    if (card / "kernels" / "build.sh").is_file():
+        out["build"] = "bash kernels/build.sh"
+    # 变体：只认已在 _common.VARIANTS 里注册的 HIP 变体
+    try:
+        mod = _load("backends")
+        impl = mod.implemented_variants(card) if mod is not None else set()
+    except Exception:                                    # noqa: BLE001
+        impl = set()
+    for cand in ("impl-hip-native", "hip-glm-maxn32", "hip-glm"):
+        if cand in impl:
+            out["variant"] = cand
+            break
+    return out
+
+
 def _hip_delivered(card) -> bool:
     """卡里是否已有**真 HIP 产物**（HIP 本体源或 impl-hip-native 有效记录）。
 
@@ -909,8 +941,14 @@ def _hip_delivered(card) -> bool:
     except OSError:
         pass
     try:
-        for p in list((card / "kernels").glob("*.cpp")) + \
-                list((card / "kernels").glob("*.hip")):
+        # `dev/` 也算：op-flash-mla 的手写 HIP 就在 dev/*.hip（不在 kernels/）。
+        # 只扫 kernels/ 会把「已有真 HIP 产物」误判成「没有」⇒ 反复派 implement。
+        _hip_dirs = [card / "kernels", card / "dev"]
+        _cands = []
+        for _d in _hip_dirs:
+            for _pat in ("*.cpp", "*.hip", "*.cu"):
+                _cands.extend(_d.glob(_pat))
+        for p in _cands:
             try:
                 t = p.read_text(encoding="utf-8", errors="replace")
             except OSError:
@@ -3583,11 +3621,14 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
                               "再跑 `loop.py run <tag>`（强制门会核对语言）" % _need_lang),
                           spec={"escalation": _rep},
                           fast_lane={
-                              "variant": "impl-hip-native",
-                              "kernel_file": "kernels/moe_ops.cpp",
-                              "build": "bash kernels/build.sh",
-                              "run": ("python3 -I %s -C . run impl-hip-native "
-                                      "--base-impl impl-kpack" % ctx_engine_path()),
+                              "variant": _hip_scaffold(card).get("variant") or "impl-hip-native",
+                              "kernel_file": _hip_scaffold(card).get("kernel_file")
+                                            or "(本卡还没有 HIP 脚手架)",
+                              "build": _hip_scaffold(card).get("build")
+                                       or "(本卡没有 kernels/build.sh)",
+                              "run": ("python3 -I %s -C . run %s"
+                                      % (ctx_engine_path(),
+                                         _hip_scaffold(card).get("variant") or "impl-hip-native")),
                               "note": ("变体已在 _common.VARIANTS 注册、候选已在队列、"
                                        "脚手架可编译：只需实现 kernels/moe_ops.cpp 的 "
                                        "moe_forward() → build → run。"
@@ -3605,12 +3646,13 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
         _rep_esc = {}
     if (str(_rep_esc.get("required_language") or "") == "hip"
             and not _hip_delivered(card)):
+        _sc = _hip_scaffold(card)
         _fl = {
-            "variant": "impl-hip-native",
-            "kernel_file": "kernels/moe_ops.cpp",
-            "build": "bash kernels/build.sh",
-            "run": ("python3 -I %s -C . run impl-hip-native "
-                    "--base-impl impl-kpack" % ctx_engine_path()),
+            "variant": _sc.get("variant") or "impl-hip-native",
+            "kernel_file": _sc.get("kernel_file") or "(本卡还没有 HIP 脚手架)",
+            "build": _sc.get("build") or "(本卡没有 kernels/build.sh)",
+            "run": ("python3 -I %s -C . run %s"
+                    % (ctx_engine_path(), _sc.get("variant") or "impl-hip-native")),
             "note": ("强制 HIP：这轮**不许**用 lightop 换库/基线复测代替；"
                      "先 derive→gen→填 compute→build→run。"
                      "kernel 失败判 impl-broken（不耗方向预算），但必须有 HIP 源。"),
