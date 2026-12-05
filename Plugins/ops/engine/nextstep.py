@@ -105,8 +105,9 @@ def _load_candidates(card):
             return [c for c in (doc.get("candidates") or []) if isinstance(c, dict)]
         if isinstance(doc, list):
             return [c for c in doc if isinstance(c, dict)]
-    except Exception:                                    # noqa: BLE001
-        pass
+    except Exception as e:                               # noqa: BLE001
+        print("[warn] nextstep._load_candidates: 候选读取回退失败，按「无候选」继续："
+              "%s: %s" % (type(e).__name__, e), file=sys.stderr)
     return []
 
 

@@ -466,8 +466,9 @@ def derive_phase(card) -> dict:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
         import card as _cardmod                       # noqa: WPS433
         cands = _cardmod.load_candidates(card) or {}
-    except Exception:                                 # noqa: BLE001
-        pass
+    except Exception as e:                            # noqa: BLE001
+        print("[warn] ctx.derive_phase: 候选读取失败，ANALYZING 阶段按「无方向」判定："
+              "%s: %s" % (type(e).__name__, e), file=sys.stderr)
     has_plan = bool(cands.get("plan") or cands.get("route_eval")
                     or load_ctx(card).get("expect"))
     steps.append({"phase": "ANALYZING", "done": has_plan,
