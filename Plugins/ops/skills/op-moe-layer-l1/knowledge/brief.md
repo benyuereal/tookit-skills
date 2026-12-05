@@ -14,6 +14,12 @@
 
 **实现边界**：只允许**分段替换**冠军链（combine HIP 已有 → gemm1/gemm2）；**禁止整层重写成 dense-8×/rocBLAS 版**（8 倍算力，attempt-46 实测 7.1× 慢），也禁止用默认库 GEMM 顶替现有 Triton 段。
 
+**gemm1 实现要点**（照做，不要整层重写）：
+- 只改 `kernels/moe_ops.cpp` 的 gemm1 段：BM128/BN128/**BK32 双缓冲**（LDS 32KB 保持 2 CTA/CU）、`mfma_16x16x16`、K-major 读 LDS、SwiGLU epilogue 用 fast sigmoid
+- `_common.py` 注册 `VARIANTS["impl-hip-gemm1"]`（ctypes 读 `kernels/libmoe_ops.so` 的 `moe_forward`）
+- 验收：gemm1 **≤0.75x**（≈72µs）或整层 **<0.15696 ms**；PMC 看 `SQ_WAIT_INST_LDS/SQ_INSTS_LDS` ≤1.5
+- 参考 `kernels/GEMM1-HIP-PLAN.md` + `kernels/COMPILE-FAQ.md`
+
 **速查卡**：`kernels/QUICKSTART.md`（三步命令+契约+禁止项，先看这页，再决定要不要读别的）
 
 **不许**：① 重跑已测过的基线（账本里有）；② 用 lightop 换库/基线复测代替 HIP；③ 通读 docs/judgment / 引擎源码（本简报已汇总）；④ 自己写 /tmp 脚本代替引擎工具；⑤ 用 `2>/dev/null` 吞错误。
