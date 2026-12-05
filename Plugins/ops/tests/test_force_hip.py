@@ -155,3 +155,23 @@ def test_hip_scaffold_uses_hbird_recipe():
     readme = (k / "README.md").read_text(encoding="utf-8")
     assert "/workspace/hbird-gemm" in readme
     assert "grouped_fp8.hip" in readme
+
+
+# ── ⑦ 语言晋升「快速公路」：HIP 变体/候选/脚手架已预置 ───────────
+def test_hip_fastlane_preregistered():
+    """强制 hip 时 agent 不应再做接线路（ctypes/注册/登记）——只填 kernel。"""
+    card = REPO / "Plugins/ops/skills/op-moe-layer-l1"
+    common = (card / "_common.py").read_text(encoding="utf-8")
+    assert '"impl-hip-native"' in common
+    assert "_load_impl_hip_native" in common
+    assert (card / "baselines/impl-hip-native.py").is_file()
+    doc = yaml.safe_load((card / "candidates.yaml").read_text(encoding="utf-8"))
+    cand = [c for c in doc["candidates"] if str(c.get("id")) == "impl-hip-native"]
+    assert len(cand) == 1, cand
+    c = cand[0]
+    assert c.get("language") == "hip", c
+    assert c.get("action_class") == "raise-concurrency", c
+    assert "；" not in str(c.get("change_scope") or ""), "change_scope 必须单一改动（无分号）"
+    assert (c.get("cost_account") or {}).get("verdict") == "net_positive", c
+    ns = (REPO / "Plugins/ops/engine/nextstep.py").read_text(encoding="utf-8")
+    assert "fast_lane=" in ns and "ctx_engine_path" in ns

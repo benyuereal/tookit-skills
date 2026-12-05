@@ -883,6 +883,11 @@ def _below_route(cand, req: str) -> bool:
     return bool(lv) and LEVEL_ORDER.index(lv) < LEVEL_ORDER.index(req)
 
 
+def ctx_engine_path() -> str:
+    """本引擎 loop.py 的绝对路径（快速公路命令要用，agent 复制即跑）。"""
+    return str(Path(__file__).resolve().parent / "loop.py")
+
+
 def _real_hip_candidates(card, cands) -> list:
     """真正交付了 HIP 实现的候选（声明 hip 且实现体不是 Triton 伪装）。
 
@@ -3500,6 +3505,9 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
                 _has = [c for c in (pending + proposed)
                         if str(c.get("language") or "").strip().lower() == _need_lang]
             if not _has:
+                # ★ 语言晋升快速公路（业主 2026-12-05）：HIP 变体/候选/脚手架
+                #   都已经预置好，agent 不需要自己接 ctypes/注册/登记 —— 只填
+                #   kernels/moe_ops.cpp 再按 fast_lane 的两条命令执行即可。
                 return mk("implement",
                           "**强制换语言**（硬标准命中，不是建议）：%s"
                           % "；".join(str(x) for x in _reasons[:2]),
@@ -3520,7 +3528,18 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
                               "`hipcc -O3 --offload-arch=gfx938 -fPIC -shared`）",
                               "④ 在 candidates.yaml 给候选声明 `language: %s`，"
                               "再跑 `loop.py run <tag>`（强制门会核对语言）" % _need_lang),
-                          spec={"escalation": _rep})
+                          spec={"escalation": _rep},
+                          fast_lane={
+                              "variant": "impl-hip-native",
+                              "kernel_file": "kernels/moe_ops.cpp",
+                              "build": "bash kernels/build.sh",
+                              "run": ("python3 -I %s -C . run impl-hip-native "
+                                      "--base-impl impl-kpack" % ctx_engine_path()),
+                              "note": ("变体已在 _common.VARIANTS 注册、候选已在队列、"
+                                       "脚手架可编译：只需实现 kernels/moe_ops.cpp 的 "
+                                       "moe_forward() → build → run。"
+                                       "kernel 失败会被判 impl-broken（不消耗方向预算）"),
+                          })
 
     # ================================================================ ④ implement
     todo = []

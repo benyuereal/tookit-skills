@@ -71,3 +71,5 @@ Plugins/ops/skills/zz-*
 
 # persist 写回前的备份（时间戳命名，不入库）
 *.bak-persist-*
+# HIP 构建产物（脚手架 build.sh 生成）
+Plugins/ops/skills/*/kernels/*.so

@@ -37,6 +37,7 @@ TOP_K = 2
 
 VARIANTS = (
     "impl-kpack",
+    "impl-hip-native",
     "impl-hip",
     "impl-fastmath",
     "impl-q",
@@ -218,6 +219,8 @@ def get_runner(name, **kwargs):
     p = dict(kwargs or {})
     if name == "impl-kpack":
         return _load_impl_kpack()
+    if name == "impl-hip-native":
+        return _load_impl_hip_native()
     if name == "impl-hip":
         return _load_impl_hip()
     if name == "impl-fastmath":
@@ -365,5 +368,22 @@ def _load_impl_kpack():
     spec = _ilu.spec_from_file_location("_impl_kpack", base / "impl-kpack.py")
     m = _ilu.module_from_spec(spec)
     _s.modules["_impl_kpack"] = m
+    spec.loader.exec_module(m)
+    return lambda *a, **kw: m.moe_layer(*a)
+
+
+def _load_impl_hip_native():
+    """impl-hip-native：HIP 原生实现（kernels/libmoe_ops.so，ctypes）。"""
+    import importlib.util as _ilu
+    import sys as _s
+    from pathlib import Path as _P
+
+    base = _P(__file__).resolve().parent / "baselines"
+    if str(base) not in _s.path:
+        _s.path.insert(0, str(base))
+    spec = _ilu.spec_from_file_location("_impl_hip_native",
+                                        base / "impl-hip-native.py")
+    m = _ilu.module_from_spec(spec)
+    _s.modules["_impl_hip_native"] = m
     spec.loader.exec_module(m)
     return lambda *a, **kw: m.moe_layer(*a)
