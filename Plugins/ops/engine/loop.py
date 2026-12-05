@@ -82,7 +82,7 @@ VERIFY_TIMEOUT_S = 3600     # done_when 是外部命令，最长给 1 小时（�
 VERIFY_TAIL_LINES = 20      # 失败时只回显输出尾部 20 行，别把整份日志灌进上下文
 
 # 仓库根。engine/loop.py 在 Plugins/ops/engine/ 下，向上 3 层是仓库根；
-# 原 auto-iteration/loop.py 在 Plugins/ops/auto-iteration/ 下，需要 4 层。
+# 原 auto-iteration/loop.py 在 Plugins/ops/skills/auto-iteration/ 下，需要 4 层。
 # 用「找到 .git 为止」的方式，避免这种硬编码层级再出错。
 # memory 写入开关。**测试必须把它关掉** —— 否则每次跑 pytest 都会往真实
 # memory/ledger.jsonl 里灌临时卡记录（实测一次灌了 147 条 tmpXXXX）。
@@ -409,7 +409,7 @@ def _bound_map():
     # references/ 是**知识**，留在 auto-iteration/ 下（见 docs/architecture/ENGINE.md 模块表）；
     # engine 只读它。原先写 Path(__file__).parent 是因为实现和知识同目录，
     # 迁移后 engine 在 Plugins/ops/engine/，必须显式跨目录。
-    p = Path(__file__).resolve().parents[1] / "auto-iteration" / "references" / "bound-to-class.yaml"
+    p = Path(__file__).resolve().parents[1] / "skills" / "auto-iteration" / "references" / "bound-to-class.yaml"
     # 走 card.read_yaml：读 YAML 的容错口径（缺文件 / 坏 YAML / 无 PyYAML）
     # 只该有一份。这张表是**知识**不是卡，但从「怎么读一个 yaml 文件」的角度
     # 它与读卡没有区别，所以复用同一个入口而不是再写一个 try/except。
@@ -436,7 +436,7 @@ def _class_of(direction):
     （其实在，只是反查表没收录），**P3/P4 阶梯直接断在这里**。
     现在以 surfaces.yaml 为准，`class_members` 补全并当派生视图（有测试守着一致）。
     """
-    base = Path(__file__).resolve().parents[1] / "auto-iteration" / "references"
+    base = Path(__file__).resolve().parents[1] / "skills" / "auto-iteration" / "references"
     # ① 权威：surfaces.yaml 自带 class
     try:
         sd = _CARD.read_yaml(base / "surfaces.yaml", {})
@@ -558,6 +558,12 @@ def bottleneck_problems(cands, tags=None, card=None):
         if tags is not None and cid not in tags:
             continue
         if str(c.get("status") or "pending") != "pending":
+            continue
+        # ★ 2026-12-05：**消融件不受瓶颈归因门约束**（同方向门/层门/天花板门）。
+        # 它不探索新方向，是给冠军做对照的 —— 拿「这个 class 对当前瓶颈无效」
+        # 去拦它没有意义（实测 hip-glm-as-ablation 的 pipeline class 被
+        # bound=memory 拒）。
+        if str(c.get("purpose") or "") == "ablation":
             continue
         d = c.get("direction")
         if not d:
@@ -2508,7 +2514,7 @@ def _significant(base, cand, k=3.0):
 
 # references/ 是**知识**，留在 auto-iteration/ 下（见 docs/architecture/ENGINE.md 模块表）。
 # 实现迁到 engine/ 后，这里必须显式跨目录 —— 原先是同目录，迁移时漏了这一处。
-_REFS = Path(__file__).resolve().parents[1] / "auto-iteration" / "references"
+_REFS = Path(__file__).resolve().parents[1] / "skills" / "auto-iteration" / "references"
 SURFACES_PATH = _REFS / "surfaces.yaml"
 SCENARIOS_PATH = _REFS / "scenarios.yaml"
 

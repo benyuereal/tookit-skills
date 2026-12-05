@@ -1333,7 +1333,7 @@ def _ensure_candidate_entry(ctx: dict, tag: str, ms=None,
     _cls = "residency"
     try:
         import yaml as _yaml2
-        _base = (Path(__file__).resolve().parents[1] / "auto-iteration"
+        _base = (Path(__file__).resolve().parents[1] / "skills" / "auto-iteration"
                  / "references" / "bound-to-class.yaml")
         _b2c = (_yaml2.safe_load(_base.read_text(encoding="utf-8")) or {})
         _bound = str((doc.get("bottleneck") or {}).get("bound") or "")

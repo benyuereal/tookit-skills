@@ -482,7 +482,7 @@ def _surfaces() -> list:
     global _SURFACES_CACHE
     if _SURFACES_CACHE is not None:
         return _SURFACES_CACHE
-    p = (Path(__file__).resolve().parents[1] / "auto-iteration"
+    p = (Path(__file__).resolve().parents[1] / "skills" / "auto-iteration"
          / "references" / "surfaces.yaml")
     try:
         import yaml
@@ -544,7 +544,7 @@ def _bound_to_class() -> dict:
     global _BOUND_TO_CLASS_CACHE
     if _BOUND_TO_CLASS_CACHE is not None:
         return _BOUND_TO_CLASS_CACHE
-    p = (Path(__file__).resolve().parents[1] / "auto-iteration"
+    p = (Path(__file__).resolve().parents[1] / "skills" / "auto-iteration"
          / "references" / "bound-to-class.yaml")
     try:
         import yaml

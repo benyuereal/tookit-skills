@@ -55,7 +55,7 @@ TILE_SWEEP_FLAT = 0.005    # tile 扫描极差 < 0.5% → 参数调优已死
 
 #: M 分档默认值（与 `references/ceiling-by-m.yaml` 一致；文件优先）。
 _DEFAULT_BW_TIERS = ((1, 0.95), (8, 0.90), (32, 0.85), (160, 0.70), (8192, 0.70))
-_CEILING_FILE = (Path(__file__).resolve().parents[1] / "auto-iteration"
+_CEILING_FILE = (Path(__file__).resolve().parents[1] / "skills" / "auto-iteration"
                  / "references" / "ceiling-by-m.yaml")
 _TIERS_CACHE = None
 
