@@ -140,6 +140,24 @@ def _agent_py_files(cwd):
     return out
 
 
+# --------------- 流程规范类门的总开关（2026-12-05：默认关）
+# ## 为什么关（业主质询「为什么要拦截」）
+# 门只能惩罚错误，不能教对。实测代价：
+#   attempt-52 被四道门连拒 4 次，约 10 分钟耗在猜字段
+#   attempt-56 在 transcript 里找 skip-preflight 绕法
+#   attempt-57 16 次提到 derive_hip_plan、0 次真执行 —— 门拦了也没让它去跑
+#
+# ## 替代：把数据送到它眼前
+# status / brief 里直接带 PMC 摘要、推导出的 tile 区间、上一轮机制沉淀。
+# agent 不需要被逼，看到就会用。
+#
+# ## 仍然保留的硬门（数据正确性，不可逆或造假）
+# 换库冒充 HIP / 整层覆盖分段 / 越界写文件 / 脏分母出假胜利
+#
+# 要恢复：OPS_GATE_FLOW_ON=1
+_FLOW_GATES_ON = str(os.environ.get("OPS_GATE_FLOW_ON") or "").lower() in ("on", "1", "true")
+
+
 def _sediment_gate(payload):
     """写 report.md 时，若本轮真跑了实验，要求先把机制沉淀落到卡里。
 
@@ -1311,6 +1329,135 @@ def _reusable_trace_reason(card_dir):
     return ""
 
 
+# --------------------------- 推导门（2026-12-05）
+#: 这些 direction 表示「要手写 kernel」—— 必须先跑公式推导再动手。
+#: 只列分段/整层手写两类；structure-residency / barrier-width 之类是参数调整，
+#: 不需要重推 tile 区间。
+DERIVE_REQUIRED_DIRECTIONS = ("native-kernel-segment", "native-kernel", "lds-read-form")
+
+
+def _cand_direction(card_dir, tag):
+    """读 candidates.yaml，返回 tag 的 direction。读不到返回空串（不误拦）。"""
+    try:
+        import yaml
+        p = pathlib.Path(card_dir) / "candidates.yaml"
+        d = yaml.safe_load(p.read_text(encoding="utf-8", errors="replace")) or {}
+        cs = d.get("candidates") if isinstance(d, dict) else d
+        for c in (cs or []):
+            if isinstance(c, dict) and str(c.get("id")) == tag:
+                return str(c.get("direction") or "")
+    except Exception:                       # noqa: BLE001
+        pass
+    return ""
+
+
+def _derive_recorded_since(card_dir, anchor_mtime):
+    """台账里有没有本轮（>= anchor_mtime）的 derive_hip_plan 记录。
+
+    拿不到 ctx / 时间解析失败 -> True（放行），宁可漏拦不可误锁。
+    """
+    mod = _ctx_mod()
+    if mod is None:
+        return True
+    try:
+        ctx = mod.load_ctx(card_dir)
+    except Exception:                       # noqa: BLE001
+        return True
+    import time as _t
+    for e in (ctx.get("tool_ledger") or []):
+        if not isinstance(e, dict) or e.get("tool") != "derive_hip_plan":
+            continue
+        at = str(e.get("at") or "")
+        try:
+            # 2 秒容差：`at` 只到秒（time.strftime），而 anchor 是文件的
+            # st_mtime（带微秒）。同一次 staging 内两者可能只差不到 1 秒，
+            # 严格 >= 会把「刚跑完的推导」误判成本轮没跑。
+            if _t.mktime(_t.strptime(at, "%Y-%m-%dT%H:%M:%S")) >= anchor_mtime - 2.0:
+                return True
+        except (ValueError, TypeError, OverflowError):
+            return True
+    return False
+
+
+def _derive_gate(payload):
+    """手写 kernel 前必须先跑 derive_hip_plan.py —— 建议没用，只有门有用。
+
+    ## 为什么（2026-12-05 实测 attempt-57）
+    brief 里写了「先跑推导工具」，人工区也不会被删了。结果：全文 16 次提到
+    derive_hip_plan，**0 次真执行** —— agent 读完照旧凭直觉写 kernel。
+    建议对 agent 无效，硬门才有效（同 action_class / 强制 HIP 通道那两个门）。
+
+    ## 判据（四条都满足才拦）
+      1 命令是 loop.py ... run <tag>
+      2 tag 的 direction 在 DERIVE_REQUIRED_DIRECTIONS 里
+      3 卡里有 kernels/derive_hip_plan.py（没有就不要求，避免误伤别的卡）
+      4 台账里没有本轮 derive 记录
+
+    ## 逃生口
+      - OPS_GATE_DERIVE_GATE=off（测试用）
+      - 同轮重试一次即放行（marker）—— 防 IO 异常把交付卡死
+    """
+    if str(os.environ.get("OPS_GATE_DERIVE_GATE") or "").lower() in ("off", "0", "false"):
+        return ALLOW, ""
+    if (payload.get("tool_name") or "") != "Bash":
+        return ALLOW, ""
+    cmd = str((payload.get("tool_input") or {}).get("command") or "")
+    if not cmd or "--help" in cmd:
+        return ALLOW, ""
+    m = re.search(r"loop[.]py[^\n]*?run[^\n]*?[ ]([A-Za-z0-9_.-]+)", cmd)
+    if not m:
+        return ALLOW, ""
+    tag = m.group(1)
+    if tag.startswith("-"):
+        return ALLOW, ""
+    try:
+        cwd = payload.get("cwd") or os.getcwd()
+        card = _find_card_dir(cwd)
+    except Exception:                       # noqa: BLE001
+        return ALLOW, ""
+    if not card:
+        return ALLOW, ""
+    if not (pathlib.Path(str(card)) / "kernels" / "derive_hip_plan.py").is_file():
+        return ALLOW, ""
+    direction = _cand_direction(str(card), tag)
+    if direction not in DERIVE_REQUIRED_DIRECTIONS:
+        return ALLOW, ""
+    import time as _t
+    anchor = 0.0
+    for rel in ("CLAUDE.md", ".mcp.json", "tasks"):
+        try:
+            q = pathlib.Path(cwd) / rel
+            if q.exists():
+                anchor = q.stat().st_mtime
+                break
+        except OSError:
+            continue
+    if not anchor:
+        anchor = _t.time() - 3600
+    if _derive_recorded_since(str(card), anchor):
+        return ALLOW, ""
+    marker = os.path.join(os.getcwd(), ".derive_gate_once")
+    try:
+        if os.path.exists(marker):
+            return ALLOW, ""
+        with open(marker, "w"):
+            pass
+    except OSError:
+        return ALLOW, ""
+    return BLOCK, (
+        "推导门：候选 %s 的 direction=%s（要手写 kernel），但这一轮**还没跑公式推导**。\n\n"
+        "为什么必须：tile/warps/VGPR 有硬约束（LDS 预算 / 寄存器预算 / 驻留目标），\n"
+        "凭直觉写出来的组合大概率不是可行解 —— attempt-52 就是这样（MFMA 布局试了 3 轮，\n"
+        "整轮 40 分钟里 36 分钟在调参数）。\n\n"
+        "照这条跑（约 2 秒，纯公式推导，不给答案）：\n"
+        "  python3 -I kernels/derive_hip_plan.py --card .\n\n"
+        "它会打印：驻留目标（每线程 VGPR 上限）/ 满足 2 CTA/CU 的 tile 组合 / 理论上限，\n"
+        "并自动落盘到 runs/hip-plan/<ts>.json + 记入台账（你不需要手动记）。\n"
+        "跑完再执行同一条 run。\n\n"
+        "（本门只拦一次；若脚本缺失/异常，重跑这条 run 即可放行。）"
+        % (tag, direction))
+
+
 def _tool_gate(payload):
     """调用型门（2026-12-03 实测）：status 里写「先调工具」不够用。
 
@@ -1468,7 +1615,8 @@ def main():
         _emit_decision(_t4why)
         return BLOCK
     # 沉淀门：同样前移到写报告时刻（Stop 在被预算杀的 rep 上不触发，见函数注释）
-    _sgr, _sgwhy = _sediment_gate(payload)
+    _sgr, _sgwhy = (_sediment_gate(payload) if _FLOW_GATES_ON
+                     else (ALLOW, ""))
     if _sgr == BLOCK:
         print(_sgwhy, file=sys.stderr)
         _emit_decision(_sgwhy)
@@ -1543,10 +1691,17 @@ def main():
     # 不该抢在契约/精度/写权边界这些硬门之前判。
     # 实测（2026-12-03）：放开头会拦掉 7 个 test_ops_gate 用例（它们测的是硬门）。
     if rc != BLOCK:
-        _tgrc, _tgwhy = _tool_gate(payload)
+        _tgrc, _tgwhy = (_tool_gate(payload) if _FLOW_GATES_ON
+                         else (ALLOW, ""))
         if _tgrc == BLOCK:
             print(_tgwhy, file=sys.stderr)
             _emit_decision(_tgwhy)
+            return BLOCK
+        _drc, _dwhy = (_derive_gate(payload) if _FLOW_GATES_ON
+                       else (ALLOW, ""))
+        if _drc == BLOCK:
+            print(_dwhy, file=sys.stderr)
+            _emit_decision(_dwhy)
             return BLOCK
     if msg:
         print(msg, file=sys.stderr)
