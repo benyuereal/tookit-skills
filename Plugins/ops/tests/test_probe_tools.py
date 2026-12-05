@@ -12,6 +12,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 
 
@@ -38,61 +40,67 @@ def _run_selftest(mod):
 class TestSelftests(unittest.TestCase):
     """每个工具都必须有可跑的自检，且无需 GPU。"""
 
-    def test_probe_stream_selftest(self):
+    def _case_test_probe_stream_selftest(self):
         rc, out = _run_selftest(stream)
         self.assertEqual(rc, 0, out)
         self.assertIn("selftest PASS", out)
 
-    def test_probe_pattern_selftest(self):
+    def _case_test_probe_pattern_selftest(self):
         rc, out = _run_selftest(pattern)
         self.assertEqual(rc, 0, out)
         self.assertIn("selftest PASS", out)
 
-    def test_pmc_selftest(self):
+    def _case_test_pmc_selftest(self):
         rc, out = _run_selftest(pmc)
         self.assertEqual(rc, 0, out)
         self.assertIn("selftest PASS", out)
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestStreamCalibers(unittest.TestCase):
     """copy 的分母必须是 R+W（2×），不能和 read/write 混。"""
 
-    def test_payload_bytes(self):
+    def _case_test_payload_bytes(self):
         self.assertEqual(stream.payload_bytes("read", 100), 100)
         self.assertEqual(stream.payload_bytes("write", 100), 100)
         self.assertEqual(stream.payload_bytes("copy", 100), 200)
 
-    def test_calibers_are_distinct(self):
+    def _case_test_calibers_are_distinct(self):
         c = {p: stream.caliber(p) for p in stream.PHASES}
         self.assertEqual(len(set(c.values())), 3, c)
         self.assertIn("2×", c["copy"])
 
-    def test_check_uses_max_size(self):
+    def _case_test_check_uses_max_size(self):
         results = {256: {"read": {"value": 1700.0}}, 1024: {"read": {"value": 1750.0}}}
         checks = stream.check(results, {"memory.stream_read_peak.value": "1724"})
         self.assertEqual(checks[0]["probed"], 1750.0)
         self.assertEqual(checks[0]["probed_size_mib"], 1024)
 
-    def test_check_flags_nominal_as_denominator(self):
+    def _case_test_check_flags_nominal_as_denominator(self):
         results = {1024: {"read": {"value": 1750.0}}}
         checks = stream.check(results, {"memory.stream_read_peak.value": "1100"})
         self.assertEqual(checks[0]["status"], "warn")
 
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
+
 
 class TestPatternRules(unittest.TestCase):
-    def test_runs_must_be_multiple_of_16(self):
+    def _case_test_runs_must_be_multiple_of_16(self):
         self.assertEqual(pattern.parse_runs(["16", "linear"]), [16, "linear"])
         with self.assertRaises(SystemExit):
             pattern.parse_runs(["24"])
 
-    def test_ceiling_excludes_linear(self):
+    def _case_test_ceiling_excludes_linear(self):
         fake = {"records": [
             {"run_bytes": 256, "achieved_gbs": 1049.0, "pct_of_linear": 60.0},
             {"run_bytes": "linear", "achieved_gbs": 1870.0, "pct_of_linear": 100.0}]}
         best = pattern.ceiling(fake)
         self.assertEqual(best["run_bytes"], 256)
 
-    def test_no_torch_degrades_without_crashing(self):
+    def _case_test_no_torch_degrades_without_crashing(self):
         # 模拟无 torch：main 必须明确报「无法探测」并退 2，而不是抛栈或给默认数
         orig = pattern._torch
         pattern._torch = lambda: (None, "模拟：没有 torch")
@@ -105,6 +113,9 @@ class TestPatternRules(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("无法探测", buf.getvalue())
 
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
+
 
 class TestPmcRules(unittest.TestCase):
     """四条硬规则：稳态行、排噪声、跨实例求和、常数不写死。"""
@@ -115,27 +126,30 @@ class TestPmcRules(unittest.TestCase):
            "2,main_kernel<S=128>,1000000,0,12000,11,9\n"
            "3,main_kernel<S=128>,1010000,0,11000,12,8\n")
 
-    def test_steady_row_is_min_grbm_not_first(self):
+    def _case_test_steady_row_is_min_grbm_not_first(self):
         res = pmc.parse(self.CSV)
         self.assertTrue(res["kernel"].startswith("main_kernel"))
         self.assertEqual(res["launches"], 3)
         self.assertEqual(res["row_index"], "2")
 
-    def test_noise_excluded(self):
+    def _case_test_noise_excluded(self):
         res = pmc.parse(self.CSV)
         self.assertIn("_ZN2at6native3fooEii", res["excluded_noise"])
 
-    def test_ta_instances_are_summed(self):
+    def _case_test_ta_instances_are_summed(self):
         res = pmc.parse(self.CSV)
         self.assertEqual(res["counters"]["TA_TA_BUSY"]["value"], 20.0)  # 11+9
 
-    def test_cu_not_hardcoded(self):
+    def _case_test_cu_not_hardcoded(self):
         self.assertTrue(str(pmc.parse(self.CSV)["cu"]).startswith("unknown("))
         self.assertEqual(pmc.parse(self.CSV, cu=64)["cu"], 64)
 
-    def test_unparseable_input_errors(self):
+    def _case_test_unparseable_input_errors(self):
         self.assertIn("error", pmc.parse("Index,KernelName\n0,foo\n"))
         self.assertIn("error", pmc.parse(self.CSV, kernel="nope"))
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

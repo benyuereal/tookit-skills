@@ -25,6 +25,8 @@ import tempfile
 import unittest
 from contextlib import redirect_stdout
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = pathlib.Path(__file__).resolve().parents[3]
 LOOP = REPO / "Plugins/ops/engine/loop.py"
 
@@ -68,7 +70,7 @@ class TestStalledVsRefuted(unittest.TestCase):
         return card
 
     # ---- A：stalled 不计方向预算
-    def test_stalled_does_not_consume_direction_budget(self):
+    def _case_test_stalled_does_not_consume_direction_budget(self):
         card = self._card()
         a = type("A", (), {"card": card, "tag": "cand-b", "reason": "LDS 双缓冲更慢",
                            "what_changed": "buffer 从 1 份变 2 份", "ratio": "1.18",
@@ -87,7 +89,7 @@ class TestStalledVsRefuted(unittest.TestCase):
         self.assertEqual(d["stalled"][0]["what_changed"], "buffer 从 1 份变 2 份")
 
     # ---- 对照：refuted 会计数并可能封方向
-    def test_refuted_still_consumes_budget_and_can_exhaust(self):
+    def _case_test_refuted_still_consumes_budget_and_can_exhaust(self):
         card = self._card()
         a = type("A", (), {"card": card, "tag": "cand-b", "direction": None,
                            "reason": "同引擎双流叠两 GEMM，物理上不可能",
@@ -104,7 +106,7 @@ class TestStalledVsRefuted(unittest.TestCase):
                          "到 MAX_DIRECTION_REFUTES 就该封方向（refuted 的语义没变）")
 
     # ---- B：what_changed 必填
-    def test_stalled_requires_what_changed(self):
+    def _case_test_stalled_requires_what_changed(self):
         card = self._card()
         a = type("A", (), {"card": card, "tag": "cand-b", "reason": "更慢",
                            "what_changed": "", "ratio": None, "direction": None})()
@@ -116,7 +118,7 @@ class TestStalledVsRefuted(unittest.TestCase):
         self.assertEqual(d.get("stalled") or [], [], "被拒时不该写入")
 
     # ---- C：落点互斥
-    def test_stalled_and_refuted_are_mutually_exclusive(self):
+    def _case_test_stalled_and_refuted_are_mutually_exclusive(self):
         card = self._card()
         self.loop._write_candidates(
             card / "candidates.yaml",
@@ -136,7 +138,7 @@ class TestStalledVsRefuted(unittest.TestCase):
                          "转入 refuted 后 stalled 里不许留残影（否则同一 id 两处各说各话）")
 
     # ---- D：必须真被当过 parent
-    def test_stalled_must_be_used_as_parent(self):
+    def _case_test_stalled_must_be_used_as_parent(self):
         import yaml
         d = yaml.safe_load(BASE_YAML)
         d["stalled"] = [{"id": "cand-b", "what_changed": "buffer 2 份", "reason": "更慢"}]
@@ -152,8 +154,11 @@ class TestStalledVsRefuted(unittest.TestCase):
                                  "direction": "fuse-a", "status": "pending"})
         self.assertEqual(self.loop.stalled_parent_problems(d2), [])
 
-    def test_no_stalled_means_no_complaint(self):
+    def _case_test_no_stalled_means_no_complaint(self):
         self.assertEqual(self.loop.stalled_parent_problems({"candidates": []}), [])
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 def copy_of(d):

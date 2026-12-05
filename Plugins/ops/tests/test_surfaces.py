@@ -16,6 +16,8 @@ import re
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 SURFACES = REPO / "Plugins/ops/skills/auto-iteration/references/surfaces.yaml"
 LAWS = REPO / "Plugins/ops/skills/op-stack-design/references/pipeline-laws.md"
@@ -69,13 +71,13 @@ class TestSurfaces(unittest.TestCase):
         if cls.surfaces is None:
             raise unittest.SkipTest("PyYAML 未安装")
 
-    def test_ids_unique_and_kebab(self):
+    def _case_test_ids_unique_and_kebab(self):
         ids = [s.get("id") for s in self.surfaces]
         self.assertEqual(len(ids), len(set(ids)), "surface id 有重复：%s" % ids)
         bad = [i for i in ids if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", str(i))]
         self.assertEqual(bad, [], "id 不是 kebab-case：%s" % bad)
 
-    def test_laws_resolve_to_real_anchors(self):
+    def _case_test_laws_resolve_to_real_anchors(self):
         """law 必须写成 <file>#<anchor>，且锚点在那个文件里真实存在。
 
         早期版本用 `L1`..`L10` 编号，而定律本体文件根本不存在——
@@ -97,7 +99,7 @@ class TestSurfaces(unittest.TestCase):
                 bad.append("%s -> %r（锚点 %s 不存在）" % (sid, law, anchor))
         self.assertEqual(bad, [], "surface 的 law 无法解析到实体：\n" + "\n".join(bad))
 
-    def test_required_fields_and_enums(self):
+    def _case_test_required_fields_and_enums(self):
         bad = []
         for s in self.surfaces:
             sid = s.get("id", "?")
@@ -110,7 +112,7 @@ class TestSurfaces(unittest.TestCase):
                 bad.append("%s cost=%r 非法" % (sid, s.get("cost")))
         self.assertEqual(bad, [], "\n".join(bad))
 
-    def test_check_is_executable(self):
+    def _case_test_check_is_executable(self):
         bad = []
         for s in self.surfaces:
             chk = str(s.get("check") or "")
@@ -120,6 +122,9 @@ class TestSurfaces(unittest.TestCase):
                 bad.append("%s: check 无可执行锚点 -> %r" % (s.get("id"), chk))
         self.assertEqual(bad, [],
                          "check 必须能真的跑（pmc 计数器 / 工具名 / 命令）：\n" + "\n".join(bad))
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

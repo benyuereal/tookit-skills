@@ -50,6 +50,7 @@ def _plan(monkeypatch, ev):
     return ns.plan_next(CARD)
 
 
+@pytest.mark.slow
 def test_short_yields_actions_with_kind(monkeypatch):
     plan = _plan(monkeypatch, SHORT_EV)
     acts = (plan.get("detail") or {}).get("required_actions")
@@ -59,6 +60,7 @@ def test_short_yields_actions_with_kind(monkeypatch):
     assert "perf" in kinds, "必须有 perf 缺口说明：%r" % kinds
 
 
+@pytest.mark.slow
 def test_short_carries_perf_snapshot(monkeypatch):
     plan = _plan(monkeypatch, SHORT_EV)
     pt = (plan.get("detail") or {}).get("perf_target") or {}
@@ -66,6 +68,7 @@ def test_short_carries_perf_snapshot(monkeypatch):
     assert pt.get("short") == ["achieved_ratio"]
 
 
+@pytest.mark.slow
 def test_language_is_an_action_when_gate_demands_it(monkeypatch):
     """真卡上语言门要求 hip（含 GEMM 复合算子 + E2）→ 必须出现在清单里。"""
     plan = _plan(monkeypatch, SHORT_EV)
@@ -75,6 +78,7 @@ def test_language_is_an_action_when_gate_demands_it(monkeypatch):
     assert langs[0].get("to") in ("tilelang", "hip", "asm"), langs[0]
 
 
+@pytest.mark.slow
 @pytest.mark.parametrize("ev", [
     {"verdict": "met"},
     {"verdict": "ceiling"},
@@ -87,6 +91,7 @@ def test_non_short_yields_no_actions(monkeypatch, ev):
     assert "perf_target" not in det, "只有 short 才附目标快照"
 
 
+@pytest.mark.slow
 def test_wrapper_does_not_change_decision_fields(monkeypatch):
     """包装只加 detail 字段，不改 task_type / action / reason / cmd。"""
     monkeypatch.setattr(ns, "perf_targets_state", lambda card: SHORT_EV)

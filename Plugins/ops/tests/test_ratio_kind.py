@@ -18,6 +18,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 VALIDATE = REPO / "Plugins/ops/op-atlas/validate.py"
 CARDS = REPO / "Plugins/ops/op-atlas/cards"
@@ -60,28 +62,28 @@ class TestRatioKind(unittest.TestCase):
         except ImportError:                                    # pragma: no cover
             raise unittest.SkipTest("PyYAML 未安装")
 
-    def test_missing_kind_is_error(self):
+    def _case_test_missing_kind_is_error(self):
         out = _card_with({"value": 2.39, "vs": "相对基线的耗时比", "scope": dict(BASE_SCOPE)})
         self.assertIn("E24", out)
         self.assertIn("缺 kind", out)
 
-    def test_utilization_over_150pct_is_error(self):
+    def _case_test_utilization_over_150pct_is_error(self):
         out = _card_with({"kind": "utilization", "unit": "ratio", "value": 8.87,
                           "vs": "占峰值", "scope": dict(BASE_SCOPE)})
         self.assertIn("E24", out)
         self.assertIn("> 1.5", out)
 
-    def test_throughput_without_unit_is_caught(self):
+    def _case_test_throughput_without_unit_is_caught(self):
         out = _card_with({"kind": "throughput", "value": 887.0,
                           "vs": "带宽 GB/s", "scope": dict(BASE_SCOPE)})
         self.assertIn("E24", out)
 
-    def test_valid_speedup_passes(self):
+    def _case_test_valid_speedup_passes(self):
         out = _card_with({"kind": "speedup", "unit": "x", "value": 2.39,
                           "vs": "相对基线的耗时比", "scope": dict(BASE_SCOPE)})
         self.assertNotIn("E24", out, out[-400:])
 
-    def test_all_real_cards_declare_kind(self):
+    def _case_test_all_real_cards_declare_kind(self):
         """全仓 24 张 measured/tuned 卡都必须有 kind —— 这条不许回退。"""
         import yaml
         missing = []
@@ -94,6 +96,9 @@ class TestRatioKind(unittest.TestCase):
             if r.get("kind") not in ("speedup", "utilization", "throughput", "ratio_other"):
                 missing.append(p.stem)
         self.assertEqual(missing, [], "以下卡缺合法 kind：%s" % missing)
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestAggregateOnlyUsesSpeedup(unittest.TestCase):

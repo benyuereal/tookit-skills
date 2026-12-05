@@ -17,6 +17,8 @@ import pathlib
 import re
 import unittest
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = pathlib.Path(__file__).resolve().parents[3]
 REF = REPO / "Plugins/ops/skills/auto-iteration/references"
 SCEN = REF / "scenarios.yaml"
@@ -41,7 +43,7 @@ class TestScenarios(unittest.TestCase):
             raise unittest.SkipTest("PyYAML 未安装")
         cls.surfaces = {s["id"] for s in (_load(SURF) or [])}
 
-    def test_at_least_four_scenarios(self):
+    def _case_test_at_least_four_scenarios(self):
         sc = self.data.get("scenarios") or []
         self.assertGreaterEqual(len(sc), 4, "场景数 %d < 4" % len(sc))
         ids = [s.get("id") for s in sc]
@@ -49,7 +51,7 @@ class TestScenarios(unittest.TestCase):
         bad = [i for i in ids if not KEBAB.match(str(i))]
         self.assertEqual(bad, [], "id 不是 kebab-case：%s" % bad)
 
-    def test_each_scenario_has_three_plus_real_surfaces(self):
+    def _case_test_each_scenario_has_three_plus_real_surfaces(self):
         bad = []
         for s in self.data.get("scenarios") or []:
             ss = s.get("surfaces") or []
@@ -62,7 +64,7 @@ class TestScenarios(unittest.TestCase):
                     bad.append("%s 挂了不存在的 surface %r" % (s.get("id"), sid))
         self.assertEqual(bad, [], "\n".join(bad))
 
-    def test_each_surface_entry_explains_why_and_how_to_check(self):
+    def _case_test_each_surface_entry_explains_why_and_how_to_check(self):
         """优先序不能只是列表——每条要写「为什么在这个场景优先」与「怎么验」。"""
         bad = []
         for s in self.data.get("scenarios") or []:
@@ -78,7 +80,7 @@ class TestScenarios(unittest.TestCase):
                                % (s.get("id"), item.get("id")))
         self.assertEqual(bad, [], "\n".join(bad))
 
-    def test_each_scenario_has_detect_and_dead_ends(self):
+    def _case_test_each_scenario_has_detect_and_dead_ends(self):
         bad = []
         for s in self.data.get("scenarios") or []:
             for k in ("statement", "detect", "bound", "dead_ends"):
@@ -89,7 +91,7 @@ class TestScenarios(unittest.TestCase):
                            % s.get("id"))
         self.assertEqual(bad, [], "\n".join(bad))
 
-    def test_each_scenario_has_evaluable_detect_expr(self):
+    def _case_test_each_scenario_has_evaluable_detect_expr(self):
         """detect_expr 必须能被求值——否则「场景驱动」还是靠模型自述。"""
         bad = []
         for s in self.data.get("scenarios") or []:
@@ -109,7 +111,7 @@ class TestScenarios(unittest.TestCase):
                            % (s.get("id"), type(e).__name__, e))
         self.assertEqual(bad, [], "\n".join(bad))
 
-    def test_engine_ref_points_to_a_real_engine_card(self):
+    def _case_test_engine_ref_points_to_a_real_engine_card(self):
         """engine_ref 必须指向真实存在的 layer: engine 卡。
 
         为什么守这条：engine_ref 是把 docs/architecture/ENGINE.md 的结论接进场景表的桥。
@@ -138,12 +140,15 @@ class TestScenarios(unittest.TestCase):
                     bad.append("%s 的 engine_ref 缺 %s" % (s.get("id"), f))
         self.assertEqual(bad, [], "\n".join(bad))
 
-    def test_boundaries_document_conflicts(self):
+    def _case_test_boundaries_document_conflicts(self):
         """场景可能同时匹配；必须有冲突规则，否则攻击面优先序会用反。"""
         bs = self.data.get("boundaries") or []
         self.assertGreaterEqual(len(bs), 2, "boundaries 至少 2 条冲突规则")
         bad = [b for b in bs if not b.get("rule") or not b.get("reason")]
         self.assertEqual(bad, [], "boundaries 每条都要有 rule 与 why")
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

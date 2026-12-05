@@ -22,6 +22,8 @@ from pathlib import Path
 
 import pytest
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 ROOT = Path(__file__).resolve().parents[3]          # 仓库根
 REF = ROOT / "Plugins" / "ops" / "references"
 REG = REF / "method_registry.json"
@@ -142,14 +144,14 @@ def test_catalog_lists_every_method(reg):
     assert not missing, "目录缺这些方法：%s" % missing
 
 
-def test_catalog_states_hard_rules():
+def _case_test_catalog_states_hard_rules():
     """防：四条硬纪律（每轮 1..3 项 / 不为预算凑数 / 不伪造方法 ID / 缺证据记未验证）被删。"""
     text = CAT.read_text(encoding="utf-8")
     for kw in ("1..3", "不为预算凑数", "不伪造方法 ID", "未验证"):
         assert kw in text, "目录缺硬纪律关键词：%s" % kw
 
 
-def test_skill_md_points_to_catalog():
+def _case_test_skill_md_points_to_catalog():
     """防：目录存在但 SKILL.md 不指路 → agent 不知道有这东西（今天的教训）。"""
     text = SKILL.read_text(encoding="utf-8")
     assert "method_catalog.md" in text, "auto-iteration/SKILL.md 没链接方法目录"
@@ -180,7 +182,7 @@ def test_options_filters_by_axis(reg):
     assert {r["axis"] for r in rows} == {"memory"}
 
 
-def test_binding_maps_to_expected_axes():
+def _case_test_binding_maps_to_expected_axes():
     """防：roofline binding → 方法轴的映射写错（occupancy 是最关键的映射）。"""
     m = _opts()
     assert m.BINDING_TO_AXES["occupancy"] == ["latency", "compute"]
@@ -225,7 +227,7 @@ def test_coupled_info_surfaced(reg):
         "耦合信息里没有 ds_read_matrix_layout：%r" % row["coupled"]
 
 
-def test_options_cli_json_contract():
+def _case_test_options_cli_json_contract():
     """防：CLI 的 --json 输出结构漂移（编排侧读它）。"""
     m = _opts()
     import io
@@ -240,3 +242,12 @@ def test_options_cli_json_contract():
     assert payload["rows"], "--axis memory 应该有候选"
     for r in payload["rows"]:
         assert "method_id" in r and "applicable" in r
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_catalog_states_hard_rules", _case_test_catalog_states_hard_rules),
+        ("test_skill_md_points_to_catalog", _case_test_skill_md_points_to_catalog),
+        ("test_binding_maps_to_expected_axes", _case_test_binding_maps_to_expected_axes),
+        ("test_options_cli_json_contract", _case_test_options_cli_json_contract),
+    ])

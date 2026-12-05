@@ -21,6 +21,8 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 LOOP = REPO / "Plugins/ops/engine/loop.py"
 
@@ -66,7 +68,7 @@ class TestResume(unittest.TestCase):
         return json.loads(self._run(as_json=True))
 
     # ---------------------------------------------------------------- 用例
-    def test_open_candidate_goes_to_next(self):
+    def _case_test_open_candidate_goes_to_next(self):
         self._write(
             "directions:\n"
             "  - {id: occupancy, statement: t, status: open, refutes: 0}\n"
@@ -76,7 +78,7 @@ class TestResume(unittest.TestCase):
         d = self._data()
         self.assertEqual([x["tag"] for x in d["next"]], ["c1"])
 
-    def test_exhausted_direction_is_blocked_not_next(self):
+    def _case_test_exhausted_direction_is_blocked_not_next(self):
         self._write(
             "directions:\n"
             "  - {id: split-k, statement: t, status: open, refutes: 99}\n"
@@ -89,7 +91,7 @@ class TestResume(unittest.TestCase):
         self.assertEqual(len(dir_blocked), 1)
         self.assertIn("exhausted", dir_blocked[0]["reason"])
 
-    def test_claimed_candidate_is_blocked(self):
+    def _case_test_claimed_candidate_is_blocked(self):
         self._write(
             "directions:\n"
             "  - {id: occupancy, statement: t, status: open, refutes: 0}\n"
@@ -105,7 +107,7 @@ class TestResume(unittest.TestCase):
         self.assertEqual(len(claim_blocked), 1)
         self.assertIn("w2", claim_blocked[0]["reason"])
 
-    def test_held_candidate_is_reported_separately(self):
+    def _case_test_held_candidate_is_reported_separately(self):
         self._write(
             "directions:\n"
             "  - {id: occupancy, statement: t, status: open, refutes: 0}\n"
@@ -124,7 +126,7 @@ class TestResume(unittest.TestCase):
         self.assertEqual(len(d["held"]), 1)
         self.assertIn("accuracy_missing", d["held"][0]["reasons"])
 
-    def test_priority_ordering(self):
+    def _case_test_priority_ordering(self):
         self._write(
             "directions:\n"
             "  - {id: occupancy, statement: t, status: open, refutes: 0}\n"
@@ -135,7 +137,7 @@ class TestResume(unittest.TestCase):
         d = self._data()
         self.assertEqual([x["tag"] for x in d["next"]], ["high", "low"])
 
-    def test_candidate_without_new_record_is_runnable(self):
+    def _case_test_candidate_without_new_record_is_runnable(self):
         """从未跑过的候选当然可跑——held 只针对「跑过但不够格」。"""
         self._write(
             "directions:\n"
@@ -147,13 +149,13 @@ class TestResume(unittest.TestCase):
         self.assertEqual([x["tag"] for x in d["next"]], ["never_run"])
         self.assertEqual(d["held"], [])
 
-    def test_empty_card_suggests_enumerate(self):
+    def _case_test_empty_card_suggests_enumerate(self):
         self._write("directions: []\ncandidates: []\nrefuted: []\n")
         out = self._run(as_json=False)
         self.assertIn("enumerate --new", out)
 
 
-    def test_missing_bench_adapter_is_flagged(self):
+    def _case_test_missing_bench_adapter_is_flagged(self):
         """冷启动最伤人的体验是「照着提示跑，立刻被拒」。
 
         resume 建议的 run 命令依赖卡内 A/B 适配器；缺了就明确标出来，
@@ -169,7 +171,7 @@ class TestResume(unittest.TestCase):
         self.assertFalse(d["bench_ready"])
         self.assertTrue(any("ab.py" in b["reason"] for b in d["blocked"]))
 
-    def test_present_bench_adapter_clears_the_flag(self):
+    def _case_test_present_bench_adapter_clears_the_flag(self):
         self._write(
             "directions:\n"
             "  - {id: occupancy, statement: t, status: open, refutes: 0}\n"
@@ -181,6 +183,9 @@ class TestResume(unittest.TestCase):
         d = self._data()
         self.assertTrue(d["bench_ready"])
         self.assertFalse(any("ab.py" in b["reason"] for b in d["blocked"]))
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 

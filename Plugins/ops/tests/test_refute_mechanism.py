@@ -18,6 +18,8 @@ import pathlib
 import re
 import unittest
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = pathlib.Path(__file__).resolve().parents[3]
 CARDS = REPO / "Plugins/ops/skills"
 
@@ -92,7 +94,7 @@ class TestRefuteMechanism(unittest.TestCase):
         if not cls.data:
             raise unittest.SkipTest("没有 candidates.yaml 或 PyYAML 未安装")
 
-    def test_new_refutes_have_mechanism(self):
+    def _case_test_new_refutes_have_mechanism(self):
         findings = []
         for name, d in self.data.items():
             refs = d.get("refuted") or []
@@ -103,7 +105,7 @@ class TestRefuteMechanism(unittest.TestCase):
         self.assertEqual(findings, [],
                          _render("body", items="\n".join(findings)))
 
-    def test_freeze_counts_still_match(self):
+    def _case_test_freeze_counts_still_match(self):
         """冻结额度必须不小于实际存量——否则说明条目被删了，冻结数要跟着降。"""
         bad = []
         for name, frozen in LEGACY_FREEZE.items():
@@ -117,10 +119,13 @@ class TestRefuteMechanism(unittest.TestCase):
                            % (name, n, frozen))
         self.assertEqual(bad, [], "\n".join(bad))
 
-    def test_at_least_three_cards_have_candidates(self):
+    def _case_test_at_least_three_cards_have_candidates(self):
         """S2：至少 3 个不同家族的卡有 candidates。"""
         self.assertGreaterEqual(len(self.data), 3,
                                 "只有 %d 张卡有 candidates" % len(self.data))
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

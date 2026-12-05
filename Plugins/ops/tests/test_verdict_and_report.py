@@ -11,6 +11,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 ENGINE = REPO / "Plugins/ops/engine"
 
@@ -33,36 +35,36 @@ HIP = ["Plugins/ops/skills/x/a.hip"]
 
 # ---------------------------------------------------------------- §2 判定
 
-def test_fail_evidence_is_neutral():
+def _case_test_fail_evidence_is_neutral():
     """证据缺失是卡的缺陷：记 NEUTRAL，不再把好结果回滚。"""
     assert CONTRACT.decide_verdict(True, -0.5, 0.01, False,
                                    "FAIL:evidence", HIP) == "NEUTRAL"
 
 
-def test_fail_evidence_unverified_is_neutral():
+def _case_test_fail_evidence_unverified_is_neutral():
     """`FAIL:evidence_unverified` 也走同一条（startswith）。"""
     assert CONTRACT.decide_verdict(True, -0.5, 0.01, False,
                                    "FAIL:evidence_unverified", HIP) == "NEUTRAL"
 
 
-def test_fail_accuracy_still_reverts():
+def _case_test_fail_accuracy_still_reverts():
     """精度破坏 = 真失败，必须回滚。"""
     assert CONTRACT.decide_verdict(True, -0.5, 0.01, False,
                                    "FAIL:accuracy", HIP) == "REVERT"
 
 
-def test_pass_still_keeps():
+def _case_test_pass_still_keeps():
     """原有行为不变：PASS + 显著收益 → KEEP。"""
     assert CONTRACT.decide_verdict(True, -0.5, 0.01, False, "PASS", HIP) == "KEEP"
 
 
-def test_noop_is_still_invalid():
+def _case_test_noop_is_still_invalid():
     """没改代码仍然是 INVALID_NOOP（判据顺序没被搅乱）。"""
     assert CONTRACT.decide_verdict(True, -0.5, 0.01, False, "PASS", []) == \
         "INVALID_NOOP"
 
 
-def test_orchestrator_records_evidence_kind():
+def _case_test_orchestrator_records_evidence_kind():
     """§2.2：evaluate 给的证据种类要落进 IterationRecord.acc（不覆盖已有值）。"""
     class _Backend(ORCH.FakeBackend):
         def eval(self, tag):
@@ -132,3 +134,14 @@ def test_neutral_without_report_is_not_changed(tmp_path):
     assert rec["verdict"] == "NEUTRAL"
     assert "NO_REPORT" not in (rec.get("claim") or "")
     assert comp["deliverable"] is False
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_fail_evidence_is_neutral", _case_test_fail_evidence_is_neutral),
+        ("test_fail_evidence_unverified_is_neutral", _case_test_fail_evidence_unverified_is_neutral),
+        ("test_fail_accuracy_still_reverts", _case_test_fail_accuracy_still_reverts),
+        ("test_pass_still_keeps", _case_test_pass_still_keeps),
+        ("test_noop_is_still_invalid", _case_test_noop_is_still_invalid),
+        ("test_orchestrator_records_evidence_kind", _case_test_orchestrator_records_evidence_kind),
+    ])

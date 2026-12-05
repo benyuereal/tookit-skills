@@ -19,6 +19,8 @@ import re
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 LOOP_DIR = REPO / "Plugins/ops/skills/auto-iteration"
 
@@ -93,7 +95,7 @@ def _shim_impl_violations(text):
 
 
 class TestLoopUniqueness(unittest.TestCase):
-    def test_budget_constants_defined_in_exactly_one_place(self):
+    def _case_test_budget_constants_defined_in_exactly_one_place(self):
         """方向预算常量只允许在 engine/loop.py 定义（原 auto-iteration/loop.py 已迁走）。"""
         hits = []
         for p in _py_files():
@@ -109,7 +111,7 @@ class TestLoopUniqueness(unittest.TestCase):
             "方向预算常量出现在了非引擎文件里：%s\n"
             "判定口径必须只有一处实现，否则两个入口会给出不同结论。" % owners)
 
-    def test_no_new_loop_definitions(self):
+    def _case_test_no_new_loop_definitions(self):
         """不允许出现 KNOWN_DUPLICATES 之外的「第二套闭环」定义。"""
         found = []
         for p in REPO.rglob("*.md"):
@@ -129,13 +131,16 @@ class TestLoopUniqueness(unittest.TestCase):
             found, [],
             "出现了新的闭环定义（应改为路由到 ops/auto-iteration）：\n" + "\n".join(found))
 
-    def test_frozen_duplicates_still_exist(self):
+    def _case_test_frozen_duplicates_still_exist(self):
         """冻结清单必须指向真实文件；文件被删就该把条目也删掉。"""
         stale = [rel for rel in KNOWN_DUPLICATES if not (REPO / rel).is_file()]
         self.assertEqual(
             stale, [],
             "以下冻结条目指向的文件已不存在，请从 KNOWN_DUPLICATES 删除：\n"
             + "\n".join(stale))
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestEngineMigration(unittest.TestCase):
@@ -160,13 +165,13 @@ class TestEngineMigration(unittest.TestCase):
     # 实测 attempt-55 报 `Unknown skill: ops:auto-iteration`）。
     SHIM = _OPS / "skills" / "auto-iteration" / "loop.py"
 
-    def test_shim_has_no_implementation(self):
+    def _case_test_shim_has_no_implementation(self):
         txt = self.SHIM.read_text(encoding="utf-8")
         self.assertEqual(_shim_impl_violations(txt), [],
                          "shim 里出现了实现（行数上限 %d，且不许定义函数）——"
                          "实现必须留在 engine/" % SHIM_MAX_LINES)
 
-    def test_engine_exists_and_has_implementation(self):
+    def _case_test_engine_exists_and_has_implementation(self):
         self.assertTrue(self.ENGINE.is_file(),
                         "engine/loop.py 不存在 —— 迁移未完成")
         txt = self.ENGINE.read_text(encoding="utf-8")
@@ -174,7 +179,7 @@ class TestEngineMigration(unittest.TestCase):
         self.assertGreater(len(txt.splitlines()), 500,
                            "engine/loop.py 太短，实现可能没搬全")
 
-    def test_only_one_full_implementation(self):
+    def _case_test_only_one_full_implementation(self):
         """全仓（不只 Plugins/ops）只许有一份 `def cmd_run(`。"""
         hits = []
         for p in REPO.rglob("*.py"):
@@ -192,7 +197,7 @@ class TestEngineMigration(unittest.TestCase):
                          "`def cmd_run(` 的完整实现只许有一份（engine/loop.py），"
                          "实际：%s" % hits)
 
-    def test_shim_help_matches_engine(self):
+    def _case_test_shim_help_matches_engine(self):
         """shim 的 --help stdout 必须与 engine 版逐字节相同（行为没变）。
 
         shim 的 stderr 弃用告警不算——只比 stdout。
@@ -209,7 +214,7 @@ class TestEngineMigration(unittest.TestCase):
         self.assertEqual(shim_out, engine_out,
                          "shim 与 engine 的 --help 不一致 —— 转发没生效")
 
-    def test_shim_impl_check_catches_injected_function(self):
+    def _case_test_shim_impl_check_catches_injected_function(self):
         """反向测试：判据 2 必须真的会报错，不能是空判据。
 
         往当前 shim 末尾塞一个 `def cmd_fake(): pass`，_shim_impl_violations
@@ -220,4 +225,7 @@ class TestEngineMigration(unittest.TestCase):
         self.assertTrue(probs, "塞进 `def cmd_fake()` 后判据没报错 —— 它是空判据")
         self.assertTrue(any("cmd_fake" in p for p in probs),
                         "报错了但没点出 cmd_fake：%s" % probs)
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 

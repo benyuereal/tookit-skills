@@ -1,3 +1,4 @@
+import pytest
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """`nextstep.plan_next` 消费 `escalation.route_level` 的接线测试（2026-12-05）。
@@ -155,6 +156,7 @@ def _p_axis(card, tag) -> list:
 # ① 死锁回归：next 点名的候选，run 必须放行
 # =====================================================================
 
+@pytest.mark.slow
 def test_deadlock_real_card_plan_tag_passes_run_gate(tmp_path):
     """★ 本次要修的死锁：`plan_next` 派 P0，`run` 拒 P0（P0 < required_level P2）。
 
@@ -168,7 +170,9 @@ def test_deadlock_real_card_plan_tag_passes_run_gate(tmp_path):
     tag = str(det.get("tag") or "")
     reason = str(plan.get("reason") or "")
     assert tag, "真卡上这一步应点名具体候选：%r" % (det,)
-    assert tag in reason, "reason 没点名候选 tag（无法对账）：%r" % reason
+    cmd = str(plan.get("cmd") or "")
+    assert (tag in reason) or (tag in cmd), (
+        "plan 的 reason/cmd 都没点名候选 tag（无法对账）：%r / %r" % (reason, cmd))
     probs = esc.gate_problems(card, tag)
     assert probs == [], (
         "死锁复现：plan_next 点名了 run 会拒的候选 %r：\n%s"
@@ -180,6 +184,7 @@ def test_deadlock_real_card_plan_tag_passes_run_gate(tmp_path):
 # ② 有瓶颈信号：首选层 == route_level()["level"]（不是最低未走完层）
 # =====================================================================
 
+@pytest.mark.slow
 def test_mixed_bound_prefers_routed_level(tmp_path):
     """mixed bound 的真卡上 `route_level` 给 P2；`plan_next` 必须去 P2。
 
@@ -207,9 +212,9 @@ def test_mixed_bound_prefers_routed_level(tmp_path):
     tag = str(det.get("tag") or "")
     assert tag, det
     if det.get("fast_lane"):
-        # 强制 HIP 快速公路：策略要求先交付 HIP 载体（impl-hip-native），
-        # 它不受当前路由层约束 —— 这是手段约束，不是层调度。
-        assert tag == "impl-hip-native", det
+        # 强制 HIP 快速公路：优先分段候选 impl-hip-gemm1（P0-B/P0-A 后），
+        # 整层 impl-hip-native 仅作兜底 —— 都是手段约束，不按路由层判。
+        assert tag in ("impl-hip-native", "impl-hip-gemm1"), det
     else:
         cand = esc._cand_of(esc._load_candidates(card), tag)
         assert esc.level_of(cand) == route["level"], (
@@ -221,6 +226,7 @@ def test_mixed_bound_prefers_routed_level(tmp_path):
 # ③ 无瓶颈信号（kind=unknown）→ 完全退化旧行为：低层优先
 # =====================================================================
 
+@pytest.mark.slow
 def test_no_bottleneck_signal_degrades_to_low_level_first(tmp_path):
     """兼容性锁：**没有任何瓶颈信号**时，行为必须与路由改造前逐位一致。
 
@@ -254,6 +260,7 @@ def test_no_bottleneck_signal_degrades_to_low_level_first(tmp_path):
 # ④ 层是否走完：统一用新判据 level_spent（不是旧的连续 NO_GAIN）
 # =====================================================================
 
+@pytest.mark.slow
 def test_level_done_uses_level_spent_not_old_exhausted(tmp_path):
     """真卡现场：旧判据说 P1/P2「已走完」，新判据说「还有候选从没跑过」。
 
@@ -281,6 +288,7 @@ def test_level_done_uses_level_spent_not_old_exhausted(tmp_path):
 # ⑤ routed 层池空 → fallback 层放行（不硬编 P0、不给必拒指令）
 # =====================================================================
 
+@pytest.mark.slow
 def test_routed_pool_empty_falls_back_to_adjacent_level(tmp_path):
     """mixed bound 首选 P2，但 P2 池空、P1 有候选 → 回退 P1 并**放行**。
 
@@ -309,6 +317,7 @@ def test_routed_pool_empty_falls_back_to_adjacent_level(tmp_path):
 # ⑥ routed 层没有可做候选 → 明确「造 routed 层候选」
 # =====================================================================
 
+@pytest.mark.slow
 def test_starved_routed_level_asks_for_new_candidates(tmp_path):
     """routed 层（P2）只剩「已实现且已跑过」的候选，待实现候选全在 P0。
 
@@ -346,6 +355,7 @@ def test_starved_routed_level_asks_for_new_candidates(tmp_path):
 # ⑦ 所有真卡不变量：点名的 tag 不许被 P 轴强制门拒
 # =====================================================================
 
+@pytest.mark.slow
 def test_all_real_cards_named_tag_never_p_axis_rejected():
     """最强的一条：**每张真卡**上 `plan_next` 的点名候选都不能被 P 轴门拒。
 

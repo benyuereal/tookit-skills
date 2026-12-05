@@ -24,6 +24,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 VALIDATE = REPO / "Plugins/ops/op-atlas/validate.py"
 CARDS = REPO / "Plugins/ops/op-atlas/cards"
@@ -75,40 +77,40 @@ class TestNextProbe(unittest.TestCase):
         except ImportError:                                    # pragma: no cover
             raise unittest.SkipTest("PyYAML 未安装")
 
-    def test_missing_next_probe_is_error(self):
+    def _case_test_missing_next_probe_is_error(self):
         out = _probe_card(None)
         self.assertIn("E26", out)
         self.assertIn("缺 next_probe", out)
 
-    def test_hypothesis_without_number_is_error(self):
+    def _case_test_hypothesis_without_number_is_error(self):
         bad = dict(GOOD, hypothesis="再看看融合会不会更快")
         out = _probe_card(bad)
         self.assertIn("E26", out)
         self.assertIn("没有数字", out)
 
-    def test_stop_if_without_mechanism_is_error(self):
+    def _case_test_stop_if_without_mechanism_is_error(self):
         bad = dict(GOOD, stop_if="不涨就停")
         out = _probe_card(bad)
         self.assertIn("E26", out)
         self.assertIn("没有机制说明", out)
 
-    def test_surface_must_be_known_id(self):
+    def _case_test_surface_must_be_known_id(self):
         bad = dict(GOOD, surface="不存在的攻击面")
         out = _probe_card(bad)
         self.assertIn("E26", out)
         self.assertIn("不在 surfaces.yaml", out)
 
-    def test_surface_none_requires_reason(self):
+    def _case_test_surface_none_requires_reason(self):
         bad = dict(GOOD, surface="none")
         out = _probe_card(bad)
         self.assertIn("E26", out)
         self.assertIn("none_reason", out)
 
-    def test_good_probe_passes(self):
+    def _case_test_good_probe_passes(self):
         out = _probe_card(GOOD)
         self.assertNotIn("E26", out, out[-600:])
 
-    def test_all_real_cards_have_valid_next_probe(self):
+    def _case_test_all_real_cards_have_valid_next_probe(self):
         """全仓 24 张 measured/tuned 卡都必须有合法 next_probe。"""
         import yaml
         bad = []
@@ -132,6 +134,9 @@ class TestNextProbe(unittest.TestCase):
             if np_.get("surface") == "none" and not str(np_.get("none_reason") or "").strip():
                 bad.append("%s: surface=none 但没写 none_reason" % p.stem)
         self.assertEqual(bad, [], "\n".join(bad))
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

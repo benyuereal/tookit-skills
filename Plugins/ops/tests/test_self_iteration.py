@@ -24,6 +24,8 @@ from pathlib import Path
 
 import pytest
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 SCRIPT = REPO / "scripts" / "self_iteration.py"
 
@@ -126,7 +128,7 @@ def test_empty_repo_scores_zero_without_crash(tmp_path):
     assert all(not s["passed"] for s in r["steps"].values())
 
 
-def test_weights_sum_to_one():
+def _case_test_weights_sum_to_one():
     """权重和必须为 1.0；否则「六步全通」不等于 10 分。"""
     assert round(sum(si.WEIGHTS.values()), 12) == 1.0
     assert set(si.WEIGHTS) == {k for k, _ in si.STEPS}
@@ -239,7 +241,7 @@ def test_each_missing_field_drops_exact_weight(tmp_path, kw, step, delta):
 
 # ---------------------------------------------------------------- CLI
 
-def test_selftest_passes():
+def _case_test_selftest_passes():
     r = subprocess.run([sys.executable, "-I", str(SCRIPT), "--selftest"],
                        capture_output=True, text=True)
     assert r.returncode == 0, r.stdout + r.stderr
@@ -268,7 +270,7 @@ def test_human_output_has_six_lines_and_coverage(tmp_path):
 
 # ---------------------------------------------------------------- 真实仓库
 
-def test_real_repo_runs_and_is_bounded():
+def _case_test_real_repo_runs_and_is_bounded():
     """真实仓库：分数在 [0,10]，六步都有明细，coverage 非负。
 
     不断言具体分数——分数会随仓库进展变化；但结构必须成立，
@@ -283,7 +285,7 @@ def test_real_repo_runs_and_is_bounded():
     assert len(r["cards"]) >= 0
 
 
-def test_real_repo_does_not_grant_experiment_without_measure_mode():
+def _case_test_real_repo_does_not_grant_experiment_without_measure_mode():
     """真实仓库的 loop record 普遍缺 measure_mode；若判据诚实，第 5 步就不能通。
 
     这条防的是「为了让真实仓库好看，把判据放宽成只看 record 存在」。
@@ -299,3 +301,12 @@ def test_real_repo_does_not_grant_experiment_without_measure_mode():
 
 if __name__ == "__main__":
     sys.exit(pytest.main([__file__, "-q"]))
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_weights_sum_to_one", _case_test_weights_sum_to_one),
+        ("test_selftest_passes", _case_test_selftest_passes),
+        ("test_real_repo_runs_and_is_bounded", _case_test_real_repo_runs_and_is_bounded),
+        ("test_real_repo_does_not_grant_experiment_without_measure_mode", _case_test_real_repo_does_not_grant_experiment_without_measure_mode),
+    ])

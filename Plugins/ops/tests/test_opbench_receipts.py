@@ -21,6 +21,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 
 
@@ -62,7 +64,7 @@ class TestOpbenchTimeitReceipt(unittest.TestCase):
         d = receipts.receipts_dir(card or self.card)
         return sorted(d.glob("*.json")) if d.is_dir() else []
 
-    def test_1_writes_receipt_with_required_fields(self):
+    def _case_test_1_writes_receipt_with_required_fields(self):
         """防：官方计时入口计时却不发收据（数字因此不可 claim）。
 
         同时验证「卡从 cwd 往上找」：cwd 在卡的深层子目录、不显式传 card，
@@ -88,7 +90,7 @@ class TestOpbenchTimeitReceipt(unittest.TestCase):
                                places=12)
         self.assertTrue(rec["run_stdout_sha256"])             # 与本次 stdout 绑定
 
-    def test_2_without_card_skips_receipt(self):
+    def _case_test_2_without_card_skips_receipt(self):
         """防：没卡时编一张假 card / 往随便哪里写收据（必须显式标 diagnostic）。"""
         plain = self.tmp / "plain-dir"
         plain.mkdir()
@@ -99,7 +101,7 @@ class TestOpbenchTimeitReceipt(unittest.TestCase):
         self.assertFalse((plain / "candidates.yaml").exists(), "不许编假卡")
         self.assertEqual(list(plain.rglob("receipts")), [])
 
-    def test_3_receipt_recognized_by_check_number(self):
+    def _case_test_3_receipt_recognized_by_check_number(self):
         """防：timeit 写的收据和 check_number 的判据不是同一套（互相不认）。"""
         t = self._timeit(card=self.card)
         verdict = receipts.check_number(self.card, t["median_ms"],
@@ -108,7 +110,7 @@ class TestOpbenchTimeitReceipt(unittest.TestCase):
         self.assertEqual(verdict["reason"], "ok")
         self.assertEqual(verdict["receipts"][0]["issued_by"], "opbench.timeit")
 
-    def test_4_receipt_bound_to_this_run_stdout(self):
+    def _case_test_4_receipt_bound_to_this_run_stdout(self):
         """防：借旧收据证新数 —— 指纹必须钉在**这一次** stdout 上。"""
         def fn_printing(text):
             def fn():
@@ -136,6 +138,9 @@ class TestOpbenchTimeitReceipt(unittest.TestCase):
             rec1["run_stdout_sha256"],
             hashlib.sha256(t2["stdout"].encode("utf-8")).hexdigest(),
             "旧收据不得被新一次 stdout 复用")
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

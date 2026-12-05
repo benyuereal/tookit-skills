@@ -1,3 +1,4 @@
+import pytest
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """鲁棒性检查（未见过的 shape + stress 数值）必须**能拦住东西**。
@@ -19,6 +20,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 OPCHECK = REPO / "scripts/opcheck.py"
 CARD = REPO / "Plugins/ops/skills/op-fused-add-rmsnorm"
@@ -30,7 +33,7 @@ def _run(*args, timeout=600):
 
 
 class TestRobustnessGate(unittest.TestCase):
-    def test_gate_catches_injected_flaw(self):
+    def _case_test_gate_catches_injected_flaw(self):
         """注入已知缺陷 → 两类检查都要抓到（这是门有生效的唯一证据）。"""
         r = _run("--contract", str(CARD / "contract.yaml"),
                  "--variants", "ref-heavy", "--shape", "decode-m1",
@@ -46,7 +49,7 @@ class TestRobustnessGate(unittest.TestCase):
         self.assertRegex(r.stdout, r"__selftest_flaw__ 输出含 inf/nan",
                          "B 类（stress 数值）没抓到")
 
-    def test_unrunnable_variant_is_not_counted_as_catch(self):
+    def _case_test_unrunnable_variant_is_not_counted_as_catch(self):
         """「跑不起来」不许算抓到 —— 否则缺后端会被记成「检查有效」。
 
         第一版就是这样：aiter-norm 未接入，在 12 个用例里全部报错，
@@ -61,7 +64,7 @@ class TestRobustnessGate(unittest.TestCase):
         self.assertEqual(int(m.group(1)), 0,
                          "跑不起来的变体不该计入抓到；实得 %s 例" % m.group(1))
 
-    def test_reference_overflow_is_skipped_not_caught(self):
+    def _case_test_reference_overflow_is_skipped_not_caught(self):
         """参考实现自己也溢出 → SKIP，不许算抓到。
 
         CompoundingKernel 的「抓到」定义是「参考正常、被测异常」。
@@ -75,7 +78,7 @@ class TestRobustnessGate(unittest.TestCase):
             m = re.search(r"抓到 (\d+) 例不通过", r.stdout)
             self.assertIsNotNone(m)
 
-    def test_unseen_shapes_are_really_unseen(self):
+    def _case_test_unseen_shapes_are_really_unseen(self):
         """A 类用的形状必须不在卡片 shapes.yaml 里，否则等于没测。"""
         import importlib.util
         spec = importlib.util.spec_from_file_location(
@@ -101,10 +104,15 @@ class TestRobustnessGate(unittest.TestCase):
                 self.assertNotEqual(key, kp,
                                     "A 类形状 %s 与卡片已知形状 %s 撞了" % (key, kname))
 
-    def test_selftest_flaw_flag_exists(self):
+    def _case_test_selftest_flaw_flag_exists(self):
         r = subprocess.run([sys.executable, "-I", str(OPCHECK), "robustness", "--help"],
                            capture_output=True, text=True)
         self.assertIn("--selftest-flaw", r.stdout + r.stderr)
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
+
+    pytestmark = pytest.mark.slow
 
 
 if __name__ == "__main__":

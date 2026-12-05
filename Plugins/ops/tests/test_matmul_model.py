@@ -13,6 +13,8 @@ import importlib.util
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 MODEL = REPO / "Plugins/ops/skills/op-roofline/models/matmul.py"
 
@@ -69,23 +71,23 @@ class TestResources(unittest.TestCase):
     def setUpClass(cls):
         cls.m = _load()
 
-    def test_bm_doubles_accumulator(self):
+    def _case_test_bm_doubles_accumulator(self):
         """BM 翻倍 → 累加器翻倍 → VGPR 涨。"""
         a = self.m._resources(128, 128, 64, 8, 2, 2)
         b = self.m._resources(256, 128, 64, 8, 2, 2)
         self.assertGreater(b["vgpr"], a["vgpr"])
 
-    def test_bk_doubles_lds(self):
+    def _case_test_bk_doubles_lds(self):
         a = self.m._resources(128, 128, 64, 8, 2, 2)
         b = self.m._resources(128, 128, 128, 8, 2, 2)
         self.assertEqual(b["lds"], a["lds"] * 2, "BK 翻倍 LDS 必须翻倍")
 
-    def test_stages_increase_lds(self):
+    def _case_test_stages_increase_lds(self):
         a = self.m._resources(128, 128, 64, 8, 2, 2)
         b = self.m._resources(128, 128, 64, 8, 3, 2)
         self.assertGreater(b["lds"], a["lds"])
 
-    def test_lds_rows_independent_of_accumulator(self):
+    def _case_test_lds_rows_independent_of_accumulator(self):
         """**关键**：lds_rows 只影响 LDS，不影响 VGPR。
 
         hbird 的 256×256 tile 用 32 行子块搬 A，LDS 只 8KB，
@@ -98,37 +100,43 @@ class TestResources(unittest.TestCase):
                          "改 lds_rows 不许影响 VGPR —— 累加器只由 bm*bn 决定")
         self.assertLess(b["lds"], a["lds"], "lds_rows 变小 LDS 应变小")
 
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
+
 
 class TestLegality(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.m = _load()
 
-    def test_lds_overflow_rejected(self):
+    def _case_test_lds_overflow_rejected(self):
         r = self.m.analyze(8192, 8192, 8192, bm=512, bn=512, bk=64,
                            warps=8, stages=4, b_via_vgpr=False)
         self.assertTrue(r.get("illegal"), r)
         self.assertTrue(any("LDS" in e for e in r["reject_reason"]))
 
-    def test_k_not_divisible_rejected(self):
+    def _case_test_k_not_divisible_rejected(self):
         r = self.m.analyze(8192, 8192, 8192, bk=48)
         self.assertTrue(r.get("illegal"), r)
         self.assertTrue(any("整除" in e for e in r["reject_reason"]))
 
-    def test_bk_not_16_multiple_rejected(self):
+    def _case_test_bk_not_16_multiple_rejected(self):
         r = self.m.analyze(8192, 8192, 8192, bk=24)
         self.assertTrue(r.get("illegal"), r)
 
-    def test_grid_too_small_rejected(self):
+    def _case_test_grid_too_small_rejected(self):
         # M=N=256, bm=bn=256 → grid=1 < 64
         r = self.m.analyze(256, 256, 8192, bm=256, bn=256, bk=64)
         self.assertTrue(r.get("illegal"), r)
         self.assertTrue(any("grid" in e for e in r["reject_reason"]))
 
-    def test_illegal_has_no_prediction(self):
+    def _case_test_illegal_has_no_prediction(self):
         """illegal 配置不许硬给一个 predicted_us。"""
         r = self.m.analyze(8192, 8192, 8192, bm=512, bn=512, bk=64, stages=4)
         self.assertNotIn("predicted_us", r)
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestPrediction(unittest.TestCase):
@@ -142,13 +150,13 @@ class TestPrediction(unittest.TestCase):
         base.update(kw)
         return self.m.analyze(**base)
 
-    def test_prediction_not_constant(self):
+    def _case_test_prediction_not_constant(self):
         """不同配置必须给不同预测 —— 否则模型没在算。"""
         vals = {self._ok(bm=bm, bn=bn, warps=w).get("predicted_mfu")
                 for bm, bn, w in ((128, 128, 8), (256, 256, 8), (64, 64, 4))}
         self.assertGreater(len(vals), 1, "预测值是常数，模型没起作用：%s" % vals)
 
-    def test_hbird_anchor_256x256(self):
+    def _case_test_hbird_anchor_256x256(self):
         """**最关键的验收**：用 hbird 的实测配置回测。
 
         hbird 实测：256×256×64 tile + 32 行子块 → 2 CTAs/CU，658.1 TF
@@ -162,18 +170,21 @@ class TestPrediction(unittest.TestCase):
         self.assertGreater(r["predicted_mfu"], 0.8,
                            "256×256 是 hbird 的最优 tile，预测不该低于 0.8")
 
-    def test_small_tile_lower_than_big(self):
+    def _case_test_small_tile_lower_than_big(self):
         """小 tile 的预测不该高于大 tile（驻留多但单块 work 少）。"""
         small = self._ok(bm=64, bn=64, warps=4, lds_sub_rows=32)
         big = self._ok(bm=256, bn=256, lds_sub_rows=32)
         self.assertLessEqual(small["predicted_mfu"], big["predicted_mfu"] + 0.01)
 
-    def test_output_declares_model_limit(self):
+    def _case_test_output_declares_model_limit(self):
         """每个预测必须带 model_limit —— 它是经验式，不是物理定律。"""
         r = self._ok()
         self.assertIn("model_limit", r)
         self.assertIn("经验式", r["model_limit"])
         self.assertIn(r["confidence"], ("low", "medium", "high"))
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

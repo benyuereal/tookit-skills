@@ -24,6 +24,8 @@ from pathlib import Path
 
 import yaml
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 ENGINE = REPO / "Plugins/ops/engine"
 CARD = REPO / "Plugins/ops/skills/op-moe-layer-l1"
@@ -42,19 +44,19 @@ ns = _load("_ns_p0_test", "nextstep.py")
 
 
 class TestP0SwapRoutes(unittest.TestCase):
-    def test_is_p0_swap(self):
+    def _case_test_is_p0_swap(self):
         assert esc._is_p0_swap({"level": "P0", "library": "lightop-moe-chain"})
         assert esc._is_p0_swap({"level": "P0", "direction": "swap-library"})
         assert not esc._is_p0_swap({"level": "P1", "library": "x"})
         assert ns._is_p0_swap_cand({"level": "P0",
                                     "library": "lightop-moe-chain"})
 
-    def test_lightop_candidate_gate_clean(self):
+    def _case_test_lightop_candidate_gate_clean(self):
         probs = esc.gate_problems(CARD, "p0-swap-lightop-moe-chain")
         bad = [p for p in probs if ("P 轴" in p or "语言轴" in p)]
         assert bad == [], bad
 
-    def test_below_route_exempt(self):
+    def _case_test_below_route_exempt(self):
         """`_below_route` 是纯层语义（P0 < P3 → True）；P0 换库的豁免由
         plan 层的策略包装负责（vendor/port 策略才豁免，见 nextstep._below2）。"""
         cand = {"level": "P0", "library": "lightop-moe-chain",
@@ -76,7 +78,7 @@ class TestP0SwapRoutes(unittest.TestCase):
         ids = [str(c.get("id")) for c in got]
         assert "p0-swap-lightop-moe-chain" in ids, ids
 
-    def test_lightop_variant_and_scaffold_present(self):
+    def _case_test_lightop_variant_and_scaffold_present(self):
         common = (CARD / "_common.py").read_text(encoding="utf-8")
         assert '"lightop-moe-chain"' in common
         assert (CARD / "baselines/impl_p0_lightop_moe_chain.py").is_file()
@@ -88,6 +90,9 @@ class TestP0SwapRoutes(unittest.TestCase):
              if x.get("id") == "p0-swap-lightop-moe-chain"][0]
         assert c.get("language") == "hip", c
         assert c.get("library_api_hint") or "lightop" in str(c.get("evidence") or "")
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

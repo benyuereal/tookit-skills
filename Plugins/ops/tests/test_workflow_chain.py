@@ -198,6 +198,8 @@ def _run_in_process(fn, *args, **kwargs):
 # 1. analyze：真卡跑 derive.py → roofline.json（binding/layer/ceiling）
 # =====================================================================
 
+@pytest.mark.env
+@pytest.mark.slow
 @pytest.mark.gpu
 @GPU_ONLY
 def test_analyze_produces_roofline(tmp_path):
@@ -236,6 +238,8 @@ def test_analyze_produces_roofline(tmp_path):
 # 2. analyze 的门：没有 roofline → 优化实验被拦；补上 → 放行
 # =====================================================================
 
+@pytest.mark.env
+@pytest.mark.slow
 def test_roofline_gates_experiment(tmp_path):
     """[analyze→ab_test 门] 直接调 gate_check.check()（纯函数，无 GPU）。
 
@@ -293,6 +297,8 @@ def test_roofline_gates_experiment(tmp_path):
 # 3. ab_test：真卡跑一次 loop.py run → runs/loop 新增记录（五元组）
 # =====================================================================
 
+@pytest.mark.env
+@pytest.mark.slow
 @pytest.mark.gpu
 @GPU_ONLY
 def test_run_produces_ledger_record(tmp_path, monkeypatch):
@@ -398,6 +404,8 @@ def _claim_record(card: Path):
     }
 
 
+@pytest.mark.env
+@pytest.mark.slow
 def test_claim_reads_ledger(tmp_path):
     """[claim] 审计只认 runs/loop 账本；没有记录 → FAIL(NO_RECORD)。
 
@@ -428,6 +436,8 @@ def test_claim_reads_ledger(tmp_path):
 # 5. deliver：write_bench_std 必须写五元组；无 stamp 显式不可比
 # =====================================================================
 
+@pytest.mark.env
+@pytest.mark.slow
 def test_deliverable_has_five_tuple(tmp_path):
     """[deliver] 直接调 write_bench_std：交付物顶层必须含五元组五个键。
 
@@ -479,6 +489,8 @@ def test_deliverable_has_five_tuple(tmp_path):
 # 6. sediment 的关键防回归：knowledge 的数不进「本轮记录数」
 # =====================================================================
 
+@pytest.mark.env
+@pytest.mark.slow
 def test_knowledge_not_evidence(tmp_path, monkeypatch):
     """[sediment 边界] knowledge/best_known.json 是**知识**，不是本轮证据。
 
@@ -585,6 +597,8 @@ def _blocked(ok: bool, why: str) -> tuple:
     return (not ok, why)
 
 
+@pytest.mark.env
+@pytest.mark.slow
 def test_artifact_chain_order(tmp_path, monkeypatch):
     """[全链] 对 12 类 task_type：上游产物不存在时，判定函数必须返回 blocked。
 

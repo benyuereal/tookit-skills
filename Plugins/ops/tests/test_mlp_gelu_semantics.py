@@ -33,6 +33,8 @@ import re
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 CARDS = REPO / "Plugins/ops/op-atlas/cards"
 CARD = CARDS / "mlp-gelu-geglu.yaml"
@@ -148,19 +150,19 @@ class TestCardSemanticsConsistency(unittest.TestCase):
                 "%s 已知问题（待业主裁决，见 docs/judgment/DEBT.md）：\n  - %s"
                 % (DEBT_ID, "\n  - ".join(self.found)))
 
-    def test_math_and_conclusion_name_the_same_operator(self):
+    def _case_test_math_and_conclusion_name_the_same_operator(self):
         """math 说 gelu，conclusion 不许改口说 GNSilu/GroupNorm。"""
         self._register_or_pass()
 
-    def test_ratio_scope_matches_math_shape(self):
+    def _case_test_ratio_scope_matches_math_shape(self):
         """ratio 的形状必须和 math 的符号在同一口径（MLP 的 M/H）。"""
         self._register_or_pass()
 
-    def test_primary_variant_matches_math_operator(self):
+    def _case_test_primary_variant_matches_math_operator(self):
         """主变体 import_path 必须是 math 同族的算子，不能是 norm 复合算子。"""
         self._register_or_pass()
 
-    def test_verdict_records_evidence_of_the_conflict(self):
+    def _case_test_verdict_records_evidence_of_the_conflict(self):
         """矛盾本身要被卡「自证」：conclusion/hard_preconditions 应写明 GNSilu≠纯激活。
 
         这条不是判据，而是防「有人悄悄删掉自证、把矛盾改成沉默」。
@@ -175,6 +177,9 @@ class TestCardSemanticsConsistency(unittest.TestCase):
         self.assertIn("GNSilu", text,
                       "卡里连「GNSilu 不是纯激活」的自证都没了 —— 矛盾被抹掉，比留着更糟")
 
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
+
 
 class TestVerifierIsVerified(unittest.TestCase):
     """证明判据本身有效：该报错的合成卡必须报错，干净的对照卡必须不报。"""
@@ -186,13 +191,13 @@ class TestVerifierIsVerified(unittest.TestCase):
         except ImportError:                        # pragma: no cover
             raise unittest.SkipTest("PyYAML 未安装")
 
-    def test_control_card_is_clean(self):
+    def _case_test_control_card_is_clean(self):
         """对照卡 mlp-swiglu 结构正确 —— 判据在它身上不许误报。"""
         control = _load(CONTROL)
         self.assertEqual(inconsistencies(control), [],
                          "判据在干净的对照卡上误报，说明判据过严，需收窄")
 
-    def test_synthetic_inconsistent_card_is_caught(self):
+    def _case_test_synthetic_inconsistent_card_is_caught(self):
         """把矛盾注入一张最小卡，判据必须全部命中（否则 skip 就是假绿）。"""
         bad = {
             "math": "y = gelu(x*W_up) * (x*W_gate) * W_down",
@@ -213,10 +218,13 @@ class TestVerifierIsVerified(unittest.TestCase):
         self.assertIn("import_path", blob, found)
         self.assertIn("跨形状", blob, found)
 
-    def test_real_card_is_caught(self):
+    def _case_test_real_card_is_caught(self):
         """真实卡也必须被同一条判据判为不自洽 —— 防止判据只对合成卡有效。"""
         self.assertTrue(inconsistencies(_load(CARD)),
                         "判据在真实卡上没命中，但 DEBT %s 记着它不自洽" % DEBT_ID)
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestLocalImplementations(unittest.TestCase):
@@ -232,7 +240,7 @@ class TestLocalImplementations(unittest.TestCase):
         except ImportError:                        # pragma: no cover
             raise unittest.SkipTest("torch 未安装")
 
-    def test_gnsilu_is_not_a_plain_activation(self):
+    def _case_test_gnsilu_is_not_a_plain_activation(self):
         """lightop.GNSilu 必须传 num_groups/num_channels —— 它不可能是纯激活。"""
         import inspect
         import lightop
@@ -242,7 +250,7 @@ class TestLocalImplementations(unittest.TestCase):
         self.assertIn("num_groups", required)
         self.assertIn("num_channels", required)
 
-    def test_aiter_has_a_real_geglu_building_block(self):
+    def _case_test_aiter_has_a_real_geglu_building_block(self):
         """math 的算子在本机有对应入口：aiter.gelu_and_mul(out, [M,2H]) == gelu(a)*b。"""
         import torch
         import aiter
@@ -257,7 +265,7 @@ class TestLocalImplementations(unittest.TestCase):
         self.assertTrue(torch.allclose(out, F.gelu(a) * b, atol=2e-2),
                         "aiter.gelu_and_mul 的语义不是 gelu(first)*second")
 
-    def test_lightop_has_elementwise_gelu_variant(self):
+    def _case_test_lightop_has_elementwise_gelu_variant(self):
         """lightop.FuseBiasGelu(x, bias) == gelu(x+bias)，与 math 同族。"""
         import torch
         import lightop
@@ -269,6 +277,9 @@ class TestLocalImplementations(unittest.TestCase):
         y = lightop.FuseBiasGelu().cuda()(x, bias)
         torch.cuda.synchronize()
         self.assertTrue(torch.allclose(y, F.gelu(x + bias), atol=2e-2))
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

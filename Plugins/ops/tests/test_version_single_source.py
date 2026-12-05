@@ -17,6 +17,8 @@ import re
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 MARKETPLACE = REPO / ".claude-plugin/marketplace.json"
 
@@ -38,7 +40,7 @@ class TestVersionSingleSource(unittest.TestCase):
     def setUp(self):
         self.version = _authoritative()
 
-    def test_plugins_all_share_the_marketplace_version(self):
+    def _case_test_plugins_all_share_the_marketplace_version(self):
         bad = []
         for skill in sorted((REPO / "Plugins").glob("*/SKILL.md")):
             got = _frontmatter_version(skill)
@@ -47,7 +49,7 @@ class TestVersionSingleSource(unittest.TestCase):
                            % (skill.relative_to(REPO), got, self.version))
         self.assertEqual(bad, [], "插件 SKILL.md 版本与 marketplace 不一致：\n" + "\n".join(bad))
 
-    def test_plugin_json_matches(self):
+    def _case_test_plugin_json_matches(self):
         bad = []
         for pj in sorted((REPO / "Plugins").glob("*/.claude-plugin/plugin.json")):
             got = json.loads(pj.read_text(encoding="utf-8")).get("version")
@@ -55,7 +57,7 @@ class TestVersionSingleSource(unittest.TestCase):
                 bad.append("%s: %r ≠ %r" % (pj.relative_to(REPO), got, self.version))
         self.assertEqual(bad, [], "\n".join(bad))
 
-    def test_package_env_matches(self):
+    def _case_test_package_env_matches(self):
         bad = []
         paths = [REPO / "package.env"] + sorted((REPO / "tools").glob("*/package.env"))
         for p in paths:
@@ -66,7 +68,7 @@ class TestVersionSingleSource(unittest.TestCase):
                 bad.append("%s: %r ≠ %r" % (p.relative_to(REPO), m.group(1), self.version))
         self.assertEqual(bad, [], "\n".join(bad))
 
-    def test_install_sh_matches(self):
+    def _case_test_install_sh_matches(self):
         p = REPO / "install.sh"
         if not p.is_file():
             self.skipTest("install.sh 不存在")
@@ -74,6 +76,9 @@ class TestVersionSingleSource(unittest.TestCase):
         if m:
             self.assertEqual(m.group(1), self.version,
                              "install.sh TOOLKIT_VERSION 与 marketplace 不一致")
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

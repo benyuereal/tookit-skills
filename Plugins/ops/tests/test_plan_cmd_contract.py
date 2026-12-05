@@ -73,6 +73,8 @@ from pathlib import Path
 
 import pytest
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 NS_PATH = REPO / "Plugins/ops/engine/nextstep.py"
 INSTRUMENT_PATH = REPO / "Plugins/ops/instrument/__init__.py"
@@ -495,7 +497,7 @@ def _plans():
 # ════════════════════════════════════════════════════════ 5 条契约测试
 
 
-def test_all_task_types_cmd_is_executable_or_empty_with_steps():
+def _case_test_all_task_types_cmd_is_executable_or_empty_with_steps():
     """plan_next 返回的 cmd：要么以 python3/sh 开头，要么空 + need/manual_steps。
 
     防四类历史 bug：
@@ -528,7 +530,7 @@ def test_all_task_types_cmd_is_executable_or_empty_with_steps():
              "sediment"} - seen_types)
 
 
-def test_no_circular_cmd():
+def _case_test_no_circular_cmd():
     """非 stop 类的 cmd 不许是 status/next/resume/toolbox（跑完还是同一句）。"""
     bad = {}
     for key, plan in _plans().items():
@@ -543,7 +545,7 @@ def test_no_circular_cmd():
     assert stop, "夹具没有走到 stop，这条豁免没被验证"
 
 
-def test_no_comment_only_cmd():
+def _case_test_no_comment_only_cmd():
     """cmd 不许以 `#` 开头（纯注释 = 复制粘贴什么也不干）。
 
     白名单是**显式**的：本仓当前没有任何一个 task_type 需要注释型 cmd，
@@ -561,7 +563,7 @@ def test_no_comment_only_cmd():
                      + json.dumps(bad, ensure_ascii=False, indent=1))
 
 
-def test_no_placeholder_in_cmd():
+def _case_test_no_placeholder_in_cmd():
     """cmd 不许含 `<卡>`/`<tag>`/`<skill>`/`<kernel>`/`<基线>`/`...` 这类占位符。
 
     占位符意味着 agent 还得先"填空"，那就不是可执行的下一步 —— 这类分支
@@ -581,7 +583,7 @@ def test_no_placeholder_in_cmd():
                      + json.dumps(bad, ensure_ascii=False, indent=1))
 
 
-def test_cmd_prefix_is_executable():
+def _case_test_cmd_prefix_is_executable():
     """非空 cmd 必须以 `python3` / `sh` / `bash` 开头。
 
     空 cmd 不在这条断言里（由 `test_empty_cmd_implies_need_or_manual` 管），
@@ -599,7 +601,7 @@ def test_cmd_prefix_is_executable():
                      + json.dumps(bad, ensure_ascii=False, indent=1))
 
 
-def test_empty_cmd_implies_need_or_manual():
+def _case_test_empty_cmd_implies_need_or_manual():
     """cmd 为空时 `detail.need` **或** `detail.manual_steps` 必须非空。
 
     两条并列出口（见模块 docstring）：
@@ -631,7 +633,7 @@ def test_empty_cmd_implies_need_or_manual():
         "没有任何空 cmd 分支用 manual_steps —— 「要你动手」这条出口没被验证"
 
 
-def test_empty_cmd_plan_says_what_is_missing():
+def _case_test_empty_cmd_plan_says_what_is_missing():
     """空 cmd 的分支必须**结构化**说明缺什么、缺在谁身上、落到哪。
 
     防的回归：把 `need` 写成一句空话（如 `["缺东西"]`）或漏掉落点 ——
@@ -664,7 +666,7 @@ def test_empty_cmd_plan_says_what_is_missing():
 # ════════════════════════════════════════════════════════ 结构性判据
 
 
-def test_card_branch_uses_playbook():
+def _case_test_card_branch_uses_playbook():
     """`card` 类有题面时，cmd 必须走 playbook 的 `op_bootstrap --from-task`。
 
     历史 bug：这里曾硬编码一条散文（"先放题面：… 再跑 op_bootstrap"），
@@ -688,7 +690,7 @@ def test_card_branch_uses_playbook():
     assert (empty.get("detail") or {}).get("need"), "题面缺失时必须给 need"
 
 
-def test_isa_cmd_binds_each_flag_to_the_right_value():
+def _case_test_isa_cmd_binds_each_flag_to_the_right_value():
     """isa 命令的 `--expect` / `--out` 必须绑定**各自**的值。
 
     防的回归（2026-12-03 实测真出过）：格式串有 5 个 `%s`，实参顺序写错，
@@ -726,7 +728,7 @@ def test_isa_cmd_binds_each_flag_to_the_right_value():
     assert "tools/isa_probe.py" in toks[2] or "tools/isa_probe.py" in cmd, cmd
 
 
-def test_fix_branch_has_two_legitimate_shapes():
+def _case_test_fix_branch_has_two_legitimate_shapes():
     """`fix` 是**两形态**分支，两种都合规，第三种（散文）不许回来。
 
     修法不是「把 fix 一刀切成空 cmd」：预检问题大部分要人改代码/改 YAML
@@ -763,7 +765,7 @@ def test_fix_branch_has_two_legitimate_shapes():
             "%s 的 cmd 是散文（既非空也不是命令）：%r" % (key, c))
 
 
-def test_cmd_and_step_fields_are_structurally_disjoint():
+def _case_test_cmd_and_step_fields_are_structurally_disjoint():
     """`need` 与 `manual_steps` 不许同时出现在同一个 plan 上。
 
     防的退化：两段都写一点（既"需要你提供"又"需要你动手"），
@@ -779,7 +781,7 @@ def test_cmd_and_step_fields_are_structurally_disjoint():
                      + json.dumps(bad, ensure_ascii=False, indent=1))
 
 
-def test_render_hides_copy_paste_block_when_cmd_empty():
+def _case_test_render_hides_copy_paste_block_when_cmd_empty():
     """cmd 为空时，渲染文本里**不许**出现「照做（复制粘贴即可）」。
 
     这是本次修法的关键一环：只把 cmd 置空、模板不动的话，渲染出来会变成
@@ -812,7 +814,7 @@ def test_render_hides_copy_paste_block_when_cmd_empty():
     assert "需要你动手" in man_txt, man_txt
 
 
-def test_implement_never_pretends_to_have_a_command():
+def _case_test_implement_never_pretends_to_have_a_command():
     """`implement` 的「写代码」分支不许编命令；「重建状态」分支必须是真命令。
 
     implement 是唯一「必须模型动手」的 task_type，但它的**两个含义**要分开：
@@ -853,7 +855,7 @@ def _load_instrument():
     return mod
 
 
-def test_static_mk_cmd_construction_is_whitelisted():
+def _case_test_static_mk_cmd_construction_is_whitelisted():
     """静态：源码里每个 `return mk(...)` 的第 3 个实参（cmd）必须是白名单构造器。
 
     为什么还要静态判：运行时只能覆盖**造得出来**的分支。散文 cmd 可能藏在
@@ -938,7 +940,7 @@ def _classify_cmd_expr(expr):
 # ════════════════════════════════════════════════════════ 反向：白名单不许变成免死金牌
 
 
-def test_known_gaps_are_still_real():
+def _case_test_known_gaps_are_still_real():
     """`KNOWN_GAPS` 里的每一条现在**确实**还在违规；修好就该删条目。
 
     没有这条，白名单会腐化成「允许列表」—— 三年后没人知道哪些是真缺陷。
@@ -964,7 +966,7 @@ def test_known_gaps_are_still_real():
         + json.dumps(stale, ensure_ascii=False, indent=1))
 
 
-def test_scenarios_reach_expected_type():
+def _case_test_scenarios_reach_expected_type():
     """每个场景必须真的走到声明的 task_type —— 防夹具失效后"测试什么都没验"。"""
     plans = _plans()
     wrong = {}
@@ -977,7 +979,7 @@ def test_scenarios_reach_expected_type():
                        + json.dumps(wrong, ensure_ascii=False, indent=1))
 
 
-def test_stop_cmd_is_status_and_is_the_only_one():
+def _case_test_stop_cmd_is_status_and_is_the_only_one():
     """stop 的 cmd 是 `loop.py status`（唯一合法），且别的类一处都不许有。"""
     plans = _plans()
     stop_cmds = [p.get("cmd") or "" for p in plans.values()
@@ -991,3 +993,26 @@ def test_stop_cmd_is_status_and_is_the_only_one():
               and _circular_hit(str(p.get("task_type") or ""), p.get("cmd") or "")}
     assert not others, "非 stop 分支出现了循环建议：\n" + json.dumps(
         others, ensure_ascii=False, indent=1)
+
+
+@pytest.mark.slow
+def test_module_cases():
+    run_function_cases([
+        ("test_all_task_types_cmd_is_executable_or_empty_with_steps", _case_test_all_task_types_cmd_is_executable_or_empty_with_steps),
+        ("test_no_circular_cmd", _case_test_no_circular_cmd),
+        ("test_no_comment_only_cmd", _case_test_no_comment_only_cmd),
+        ("test_no_placeholder_in_cmd", _case_test_no_placeholder_in_cmd),
+        ("test_cmd_prefix_is_executable", _case_test_cmd_prefix_is_executable),
+        ("test_empty_cmd_implies_need_or_manual", _case_test_empty_cmd_implies_need_or_manual),
+        ("test_empty_cmd_plan_says_what_is_missing", _case_test_empty_cmd_plan_says_what_is_missing),
+        ("test_card_branch_uses_playbook", _case_test_card_branch_uses_playbook),
+        ("test_isa_cmd_binds_each_flag_to_the_right_value", _case_test_isa_cmd_binds_each_flag_to_the_right_value),
+        ("test_fix_branch_has_two_legitimate_shapes", _case_test_fix_branch_has_two_legitimate_shapes),
+        ("test_cmd_and_step_fields_are_structurally_disjoint", _case_test_cmd_and_step_fields_are_structurally_disjoint),
+        ("test_render_hides_copy_paste_block_when_cmd_empty", _case_test_render_hides_copy_paste_block_when_cmd_empty),
+        ("test_implement_never_pretends_to_have_a_command", _case_test_implement_never_pretends_to_have_a_command),
+        ("test_static_mk_cmd_construction_is_whitelisted", _case_test_static_mk_cmd_construction_is_whitelisted),
+        ("test_known_gaps_are_still_real", _case_test_known_gaps_are_still_real),
+        ("test_scenarios_reach_expected_type", _case_test_scenarios_reach_expected_type),
+        ("test_stop_cmd_is_status_and_is_the_only_one", _case_test_stop_cmd_is_status_and_is_the_only_one),
+    ])

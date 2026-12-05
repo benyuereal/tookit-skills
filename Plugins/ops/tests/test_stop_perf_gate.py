@@ -1,3 +1,4 @@
+import pytest
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """Stop 钩子的性能硬门（`ops_stop._perf_gate_reason` + `check()` 接线）。
@@ -60,6 +61,7 @@ def _with_engine(monkeypatch):
     monkeypatch.setattr(stop, "_engine_dir", lambda card: ENGINE)
 
 
+@pytest.mark.slow
 def test_short_blocks_with_directions(tmp_path, monkeypatch):
     _with_engine(monkeypatch)
     card = _card(tmp_path, SHORT_ROOF)
@@ -70,16 +72,19 @@ def test_short_blocks_with_directions(tmp_path, monkeypatch):
     assert "方向" in why, "必须把引擎给的方向列出来"
 
 
+@pytest.mark.slow
 def test_met_ceiling_allow(tmp_path, monkeypatch):
     _with_engine(monkeypatch)
     assert stop._perf_gate_reason(_card(tmp_path / "met", MET_ROOF)) == ""
 
 
+@pytest.mark.slow
 def test_unknown_allows(tmp_path, monkeypatch):
     _with_engine(monkeypatch)
     assert stop._perf_gate_reason(_card(tmp_path / "unk", UNKNOWN_ROOF)) == ""
 
 
+@pytest.mark.slow
 def test_check_wires_the_perf_gate(tmp_path, monkeypatch):
     """`check(cwd)` 在有交付物时必须走性能门（不能只做了个孤儿 helper）。"""
     _with_engine(monkeypatch)
@@ -100,6 +105,7 @@ def test_check_wires_the_perf_gate(tmp_path, monkeypatch):
     assert "不许收工" in why
 
 
+@pytest.mark.slow
 def test_check_allows_when_met(tmp_path, monkeypatch):
     _with_engine(monkeypatch)
     card = _card(tmp_path, MET_ROOF)
@@ -148,6 +154,7 @@ def _bundle(tmp_path, cards, declared, *, mtimes=None):
     return cwd
 
 
+@pytest.mark.slow
 def test_find_card_prefers_declared_card(tmp_path):
     """交付物写了哪张卡，Stop 门就必须查哪张 —— 即使别的卡也带 runs/。"""
     cwd = _bundle(tmp_path, ["op-aaa-noise", "op-moe-layer-l1"],
@@ -157,6 +164,7 @@ def test_find_card_prefers_declared_card(tmp_path):
     assert got.name == "op-moe-layer-l1", got
 
 
+@pytest.mark.slow
 def test_declared_card_missing_falls_back_to_newest(tmp_path):
     """交付物没写卡名时，退化成「账本最近有写入」的那张（不是字母序）。"""
     cwd = _bundle(tmp_path, ["op-aaa-old", "op-zzz-new"], declared=None,
@@ -192,6 +200,7 @@ def _run_main(monkeypatch, payload):
     return rc, buf.getvalue()
 
 
+@pytest.mark.slow
 def test_stop_blocks_even_when_stop_hook_active(tmp_path, monkeypatch):
     cwd = tmp_path / "attempt"
     cwd.mkdir()
@@ -205,6 +214,7 @@ def test_stop_blocks_even_when_stop_hook_active(tmp_path, monkeypatch):
     assert '"decision": "block"' in out
 
 
+@pytest.mark.slow
 def test_stop_allows_after_max_blocks(tmp_path, monkeypatch):
     cwd = tmp_path / "attempt"
     cwd.mkdir()
@@ -216,6 +226,7 @@ def test_stop_allows_after_max_blocks(tmp_path, monkeypatch):
     assert rc == stop.ALLOW, (rc, out)
 
 
+@pytest.mark.slow
 def test_stop_counter_increments_across_stops(tmp_path, monkeypatch):
     """连续两次 Stop 都要拦，且计数真的 +2（不再是一次性门）。"""
     cwd = tmp_path / "attempt"

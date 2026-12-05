@@ -38,6 +38,8 @@ sys.path.insert(0, str(REPO / "scripts"))
 import opgate_checks  # noqa: E402
 import ops_gate  # noqa: E402
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 BLOCK = ops_gate.BLOCK
 ALLOW = ops_gate.ALLOW
 
@@ -387,18 +389,21 @@ class TestAssertionsReallyRed:
     那它不是测试，是装饰。
     """
 
-    def test_block_assertion_red_on_allow(self):
+    def _case_test_block_assertion_red_on_allow(self):
         """反例：把放行（空问题清单）当阻断断言 ⇒ 必须红。"""
         with pytest.raises(AssertionError):
             _blocked([], where="反例-把放行当阻断")
 
-    def test_block_assertion_red_on_wrong_message(self):
+    def _case_test_block_assertion_red_on_wrong_message(self):
         """反例：拦下了但原因里没有关键指引 ⇒ 必须红。"""
         with pytest.raises(AssertionError):
             _blocked([("G", "别的原因")], needle="禁止直接调用测量脚本",
                      where="反例-原因不对")
 
-    def test_allow_assertion_red_on_block(self):
+    def _case_test_allow_assertion_red_on_block(self):
         """反例：把阻断结果当放行断言 ⇒ 必须红。"""
         with pytest.raises(AssertionError):
             _allowed([("G", "x")], where="反例-把阻断当放行")
+
+    def test_cases_matrix(self):
+        run_class_cases(self)

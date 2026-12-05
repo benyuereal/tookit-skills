@@ -17,19 +17,21 @@ import unittest
 from collections import Counter
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 VALIDATE = REPO / "Plugins/ops/op-atlas/validate.py"
 
 
 class TestValidatorStructure(unittest.TestCase):
-    def test_no_duplicate_function_definitions(self):
+    def _case_test_no_duplicate_function_definitions(self):
         tree = ast.parse(VALIDATE.read_text(encoding="utf-8"))
         names = [n.name for n in tree.body if isinstance(n, ast.FunctionDef)]
         dup = [k for k, v in Counter(names).items() if v > 1]
         self.assertEqual(dup, [],
                          "validate.py 有重复定义的函数（后一个静默覆盖前一个）：%s" % dup)
 
-    def test_critical_checks_defined_exactly_once(self):
+    def _case_test_critical_checks_defined_exactly_once(self):
         tree = ast.parse(VALIDATE.read_text(encoding="utf-8"))
         names = [n.name for n in tree.body if isinstance(n, ast.FunctionDef)]
         for fn in ("_check_impl_to_ceiling", "_check_pros_cons_substance",
@@ -37,7 +39,7 @@ class TestValidatorStructure(unittest.TestCase):
             self.assertEqual(names.count(fn), 1,
                              "%s 定义数 = %d（应为 1）" % (fn, names.count(fn)))
 
-    def test_every_check_function_is_called(self):
+    def _case_test_every_check_function_is_called(self):
         """定义了却没调用的检查函数 = 失效的门禁。"""
         src = VALIDATE.read_text(encoding="utf-8")
         tree = ast.parse(src)
@@ -45,6 +47,9 @@ class TestValidatorStructure(unittest.TestCase):
                  if isinstance(n, ast.FunctionDef) and n.name.startswith("_check_")]
         uncalled = [n for n in names if src.count(n) <= 1]
         self.assertEqual(uncalled, [], "这些检查函数只定义没调用：%s" % uncalled)
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestSemanticsListIntegrity(unittest.TestCase):

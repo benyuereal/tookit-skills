@@ -35,8 +35,8 @@ directions:
 - id: native-kernel-segment
   class: pipeline
   level: P3
-  status: open
-  refutes: 1
+  status: exhausted
+  refutes: 2
   statement: 用 HIP 原生 kernel **只替换冠军链里的某一段**（gemm1/gemm2），其余段保持 Triton/已有 HIP；按 kernel_trace 占比优先 gemm1（~42.6%）。attempt-52 的两条 REJECTED（1.53x/1.57x）对应的是整层/结构走偏实现（reason 自述 dense-N×/多趟 HBM），**不是 async-copy 分段版**——该方法已由 refuted 机制条目覆盖，不封方向。
 - id: native-kernel
   statement: HIP 原生 kernel 重写：参数（VGPR 预算/tile/warps）由 kernels/derive_hip_plan.py 从硬件公式与实测数据推导，agent 按模板实现；不预置优化答案
@@ -181,7 +181,7 @@ candidates:
   expected_evidence: runs/loop 里 tag=impl-hip-gemm1-lds 的同批 A/B + runs/pmc 的 SQ_LDS_BANK_CONFLICT
   precise_target_evidence: runs/loop/*.jsonl 里 tag=impl-hip-gemm1-lds 的 cand_ms/base_ms
   skip_level_reason: P0 swap-library 已 exhausted(refutes=2)：aiter/lightop/hipblaslt 均已证伪；P1/P2 结构方向也已封（layout-pack/barrier-width/prefetch-depth 各 refutes=2）；卡声明 force_language=hip，P3 分段 HIP 是当前唯一可行路线
-  skip_level_evidence: runs/loop/20261205.jsonl
+  skip_level_evidence: knowledge/brief.md
   cost_account:
     saves: gemm1 占整层 42.8%（kernel_trace 实测 110.9µs/12 次），若 gemm1 回到 ≤1.3x Triton 才有意义；目标 -30%
     adds: 需要 LDS 暂存 + 双缓冲 + padding，VGPR 需 ≤64 才保 2 CTA/CU（attempt-52 的 VGPR 暂存版 160µs 就是反例）
@@ -209,7 +209,7 @@ candidates:
   expected_evidence: runs/loop 里 tag=impl-hip-gemm1 的同批 A/B + kernels/moe_ops.cpp 源码
   precise_target_evidence: runs/*/loop/*.jsonl 里 tag=impl-hip-gemm1 的 cand_ms/base_ms
   skip_level_reason: "P0 swap-library 已 exhausted(refutes=2)：aiter/lightop/hipblaslt 均已证伪；P1/P2 结构方向也已封；卡声明 force_language=hip，P3 分段 HIP 是当前唯一可行路线"
-  skip_level_evidence: "runs/loop/20261202.jsonl"
+  skip_level_evidence: knowledge/brief.md
   cost_account:
     saves: gemm1 占整层约 42.6%（105us）；LDS wait 4.53 cyc/条，async copy 双缓冲隐藏等待，预期 gemm1 段 -20%~-33%（105→70-84us），整层 -8%~-13%
     adds: HIP 侧要自己搬 global→LDS 并做双缓冲；VGPR 暂存会涨到 1 CTA/CU（attempt-52 实证 160us 比 Triton 99us 慢），必须 async copy + ≤64 VGPR/32KB LDS

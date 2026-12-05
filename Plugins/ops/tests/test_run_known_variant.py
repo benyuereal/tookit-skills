@@ -21,6 +21,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 LOOP = REPO / "Plugins/ops/engine/loop.py"
 
@@ -110,19 +112,19 @@ def test_unknown_tag_not_synthesized(tmp_path):
 
 
 # ── ③ 自己跟自己比 ───────────────────────────────────────────────
-def test_self_compare_is_rejected_with_actionable_hint():
+def _case_test_self_compare_is_rejected_with_actionable_hint():
     msg = loop._self_compare_problem(["impl-hip"], "impl-hip")
     assert msg, "必须拦"
     assert "自己跟自己" in msg
     assert "--base-impl" in msg, "要给出可执行出路"
 
 
-def test_self_compare_allowed_when_explicit_base():
+def _case_test_self_compare_allowed_when_explicit_base():
     assert loop._self_compare_problem(["impl-hip"], "impl-hip",
                                       explicit_base="impl-a") == ""
 
 
-def test_different_candidate_is_fine():
+def _case_test_different_candidate_is_fine():
     assert loop._self_compare_problem(["impl-a"], "impl-hip") == ""
 
 
@@ -175,3 +177,11 @@ def test_backfill_skips_non_calibration(tmp_path):
     declared = {"impl-opt": c}
     assert loop._backfill_calibration_classes(cands, declared, ["impl-opt"]) == []
     assert "class" not in c
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_self_compare_is_rejected_with_actionable_hint", _case_test_self_compare_is_rejected_with_actionable_hint),
+        ("test_self_compare_allowed_when_explicit_base", _case_test_self_compare_allowed_when_explicit_base),
+        ("test_different_candidate_is_fine", _case_test_different_candidate_is_fine),
+    ])

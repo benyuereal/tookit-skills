@@ -24,6 +24,8 @@ import types
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 
 
@@ -74,7 +76,7 @@ def _validate(path, roles=ROLES, keys=ENV_KEYS):
 
 
 class TestHappyPath(unittest.TestCase):
-    def test_record_then_validate_is_clean(self):
+    def _case_test_record_then_validate_is_clean(self):
         with tempfile.TemporaryDirectory() as td:
             src, lib = _tree(td)
             mp = _record(td, src, lib)
@@ -84,7 +86,7 @@ class TestHappyPath(unittest.TestCase):
             self.assertEqual(len(man["artifacts"]), 3)
             self.assertEqual(_validate(mp), [])
 
-    def test_record_pulls_env_from_json(self):
+    def _case_test_record_pulls_env_from_json(self):
         with tempfile.TemporaryDirectory() as td:
             src, lib = _tree(td)
             bj = Path(td) / "bench.json"
@@ -98,28 +100,31 @@ class TestHappyPath(unittest.TestCase):
                 self.assertEqual(opman.cmd_record(a), 0)
             self.assertEqual(_validate(Path(td) / "m.json"), [])
 
-    def test_env_json_without_env_object_is_an_error(self):
+    def _case_test_env_json_without_env_object_is_an_error(self):
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / "bench.json"
             p.write_text(json.dumps({"results": {}}), encoding="utf-8")
             with self.assertRaises(ValueError):
                 opman.load_env_from_json(str(p))
 
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
+
 
 class TestStaleness(unittest.TestCase):
-    def test_source_newer_than_build_is_flagged(self):
+    def _case_test_source_newer_than_build_is_flagged(self):
         """改完没重建：源码 mtime 晚于产物。"""
         with tempfile.TemporaryDirectory() as td:
             src, lib = _tree(td, src_offset=-10, lib_offset=-100)   # 源码比产物新
             probs = _validate(_record(td, src, lib))
             self.assertTrue(any("疑似改完没重建" in p for p in probs), probs)
 
-    def test_mtime_equal_within_grace_is_ok(self):
+    def _case_test_mtime_equal_within_grace_is_ok(self):
         with tempfile.TemporaryDirectory() as td:
             src, lib = _tree(td, src_offset=-50, lib_offset=-50)
             self.assertEqual(_validate(_record(td, src, lib)), [])
 
-    def test_content_change_is_caught_even_if_mtime_preserved(self):
+    def _case_test_content_change_is_caught_even_if_mtime_preserved(self):
         """只改内容不动 mtime（cp -p / 回滚）也必须被 sha256 抓到。"""
         with tempfile.TemporaryDirectory() as td:
             src, lib = _tree(td)
@@ -131,7 +136,7 @@ class TestStaleness(unittest.TestCase):
             self.assertTrue(any("sha256 与记录不符" in p for p in probs), probs)
             self.assertFalse(any("疑似改完没重建" in p for p in probs), probs)
 
-    def test_build_artifact_replaced_is_caught(self):
+    def _case_test_build_artifact_replaced_is_caught(self):
         with tempfile.TemporaryDirectory() as td:
             src, lib = _tree(td)
             mp = _record(td, src, lib)
@@ -139,7 +144,7 @@ class TestStaleness(unittest.TestCase):
             probs = _validate(mp)
             self.assertTrue(any("build 的 sha256 与记录不符" in p for p in probs), probs)
 
-    def test_deleted_artifact_is_caught(self):
+    def _case_test_deleted_artifact_is_caught(self):
         with tempfile.TemporaryDirectory() as td:
             src, lib = _tree(td)
             mp = _record(td, src, lib)
@@ -147,9 +152,12 @@ class TestStaleness(unittest.TestCase):
             probs = _validate(mp)
             self.assertTrue(any("不存在了" in p for p in probs), probs)
 
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
+
 
 class TestRolesAndEnv(unittest.TestCase):
-    def test_missing_required_role_is_flagged(self):
+    def _case_test_missing_required_role_is_flagged(self):
         with tempfile.TemporaryDirectory() as td:
             src, lib = _tree(td)
             mp = _record(td, src, lib)
@@ -158,7 +166,7 @@ class TestRolesAndEnv(unittest.TestCase):
                 ["source", "build", "loaded", "extra"], ENV_KEYS)
             self.assertTrue(any("缺少 role=extra" in p for p in probs), probs)
 
-    def test_placeholder_env_values_are_flagged(self):
+    def _case_test_placeholder_env_values_are_flagged(self):
         for bad in ("unknown", "unavailable", "unavailable(FileNotFoundError)",
                     "n/a", "", "<dtk-version>"):
             with self.subTest(bad=bad):
@@ -169,7 +177,7 @@ class TestRolesAndEnv(unittest.TestCase):
                     probs = _validate(_record(td, src, lib, env=env))
                     self.assertTrue(any("env.dtk" in p and "占位符" in p for p in probs), probs)
 
-    def test_missing_env_key_is_flagged(self):
+    def _case_test_missing_env_key_is_flagged(self):
         env = dict(GOOD_ENV)
         del env["sclk_mhz"]
         with tempfile.TemporaryDirectory() as td:
@@ -177,26 +185,29 @@ class TestRolesAndEnv(unittest.TestCase):
             probs = _validate(_record(td, src, lib, env=env))
             self.assertTrue(any("env.sclk_mhz 缺失" in p for p in probs), probs)
 
-    def test_is_placeholder_matrix(self):
+    def _case_test_is_placeholder_matrix(self):
         for v in (None, "", "unknown", "UNKNOWN", "unavailable", "unavailable(E)",
                   "n/a", "none", "-", "tbd", "<x>"):
             self.assertTrue(opman.is_placeholder(v), v)
         for v in ("gfx938", "dtk2604", "600", 600, 938, "BW1100", "gfx938:sramecc+"):
             self.assertFalse(opman.is_placeholder(v), v)
 
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
+
 
 class TestFailClosed(unittest.TestCase):
-    def test_not_a_dict(self):
+    def _case_test_not_a_dict(self):
         self.assertTrue(opman.validate_manifest(["nope"]))
 
-    def test_empty_artifacts(self):
+    def _case_test_empty_artifacts(self):
         self.assertTrue(opman.validate_manifest({"schema": opman.SCHEMA, "artifacts": []}))
 
-    def test_wrong_schema(self):
+    def _case_test_wrong_schema(self):
         probs = opman.validate_manifest({"schema": "v0", "artifacts": [{"role": "source"}]})
         self.assertTrue(any("schema" in p for p in probs), probs)
 
-    def test_cli_on_unreadable_manifest_returns_nonzero(self):
+    def _case_test_cli_on_unreadable_manifest_returns_nonzero(self):
         with tempfile.TemporaryDirectory() as td:
             bad = Path(td) / "manifest.json"
             bad.write_text("{not json", encoding="utf-8")
@@ -206,7 +217,7 @@ class TestFailClosed(unittest.TestCase):
             self.assertEqual(rc, 1)
             self.assertIn("执行身份未冻结", buf.getvalue())
 
-    def test_cli_validate_ok_and_json(self):
+    def _case_test_cli_validate_ok_and_json(self):
         with tempfile.TemporaryDirectory() as td:
             src, lib = _tree(td)
             mp = _record(td, src, lib)
@@ -219,15 +230,18 @@ class TestFailClosed(unittest.TestCase):
             self.assertTrue(payload["ok"], payload)
             self.assertEqual(payload["required_roles"], ["source", "loaded"])
 
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
+
 
 class TestGlobResolution(unittest.TestCase):
-    def test_unique_glob_resolves(self):
+    def _case_test_unique_glob_resolves(self):
         with tempfile.TemporaryDirectory() as td:
             src, lib = _tree(td)
             art = opman.parse_artifact_spec("build=%s/*.so" % td)
             self.assertEqual(art["path"], str(lib.resolve()))
 
-    def test_ambiguous_glob_refuses_to_guess(self):
+    def _case_test_ambiguous_glob_refuses_to_guess(self):
         """tilelang 缓存下有 1700+ 个 executable.so —— 猜必错，必须报错。"""
         with tempfile.TemporaryDirectory() as td:
             _tree(td)
@@ -236,15 +250,18 @@ class TestGlobResolution(unittest.TestCase):
                 opman.parse_artifact_spec("build=%s/*.so" % td)
             self.assertIn("必须正好 1 个", str(cm.exception))
 
-    def test_unknown_role_rejected(self):
+    def _case_test_unknown_role_rejected(self):
         with tempfile.TemporaryDirectory() as td:
             src, _ = _tree(td)
             with self.assertRaises(ValueError):
                 opman.parse_artifact_spec("binary=%s" % src)
 
-    def test_missing_file_rejected(self):
+    def _case_test_missing_file_rejected(self):
         with self.assertRaises(ValueError):
             opman.parse_artifact_spec("source=/definitely/not/here.py")
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestContractIntegration(unittest.TestCase):
@@ -281,7 +298,7 @@ class TestFromBench(unittest.TestCase):
             self.assertEqual(opman.cmd_record(a), 0)
         return Path(a.out)
 
-    def test_expands_source_and_loaded(self):
+    def _case_test_expands_source_and_loaded(self):
         with tempfile.TemporaryDirectory() as td:
             _src, lib = _tree(td)               # 同一条 tree，路径要对得上
             mp = self._record_from_bench(td, self._bench(td))
@@ -290,14 +307,14 @@ class TestFromBench(unittest.TestCase):
             paths = {x["role"]: x["path"] for x in man["artifacts"]}
             self.assertEqual(paths["loaded"], str(lib.resolve()))
 
-    def test_missing_variant_lists_what_is_available(self):
+    def _case_test_missing_variant_lists_what_is_available(self):
         with tempfile.TemporaryDirectory() as td:
             b = self._bench(td, variant="flash_mla")
             with self.assertRaises(ValueError) as cm:
                 opman.artifacts_from_bench(str(b), "tilelang")
             self.assertIn("flash_mla", str(cm.exception))
 
-    def test_artifacts_absent_surfaces_loaded_note(self):
+    def _case_test_artifacts_absent_surfaces_loaded_note(self):
         """bench 没做身份采集时要报出它自己的原因，不能只说「没有」。"""
         with tempfile.TemporaryDirectory() as td:
             b = self._bench(td, artifacts={"loaded_note": "运行时没取到加载产物路径"})
@@ -305,13 +322,13 @@ class TestFromBench(unittest.TestCase):
                 opman.artifacts_from_bench(str(b), "tilelang")
             self.assertIn("运行时没取到", str(cm.exception))
 
-    def test_empty_artifacts_is_an_error(self):
+    def _case_test_empty_artifacts_is_an_error(self):
         with tempfile.TemporaryDirectory() as td:
             b = self._bench(td, artifacts={"source": [], "loaded": []})
             with self.assertRaises(ValueError):
                 opman.artifacts_from_bench(str(b), "tilelang")
 
-    def test_same_artifact_given_twice_is_deduped(self):
+    def _case_test_same_artifact_given_twice_is_deduped(self):
         with tempfile.TemporaryDirectory() as td:
             bench = self._bench(td)
             _src, lib = _tree(td)
@@ -320,13 +337,16 @@ class TestFromBench(unittest.TestCase):
             loaded = [x for x in man["artifacts"] if x["role"] == "loaded"]
             self.assertEqual(len(loaded), 1, loaded)
 
-    def test_bench_env_missing_key_is_not_silent(self):
+    def _case_test_bench_env_missing_key_is_not_silent(self):
         """人工拼的 bench.json 缺 sclk_mhz：record 不会拦，但 validate 必须点名报出来。"""
         env = {k: v for k, v in GOOD_ENV.items() if k != "sclk_mhz"}
         with tempfile.TemporaryDirectory() as td:
             mp = self._record_from_bench(td, self._bench(td, env=env))
             probs = _validate(mp)
             self.assertTrue(any("env.sclk_mhz 缺失" in p for p in probs), probs)
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

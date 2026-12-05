@@ -17,6 +17,8 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 STATE = REPO / "scripts/state.py"
 VALIDATE = REPO / "Plugins/ops/op-atlas/validate.py"
@@ -49,7 +51,7 @@ class TestState(unittest.TestCase):
         (self.cards / ("%s.yaml" % name)).write_text(body, encoding="utf-8")
 
     # ---- 阶段定义来源 ----
-    def test_stages_imported_not_rewritten(self):
+    def _case_test_stages_imported_not_rewritten(self):
         # state.py 加载的 validate 模块确实来自那个文件。
         loaded_from = Path(self.state.VALIDATE.__file__).resolve()
         self.assertEqual(loaded_from, VALIDATE.resolve())
@@ -68,7 +70,7 @@ class TestState(unittest.TestCase):
         self.assertNotIn("STAGE_NEEDS = {", src)
 
     # ---- 分桶计数 ----
-    def test_counts_splits_progress_unadmitted_illegal(self):
+    def _case_test_counts_splits_progress_unadmitted_illegal(self):
         self._card("a", "id: a\nprogress:\n  stage: S1\n")
         self._card("b", "id: b\nprogress:\n  stage: S1\n")
         self._card("c", "id: c\nprogress:\n  stage: S6\n  blocked_by: no_baseline\n")
@@ -85,7 +87,7 @@ class TestState(unittest.TestCase):
         self.assertEqual([n for n, _ in board["illegal"]], ["e"])
         self.assertEqual(board["blocked"], {"no_baseline": ["c"]})
 
-    def test_blocked_grouped_and_bad_blocked_separate(self):
+    def _case_test_blocked_grouped_and_bad_blocked_separate(self):
         self._card("a", "id: a\nprogress:\n  stage: S1\n  blocked_by: semantics\n")
         self._card("b", "id: b\nprogress:\n  stage: S1\n  blocked_by: semantics\n")
         self._card("c", "id: c\nprogress:\n  stage: S2\n  blocked_by: no_baseline\n")
@@ -97,7 +99,7 @@ class TestState(unittest.TestCase):
         self.assertEqual([n for n, _ in board["bad_blocked"]], ["d"])
 
     # ---- 空目录 ----
-    def test_empty_cards_dir_does_not_crash(self):
+    def _case_test_empty_cards_dir_does_not_crash(self):
         board = self.state.scan(self.cards)
         self.assertEqual(board["total"], 0)
         self.assertTrue(all(v == [] for v in board["stages"].values()))
@@ -105,19 +107,19 @@ class TestState(unittest.TestCase):
         self.assertIn("阶段分布", text)
         self.assertIn("未接入（0 张", text)
 
-    def test_missing_cards_dir_does_not_crash(self):
+    def _case_test_missing_cards_dir_does_not_crash(self):
         board = self.state.scan(self.root / "nope")
         self.assertEqual(board["total"], 0)
 
     # ---- --check ----
-    def test_check_fails_when_state_stale(self):
+    def _case_test_check_fails_when_state_stale(self):
         self._card("a", "id: a\nprogress:\n  stage: S1\n")
         self.state_md.write_text("stale\n", encoding="utf-8")
         rc = self.state.main(["--cards", str(self.cards),
                               "--state", str(self.state_md), "--check"])
         self.assertNotEqual(rc, 0)
 
-    def test_check_fails_when_cards_changed_after_write(self):
+    def _case_test_check_fails_when_cards_changed_after_write(self):
         self._card("a", "id: a\nprogress:\n  stage: S1\n")
         self.assertEqual(self.state.main(["--cards", str(self.cards),
                                           "--state", str(self.state_md),
@@ -127,7 +129,7 @@ class TestState(unittest.TestCase):
                               "--state", str(self.state_md), "--check"])
         self.assertNotEqual(rc, 0)
 
-    def test_check_passes_when_consistent(self):
+    def _case_test_check_passes_when_consistent(self):
         self._card("a", "id: a\nprogress:\n  stage: S1\n")
         self.assertEqual(self.state.main(["--cards", str(self.cards),
                                           "--state", str(self.state_md),
@@ -136,14 +138,14 @@ class TestState(unittest.TestCase):
                               "--state", str(self.state_md), "--check"])
         self.assertEqual(rc, 0)
 
-    def test_check_missing_file_is_nonzero(self):
+    def _case_test_check_missing_file_is_nonzero(self):
         self._card("a", "id: a\nprogress:\n  stage: S1\n")
         rc = self.state.main(["--cards", str(self.cards),
                               "--state", str(self.state_md), "--check"])
         self.assertNotEqual(rc, 0)
 
     # ---- 输出 ----
-    def test_json_shape(self):
+    def _case_test_json_shape(self):
         self._card("a", "id: a\nprogress:\n  stage: S2\n  blocked_by: no_counters\n")
         self._card("b", "id: b\n")
         buf = io.StringIO()
@@ -157,11 +159,14 @@ class TestState(unittest.TestCase):
         self.assertEqual(data["blocked"]["by_reason"]["no_counters"]["cards"], ["a"])
         self.assertEqual(data["unadmitted"]["cards"], ["b"])
 
-    def test_rendered_board_lists_card_names(self):
+    def _case_test_rendered_board_lists_card_names(self):
         self._card("alpha", "id: alpha\nprogress:\n  stage: S3\n")
         text = self.state.render(self.state.scan(self.cards))
         self.assertIn("S3", text)
         self.assertIn("- alpha", text)
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

@@ -35,6 +35,8 @@ from pathlib import Path
 
 import pytest
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]      # tookit-skills/
 TOOLBOX = REPO / "Plugins" / "ops" / "engine" / "toolbox.py"
 CARD = REPO / "Plugins" / "ops" / "skills" / "op-moe-layer-l1"
@@ -82,7 +84,7 @@ def test_no_bare_relative_scripts_in_render(stage):
         "渲染里出现了裸相对路径 `-I scripts/`：\n%s" % txt)
 
 
-def test_render_detail_also_absolute():
+def _case_test_render_detail_also_absolute():
     """`toolbox --all`（detail）给的是**模板**，允许相对；但 render 给的是**可执行命令**。
 
     这里只确认 detail 不会被当成可执行命令误用：它明确写「渲染时换成真实卡路径」。
@@ -164,7 +166,7 @@ def test_stage_for_tool_matches_registry():
         assert tb.stage_for_tool(t["id"]) == st[0], t["id"]
 
 
-def test_render_command_keeps_card_absolute():
+def _case_test_render_command_keeps_card_absolute():
     """`{card}` 仍要换成绝对路径（原有行为，别被这次改动弄坏）。"""
     tb = _load()
     for t in tb.TOOLS:
@@ -176,7 +178,7 @@ def test_render_command_keeps_card_absolute():
         break
 
 
-def test_resolve_path_is_single_entry():
+def _case_test_resolve_path_is_single_entry():
     """所有渲染路径都来自 `resolve_path`（结构断言，防再分叉）。"""
     import inspect
     tb = _load()
@@ -185,3 +187,11 @@ def test_resolve_path_is_single_entry():
         "render() 没有走 resolve_path/render_command —— 路径解析又分叉了")
     assert "(root / p).is_file()" not in src, (
         "render() 又用了旧的 `(root / p)` 直接拼接 —— 必须走 resolve_path")
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_render_detail_also_absolute", _case_test_render_detail_also_absolute),
+        ("test_render_command_keeps_card_absolute", _case_test_render_command_keeps_card_absolute),
+        ("test_resolve_path_is_single_entry", _case_test_resolve_path_is_single_entry),
+    ])

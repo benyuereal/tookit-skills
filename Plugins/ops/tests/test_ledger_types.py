@@ -33,6 +33,8 @@ import json
 import sys
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 LEDGER = REPO / "Plugins/ops/engine/ledger.py"
 
@@ -92,7 +94,7 @@ _LEDGER = [{"card": "x", "ts": "2026-01-01T00:00:00", "tag": "a",
             "decision": "REJECTED_NO_GAIN"}]
 
 
-def test_replan_serialization_is_byte_identical():
+def _case_test_replan_serialization_is_byte_identical():
     """五个分支 + 三种 citation 形态的序列化与改类前**逐字节相同**。"""
     prev = Top([Cand("a", "a", 0.5)])
     cases = {
@@ -121,7 +123,7 @@ def test_replan_serialization_is_byte_identical():
             % (name, _BEFORE[name], got))
 
 
-def test_ledger_cites_serialization_is_byte_identical():
+def _case_test_ledger_cites_serialization_is_byte_identical():
     """两个来源的 citation 键序各自保留（旧实现就这样，不是笔误）。"""
     rejected = ledger.RejectedList(
         [Cand("z", "z", 0.1, raw={"id": "z", "cites": ["a"]})])
@@ -134,7 +136,7 @@ def test_ledger_cites_serialization_is_byte_identical():
     assert ledger.ledger_cites([], Cand("a", "a", 0.5), ledger=[]) is None
 
 
-def test_replan_only_switch_branch_has_cited_key():
+def _case_test_replan_only_switch_branch_has_cited_key():
     """`cited` 键**只在 CONTINUE_SWITCH** 出现 —— 多一个键就改了 JSON 形状。"""
     stop = ledger.replan(Top([Cand("a", "a", 0.8)]), Top([]))
     assert list(stop.to_dict().keys()) == ["action", "reason"]
@@ -148,7 +150,7 @@ def test_replan_only_switch_branch_has_cited_key():
 # ---------------------------------------------------------------- ② 读协议兼容
 
 
-def test_attribute_access_is_the_recommended_way():
+def _case_test_attribute_access_is_the_recommended_way():
     """属性访问是推荐写法（有补全、拼错立刻 AttributeError）。"""
     r = ledger.replan(Top([Cand("a", "a", 0.5)]), Top([Cand("a", "a", 0.5)]))
     assert r.action == "CONTINUE_SAME"
@@ -158,7 +160,7 @@ def test_attribute_access_is_the_recommended_way():
     assert r.is_stalled is False
 
 
-def test_mapping_protocol_keeps_old_readers_alive():
+def _case_test_mapping_protocol_keeps_old_readers_alive():
     """老读法（`r["action"]` / `.get` / `in` / `len`）仍然可用。
 
     理由：硬约束「不许为让测试通过而改测试期望值」——老读法不是期望值，
@@ -175,7 +177,7 @@ def test_mapping_protocol_keeps_old_readers_alive():
     assert list(r) == ["action", "reason"]
 
 
-def test_equality_with_plain_dict():
+def _case_test_equality_with_plain_dict():
     """`r == {...}` 与 `{...} == r` 都按序列化形状比。"""
     r = ledger.replan(Top([Cand("a", "a", 0.5)]), Top([Cand("a", "a", 0.5)]))
     expected = {"action": "CONTINUE_SAME", "reason": "top1 未变"}
@@ -183,7 +185,7 @@ def test_equality_with_plain_dict():
     assert expected == r
 
 
-def test_dict_unpacking_uses_to_dict():
+def _case_test_dict_unpacking_uses_to_dict():
     """`{**r}` 得到的是**序列化形状**（不是 dataclass 的字段布局）。
 
     这保证 `{"round": n, **r}` 这种老写法写进报告的内容与改类前一致。
@@ -193,7 +195,7 @@ def test_dict_unpacking_uses_to_dict():
     assert {**r} == {"action": "CONTINUE_SWITCH", "reason": "换向", "cited": None}
 
 
-def test_from_dict_roundtrips_and_preserves_key_order():
+def _case_test_from_dict_roundtrips_and_preserves_key_order():
     """`from_dict()` 读旧数据后再 `to_dict()`，**键序原样还原**。"""
     old = {"card": "x", "ts": "t", "tag": "a", "verdict": "V"}
     c = ledger.Citation.from_dict(old)
@@ -204,7 +206,7 @@ def test_from_dict_roundtrips_and_preserves_key_order():
         {"action": "CONTINUE_SWITCH", "reason": "换向", "cited": old})
 
 
-def test_from_dict_tolerates_garbage():
+def _case_test_from_dict_tolerates_garbage():
     """读不懂的历史数据**返回 None**，而不是抛（账本字段是开放的）。"""
     assert ledger.Citation.from_dict(None) is None
     assert ledger.Citation.from_dict([]) is None
@@ -244,3 +246,17 @@ def test_judge_serialization_and_none_decision(tmp_path):
     assert list(j0.to_dict().keys()) == ["decision", "records", "reason"]
     # 老读法仍可用
     assert j0["decision"] is None
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_replan_serialization_is_byte_identical", _case_test_replan_serialization_is_byte_identical),
+        ("test_ledger_cites_serialization_is_byte_identical", _case_test_ledger_cites_serialization_is_byte_identical),
+        ("test_replan_only_switch_branch_has_cited_key", _case_test_replan_only_switch_branch_has_cited_key),
+        ("test_attribute_access_is_the_recommended_way", _case_test_attribute_access_is_the_recommended_way),
+        ("test_mapping_protocol_keeps_old_readers_alive", _case_test_mapping_protocol_keeps_old_readers_alive),
+        ("test_equality_with_plain_dict", _case_test_equality_with_plain_dict),
+        ("test_dict_unpacking_uses_to_dict", _case_test_dict_unpacking_uses_to_dict),
+        ("test_from_dict_roundtrips_and_preserves_key_order", _case_test_from_dict_roundtrips_and_preserves_key_order),
+        ("test_from_dict_tolerates_garbage", _case_test_from_dict_tolerates_garbage),
+    ])

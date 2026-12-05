@@ -31,6 +31,8 @@ HOOK = REPO / "Plugins" / "ops" / "hooks" / "ops_gate.py"
 sys.path.insert(0, str(HOOK.parent))
 import ops_gate  # noqa: E402
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 CONTRACT = """\
 op: demo
 version: 1
@@ -669,14 +671,14 @@ class TestFailClosed(Base):
 
 # ------------------------------------------------------------ 真仓库回归
 class TestRealRepo(unittest.TestCase):
-    def test_every_real_contract_is_valid(self):
+    def _case_test_every_real_contract_is_valid(self):
         g = ops_gate.Gate(REPO)
         cards = g.cards()
         self.assertTrue(cards, "仓库里一张卡都没找到？")
         probs = g.check_contracts(cards)
         self.assertEqual(probs, [], "\n".join(m for _, m in probs))
 
-    def test_verified_gate_does_not_fire_on_an_ordinary_real_doc_edit(self):
+    def _case_test_verified_gate_does_not_fire_on_an_ordinary_real_doc_edit(self):
         """真文档回归：一个已经满是 `status: verified` 的 cards.md，改正文不许被拦。"""
         g = ops_gate.Gate(REPO)
         doc = REPO / "Plugins" / "ops" / "skills" / "op-gate" / "references" / "cards.md"
@@ -689,7 +691,7 @@ class TestRealRepo(unittest.TestCase):
         self.assertEqual(rc, 0, msg)
         self.assertEqual(action, "write_verified")
 
-    def test_gate_does_not_fire_on_ordinary_work(self):
+    def _case_test_gate_does_not_fire_on_ordinary_work(self):
         g = ops_gate.Gate(REPO)
         for cmd in ("python3 -m pytest Plugins/ops -q",
                     "git status --short",
@@ -697,6 +699,9 @@ class TestRealRepo(unittest.TestCase):
             self.assertIsNone(g.classify({"tool_name": "Bash",
                                           "tool_input": {"command": cmd},
                                           "cwd": str(REPO)})[0], cmd)
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

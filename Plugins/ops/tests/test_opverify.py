@@ -17,6 +17,8 @@ import types
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 
 
@@ -109,7 +111,7 @@ def _run(**over):
 
 
 class TestContractCheck(unittest.TestCase):
-    def test_repo_sample_contract_is_clean(self):
+    def _case_test_repo_sample_contract_is_clean(self):
         c = opverify.parse_yaml(SPARSE_CONTRACT.read_text(encoding="utf-8"))
         self.assertEqual(c["op"], "flash-mla")
         self.assertEqual(c["shapes"]["q"], ["S", "H", 576])
@@ -117,7 +119,7 @@ class TestContractCheck(unittest.TestCase):
         self.assertAlmostEqual(c["floor"]["at_floor_threshold"], 0.85)
         self.assertEqual(opverify.check_contract(c, str(SPARSE_CONTRACT.parent)), [])
 
-    def test_missing_required_fields_are_reported(self):
+    def _case_test_missing_required_fields_are_reported(self):
         incomplete = {"op": "demo", "shapes": {"x": ["M", "K"]}, "dtypes": {"x": "bfloat16"}}
         probs = opverify.check_contract(incomplete)
         joined = " | ".join(probs)
@@ -125,7 +127,7 @@ class TestContractCheck(unittest.TestCase):
             self.assertIn("缺少必填字段: %s" % field, joined)
         self.assertIn("tolerance.vs_fp32_ref.max_abs 缺失", joined)
 
-    def test_contract_missing_field_makes_cli_reject(self):
+    def _case_test_contract_missing_field_makes_cli_reject(self):
         """CI 口径：契约缺字段时 --run 也没用，必须 REJECTED 且退出码非零。"""
         text = "op: demo\nshapes:\n  x: [M, K]\ndtypes:\n  x: bfloat16\n"
         with tempfile.TemporaryDirectory() as td:
@@ -139,28 +141,31 @@ class TestContractCheck(unittest.TestCase):
         self.assertEqual(payload["verdict"], "REJECTED")
         self.assertTrue(payload["missing"])
 
-    def test_floor_basis_cannot_be_empty(self):
+    def _case_test_floor_basis_cannot_be_empty(self):
         c = _contract(floor={"metric": "hbm_bandwidth", "peak": 1724.0,
                              "unit": "GB/s", "basis": "", "at_floor_threshold": 0.85})
         probs = opverify.check_contract(c)
         self.assertTrue(any("floor.basis" in x for x in probs), probs)
 
-    def test_required_gate_without_script_is_a_problem(self):
+    def _case_test_required_gate_without_script_is_a_problem(self):
         c = _contract(gates=[{"name": "correctness", "required": True}])
         probs = opverify.check_contract(c)
         self.assertTrue(any("required=true 但没有 script" in x for x in probs), probs)
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestVerdicts(unittest.TestCase):
     """四档结论各一条（ACCEPTED / REJECTED / INCONCLUSIVE / DIAGNOSTIC-ONLY）。"""
 
-    def test_accepted(self):
+    def _case_test_accepted(self):
         v = opverify.evaluate(_contract(), _run())
         self.assertEqual(v["verdict"], "ACCEPTED", v)
         self.assertEqual(v["gates"], {"correctness": "pass", "invariants": "pass", "perf": "pass"})
         self.assertEqual(v["missing"], [])
 
-    def test_rejected_on_invariant_failure(self):
+    def _case_test_rejected_on_invariant_failure(self):
         run = _run(invariants={"determinism": False})
         v = opverify.evaluate(_contract(), run)
         self.assertEqual(v["verdict"], "REJECTED", v)
@@ -168,44 +173,44 @@ class TestVerdicts(unittest.TestCase):
         self.assertEqual(v["gates"]["correctness"], "pass")
         self.assertTrue(any("不变量失败" in r for r in v["reasons"]))
 
-    def test_inconclusive_when_within_noise(self):
+    def _case_test_inconclusive_when_within_noise(self):
         run = _run(metrics={"median_ms": 1.09, "mad_ms": 0.02})   # Δ=0.01 < 3*MAD=0.06
         v = opverify.evaluate(_contract(), run)
         self.assertEqual(v["verdict"], "INCONCLUSIVE", v)
         self.assertEqual(v["gates"]["perf"], "inconclusive")
 
-    def test_diagnostic_only_when_perf_allowed_missing(self):
+    def _case_test_diagnostic_only_when_perf_allowed_missing(self):
         run = _run()
         del run["metrics"]
         v = opverify.evaluate(_contract(), run, allow_missing=["perf"])
         self.assertEqual(v["verdict"], "DIAGNOSTIC-ONLY", v)
         self.assertEqual(v["gates"]["perf"], "skipped")
 
-    def test_invariant_not_measured_is_rejected(self):
+    def _case_test_invariant_not_measured_is_rejected(self):
         run = _run(invariants={})
         v = opverify.evaluate(_contract(), run)
         self.assertEqual(v["verdict"], "REJECTED", v)
         self.assertTrue(any("invariant.determinism" in m for m in v["missing"]), v["missing"])
 
-    def test_out_of_tolerance_is_rejected(self):
+    def _case_test_out_of_tolerance_is_rejected(self):
         run = _run(correctness={"max_abs": 5.0e-3, "cosine": 0.99999})
         v = opverify.evaluate(_contract(), run)
         self.assertEqual(v["verdict"], "REJECTED", v)
         self.assertEqual(v["gates"]["correctness"], "fail")
 
-    def test_cosine_below_limit_is_rejected(self):
+    def _case_test_cosine_below_limit_is_rejected(self):
         run = _run(correctness={"max_abs": 1.0e-4, "cosine": 0.99})
         v = opverify.evaluate(_contract(), run)
         self.assertEqual(v["verdict"], "REJECTED", v)
 
-    def test_missing_perf_data_is_rejected_not_default_pass(self):
+    def _case_test_missing_perf_data_is_rejected_not_default_pass(self):
         run = _run()
         del run["baseline"]
         v = opverify.evaluate(_contract(), run)
         self.assertEqual(v["verdict"], "REJECTED", v)
         self.assertTrue(any("baseline.median_ms" in m for m in v["missing"]))
 
-    def test_missing_env_fingerprint_is_rejected(self):
+    def _case_test_missing_env_fingerprint_is_rejected(self):
         run = _run(env={"gfx": "gfx938"})
         v = opverify.evaluate(_contract(), run)
         self.assertEqual(v["verdict"], "REJECTED", v)
@@ -214,15 +219,18 @@ class TestVerdicts(unittest.TestCase):
         v2 = opverify.evaluate(_contract(), run, env_check=False)
         self.assertEqual(v2["verdict"], "ACCEPTED", v2)
 
-    def test_op_mismatch_is_rejected(self):
+    def _case_test_op_mismatch_is_rejected(self):
         run = _run(op="something-else")
         v = opverify.evaluate(_contract(), run)
         self.assertEqual(v["verdict"], "REJECTED", v)
         self.assertTrue(any("run.op" in m for m in v["missing"]))
 
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
+
 
 class TestCliIntegration(unittest.TestCase):
-    def test_real_contract_plus_valid_run_is_accepted(self):
+    def _case_test_real_contract_plus_valid_run_is_accepted(self):
         with tempfile.TemporaryDirectory() as td:
             src, lib = _make_tree(td)
             _record_manifest(td, src, lib)
@@ -237,7 +245,7 @@ class TestCliIntegration(unittest.TestCase):
         self.assertEqual(payload["op"], "flash-mla")
         self.assertEqual(payload["gates"]["identity"], "pass", payload)
 
-    def test_real_contract_without_manifest_is_rejected(self):
+    def _case_test_real_contract_without_manifest_is_rejected(self):
         """P0-1：真实契约要求 manifest，没有 manifest 必须 REJECTED —— 数字配不了代码就没意义。"""
         with tempfile.TemporaryDirectory() as td:
             rp = Path(td) / "result.json"
@@ -251,7 +259,7 @@ class TestCliIntegration(unittest.TestCase):
         self.assertEqual(payload["gates"]["identity"], "fail", payload)
         self.assertTrue(any("执行身份未冻结" in r for r in payload["reasons"]), payload["reasons"])
 
-    def test_source_edited_without_rebuild_is_rejected(self):
+    def _case_test_source_edited_without_rebuild_is_rejected(self):
         """P0-1 的核心验收：改一行源码不重建 -> REJECTED，理由指到具体文件。"""
         with tempfile.TemporaryDirectory() as td:
             src, lib = _make_tree(td)
@@ -274,7 +282,7 @@ class TestCliIntegration(unittest.TestCase):
         self.assertIn("疑似改完没重建", reasons)
         self.assertIn("kernel_src.py", reasons)
 
-    def test_explicit_missing_manifest_path_is_rejected(self):
+    def _case_test_explicit_missing_manifest_path_is_rejected(self):
         with tempfile.TemporaryDirectory() as td:
             rp = Path(td) / "result.json"
             rp.write_text(json.dumps(_sparse_run()), encoding="utf-8")
@@ -286,7 +294,7 @@ class TestCliIntegration(unittest.TestCase):
         self.assertEqual(rc, 1, payload)
         self.assertTrue(any("不存在" in r for r in payload["reasons"]), payload["reasons"])
 
-    def test_allow_missing_manifest_downgrades_to_skip(self):
+    def _case_test_allow_missing_manifest_downgrades_to_skip(self):
         """显式逃生口：允许跳过身份校验，但闸上必须留痕（skipped），不能悄悄 pass。"""
         with tempfile.TemporaryDirectory() as td:
             rp = Path(td) / "result.json"
@@ -299,24 +307,27 @@ class TestCliIntegration(unittest.TestCase):
         self.assertEqual(payload["gates"]["identity"], "skipped", payload)
         self.assertTrue(any("显式跳过" in r for r in payload["reasons"]), payload["reasons"])
 
-    def test_check_contract_mode_reports_ok(self):
+    def _case_test_check_contract_mode_reports_ok(self):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             rc = opverify.main(["--contract", str(SPARSE_CONTRACT), "--check-contract"])
         self.assertEqual(rc, 0)
         self.assertIn("契约合格", buf.getvalue())
 
-    def test_contract_rejects_manifest_without_build_role(self):
+    def _case_test_contract_rejects_manifest_without_build_role(self):
         c = opverify.parse_yaml(SPARSE_CONTRACT.read_text(encoding="utf-8"))
         c["manifest"] = {"required_roles": ["source"], "env_keys": ["gfx"]}
         probs = opverify.check_contract(c)
         self.assertTrue(any("至少要含 build 或 loaded" in x for x in probs), probs)
 
-    def test_contract_rejects_unknown_role(self):
+    def _case_test_contract_rejects_unknown_role(self):
         c = opverify.parse_yaml(SPARSE_CONTRACT.read_text(encoding="utf-8"))
         c["manifest"] = {"required_roles": ["source", "binary"], "env_keys": ["gfx"]}
         probs = opverify.check_contract(c)
         self.assertTrue(any("未知 role" in x for x in probs), probs)
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

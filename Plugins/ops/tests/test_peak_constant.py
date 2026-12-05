@@ -1,3 +1,4 @@
+import pytest
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """算力峰值常数的自洽守卫。
@@ -28,6 +29,8 @@ import re
 import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
+
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
 
 REPO = Path(__file__).resolve().parents[3]
 ROOFLINE = REPO / "Plugins/ops/skills/op-roofline"
@@ -65,7 +68,7 @@ class TestPeakConstant(unittest.TestCase):
             raise unittest.SkipTest("PyYAML 未安装")
         cls.c = _load()
 
-    def test_bf16_peak_is_measured_not_derived(self):
+    def _case_test_bf16_peak_is_measured_not_derived(self):
         """峰值必须标 status: measured，并带 verified_on 与 source。
 
         为什么卡这么死：185 那个值标的是 derived（由另一个 derived 量推出），
@@ -79,7 +82,7 @@ class TestPeakConstant(unittest.TestCase):
             self.assertTrue(node.get(k), "bf16_gemm_peak_tf 缺 %s" % k)
         self.assertGreater(float(node["value"]), 0)
 
-    def test_mma_issue_peak_consistent_with_peak(self):
+    def _case_test_mma_issue_peak_consistent_with_peak(self):
         """反解的 MFMA/cycle 必须与「峰值 ÷ (8192 × sclk)」自洽。
 
         这条抓的是：有人改了峰值却忘了改发射率（或反之），
@@ -98,7 +101,7 @@ class TestPeakConstant(unittest.TestCase):
             "mma_issue_peak=%.1f 与「%.0f TF ÷ (8192 × %s MHz) = %.1f」不符（偏差 %.1f%%）；"
             "改了一个必须同步改另一个" % (issue, peak, clk_mhz, expect, dev * 100))
 
-    def test_every_compute_peak_declares_its_caliber(self):
+    def _case_test_every_compute_peak_declares_its_caliber(self):
         """每个算力常数必须声明口径：nominal / achievable / impl_measured。
 
         这是 2026-11-23 那次误判的根因，也是本仓库最贵的一类错误。
@@ -128,7 +131,7 @@ class TestPeakConstant(unittest.TestCase):
                 bad.append("%s: caliber=%r 非法（只允许 %s）" % (key, cal, sorted(allowed)))
         self.assertEqual(bad, [], "以下算力常数口径未标明：\n" + "\n".join(bad))
 
-    def test_reproducible_only_where_it_makes_sense(self):
+    def _case_test_reproducible_only_where_it_makes_sense(self):
         """`reproduce:` 只对实测类（achievable / impl_measured）强制。
 
         nominal 峰值来自芯片规格，**本来就不可能复跑**——强行要求脚本，
@@ -160,7 +163,7 @@ class TestPeakConstant(unittest.TestCase):
                     bad.append("%s(nominal): 缺 source（规格出处必须写明）" % key)
         self.assertEqual(bad, [], "口径与可复跑性不匹配：\n" + "\n".join(bad))
 
-    def test_native_fp8_judged_by_same_library_ratio(self):
+    def _case_test_native_fp8_judged_by_same_library_ratio(self):
         """判「是否原生 fp8」必须用**同库同形状**对照，这条要留证据。
 
         2026-11-23 的误判根因：拿 aiter 的 fp8（49.8 TF）去比 hipBLASLt 的 bf16（310 TF），
@@ -190,7 +193,7 @@ class TestPeakConstant(unittest.TestCase):
                       "fp8_native_speedup 的说明里必须点明「同库同形状」——"
                       "跨库比较会把库差距记成精度差距，这正是 11-23 误判的根因")
 
-    def test_model_constant_matches_constants_yaml(self):
+    def _case_test_model_constant_matches_constants_yaml(self):
         """models/sparse_mla.py 的 MMA_PEAK_PER_CYCLE 必须来自 constants.yaml。"""
         declared = float(_scalar(self.c.get("compute"), "mma_issue_peak"))
         path = MODELS / "sparse_mla.py"
@@ -204,7 +207,7 @@ class TestPeakConstant(unittest.TestCase):
             msg="sparse_mla.MMA_PEAK_PER_CYCLE=%.2f 与 constants.yaml 的 %.2f 不一致"
                 % (got, declared))
 
-    def test_models_do_not_hardcode_stale_19_7(self):
+    def _case_test_models_do_not_hardcode_stale_19_7(self):
         """扫全仓，19.7 这个已被否证的发射率不许再出现在**可执行代码**里。
 
         文档里作为「历史更正」出现是允许的（要说明为什么改），注释里同理；
@@ -229,6 +232,11 @@ class TestPeakConstant(unittest.TestCase):
                                               tok.line.strip()))
         self.assertEqual(bad, [], "以下位置仍把已否证的 19.7 条/cycle 当常数用：\n"
                          + "\n".join(bad))
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
+
+    pytestmark = pytest.mark.slow
 
 
 if __name__ == "__main__":
@@ -272,3 +280,5 @@ class TestBandwidthModes(unittest.TestCase):
         modes = self.v._bandwidth_modes(REPO)
         self.assertIn(float(peak), modes,
                       "constants 的 stream_read_peak=%s 必须是 bw-ladder 的一档" % peak)
+
+    pytestmark = pytest.mark.slow

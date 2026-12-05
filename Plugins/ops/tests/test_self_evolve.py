@@ -21,6 +21,8 @@ from pathlib import Path
 
 import pytest
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 SCRIPT = REPO / "scripts" / "self_evolve.py"
 
@@ -46,7 +48,7 @@ def R(**kw):
     return base
 
 
-def test_selftest_passes():
+def _case_test_selftest_passes():
     assert S.selftest() == 0
 
 
@@ -68,12 +70,12 @@ def test_bad_records_are_rejected(kw, reason):
 
 # ---------------------------------------------------------------- 该收的必须收
 
-def test_picks_best_ratio():
+def _case_test_picks_best_ratio():
     r, _ = S.best_accepted([R(ratio_vs_base=0.95), R(ratio_vs_base=0.80)])
     assert r is not None and abs(S._ratio_of(r) - 0.80) < 1e-9
 
 
-def test_ratio_falls_back_when_field_missing():
+def _case_test_ratio_falls_back_when_field_missing():
     """**核心**：没有 `ratio_vs_base` 字段也要能算出比例。
 
     实测踩过：`op-fused-add-rmsnorm/bench/ab.py` 不写这个字段
@@ -84,7 +86,7 @@ def test_ratio_falls_back_when_field_missing():
     assert abs(S._ratio_of(r) - 0.55) < 1e-9
 
 
-def test_ratio_falls_back_to_delta_pct():
+def _case_test_ratio_falls_back_to_delta_pct():
     """第三级兜底：只有 delta_pct 时也能算。"""
     r = {"delta_pct": -45.1}
     assert abs(S._ratio_of(r) - 0.549) < 1e-6
@@ -92,13 +94,13 @@ def test_ratio_falls_back_to_delta_pct():
 
 # ---------------------------------------------------------------- 噪声地板
 
-def test_noise_floor_minimum_with_few_samples():
+def _case_test_noise_floor_minimum_with_few_samples():
     f, why = S.noise_floor([R()])
     assert f == S.NOISE_FLOOR_MIN
     assert "不足 3" in why
 
 
-def test_noise_floor_uses_measured_spread():
+def _case_test_noise_floor_uses_measured_spread():
     """**必须是本代实测的 spread，不是常数。**
 
     D4 实测：同一份代码在四张卡上 MAD 从 4.9% 漂到 7.2%。
@@ -109,7 +111,7 @@ def test_noise_floor_uses_measured_spread():
     assert abs(f - 0.085) < 1e-6, f
 
 
-def test_noise_floor_never_below_min():
+def _case_test_noise_floor_never_below_min():
     recs = [R(base_mad=0.001), R(base_mad=0.002), R(base_mad=0.003)]
     f, _ = S.noise_floor(recs)
     assert f == S.NOISE_FLOOR_MIN, f
@@ -117,17 +119,17 @@ def test_noise_floor_never_below_min():
 
 # ---------------------------------------------------------------- 停止判据
 
-def test_stops_when_gain_below_floor():
+def _case_test_stops_when_gain_below_floor():
     stop, why = S.should_stop([(2, 0.99)], floor=0.02)
     assert stop and "噪声地板" in why
 
 
-def test_continues_when_gain_above_floor():
+def _case_test_continues_when_gain_above_floor():
     stop, _ = S.should_stop([(2, 0.90)], floor=0.02)
     assert not stop
 
 
-def test_stops_when_no_confirmed_best():
+def _case_test_stops_when_no_confirmed_best():
     """**反向**：这一代没有确认最优必须停 —— 否则会无限跑。"""
     stop, why = S.should_stop([(3, None)], floor=0.02)
     assert stop and "没有确认的最优" in why
@@ -219,3 +221,18 @@ def test_plan_creates_target(tmp_path):
     assert p is not None and p.is_file(), out
     assert out["target_ms"] < out["base_ms"]
     assert out["next_gen"] == 2
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_selftest_passes", _case_test_selftest_passes),
+        ("test_picks_best_ratio", _case_test_picks_best_ratio),
+        ("test_ratio_falls_back_when_field_missing", _case_test_ratio_falls_back_when_field_missing),
+        ("test_ratio_falls_back_to_delta_pct", _case_test_ratio_falls_back_to_delta_pct),
+        ("test_noise_floor_minimum_with_few_samples", _case_test_noise_floor_minimum_with_few_samples),
+        ("test_noise_floor_uses_measured_spread", _case_test_noise_floor_uses_measured_spread),
+        ("test_noise_floor_never_below_min", _case_test_noise_floor_never_below_min),
+        ("test_stops_when_gain_below_floor", _case_test_stops_when_gain_below_floor),
+        ("test_continues_when_gain_above_floor", _case_test_continues_when_gain_above_floor),
+        ("test_stops_when_no_confirmed_best", _case_test_stops_when_no_confirmed_best),
+    ])

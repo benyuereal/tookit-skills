@@ -16,6 +16,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 SCRIPT = REPO / "scripts/variant_forge.py"
 
@@ -47,14 +49,14 @@ class TestVariantForge(unittest.TestCase):
 
     # ------------------------------------------------------------ 正向
 
-    def test_num_warps_patch_lands_in_source(self):
+    def _case_test_num_warps_patch_lands_in_source(self):
         r = self.m.forge(self.parent, {"num_warps": 8}, self.tpl, "parent")
         self.assertIn("num_warps=8", r.source)
         self.assertEqual(r.effective["num_warps"], 8,
                          "锚点上读回的值不是 8 —— 参数没接进去")
         self.assertTrue(r.changed)
 
-    def test_block_patch_lands_in_launch_positional(self):
+    def _case_test_block_patch_lands_in_launch_positional(self):
         r = self.m.forge(self.parent, {"BLOCK": 2048}, self.tpl, "parent")
         self.assertIn("2048", r.source)
         self.assertEqual(r.effective["BLOCK"], 2048)
@@ -64,7 +66,7 @@ class TestVariantForge(unittest.TestCase):
         positional = launch.split("](", 1)[1].split(", num_warps=")[0]
         self.assertEqual(positional.rsplit(",", 1)[-1].strip(), "2048", launch)
 
-    def test_two_patches_produce_different_files(self):
+    def _case_test_two_patches_produce_different_files(self):
         a = self.m.forge(self.parent, {"num_warps": 4}, self.tpl, "parent")
         b = self.m.forge(self.parent, {"num_warps": 8}, self.tpl, "parent")
         self.assertNotEqual(a.source, b.source,
@@ -72,14 +74,14 @@ class TestVariantForge(unittest.TestCase):
         self.assertIn("num_warps=4", a.source)
         self.assertIn("num_warps=8", b.source)
 
-    def test_combined_patch_changes_two_lines(self):
+    def _case_test_combined_patch_changes_two_lines(self):
         r = self.m.forge(self.parent, {"BLOCK": 2048, "num_warps": 8},
                          self.tpl, "parent")
         changed = [e for e in r.edits if e.old != e.new]
         self.assertEqual(len(changed), 2)
         self.assertEqual(r.effective, {"BLOCK": 2048, "num_warps": 8})
 
-    def test_generated_source_parses_with_external_python(self):
+    def _case_test_generated_source_parses_with_external_python(self):
         """用独立解释器做 ast.parse，证明生成物不是本进程的假象。"""
         r = self.m.forge(self.parent, {"BLOCK": 1024, "num_warps": 2},
                          self.tpl, "parent")
@@ -93,7 +95,7 @@ class TestVariantForge(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         ast.parse(r.source)
 
-    def test_diff_contains_changed_lines(self):
+    def _case_test_diff_contains_changed_lines(self):
         r = self.m.forge(self.parent, {"num_warps": 8}, self.tpl, "parent")
         self.assertIn("-def run(x, w, eps=1e-6, num_warps=4):", r.diff)
         self.assertIn("+def run(x, w, eps=1e-6, num_warps=8):", r.diff)
@@ -101,14 +103,14 @@ class TestVariantForge(unittest.TestCase):
         self.assertIn("num_warps", report)
         self.assertIn("4 → 8", report)
 
-    def test_dry_run_writes_nothing(self):
+    def _case_test_dry_run_writes_nothing(self):
         out = Path(tempfile.mkdtemp()) / "v.py"
         rc = self.m.main(["--parent", "reduce-lastdim", "--patch",
                           "num_warps=8", "--out", str(out), "--dry-run"])
         self.assertEqual(rc, 0)
         self.assertFalse(out.exists(), "--dry-run 写了文件")
 
-    def test_cli_writes_file_when_not_dry_run(self):
+    def _case_test_cli_writes_file_when_not_dry_run(self):
         out = Path(tempfile.mkdtemp()) / "v.py"
         rc = self.m.main(["--parent", "reduce-lastdim", "--patch",
                           "num_warps=8", "--out", str(out)])
@@ -116,14 +118,14 @@ class TestVariantForge(unittest.TestCase):
         self.assertTrue(out.exists())
         self.assertIn("num_warps=8", out.read_text(encoding="utf-8"))
 
-    def test_alias_warps(self):
+    def _case_test_alias_warps(self):
         r = self.m.forge(self.parent, {"warps": 8}, self.tpl, "parent")
         self.assertEqual(r.patches, {"num_warps": 8})
         self.assertIn("num_warps=8", r.source)
 
     # ------------------------------------------------------------ 反向
 
-    def test_unknown_param_raises_and_lists_supported(self):
+    def _case_test_unknown_param_raises_and_lists_supported(self):
         with self.assertRaises(self.m.ForgeError) as cm:
             self.m.forge(self.parent, {"BM": 128}, self.tpl, "parent")
         msg = str(cm.exception)
@@ -131,16 +133,16 @@ class TestVariantForge(unittest.TestCase):
         self.assertIn("BLOCK", msg)
         self.assertIn("num_warps", msg)
 
-    def test_num_warps_zero_rejected(self):
+    def _case_test_num_warps_zero_rejected(self):
         with self.assertRaises(self.m.ForgeError) as cm:
             self.m.forge(self.parent, {"num_warps": 0}, self.tpl, "parent")
         self.assertIn("越界", str(cm.exception))
 
-    def test_num_warps_non_power_of_two_rejected(self):
+    def _case_test_num_warps_non_power_of_two_rejected(self):
         with self.assertRaises(self.m.ForgeError):
             self.m.forge(self.parent, {"num_warps": 3}, self.tpl, "parent")
 
-    def test_missing_anchor_raises_not_silent(self):
+    def _case_test_missing_anchor_raises_not_silent(self):
         """构造一个改坏的模板：run() 没有 num_warps 参数。"""
         broken = self.parent.replace(
             "def run(x, w, eps=1e-6, num_warps=4):",
@@ -150,7 +152,7 @@ class TestVariantForge(unittest.TestCase):
             self.m.forge(broken, {"num_warps": 8}, self.tpl, "broken")
         self.assertIn("锚点", str(cm.exception))
 
-    def test_missing_launch_anchor_raises(self):
+    def _case_test_missing_launch_anchor_raises(self):
         """launch 调用被删掉 → BLOCK 找不到锚点，必须报错。"""
         broken = self.parent.replace(
             "    rmsnorm_k[(M,)](x, w, y, x.stride(0), H, eps, H, "
@@ -161,12 +163,12 @@ class TestVariantForge(unittest.TestCase):
             self.m.forge(broken, {"BLOCK": 2048}, self.tpl, "broken")
         self.assertIn("锚点", str(cm.exception))
 
-    def test_verify_patch_rejects_unmodified_parent(self):
+    def _case_test_verify_patch_rejects_unmodified_parent(self):
         """校验器本身要被校验：未改动的 parent 不能通过 verify_patch。"""
         with self.assertRaises(self.m.ForgeError):
             self.m.verify_patch(self.parent, {"num_warps": 8}, self.tpl)
 
-    def test_comment_only_change_is_rejected(self):
+    def _case_test_comment_only_change_is_rejected(self):
         """源码文本含目标值、但锚点没改 —— 必须拒绝（防字符串搜的假阳性）。"""
         fake = self.parent.replace(
             "def run(x, w, eps=1e-6, num_warps=4):",
@@ -176,11 +178,11 @@ class TestVariantForge(unittest.TestCase):
             self.m.verify_patch(fake, {"num_warps": 8}, self.tpl)
         self.assertIn("锚点上实际是 4", str(cm.exception))
 
-    def test_non_integer_value_rejected(self):
+    def _case_test_non_integer_value_rejected(self):
         with self.assertRaises(self.m.ForgeError):
             self.m.forge(self.parent, {"BLOCK": "2048"}, self.tpl, "parent")
 
-    def test_bad_patch_string_rejected(self):
+    def _case_test_bad_patch_string_rejected(self):
         with self.assertRaises(self.m.ForgeError):
             self.m.parse_patch_arg("BLOCK")
         with self.assertRaises(self.m.ForgeError):
@@ -188,7 +190,7 @@ class TestVariantForge(unittest.TestCase):
 
     # ------------------------------------------------------------ 卡片路径
 
-    def test_card_candidate_forges(self):
+    def _case_test_card_candidate_forges(self):
         d = Path(tempfile.mkdtemp())
         card = _card(d, [{
             "id": "bm64",
@@ -201,7 +203,7 @@ class TestVariantForge(unittest.TestCase):
         self.assertEqual(res.effective["BLOCK"], 2048)
         self.assertEqual(res.effective["num_warps"], 8)
 
-    def test_card_manual_rejected(self):
+    def _case_test_card_manual_rejected(self):
         """HIP 侧的候选标 forge: manual —— 必须明确拒绝，不生成假变体。"""
         d = Path(tempfile.mkdtemp())
         card = _card(d, [{"id": "hip-tile", "forge": "manual"}])
@@ -209,20 +211,20 @@ class TestVariantForge(unittest.TestCase):
             self.m.resolve_candidate(str(card), "hip-tile")
         self.assertIn("manual", str(cm.exception))
 
-    def test_card_candidate_without_forge_raises(self):
+    def _case_test_card_candidate_without_forge_raises(self):
         d = Path(tempfile.mkdtemp())
         card = _card(d, [{"id": "no-forge"}])
         with self.assertRaises(self.m.ForgeError) as cm:
             self.m.resolve_candidate(str(card), "no-forge")
         self.assertIn("forge", str(cm.exception))
 
-    def test_real_card_reports_missing_candidate(self):
+    def _case_test_real_card_reports_missing_candidate(self):
         """真实卡片上不存在的候选必须报错并列出已有候选。"""
         with self.assertRaises(self.m.ForgeError) as cm:
             self.m.resolve_candidate("op-rmsnorm-fused", "bm64")
         self.assertIn("fuse-residual", str(cm.exception))
 
-    def test_matmul_style_template_forges_bm_bn_warps(self):
+    def _case_test_matmul_style_template_forges_bm_bn_warps(self):
         """BM/BN/BK 只在真有这些锚点的模板上才被接受。"""
         src = (
             "import triton\n"
@@ -244,16 +246,19 @@ class TestVariantForge(unittest.TestCase):
                          {"BM": 64, "BN": 256, "num_warps": 8})
         self.assertNotIn("BLOCK", tpl.params)
 
-    def test_selftest_passes(self):
+    def _case_test_selftest_passes(self):
         self.assertEqual(self.m.selftest(), 0)
 
-    def test_failed_verification_no_file_written(self):
+    def _case_test_failed_verification_no_file_written(self):
         """生成失败时 CLI 退 2，且不留下输出文件。"""
         out = Path(tempfile.mkdtemp()) / "v.py"
         rc = self.m.main(["--parent", "reduce-lastdim", "--patch",
                           "num_warps=0", "--out", str(out)])
         self.assertEqual(rc, 2)
         self.assertFalse(out.exists())
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

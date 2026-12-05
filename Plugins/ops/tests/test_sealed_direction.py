@@ -18,6 +18,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 ENGINE = REPO / "Plugins" / "ops" / "engine"
 
@@ -33,7 +35,7 @@ def _load(name, fname):
 esc = _load("_esc_sealed_test", "escalation.py")
 
 
-def test_sealed_direction_rules():
+def _case_test_sealed_direction_rules():
     doc = {"directions": [
         {"id": "structure-residency", "status": "exhausted", "refutes": 2},
         {"id": "barrier-width", "status": "open", "refutes": 2},
@@ -45,11 +47,19 @@ def test_sealed_direction_rules():
     assert "occupancy" not in got, "refutes=1 还没封（上限 2）"
 
 
-def test_no_directions_is_empty():
+def _case_test_no_directions_is_empty():
     assert esc.sealed_direction_ids({}) == set()
     assert esc.sealed_direction_ids({"candidates": []}) == set()
 
 
-def test_bad_refutes_does_not_seal():
+def _case_test_bad_refutes_does_not_seal():
     doc = {"directions": [{"id": "x", "status": "open", "refutes": "abc"}]}
     assert esc.sealed_direction_ids(doc) == set()
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_sealed_direction_rules", _case_test_sealed_direction_rules),
+        ("test_no_directions_is_empty", _case_test_no_directions_is_empty),
+        ("test_bad_refutes_does_not_seal", _case_test_bad_refutes_does_not_seal),
+    ])

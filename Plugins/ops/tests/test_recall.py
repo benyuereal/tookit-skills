@@ -20,6 +20,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 TOOL = REPO / "scripts/recall.py"
 
@@ -68,19 +70,19 @@ class TestRecall(unittest.TestCase):
         return self.m.query(recs, **kw), warns
 
     # ---- A 空 ledger
-    def test_empty_ledger_exit_zero_and_says_no_history(self):
+    def _case_test_empty_ledger_exit_zero_and_says_no_history(self):
         p = write_ledger([])
         r = run("--ledger", str(p), "--bound", "compute")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("无历史记录", r.stdout)
 
-    def test_missing_ledger_treated_as_empty(self):
+    def _case_test_missing_ledger_treated_as_empty(self):
         r = run("--ledger", "/nonexistent/ledger.jsonl")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("无历史记录", r.stdout)
 
     # ---- B 过滤
-    def test_filter_by_bound(self):
+    def _case_test_filter_by_bound(self):
         got, _ = self.q(
             rec("a", "2026-11-24T10:00:00", bound="memory"),
             rec("b", "2026-11-24T10:00:01", bound="compute"),
@@ -88,7 +90,7 @@ class TestRecall(unittest.TestCase):
                 signal="wait_lds_high"), bound="memory")
         self.assertEqual(sorted(x["card"] for x in got), ["a", "c"])
 
-    def test_filter_by_bound_and_signal_combination(self):
+    def _case_test_filter_by_bound_and_signal_combination(self):
         got, _ = self.q(
             rec("a", "2026-11-24T10:00:00", signal="low_occupancy"),
             rec("b", "2026-11-24T10:00:01", signal="wait_lds_high"),
@@ -96,19 +98,19 @@ class TestRecall(unittest.TestCase):
             bound="memory", signal="low_occupancy")
         self.assertEqual(sorted(x["card"] for x in got), ["a", "c"])
 
-    def test_filter_by_card(self):
+    def _case_test_filter_by_card(self):
         got, _ = self.q(
             rec("op-rmsnorm-fused", "2026-11-24T10:00:00"),
             rec("op-softmax", "2026-11-24T10:00:01"),
             card="op-rmsnorm-fused")
         self.assertEqual([x["card"] for x in got], ["op-rmsnorm-fused"])
 
-    def test_no_match_is_empty_list_not_error(self):
+    def _case_test_no_match_is_empty_list_not_error(self):
         got, _ = self.q(rec("a", "2026-11-24T10:00:00"), bound="nope")
         self.assertEqual(got, [])
 
     # ---- C 坏 JSON（反向）
-    def test_bad_json_line_skipped_with_warning(self):
+    def _case_test_bad_json_line_skipped_with_warning(self):
         p = write_ledger([
             rec("good", "2026-11-24T10:00:00"),
             "{this is not json",
@@ -119,7 +121,7 @@ class TestRecall(unittest.TestCase):
         self.assertEqual(len(warns), 1)
         self.assertIn("坏 JSON", warns[0])
 
-    def test_bad_json_does_not_crash_cli(self):
+    def _case_test_bad_json_does_not_crash_cli(self):
         p = write_ledger([rec("a", "2026-11-24T10:00:00"), "{{"], )
         r = run("--ledger", str(p))
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -127,14 +129,14 @@ class TestRecall(unittest.TestCase):
         self.assertIn("命中 1 条", r.stdout)
 
     # ---- D incomplete citation（反向）
-    def test_missing_verdict_flagged_incomplete_citation(self):
+    def _case_test_missing_verdict_flagged_incomplete_citation(self):
         bad = rec("a", "2026-11-24T10:00:00")
         bad.pop("verdict")
         cite, missing = self.m.citation_of(bad)
         self.assertIsNone(cite)
         self.assertEqual(missing, ["verdict"])
 
-    def test_incomplete_citation_shown_not_silent(self):
+    def _case_test_incomplete_citation_shown_not_silent(self):
         bad = rec("a", "2026-11-24T10:00:00")
         bad.pop("ts")
         p = write_ledger([bad])
@@ -147,14 +149,14 @@ class TestRecall(unittest.TestCase):
         self.assertIn("incomplete_citation", human.stdout)
 
     # ---- E 排序
-    def test_results_sorted_by_ts_descending(self):
+    def _case_test_results_sorted_by_ts_descending(self):
         got, _ = self.q(
             rec("old", "2026-11-24T09:00:00"),
             rec("new", "2026-11-24T12:00:00"),
             rec("mid", "2026-11-24T10:30:00"))
         self.assertEqual([x["card"] for x in got], ["new", "mid", "old"])
 
-    def test_same_ts_falsified_first(self):
+    def _case_test_same_ts_falsified_first(self):
         got, _ = self.q(
             rec("live", "2026-11-24T12:00:00", falsified=False),
             rec("dead", "2026-11-24T12:00:00", verdict="significant_regression",
@@ -162,7 +164,7 @@ class TestRecall(unittest.TestCase):
         self.assertEqual([x["card"] for x in got], ["dead", "live"])
 
     # ---- F 输出契约
-    def test_every_result_has_citation(self):
+    def _case_test_every_result_has_citation(self):
         p = write_ledger([rec("a", "2026-11-24T10:00:00"),
                           rec("b", "2026-11-24T10:00:01")])
         r = run("--ledger", str(p), "--json")
@@ -174,12 +176,12 @@ class TestRecall(unittest.TestCase):
             self.assertIn(row["ts"], row["citation"])
             self.assertIn("verdict=", row["citation"])
 
-    def test_falsified_marker_prominent(self):
+    def _case_test_falsified_marker_prominent(self):
         p = write_ledger([rec("dead", "2026-11-24T10:00:00", falsified=True)])
         r = run("--ledger", str(p))
         self.assertIn("⚠ 已证伪", r.stdout)
 
-    def test_does_not_read_decision_records_without_verdict_as_verdict(self):
+    def _case_test_does_not_read_decision_records_without_verdict_as_verdict(self):
         """loop 写 decision、索引写 verdict：两者都要被 citation 认。"""
         r = rec("a", "2026-11-24T10:00:00")
         r.pop("verdict")
@@ -188,10 +190,13 @@ class TestRecall(unittest.TestCase):
         self.assertEqual(missing, [])
         self.assertIn("verdict=REJECTED_NO_GAIN", cite)
 
-    def test_selftest_passes(self):
+    def _case_test_selftest_passes(self):
         r = run("--selftest")
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("selftest PASS", r.stdout)
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

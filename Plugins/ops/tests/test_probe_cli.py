@@ -25,6 +25,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 LOOP_PY = REPO / "Plugins" / "ops" / "engine" / "loop.py"
 
@@ -99,7 +101,7 @@ class TestProbeCli(unittest.TestCase):
         d = self.card / "runs" / "loop"
         return list(d.glob("*.jsonl")) if d.exists() else []
 
-    def test_probe_json_contract_and_no_ledger(self):
+    def _case_test_probe_json_contract_and_no_ledger(self):
         rc, out, _err = self._main(
             "probe", "--variants", "a,b", "--shape", "tiny", "--json")
         self.assertEqual(rc, 0)
@@ -113,12 +115,12 @@ class TestProbeCli(unittest.TestCase):
         self.assertEqual(self._loop_ledger_files(), [])
         self.assertFalse((self.card / "runs" / "loop").exists())
 
-    def test_missing_variants_is_rc2(self):
+    def _case_test_missing_variants_is_rc2(self):
         rc, _out, err = self._main("probe", "--shape", "tiny", "--json")
         self.assertEqual(rc, 2)
         self.assertIn("--variants", err)
 
-    def test_stdout_is_pure_json_despite_ab_noise(self):
+    def _case_test_stdout_is_pure_json_despite_ab_noise(self):
         rc, out, err = self._main(
             "probe", "--variants", "only", "--shape", "tiny", "--json")
         self.assertEqual(rc, 0)
@@ -126,14 +128,14 @@ class TestProbeCli(unittest.TestCase):
         self.assertEqual(doc["variants"][0]["name"], "only")
         self.assertIn("fake ab noise", err)        # ab.py 的进度走 stderr
 
-    def test_rounds_are_forwarded(self):
+    def _case_test_rounds_are_forwarded(self):
         rc, out, _err = self._main(
             "probe", "--variants", "a", "--rounds", "5", "--json")
         self.assertEqual(rc, 0)
         doc = json.loads(out)
         self.assertEqual(doc["variants"][0]["iters"], 5)
 
-    def test_human_mode_prints_table(self):
+    def _case_test_human_mode_prints_table(self):
         rc, out, _err = self._main("probe", "--variants", "a,b")
         self.assertEqual(rc, 0)
         self.assertIn("claimable=false", out)
@@ -148,7 +150,7 @@ class TestProbeCli(unittest.TestCase):
         with mock.patch.dict(os.environ, {k: str(v) for k, v in env.items()}):
             return self._main(*argv)
 
-    def test_partial_return_reports_missing_with_reason(self):
+    def _case_test_partial_return_reports_missing_with_reason(self):
         """请求 a,b，ab 只回 a → skipped 恰有 b，reason 非空，rc=0。"""
         rc, out, _err = self._main_env(
             {"FAKE_AB_RETURN": "a"},
@@ -159,7 +161,7 @@ class TestProbeCli(unittest.TestCase):
         self.assertEqual([s["name"] for s in doc["skipped"]], ["b"])
         self.assertTrue(doc["skipped"][0]["reason"].strip())
 
-    def test_all_missing_is_rc2_and_lists_every_name(self):
+    def _case_test_all_missing_is_rc2_and_lists_every_name(self):
         """ab 一个都不回 → rc=2，variants==[]，skipped 名字齐全。"""
         rc, out, err = self._main_env(
             {"FAKE_AB_RETURN": ""},
@@ -171,7 +173,7 @@ class TestProbeCli(unittest.TestCase):
         self.assertTrue(all(s["reason"].strip() for s in doc["skipped"]))
         self.assertIn("一个都没测到", err)
 
-    def test_skipped_field_is_empty_list_when_all_returned(self):
+    def _case_test_skipped_field_is_empty_list_when_all_returned(self):
         """全部回来时 `skipped` 字段恒在，值为 []（不省略）。"""
         rc, out, _err = self._main(
             "probe", "--variants", "a", "--shape", "tiny", "--json")
@@ -180,7 +182,7 @@ class TestProbeCli(unittest.TestCase):
         self.assertIn("skipped", doc)
         self.assertEqual(doc["skipped"], [])
 
-    def test_skip_reason_prefers_ab_stderr_note(self):
+    def _case_test_skip_reason_prefers_ab_stderr_note(self):
         """ab.py 自己在 stderr 说的跳过原因，原样带上。"""
         note = "缺 kernels/mr4.so —— 先编译"
         rc, out, _err = self._main_env(
@@ -190,7 +192,7 @@ class TestProbeCli(unittest.TestCase):
         doc = json.loads(out)
         self.assertEqual(doc["skipped"], [{"name": "b", "reason": note}])
 
-    def test_missing_so_reason_from_hip_variants(self):
+    def _case_test_missing_so_reason_from_hip_variants(self):
         """ab.py 没说明时，按 `_common.py` 的 HIP_VARIANTS 判 .so 缺失。"""
         (self.card / "_common.py").write_text(
             "HIP_VARIANTS = {'a': ('a.so', 'fused_a')}\n", encoding="utf-8")
@@ -204,7 +206,7 @@ class TestProbeCli(unittest.TestCase):
         self.assertIn("a.so", doc["skipped"][0]["reason"])
         self.assertIn("不存在", doc["skipped"][0]["reason"])
 
-    def test_human_mode_prints_skipped_line(self):
+    def _case_test_human_mode_prints_skipped_line(self):
         note = "kernels/mr4.so 不存在（需先编译）"
         rc, out, _err = self._main_env(
             {"FAKE_AB_RETURN": "a", "FAKE_AB_SKIP_NOTE": note},
@@ -230,6 +232,9 @@ class TestProbeCli(unittest.TestCase):
         doc = json.loads(out_.getvalue())
         self.assertIn("fa-rms-mr4", [s["name"] for s in doc["skipped"]])
         self.assertIn("fa-rms-mr2", [v["name"] for v in doc["variants"]])
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

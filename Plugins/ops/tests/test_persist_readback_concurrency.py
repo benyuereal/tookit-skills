@@ -14,6 +14,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 PERSIST = REPO / "Plugins/ops/engine/persist.py"
 
@@ -30,18 +32,21 @@ P = _load()
 
 
 class TestTsAtLeast(unittest.TestCase):
-    def test_newer_ok(self):
+    def _case_test_newer_ok(self):
         assert P._ts_at_least("2026-12-04T21:57:05", "2026-12-03T21:54:01")
 
-    def test_equal_ok(self):
+    def _case_test_equal_ok(self):
         assert P._ts_at_least("2026-12-04T21:54:01", "2026-12-04T21:54:01")
 
-    def test_older_fails(self):
+    def _case_test_older_fails(self):
         assert not P._ts_at_least("2026-12-03T21:54:01", "2026-12-04T21:57:05")
 
-    def test_unparsable_is_strict(self):
+    def _case_test_unparsable_is_strict(self):
         assert P._ts_at_least("abc", "abc")
         assert not P._ts_at_least("abc", "2026-12-04T21:57:05")
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestReadbackConcurrency(unittest.TestCase):

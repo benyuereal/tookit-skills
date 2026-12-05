@@ -26,6 +26,8 @@ try:
 except Exception:  # pragma: no cover - 取决于环境
     HAVE_YAML = False
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 # 直接加载 engine 版。经 shim 加载会丢可变全局的共享
 # （测试改 loop.VERIFY_TIMEOUT_S 时 engine 读不到），这类测试必须直连实现。
@@ -136,50 +138,50 @@ class TestDecide(unittest.TestCase):
         c.update(over)
         return c
 
-    def test_bit_exact_accept(self):
+    def _case_test_bit_exact_accept(self):
         d, why = loop.decide(self.base, self._cand(), None, None, self.tol, "1", 1.5)
         self.assertEqual(d, "ACCEPTED_BITEXACT", why)
         self.assertIn("逐位一致", why)
 
-    def test_non_bit_exact_needs_e2e(self):
+    def _case_test_non_bit_exact_needs_e2e(self):
         d, why = loop.decide(self.base, self._cand(maxdiff=1.2e-3), None, None, self.tol, "1", 1.5)
         self.assertEqual(d, "ACCEPTED_NUMERICS", why)
         self.assertIn("端到端", why)
 
-    def test_inconclusive_when_within_noise(self):
+    def _case_test_inconclusive_when_within_noise(self):
         d, why = loop.decide(self.base, self._cand(ms=9.9), None, None, self.tol, "1", 1.5)
         self.assertEqual(d, "INCONCLUSIVE", why)
         self.assertIn("噪声内", why)
 
-    def test_slower_is_rejected_no_gain(self):
+    def _case_test_slower_is_rejected_no_gain(self):
         d, why = loop.decide(self.base, self._cand(ms=11.0), None, None, self.tol, "1", 1.5)
         self.assertEqual(d, "REJECTED_NO_GAIN", why)
 
-    def test_error_candidate_short_circuits(self):
+    def _case_test_error_candidate_short_circuits(self):
         d, why = loop.decide(self.base, {"error": "kernel 编译失败"}, None, None, self.tol, "1", 1.5)
         self.assertEqual(d, "ERROR")
         self.assertIn("编译失败", why)
 
-    def test_primary_qscale_accuracy_is_a_hard_gate(self):
+    def _case_test_primary_qscale_accuracy_is_a_hard_gate(self):
         acc = {"1": {"max_abs": 5e-3, "nonfinite": 0}}
         d, why = loop.decide(self.base, self._cand(), None, acc, self.tol, "1", 1.5)
         self.assertEqual(d, "REJECTED_ACCURACY", why)
         self.assertIn("容差", why)
 
-    def test_nonfinite_at_any_qscale_rejects(self):
+    def _case_test_nonfinite_at_any_qscale_rejects(self):
         acc = {"1": {"max_abs": 1e-4, "nonfinite": 0}, "10": {"max_abs": 1e-3, "nonfinite": 2}}
         d, why = loop.decide(self.base, self._cand(), None, acc, self.tol, "1", 1.5)
         self.assertEqual(d, "REJECTED_ACCURACY", why)
         self.assertIn("nonfinite", why)
 
-    def test_absolute_tolerance_is_not_applied_to_stress_qscale(self):
+    def _case_test_absolute_tolerance_is_not_applied_to_stress_qscale(self):
         # base 自己在 qscale=10 就有 1.5e-2；压力档只用绝对容差会把正确改动一起否掉
         acc = {"1": {"max_abs": 1e-4, "nonfinite": 0},
                "10": {"max_abs": 1.5e-2, "nonfinite": 0}}
         d, why = loop.decide(self.base, self._cand(), None, acc, self.tol, "1", 1.5)
         self.assertEqual(d, "ACCEPTED_BITEXACT", why)
 
-    def test_stress_qscale_relative_regression_only_warns(self):
+    def _case_test_stress_qscale_relative_regression_only_warns(self):
         acc_base = {"10": {"rel": 1.0e-3}}
         acc_cand = {"1": {"max_abs": 1e-4, "nonfinite": 0},
                     "10": {"max_abs": 1e-4, "nonfinite": 0, "rel": 3.0e-3}}
@@ -188,14 +190,14 @@ class TestDecide(unittest.TestCase):
         self.assertIn("退化", why)
         self.assertIn("端到端", why)
 
-    def test_stress_regression_under_multiplier_does_not_warn(self):
+    def _case_test_stress_regression_under_multiplier_does_not_warn(self):
         acc_base = {"10": {"rel": 1.0e-3}}
         acc_cand = {"10": {"max_abs": 1e-4, "nonfinite": 0, "rel": 1.2e-3}}
         d, why = loop.decide(self.base, self._cand(), acc_base, acc_cand, 2e-3, "1", 1.5)
         self.assertEqual(d, "ACCEPTED_BITEXACT", why)
         self.assertNotIn("退化", why)
 
-    def test_significant_boundary_matches_noise_gate(self):
+    def _case_test_significant_boundary_matches_noise_gate(self):
         ok, ratio, why = loop._significant({"median_ms": 10.0, "mad_ms": 0.2},
                                             {"median_ms": 9.4, "mad_ms": 0.2})
         self.assertFalse(ok, why)
@@ -204,50 +206,53 @@ class TestDecide(unittest.TestCase):
                                       {"median_ms": 9.3, "mad_ms": 0.2})
         self.assertTrue(ok2)
 
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
+
 
 class TestTextTransforms(unittest.TestCase):
     """YAML 文本改写的核心，纯字符串，不需要 PyYAML。"""
 
-    def test_cand_block_bounds(self):
+    def _case_test_cand_block_bounds(self):
         start, end = loop._cand_block(CARD_YAML, "kv4")
         block = CARD_YAML[start:end]
         self.assertTrue(block.startswith("  - id: kv4"), repr(block))
         self.assertNotIn("refuted", block)
 
-    def test_cand_block_ignores_refuted_same_id(self):
+    def _case_test_cand_block_ignores_refuted_same_id(self):
         self.assertIsNone(loop._cand_block(CARD_YAML, "merge"))
         # refuted 里的 merge 没有被 candidates 段误命中
         self.assertIn("  - id: merge", CARD_YAML)
 
-    def test_item_block_is_section_scoped(self):
+    def _case_test_item_block_is_section_scoped(self):
         # 三段都有自己的 `- id:` 列表：只在被点名的段里找
         self.assertIsNotNone(loop._item_block(CARD_YAML, "directions", "raise-heads"))
         self.assertIsNone(loop._item_block(CARD_YAML, "candidates", "raise-heads"))
         self.assertIsNotNone(loop._item_block(CARD_YAML, "candidates", "kv4"))
 
-    def test_cand_block_absent(self):
+    def _case_test_cand_block_absent(self):
         self.assertIsNone(loop._cand_block(CARD_YAML, "nothere"))
 
-    def test_section_span_stops_at_next_top_level_key(self):
+    def _case_test_section_span_stops_at_next_top_level_key(self):
         s, e = loop._section_span(CARD_YAML, "directions")
         seg = CARD_YAML[s:e]
         self.assertTrue(seg.startswith("directions:"))
         self.assertIn("raise-heads", seg)
         self.assertNotIn("candidates:", seg)
 
-    def test_drop_refuted_is_idempotent_on_text(self):
+    def _case_test_drop_refuted_is_idempotent_on_text(self):
         once = loop._drop_refuted(CARD_YAML, "merge")
         self.assertNotIn("慢 2.12×", once)
         twice = loop._drop_refuted(once, "merge")
         self.assertEqual(once, twice)
 
-    def test_drop_refuted_keeps_other_entries(self):
+    def _case_test_drop_refuted_keeps_other_entries(self):
         text = CARD_YAML + "  - id: kv4\n    why: \"慢 1.73×\"\n"
         out = loop._drop_refuted(text, "merge")
         self.assertIn("慢 1.73×", out)
         self.assertIn("kv4", out)
 
-    def test_set_field_replaces_multiline_list(self):
+    def _case_test_set_field_replaces_multiline_list(self):
         text = loop._set_field(CARD_YAML, loop._cand_block(CARD_YAML, "kv4"), 4,
                                "fails", ["2026-10-28 a", "2026-10-28 b"])
         seg = text[slice(*loop._cand_block(text, "kv4"))]
@@ -259,20 +264,23 @@ class TestTextTransforms(unittest.TestCase):
         self.assertNotIn("2026-10-28 a", again)
         self.assertIn("2026-10-28 c", again)
 
-    def test_set_field_appends_when_absent(self):
+    def _case_test_set_field_appends_when_absent(self):
         text = loop._set_field(CARD_YAML, loop._cand_block(CARD_YAML, "kv4"), 4, "status", "exhausted")
         seg = text[slice(*loop._cand_block(text, "kv4"))]
         self.assertIn("    status: exhausted", seg)
         self.assertTrue(seg.rstrip().endswith("status: exhausted"), seg)
 
-    def test_scalar_quoting(self):
+    def _case_test_scalar_quoting(self):
         self.assertEqual(loop._scalar("exhausted"), "exhausted")
         self.assertEqual(loop._scalar("impl"), "impl")
         self.assertIn("\"", loop._scalar("慢 2.1×：spill 30"))
 
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
+
 
 class TestRecords(unittest.TestCase):
-    def test_append_and_read_roundtrip(self):
+    def _case_test_append_and_read_roundtrip(self):
         with tempfile.TemporaryDirectory() as td:
             card = Path(td)
             self.assertEqual(loop.read_records(card), [])
@@ -282,7 +290,7 @@ class TestRecords(unittest.TestCase):
         self.assertEqual([r["tag"] for r in recs], ["a", "b"])
         self.assertEqual(recs[1]["decision"], "INCONCLUSIVE")
 
-    def test_broken_jsonl_line_is_ignored(self):
+    def _case_test_broken_jsonl_line_is_ignored(self):
         with tempfile.TemporaryDirectory() as td:
             card = Path(td)
             d = loop.db_dir(card)
@@ -291,12 +299,15 @@ class TestRecords(unittest.TestCase):
         self.assertEqual(len(recs), 1)
         self.assertEqual(recs[0]["tag"], "ok")
 
-    def test_load_candidates_without_file_is_empty(self):
+    def _case_test_load_candidates_without_file_is_empty(self):
         with tempfile.TemporaryDirectory() as td:
             d = loop.load_candidates(Path(td))
         self.assertEqual(d["candidates"], [])
         self.assertEqual(d["refuted"], [])
         self.assertEqual(d["directions"], [])
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestBudgetPure(unittest.TestCase):
@@ -306,55 +317,58 @@ class TestBudgetPure(unittest.TestCase):
         return {"defaults": {}, "directions": directions or [], "candidates": candidates,
                 "refuted": []}
 
-    def test_empty_queue_has_no_problem(self):
+    def _case_test_empty_queue_has_no_problem(self):
         self.assertEqual(loop.budget_problems(self._cands([])), [])
 
-    def test_candidate_without_direction_is_a_problem(self):
+    def _case_test_candidate_without_direction_is_a_problem(self):
         probs = loop.budget_problems(self._cands([{"id": "a", "status": "pending"}]))
         self.assertEqual(len(probs), 1)
         self.assertIn("没声明 direction", probs[0])
 
-    def test_unknown_direction_is_a_problem(self):
+    def _case_test_unknown_direction_is_a_problem(self):
         probs = loop.budget_problems(self._cands(
             [{"id": "a", "status": "pending", "direction": "typo"}],
             [{"id": "real", "status": "open", "refutes": 0}]))
         self.assertIn("不在 directions 段里", probs[0])
 
-    def test_exhausted_direction_is_a_problem(self):
+    def _case_test_exhausted_direction_is_a_problem(self):
         probs = loop.budget_problems(self._cands(
             [{"id": "a", "status": "pending", "direction": "d"}],
             [{"id": "d", "status": "open", "refutes": loop.MAX_DIRECTION_REFUTES}]))
         self.assertIn("已证伪", probs[0])
 
-    def test_declared_exhausted_status_is_enough(self):
+    def _case_test_declared_exhausted_status_is_enough(self):
         probs = loop.budget_problems(self._cands(
             [{"id": "a", "status": "pending", "direction": "d"}],
             [{"id": "d", "status": "exhausted", "refutes": 0}]))
         self.assertEqual(len(probs), 1)
 
-    def test_one_refute_still_open(self):
+    def _case_test_one_refute_still_open(self):
         self.assertEqual(loop.budget_problems(self._cands(
             [{"id": "a", "status": "pending", "direction": "d"}],
             [{"id": "d", "status": "open", "refutes": 1}])), [])
 
-    def test_adopted_candidates_are_exempt(self):
+    def _case_test_adopted_candidates_are_exempt(self):
         # adopted 的候选不再「生成」，不消耗也不受方向预算约束
         self.assertEqual(loop.budget_problems(self._cands(
             [{"id": "a", "status": "adopted"}])), [])
 
-    def test_tag_filter(self):
+    def _case_test_tag_filter(self):
         c = self._cands([{"id": "good", "status": "pending", "direction": "d"},
                          {"id": "bad", "status": "pending"}],
                         [{"id": "d", "status": "open", "refutes": 0}])
         self.assertEqual(loop.budget_problems(c, tags={"good"}), [])
         self.assertEqual(len(loop.budget_problems(c, tags={"bad"})), 1)
 
-    def test_impl_fails_at_cap_is_a_problem(self):
+    def _case_test_impl_fails_at_cap_is_a_problem(self):
         probs = loop.budget_problems(self._cands(
             [{"id": "a", "status": "pending", "direction": "d",
               "fails": ["x"] * loop.MAX_IMPL_FAILS}],
             [{"id": "d", "status": "open", "refutes": 0}]))
         self.assertIn("判死线", probs[0])
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 @unittest.skipUnless(
@@ -413,7 +427,7 @@ class TestCandidatesFile(unittest.TestCase):
 
     # ---------------------------------------------------------- impl-broken
 
-    def test_impl_broken_counts_without_touching_direction(self):
+    def _case_test_impl_broken_counts_without_touching_direction(self):
         before = loop.direction_table(self._cands())["split-k"]["refutes"]
         rc, out = self._quiet(loop.cmd_impl_broken,
                               SimpleNamespace(card=self.card, tag="kv4", evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="锚点没落上，算错"))
@@ -427,7 +441,7 @@ class TestCandidatesFile(unittest.TestCase):
         self.assertNotIn("kv4", [r["id"] for r in d["refuted"]])
         self.assertIn("方向预算没动", out)
 
-    def test_impl_broken_three_times_kills_only_the_impl(self):
+    def _case_test_impl_broken_three_times_kills_only_the_impl(self):
         for i in range(loop.MAX_IMPL_FAILS):
             rc, out = self._quiet(loop.cmd_impl_broken,
                                   SimpleNamespace(card=self.card, tag="kv4", evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="第 %d 次" % (i + 1)))
@@ -442,13 +456,13 @@ class TestCandidatesFile(unittest.TestCase):
         self.assertEqual(loop.direction_table(d)["split-k"]["refutes"], 0)
         self.assertEqual(loop.budget_problems(d), [])
 
-    def test_impl_broken_undeclared_tag_refused(self):
+    def _case_test_impl_broken_undeclared_tag_refused(self):
         rc, out = self._quiet(loop.cmd_impl_broken,
                               SimpleNamespace(card=self.card, tag="nope", evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="x"))
         self.assertEqual(rc, 2)
         self.assertIn("不在 candidates 段里", out)
 
-    def test_impl_broken_is_logged(self):
+    def _case_test_impl_broken_is_logged(self):
         self._quiet(loop.cmd_impl_broken, SimpleNamespace(card=self.card, tag="kv4", evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="算错"))
         recs = [r for r in loop.read_records(self.card) if r["decision"] == "IMPL_BROKEN"]
         self.assertEqual(len(recs), 1)
@@ -458,7 +472,7 @@ class TestCandidatesFile(unittest.TestCase):
 
     # ----------------------------------------------------- direction-refuted
 
-    def test_direction_refuted_increments_and_kills_the_candidate(self):
+    def _case_test_direction_refuted_increments_and_kills_the_candidate(self):
         rc, out = self._quiet(loop.cmd_direction_refuted,
                               SimpleNamespace(card=self.card, tag="kv4", direction=None,
                                               evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="机制：合并 buffer ⇒ 生命周期重叠 ⇒ 溢出"))
@@ -471,7 +485,7 @@ class TestCandidatesFile(unittest.TestCase):
         self.assertEqual(entry["direction"], "split-k")
         self.assertIn("回 op-constrain", out)
 
-    def test_direction_refuted_twice_seals_the_direction(self):
+    def _case_test_direction_refuted_twice_seals_the_direction(self):
         self._quiet(loop.cmd_direction_refuted,
                     SimpleNamespace(card=self.card, tag="kv4", direction=None, evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="第一次"))
         self._quiet(loop.cmd_direction_refuted,
@@ -483,7 +497,7 @@ class TestCandidatesFile(unittest.TestCase):
         self.assertEqual(info["status"], "exhausted")
         self.assertTrue(info["exhausted"])
 
-    def test_sealed_direction_refuses_new_candidate(self):
+    def _case_test_sealed_direction_refuses_new_candidate(self):
         self._quiet(loop.cmd_direction_refuted,
                     SimpleNamespace(card=self.card, tag="kv4", direction=None, evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="第一次"))
         self._quiet(loop.cmd_direction_refuted,
@@ -503,7 +517,7 @@ class TestCandidatesFile(unittest.TestCase):
         self.assertEqual(rc_q, 2)
         self.assertIn("kv4_v2", out_q)
 
-    def test_one_refute_still_allows_a_new_candidate(self):
+    def _case_test_one_refute_still_allows_a_new_candidate(self):
         self._quiet(loop.cmd_direction_refuted,
                     SimpleNamespace(card=self.card, tag="kv4", direction=None, evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="第一次"))
         self._write((self.card / "candidates.yaml").read_text().replace(
@@ -513,7 +527,7 @@ class TestCandidatesFile(unittest.TestCase):
         rc, out = self._quiet(loop.cmd_queue, SimpleNamespace(card=self.card))
         self.assertEqual(rc, 0, out)
 
-    def test_direction_refuted_creates_missing_direction(self):
+    def _case_test_direction_refuted_creates_missing_direction(self):
         rc, out = self._quiet(loop.cmd_direction_refuted,
                               SimpleNamespace(card=self.card, tag=None, direction="brand_new",
                                               evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="结构上不可能"))
@@ -522,7 +536,7 @@ class TestCandidatesFile(unittest.TestCase):
         self.assertEqual(loop.direction_table(d)["brand_new"]["refutes"], 1)
         self.assertIn("已建条目", out)
 
-    def test_direction_refuted_without_direction_refused(self):
+    def _case_test_direction_refuted_without_direction_refused(self):
         self._write(CARD_YAML.replace("    direction: split-k\n    priority: 2\n",
                                       "    priority: 2\n"))
         rc, out = self._quiet(loop.cmd_direction_refuted,
@@ -530,7 +544,7 @@ class TestCandidatesFile(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("没声明 direction", out)
 
-    def test_direction_refuted_unknown_tag_needs_direction(self):
+    def _case_test_direction_refuted_unknown_tag_needs_direction(self):
         rc, out = self._quiet(loop.cmd_direction_refuted,
                               SimpleNamespace(card=self.card, tag="ghost", direction=None, evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="x"))
         self.assertEqual(rc, 2)
@@ -538,7 +552,7 @@ class TestCandidatesFile(unittest.TestCase):
 
     # ------------------------------------------------------------------ run
 
-    def test_force_still_bypasses_the_refuted_gate(self):
+    def _case_test_force_still_bypasses_the_refuted_gate(self):
         # --force 是显式否决：死马能被重跑，但记录里必须留痕（forced=true）
         rc, out = self._quiet(loop.cmd_run, SimpleNamespace(
             card=self.card, tags=["merge"], force=True, skv=[32768], rounds=1,
@@ -547,13 +561,13 @@ class TestCandidatesFile(unittest.TestCase):
         self.assertNotIn("拒绝重跑", out)
         self.assertIn("--force 重跑已判死项", out)
 
-    def test_run_refuses_undeclared_tag(self):
+    def _case_test_run_refuses_undeclared_tag(self):
         rc, out = self._quiet(loop.cmd_run, SimpleNamespace(card=self.card, tags=["ghost"],
                                                             force=False))
         self.assertEqual(rc, 2)
         self.assertIn("不在 candidates.yaml 的队列里", out)
 
-    def test_run_refuses_candidate_without_direction(self):
+    def _case_test_run_refuses_candidate_without_direction(self):
         self._write(CARD_YAML.replace("    direction: split-k\n    priority: 2\n",
                                       "    priority: 2\n"))
         rc, out = self._quiet(loop.cmd_run, SimpleNamespace(card=self.card, tags=["kv4"],
@@ -561,7 +575,7 @@ class TestCandidatesFile(unittest.TestCase):
         self.assertEqual(rc, 2)
         self.assertIn("没声明 direction", out)
 
-    def test_legacy_refute_explains_the_split(self):
+    def _case_test_legacy_refute_explains_the_split(self):
         rc, out = self._quiet(loop.cmd_refute, SimpleNamespace(card=self.card, tag="kv4", evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="x"))
         self.assertEqual(rc, 2)
         self.assertIn("impl-broken", out)
@@ -569,7 +583,7 @@ class TestCandidatesFile(unittest.TestCase):
 
     # -------------------------------------------------------------- 其它命令
 
-    def test_adopt_without_done_when_is_refused(self):
+    def _case_test_adopt_without_done_when_is_refused(self):
         """adopt 是 verify 的旧名：不跑命令就 adopted 的路径已经关掉。"""
         rc, out = self._quiet(loop.cmd_adopt, SimpleNamespace(card=self.card, tag="maxn32"))
         self.assertEqual(rc, 2, out)
@@ -577,19 +591,19 @@ class TestCandidatesFile(unittest.TestCase):
         got = {c["id"]: c for c in self._cands()["candidates"]}
         self.assertEqual(got["maxn32"]["status"], "pending")
 
-    def test_adopt_unknown_tag_is_refused(self):
+    def _case_test_adopt_unknown_tag_is_refused(self):
         rc, out = self._quiet(loop.cmd_adopt, SimpleNamespace(card=self.card, tag="brand_new"))
         self.assertEqual(rc, 2, out)
         self.assertIn("不在 candidates 段里", out)
         self.assertNotIn("brand_new", [c["id"] for c in self._cands()["candidates"]])
 
-    def test_load_contract_tol_reads_contract_yaml(self):
+    def _case_test_load_contract_tol_reads_contract_yaml(self):
         (self.card / "contract.yaml").write_text(
             "op: demo\ntolerance:\n  vs_fp32_ref:\n    max_abs: 2.0e-3\n", encoding="utf-8")
         self.assertAlmostEqual(loop.load_contract_tol(self.card), 2.0e-3)
         self.assertAlmostEqual(loop.load_contract_tol(self.card / "nope", default=1e-3), 1e-3)
 
-    def test_queue_lists_pending_and_refuted(self):
+    def _case_test_queue_lists_pending_and_refuted(self):
         loop.append_record(self.card, _record(tag="maxn32"))
         rc, out = self._quiet(loop.cmd_queue, SimpleNamespace(card=self.card))
         self.assertEqual(rc, 0, out)
@@ -599,13 +613,13 @@ class TestCandidatesFile(unittest.TestCase):
         self.assertIn("spill 30", out)
         self.assertIn("方向预算", out)
 
-    def test_queue_shows_impl_fails(self):
+    def _case_test_queue_shows_impl_fails(self):
         self._quiet(loop.cmd_impl_broken, SimpleNamespace(card=self.card, tag="kv4", evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="算错"))
         rc, out = self._quiet(loop.cmd_queue, SimpleNamespace(card=self.card))
         self.assertEqual(rc, 0, out)
         self.assertIn("1/3 次实现失败", out)
 
-    def test_status_reports_best_and_pending(self):
+    def _case_test_status_reports_best_and_pending(self):
         loop.append_record(self.card, _record(tag="maxn32", cand_ms=0.69))
         loop.append_record(self.card, _record(tag="kv4", cand_ms=0.74, decision="INCONCLUSIVE"))
         rc, out = self._quiet(loop.cmd_status, SimpleNamespace(card=self.card))
@@ -615,7 +629,7 @@ class TestCandidatesFile(unittest.TestCase):
         self.assertIn("kv4", out)          # 仍是 pending，出现在「下一步」
         self.assertIn("方向", out)
 
-    def test_status_hides_candidates_blocked_by_budget(self):
+    def _case_test_status_hides_candidates_blocked_by_budget(self):
         self._quiet(loop.cmd_direction_refuted,
                     SimpleNamespace(card=self.card, tag="kv4", direction=None, evidence=["kernel:单 kernel −0.84%", "e2e:端到端 +3.2%"], reason="一"))
         self._quiet(loop.cmd_direction_refuted,
@@ -632,14 +646,14 @@ class TestCandidatesFile(unittest.TestCase):
         self.assertIn("maxn32", nxt)
         self.assertNotIn("kv4_v2", nxt)              # 别把人指向死路
 
-    def test_status_on_empty_card(self):
+    def _case_test_status_on_empty_card(self):
         with tempfile.TemporaryDirectory() as td:
             buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
                 loop.cmd_status(SimpleNamespace(card=Path(td)))
         self.assertIn("待做 0", buf.getvalue())
 
-    def test_report_renders_table(self):
+    def _case_test_report_renders_table(self):
         # 默认 report 只渲染 claimable；给一条三门全过的记录
         rec = _record()
         rec.update({
@@ -655,13 +669,13 @@ class TestCandidatesFile(unittest.TestCase):
         self.assertIn("| SKV | tag |", out)
         self.assertIn("| 32768 | maxn32 |", out)
 
-    def test_report_without_records_exits_1(self):
+    def _case_test_report_without_records_exits_1(self):
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
             rc = loop.cmd_report(SimpleNamespace(card=self.card))
         self.assertEqual(rc, 1)
 
-    def test_argparse_dispatch_status(self):
+    def _case_test_argparse_dispatch_status(self):
         from unittest import mock
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf), \
@@ -670,7 +684,7 @@ class TestCandidatesFile(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("候选", buf.getvalue())
 
-    def test_argparse_dispatch_impl_broken(self):
+    def _case_test_argparse_dispatch_impl_broken(self):
         from unittest import mock
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf), \
@@ -679,6 +693,9 @@ class TestCandidatesFile(unittest.TestCase):
             rc = loop.main()
         self.assertEqual(rc, 0)
         self.assertIn("1/3", buf.getvalue())
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 @unittest.skipUnless(
@@ -735,30 +752,30 @@ class TestDoneWhen(unittest.TestCase):
         return rc, buf.getvalue()
 
     # ------------------------------------------------------- 纯判定（不落盘）
-    def test_adopted_without_done_when_is_a_problem(self):
+    def _case_test_adopted_without_done_when_is_a_problem(self):
         probs = loop.done_when_problems(
             {"candidates": [{"id": "a", "status": "adopted", "direction": "d"}]})
         self.assertEqual(len(probs), 1)
         self.assertIn("done_when", probs[0])
         self.assertIn("外部裁决点", probs[0])
 
-    def test_adopted_with_done_when_is_fine(self):
+    def _case_test_adopted_with_done_when_is_fine(self):
         self.assertEqual(loop.done_when_problems(
             {"candidates": [{"id": "a", "status": "adopted", "done_when": "exit 0"}]}), [])
 
-    def test_pending_without_done_when_is_fine(self):
+    def _case_test_pending_without_done_when_is_fine(self):
         # 还没到完成判定那一步；什么都不要求（verify 会另拦）
         self.assertEqual(loop.done_when_problems(
             {"candidates": [{"id": "a", "status": "pending"}]}), [])
 
-    def test_done_when_problems_respect_tag_filter(self):
+    def _case_test_done_when_problems_respect_tag_filter(self):
         cands = {"candidates": [{"id": "a", "status": "adopted"},
                                 {"id": "b", "status": "adopted", "done_when": "exit 0"}]}
         self.assertEqual(len(loop.done_when_problems(cands, tags={"b"})), 0)
         self.assertEqual(len(loop.done_when_problems(cands, tags={"a"})), 1)
 
     # --------------------------------------------------------------- verify
-    def test_verify_success_adopts_and_records_rc(self):
+    def _case_test_verify_success_adopts_and_records_rc(self):
         self._with_done_when("exit 0")
         rc, out = self._quiet(loop.cmd_verify, SimpleNamespace(card=self.card, tag="maxn32"))
         self.assertEqual(rc, 0, out)
@@ -771,7 +788,7 @@ class TestDoneWhen(unittest.TestCase):
         self.assertEqual(recs[0]["done_when_rc"], 0)
         self.assertEqual(recs[0]["tag"], "maxn32")
 
-    def test_verify_failure_keeps_status_and_prints_tail_only(self):
+    def _case_test_verify_failure_keeps_status_and_prints_tail_only(self):
         self._with_done_when("for i in $(seq 1 30); do echo line$i; done; exit 3")
         rc, out = self._quiet(loop.cmd_verify, SimpleNamespace(card=self.card, tag="maxn32"))
         self.assertEqual(rc, 1, out)
@@ -784,18 +801,18 @@ class TestDoneWhen(unittest.TestCase):
         self.assertEqual(rec["done_when_rc"], 3)
         self.assertEqual(rec["status"], "pending")
 
-    def test_verify_without_done_when_is_refused(self):
+    def _case_test_verify_without_done_when_is_refused(self):
         rc, out = self._quiet(loop.cmd_verify, SimpleNamespace(card=self.card, tag="maxn32"))
         self.assertEqual(rc, 2, out)
         self.assertIn("没有 done_when", out)
         self.assertEqual(self._status(), "pending")
 
-    def test_verify_unknown_tag_is_refused(self):
+    def _case_test_verify_unknown_tag_is_refused(self):
         rc, out = self._quiet(loop.cmd_verify, SimpleNamespace(card=self.card, tag="ghost"))
         self.assertEqual(rc, 2, out)
         self.assertIn("不在 candidates 段里", out)
 
-    def test_verify_timeout_is_a_failure_not_a_pass(self):
+    def _case_test_verify_timeout_is_a_failure_not_a_pass(self):
         self._with_done_when("sleep 5")
         old = loop.VERIFY_TIMEOUT_S
         loop.VERIFY_TIMEOUT_S = 0.2
@@ -808,7 +825,7 @@ class TestDoneWhen(unittest.TestCase):
         rec = [r for r in loop.read_records(self.card) if r["decision"] == "VERIFY_FAILED"][0]
         self.assertEqual(rec["done_when_rc"], 124)
 
-    def test_verify_exposes_card_dir_to_the_command(self):
+    def _case_test_verify_exposes_card_dir_to_the_command(self):
         # 命令在仓库根执行；卡目录通过 $OPS_CARD 暴露（不然卡片相对路径全都失效）
         self._with_done_when('test -f "$OPS_CARD/candidates.yaml"')
         rc, out = self._quiet(loop.cmd_verify, SimpleNamespace(card=self.card, tag="maxn32"))
@@ -816,7 +833,7 @@ class TestDoneWhen(unittest.TestCase):
         self.assertEqual(self._status(), "adopted")
 
     # ------------------------------------------------------- run 前置校验
-    def test_run_refuses_adopted_candidate_without_done_when(self):
+    def _case_test_run_refuses_adopted_candidate_without_done_when(self):
         text = (self.card / "candidates.yaml").read_text(encoding="utf-8")
         text = loop._set_field(text, loop._cand_block(text, "maxn32"), 4, "status", "adopted")
         self._write(text)
@@ -826,7 +843,7 @@ class TestDoneWhen(unittest.TestCase):
         self.assertIn("拒绝跑", out)
         self.assertIn("done_when", out)
 
-    def test_run_does_not_refuse_a_pending_candidate_for_done_when(self):
+    def _case_test_run_does_not_refuse_a_pending_candidate_for_done_when(self):
         # pending 还没有完成判定；它在这里被拒是因为没有 bench 适配器，不是 done_when
         rc, out = self._quiet(loop.cmd_run, SimpleNamespace(card=self.card, tags=["maxn32"],
                                                            force=False))
@@ -834,7 +851,7 @@ class TestDoneWhen(unittest.TestCase):
         self.assertIn("A/B 适配器", out)
         self.assertNotIn("done_when", out)
 
-    def test_verify_record_does_not_break_report(self):
+    def _case_test_verify_record_does_not_break_report(self):
         loop.append_record(self.card, _record())
         self._with_done_when("exit 0")
         self._quiet(loop.cmd_verify, SimpleNamespace(card=self.card, tag="maxn32"))
@@ -844,7 +861,7 @@ class TestDoneWhen(unittest.TestCase):
         self.assertEqual(rc, 0)
         self.assertIn("| 32768 | maxn32 |", buf.getvalue())
 
-    def test_argparse_dispatch_verify(self):
+    def _case_test_argparse_dispatch_verify(self):
         from unittest import mock
         self._with_done_when("exit 0")
         buf = io.StringIO()
@@ -854,6 +871,9 @@ class TestDoneWhen(unittest.TestCase):
             rc = loop.main()
         self.assertEqual(rc, 0)
         self.assertIn("status=adopted", buf.getvalue())
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 @unittest.skipUnless(HAVE_YAML, "需要 PyYAML 读真实卡片")
@@ -870,11 +890,11 @@ class TestRealCard(unittest.TestCase):
         if not (self.CARD / "candidates.yaml").exists():
             self.skipTest("没有参考卡片")
 
-    def test_card_has_no_budget_violation(self):
+    def _case_test_card_has_no_budget_violation(self):
         d = loop.load_candidates(self.CARD)
         self.assertEqual(loop.budget_problems(d), [])
 
-    def test_every_refuted_entry_has_mechanism(self):
+    def _case_test_every_refuted_entry_has_mechanism(self):
         d = loop.load_candidates(self.CARD)
         self.assertTrue(d["refuted"], "已判死清单不该是空的")
         for r in d["refuted"]:
@@ -883,11 +903,11 @@ class TestRealCard(unittest.TestCase):
             # 「试过，慢」这类结论挡不住下一个同类想法；机制至少要有说明长度
             self.assertGreater(len(why), 20, "%s 的 why 太短，像结论不像机制" % r.get("id"))
 
-    def test_directions_have_statement(self):
+    def _case_test_directions_have_statement(self):
         for d in loop.load_candidates(self.CARD)["directions"]:
             self.assertTrue((d.get("statement") or "").strip(), "%s 缺 statement" % d.get("id"))
 
-    def test_adopted_candidates_have_done_when(self):
+    def _case_test_adopted_candidates_have_done_when(self):
         """产物级检查：参考卡片自己必须守住「adopted ⇒ 有外部裁决命令」。
 
         这条测的是卡片而不是脚本 —— 卡片写歪了，`run`/`verify` 要到下一次被拒时才发现。
@@ -898,6 +918,9 @@ class TestRealCard(unittest.TestCase):
             if str(c.get("status") or "") == "adopted":
                 self.assertTrue(str(c.get("done_when") or "").strip(),
                                 "%s 是 adopted 但没有 done_when" % c.get("id"))
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

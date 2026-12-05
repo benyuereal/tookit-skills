@@ -13,6 +13,8 @@ import importlib.util
 import pathlib
 import unittest
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = pathlib.Path(__file__).resolve().parents[3]
 CASE = REPO / "Plugins/ops/skills/auto-iteration/cases/002-moe-pipeline/stage4_shared.py"
 
@@ -29,17 +31,17 @@ class TestOverlapAdmissibility(unittest.TestCase):
     def setUpClass(cls):
         cls.m = _load()
 
-    def test_rejects_mismatched_window(self):
+    def _case_test_rejects_mismatched_window(self):
         """17.4 ms vs 0.31 ms（阶段 4 踩过的真实组合）必须被拒。"""
         with self.assertRaises(SystemExit) as cm:
             self.m.assert_window(17.371, 0.312)
         self.assertEqual(cm.exception.code, 2)
 
-    def test_accepts_comparable_window(self):
+    def _case_test_accepts_comparable_window(self):
         r = self.m.assert_window(1.175, 0.323)
         self.assertGreaterEqual(r, 0.2)
 
-    def test_waiver_requires_all_three(self):
+    def _case_test_waiver_requires_all_three(self):
         # 只给一项不够
         for kwargs in ({}, {"waiver_reason": "x"},
                        {"waiver_reason": "x", "noise_argument": "y"}):
@@ -50,13 +52,16 @@ class TestOverlapAdmissibility(unittest.TestCase):
                                  noise_argument="y", cross_check="z")
         self.assertLess(r, 0.2)
 
-    def test_both_scripts_call_the_guard(self):
+    def _case_test_both_scripts_call_the_guard(self):
         """两个重叠脚本都必须真的调用 assert_window，不能只定义不调用。"""
         for name in ("stage3_overlap.py", "stage4_shared.py"):
             src = (CASE.parent / name).read_text(encoding="utf-8")
             calls = src.count("assert_window(") - src.count("def assert_window(")
             self.assertGreaterEqual(calls, 1,
                                     "%s 定义了 assert_window 但没调用——闸门没关" % name)
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

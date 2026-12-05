@@ -96,6 +96,8 @@ def _walk_keys(obj):
 # --------------------------------------------------------------------------- #
 # 一、三轴 gap（advisory）—— 3 条，无需 GPU
 # --------------------------------------------------------------------------- #
+@pytest.mark.env
+@pytest.mark.slow
 def test_gaps_present_and_advisory(model):
     """roofline 产物必须有 gaps 三键 + gap_kind=advisory，且值域合法（None=未知）。"""
     r = model.derive_grouped_gemm(**CALIB)
@@ -130,6 +132,8 @@ def test_gaps_present_and_advisory(model):
     assert ro["gap_kind"] == "advisory"
 
 
+@pytest.mark.env
+@pytest.mark.slow
 def test_no_near_peak_boolean(model):
     """防抄回硬 early-stop：输出里不许出现 near_peak 布尔判据 / 任何 stop 判据。"""
     r = model.derive_grouped_gemm(**CALIB, pmc=PMC_SAMPLE)
@@ -148,6 +152,8 @@ def test_no_near_peak_boolean(model):
     assert r["bound"] in ("compute", "memory", "mixed"), r["bound"]
 
 
+@pytest.mark.env
+@pytest.mark.slow
 def test_gaps_used_only_for_ordering(model):
     """消费方只能拿 gaps 排序：给不给 PMC，binding/layer/actions 必须完全一致。"""
     base = model.derive_grouped_gemm(**CALIB)
@@ -181,6 +187,8 @@ def test_gaps_used_only_for_ordering(model):
 # --------------------------------------------------------------------------- #
 # 二、PMC —— 3 条（真跑，不许 mock；无卡声明式 skip）
 # --------------------------------------------------------------------------- #
+@pytest.mark.env
+@pytest.mark.slow
 def test_pmc_tool_available_or_explicit_unavailable(pmc_tools, monkeypatch):
     """探测本机 PMC 工具；不可用时必须**明确报错**，不许静默返回空。"""
     probe = pmc_tools.probe_pmc_tools()
@@ -222,6 +230,8 @@ def real_pmc(pmc_tools):
     return ev
 
 
+@pytest.mark.env
+@pytest.mark.slow
 @pytest.mark.gpu
 def test_pmc_collects_real_csv(real_pmc):
     """真跑 hipprof --pmc 一次 → CSV 存在、非空、≥100 列、含真实指标列名。"""
@@ -247,6 +257,8 @@ def test_pmc_collects_real_csv(real_pmc):
     assert ev["collector_overhead_s"] > 0
 
 
+@pytest.mark.env
+@pytest.mark.slow
 @pytest.mark.gpu
 def test_pmc_evidence_written(real_pmc):
     """证据必须落到 `<卡>/runs/pmc/<ts>.json`，含 tool 真名 / CSV / 指标 / 采集开销。"""
@@ -269,6 +281,8 @@ def test_pmc_evidence_written(real_pmc):
     assert list((CARD / "runs" / "pmc").glob("*.json")), "runs/pmc 下没有证据 JSON"
 
 
+@pytest.mark.env
+@pytest.mark.slow
 @pytest.mark.gpu
 def test_pmc_evidence_has_source_sha(real_pmc):
     """证据链完整性：profiled_source_sha256 + CSV sha 必须与磁盘上的真实文件对得上。"""
@@ -292,6 +306,8 @@ def test_pmc_evidence_has_source_sha(real_pmc):
 # --------------------------------------------------------------------------- #
 # 三、XCompute —— 2 条（本机 explicit-unavailable，但必须留证据、不许静默）
 # --------------------------------------------------------------------------- #
+@pytest.mark.env
+@pytest.mark.slow
 def test_xcompute_available_or_explicit_unavailable(pmc_tools):
     """探测 XProf/XCompute；不可用必须**明确报不可用**（不是 skip、不是假装）。"""
     probe = pmc_tools.probe_xcompute_tools()
@@ -309,6 +325,8 @@ def test_xcompute_available_or_explicit_unavailable(pmc_tools):
         assert "explicit-unavailable" in str(ei.value)
 
 
+@pytest.mark.env
+@pytest.mark.slow
 def test_xcompute_evidence_written(pmc_tools):
     """可用 → 真跑并落 collected 证据；不可用 → 落 explicit-unavailable 证据（不 skip）。"""
     ev = pmc_tools.collect_xcompute(str(CARD), strict=False)

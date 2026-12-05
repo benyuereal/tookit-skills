@@ -89,6 +89,27 @@ def _load(name):
 
 
 
+def _load_candidates(card):
+    """`candidates.yaml` → candidate dict 列表（P0-B 回归修复）。
+
+    2026-12-06：P0-B 重构后本文件有两处 `_load_candidates(card)` 调用，
+    但该函数只存在于 escalation（且返回 **doc dict**，不是 list）→ 直接
+    `for _c in doc` 会迭代 key，更糟的是本文件从未定义它 → NameError，
+    打断 real-card plan 路径（test_required_actions/test_route_wiring）。
+    这里提供 local wrapper：兼容 doc/list 两种 schema，统一返回 dict 列表。
+    """
+    try:
+        esc = _load("escalation")
+        doc = esc._load_candidates(card) or {}
+        if isinstance(doc, dict):
+            return [c for c in (doc.get("candidates") or []) if isinstance(c, dict)]
+        if isinstance(doc, list):
+            return [c for c in doc if isinstance(c, dict)]
+    except Exception:                                    # noqa: BLE001
+        pass
+    return []
+
+
 def _decisions():
     """判定字符串的唯一解释处（`engine/decisions.py`）。
 
@@ -3722,7 +3743,11 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
             else:
                 _has = [c for c in (pending + proposed)
                         if str(c.get("language") or "").strip().lower() == _need_lang]
-            if not _has:
+            # ★ 2026-12-06 回归修复：已有 pending 分段 HIP 候选（impl-hip-gemm1/2）时
+            #   不走泛化语言分支（它 tag=None，real-card plan 不点名候选），
+            #   直接落到下面的强制 HIP 分支（tag=impl-hip-gemm1）。
+            _seg_pending = _pending_segment_tag(card)
+            if not _has and not _seg_pending:
                 # ★ 语言晋升快速公路（业主 2026-12-05）：HIP 变体/候选/脚手架
                 #   都已经预置好，agent 不需要自己接 ctypes/注册/登记 —— 只填
                 #   kernels/moe_ops.cpp 再按 fast_lane 的两条命令执行即可。
@@ -3819,7 +3844,8 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
                   "**强制 HIP**（硬标准，不是建议：E 条件命中 required_language=hip）。"
                   "当前卡里没有真 HIP 产物（moe_ops.cpp 仍是 TODO 骨架，"
                   "也没有 impl-hip-native 有效记录）—— "
-                  "这轮只接受 HIP 实现，lightop 换库适配器不算 HIP 交付。",
+                  "这轮只接受 HIP 实现，lightop 换库适配器不算 HIP 交付。"
+                  " 本轮点名候选：`%s`（tag 用于 run 对账）。" % _tag,
                   "",
                   upstream=[_rel(cid, "kernels/derive_hip_plan.py"),
                             _rel(cid, "kernels/gen_hip_kernel.py")],

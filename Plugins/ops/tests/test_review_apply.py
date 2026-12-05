@@ -16,6 +16,8 @@ from pathlib import Path
 
 import yaml
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 
 
@@ -80,7 +82,7 @@ class TestReviewApply(unittest.TestCase):
         return self.m.apply_reviews(self.reviews, self.cards, dry_run=dry_run)
 
     # ---- 1. 合法降级 S6 -> S4 ----
-    def test_downgrade_s6_to_s4_succeeds(self):
+    def _case_test_downgrade_s6_to_s4_succeeds(self):
         self.write_card()
         rep = self.apply([_review(action="downgrade", to="S4")])
         self.assertTrue(rep["ok"], rep)
@@ -88,7 +90,7 @@ class TestReviewApply(unittest.TestCase):
         self.assertEqual(card["progress"]["stage"], "S4")
 
     # ---- 2. 提权 S4 -> S7 必须被拒 ----
-    def test_downgrade_s4_to_s7_rejected(self):
+    def _case_test_downgrade_s4_to_s7_rejected(self):
         card = dict(CARD_S6, progress=dict(CARD_S6["progress"], stage="S4"))
         self.write_card(card)
         rep = self.apply([_review(action="downgrade", to="S7")])
@@ -98,7 +100,7 @@ class TestReviewApply(unittest.TestCase):
         self.assertEqual(self.read_card()["progress"]["stage"], "S4",
                          "被拒的行不许改卡")
 
-    def test_downgrade_same_stage_not_escalation(self):
+    def _case_test_downgrade_same_stage_not_escalation(self):
         """S4->S4 是幂等，不是提权，不该被判「人工无提权」。"""
         card = dict(CARD_S6, progress=dict(CARD_S6["progress"], stage="S4"))
         self.write_card(card)
@@ -106,7 +108,7 @@ class TestReviewApply(unittest.TestCase):
         self.assertTrue(rep["ok"], rep)
 
     # ---- 3. 试图清除 gate 失败 -> 拒绝 ----
-    def test_clear_gate_failure_rejected(self):
+    def _case_test_clear_gate_failure_rejected(self):
         self.write_card()
         before = self.read_card()
         for key in ("gates", "gate", "clear_gates", "set_gates",
@@ -122,20 +124,20 @@ class TestReviewApply(unittest.TestCase):
                                  "带 %s 的行不许改卡" % key)
 
     # ---- 4. ack 不改任何字段 ----
-    def test_ack_changes_nothing(self):
+    def _case_test_ack_changes_nothing(self):
         self.write_card()
         before = self.read_card()
         rep = self.apply([_review(action="ack", to=None, reason="认可")])
         self.assertTrue(rep["ok"], rep)
         self.assertEqual(self.read_card(), before, "ack 必须一个字段都不改")
 
-    def test_ack_with_to_rejected(self):
+    def _case_test_ack_with_to_rejected(self):
         self.write_card()
         rep = self.apply([_review(action="ack", to="S4")])
         self.assertFalse(rep["ok"], "ack 带 to 是想顺手改，必须拒")
 
     # ---- 5. suspect 只加标记 ----
-    def test_suspect_only_sets_flag(self):
+    def _case_test_suspect_only_sets_flag(self):
         self.write_card()
         before = self.read_card()
         rep = self.apply([_review(action="suspect", to=None,
@@ -148,21 +150,21 @@ class TestReviewApply(unittest.TestCase):
         self.assertEqual(after["last_verdict"], before["last_verdict"],
                          "suspect 不许动门禁结论")
 
-    def test_suspect_with_to_rejected(self):
+    def _case_test_suspect_with_to_rejected(self):
         self.write_card()
         rep = self.apply([_review(action="suspect", to="S5",
                                   reason="x")])
         self.assertFalse(rep["ok"])
 
     # ---- 6. blocked_by 非法值 -> 拒绝 ----
-    def test_illegal_blocked_by_rejected(self):
+    def _case_test_illegal_blocked_by_rejected(self):
         self.write_card()
         rep = self.apply([_review(action="downgrade", to="blocked",
                                   blocked_by="whatever")])
         self.assertFalse(rep["ok"], "blocked_by 只接受枚举值")
         self.assertEqual(self.read_card()["progress"]["stage"], "S6")
 
-    def test_blocked_by_must_match_validate_enum(self):
+    def _case_test_blocked_by_must_match_validate_enum(self):
         """脚本的 BLOCKED_BY 必须与 validate.py 完全一致。"""
         spec = importlib.util.spec_from_file_location(
             "_val_rb", str(REPO / "Plugins/ops/op-atlas/validate.py"))
@@ -170,7 +172,7 @@ class TestReviewApply(unittest.TestCase):
         spec.loader.exec_module(val)
         self.assertEqual(self.m.BLOCKED_BY, val.BLOCKED_BY)
 
-    def test_valid_blocked_by_applied(self):
+    def _case_test_valid_blocked_by_applied(self):
         self.write_card()
         rep = self.apply([_review(action="downgrade", to="blocked",
                                   blocked_by="no_resources")])
@@ -180,7 +182,7 @@ class TestReviewApply(unittest.TestCase):
         self.assertEqual(p["stage"], "S6", "只设 blocked_by 不该改 stage")
 
     # ---- 7. REVIEWS 旧行不被改写（跑两遍内容不变） ----
-    def test_reviews_file_untouched_across_two_runs(self):
+    def _case_test_reviews_file_untouched_across_two_runs(self):
         self.write_card()
         rows = [_review(action="downgrade", to="S4")]
         self.write_reviews(rows)
@@ -193,14 +195,14 @@ class TestReviewApply(unittest.TestCase):
                          "跑两遍后 REVIEWS 内容必须不变（append-only）")
 
     # ---- 8. 空 / 不存在的 REVIEWS -> 正常退出 ----
-    def test_empty_reviews_ok(self):
+    def _case_test_empty_reviews_ok(self):
         self.reviews.write_text("", encoding="utf-8")
         rep = self.m.apply_reviews(self.reviews, self.cards)
         self.assertTrue(rep["ok"])
         self.assertEqual(self.m.main(["--reviews", str(self.reviews),
                                       "--cards", str(self.cards)]), 0)
 
-    def test_missing_reviews_ok(self):
+    def _case_test_missing_reviews_ok(self):
         rep = self.m.apply_reviews(self.reviews, self.cards)
         self.assertTrue(rep["ok"])
         self.assertEqual(self.m.main(["--reviews", str(self.reviews),
@@ -208,7 +210,7 @@ class TestReviewApply(unittest.TestCase):
         self.assertFalse(self.reviews.exists(), "只读脚本不许凭空创建 REVIEWS")
 
     # ---- 附加：CLI 退出码与路径安全 ----
-    def test_candidate_exit_nonzero_on_escalation(self):
+    def _case_test_candidate_exit_nonzero_on_escalation(self):
         card = dict(CARD_S6, progress=dict(CARD_S6["progress"], stage="S4"))
         self.write_card(card)
         self.write_reviews([_review(action="downgrade", to="S7")])
@@ -216,24 +218,27 @@ class TestReviewApply(unittest.TestCase):
                           "--cards", str(self.cards)])
         self.assertNotEqual(rc, 0, "有拒行时退出码必须非 0")
 
-    def test_dry_run_does_not_write(self):
+    def _case_test_dry_run_does_not_write(self):
         self.write_card()
         before = self.card_path.read_bytes()
         rep = self.apply([_review(action="downgrade", to="S4")], dry_run=True)
         self.assertTrue(rep["ok"])
         self.assertEqual(self.card_path.read_bytes(), before)
 
-    def test_illegal_action_rejected(self):
+    def _case_test_illegal_action_rejected(self):
         self.write_card()
         rep = self.apply([_review(action="escalate", to="S7")])
         self.assertFalse(rep["ok"])
 
-    def test_unknown_action_key_rejected(self):
+    def _case_test_unknown_action_key_rejected(self):
         self.write_card()
         rep = self.apply([_review(action="downgrade", to="S4", magic=1)])
         self.assertFalse(rep["ok"])
         self.assertTrue(any(self.m.NO_ESCALATION in m
                             for _, _, m in rep["rejected"]))
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

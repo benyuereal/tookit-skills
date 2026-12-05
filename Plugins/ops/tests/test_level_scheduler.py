@@ -23,6 +23,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 ENGINE = REPO / "Plugins" / "ops" / "engine"
 
@@ -40,12 +42,12 @@ ns = _load("_ns_levelsched", ENGINE / "nextstep.py")
 
 # ---------------------------------------------------------------- ① 等级序
 
-def test_level_order_low_to_high():
+def _case_test_level_order_low_to_high():
     """P0 最便宜先做，P4 最激进最后。顺序错了整条策略就反了。"""
     assert ns.LEVEL_ORDER == ("P0", "P1", "P2", "P3", "P4")
 
 
-def test_level_of_does_not_guess():
+def _case_test_level_of_does_not_guess():
     """没标层必须返回空串 —— 「不许用推断代替记录」（交接文档 §6 硬约束 1）。"""
     assert ns._level_of({"level": "P0"}) == "P0"
     assert ns._level_of({"level": "p3"}) == "P3", "大小写要归一"
@@ -53,7 +55,7 @@ def test_level_of_does_not_guess():
     assert ns._level_of({"level": "P9"}) == "", "非法值不能当有效层"
 
 
-def test_level_rank_puts_unmarked_last():
+def _case_test_level_rank_puts_unmarked_last():
     """未标层排**最后**（不是最前）：没标层的候选不该抢在 P0 前面。"""
     ranks = [ns._level_rank({"level": lv}) for lv in ns.LEVEL_ORDER]
     assert ranks == [0, 1, 2, 3, 4]
@@ -66,18 +68,18 @@ def _rec(level, decision):
     return {"level": level, "decision": decision}
 
 
-def test_nogain_streak_two_marks_exhausted():
+def _case_test_nogain_streak_two_marks_exhausted():
     """同层连续 2 次 NO_GAIN → 该层走完（业主判据）。"""
     recs = [_rec("P0", "REJECTED_NO_GAIN"), _rec("P0", "REJECTED_NO_GAIN")]
     assert ns._level_nogain_streak(recs, "P0") == 2
     assert ns._level_exhausted(recs, "P0") is True
 
 
-def test_one_nogain_not_exhausted():
+def _case_test_one_nogain_not_exhausted():
     assert ns._level_exhausted([_rec("P0", "REJECTED_NO_GAIN")], "P0") is False
 
 
-def test_inconclusive_breaks_streak():
+def _case_test_inconclusive_breaks_streak():
     """INCONCLUSIVE 是「没测准」不是「试过没用」—— 不能判死该层。
 
     否则一层只试了 2 次没测准就被标记走完，等于用噪声关掉一整层。
@@ -86,7 +88,7 @@ def test_inconclusive_breaks_streak():
     assert ns._level_exhausted(recs, "P0") is False
 
 
-def test_other_levels_do_not_break_streak():
+def _case_test_other_levels_do_not_break_streak():
     """中间夹着别的层的记录，不打断本层连击（各层独立计）。"""
     recs = [_rec("P0", "REJECTED_NO_GAIN"),
             _rec("P2", "ACCEPTED"),
@@ -94,7 +96,7 @@ def test_other_levels_do_not_break_streak():
     assert ns._level_exhausted(recs, "P0") is True
 
 
-def test_missing_level_in_record_is_skipped():
+def _case_test_missing_level_in_record_is_skipped():
     """记录没写 level 就跳过不计 —— 不猜它属于哪层。"""
     recs = [{"decision": "REJECTED_NO_GAIN"}, {"decision": "REJECTED_NO_GAIN"}]
     assert ns._level_exhausted(recs, "P0") is False
@@ -102,14 +104,14 @@ def test_missing_level_in_record_is_skipped():
 
 # ---------------------------------------------------------------- ③ 排序键
 
-def test_sort_key_prefers_low_level():
+def _case_test_sort_key_prefers_low_level():
     cands = [{"id": "p2", "level": "P2", "priority": 1},
              {"id": "p0", "level": "P0", "priority": 99}]
     order = [c["id"] for c in sorted(cands, key=lambda c: ns._candidate_sort_key(c, []))]
     assert order == ["p0", "p2"], "P0 必须排在 P2 前，哪怕 priority 更差"
 
 
-def test_sort_key_pushes_exhausted_level_last():
+def _case_test_sort_key_pushes_exhausted_level_last():
     """P0 走完后，P0 候选要排到最后，让引擎自然抬层。"""
     cands = [{"id": "p0", "level": "P0"}, {"id": "p1", "level": "P1"}]
     recs = [_rec("P0", "REJECTED_NO_GAIN"), _rec("P0", "REJECTED_NO_GAIN")]
@@ -117,7 +119,7 @@ def test_sort_key_pushes_exhausted_level_last():
     assert order == ["p1", "p0"]
 
 
-def test_sort_key_priority_within_same_level():
+def _case_test_sort_key_priority_within_same_level():
     cands = [{"id": "b", "level": "P1", "priority": 5},
              {"id": "a", "level": "P1", "priority": 1}]
     order = [c["id"] for c in sorted(cands, key=lambda c: ns._candidate_sort_key(c, []))]
@@ -126,7 +128,7 @@ def test_sort_key_priority_within_same_level():
 
 # ---------------------------------------------------------------- ④ 跳级说明
 
-def test_skip_note_when_lower_level_untried():
+def _case_test_skip_note_when_lower_level_untried():
     """选了 P2 而池里有 P0 → why 必须写明「跳过 P0」。"""
     p2 = {"id": "c2", "level": "P2"}
     p0 = {"id": "c0", "level": "P0"}
@@ -134,7 +136,7 @@ def test_skip_note_when_lower_level_untried():
     assert "跳过 P0" in note, note
 
 
-def test_skip_note_mentions_exhausted_reason():
+def _case_test_skip_note_mentions_exhausted_reason():
     p2 = {"id": "c2", "level": "P2"}
     p0 = {"id": "c0", "level": "P0"}
     recs = [_rec("P0", "REJECTED_NO_GAIN"), _rec("P0", "REJECTED_NO_GAIN")]
@@ -142,7 +144,7 @@ def test_skip_note_mentions_exhausted_reason():
     assert "跳过 P0" in note and "NO_GAIN" in note, note
 
 
-def test_no_skip_note_when_already_lowest():
+def _case_test_no_skip_note_when_already_lowest():
     p0 = {"id": "c0", "level": "P0"}
     assert ns._skip_level_note([p0], p0, [], all_cands=[p0]) == ""
 
@@ -273,3 +275,22 @@ def test_exhausted_p0_moves_to_next_level(tmp_path):
     # P0 已实现（variant 在适配器里没有，但 P2 的 v1 可跑）→ 应该转到 ab_test 或至少不选 P0
     assert str(det.get("tag")) != "p0-aiter", (
         "P0 已连续 2 次 NO_GAIN，不该继续推它：%r" % p)
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_level_order_low_to_high", _case_test_level_order_low_to_high),
+        ("test_level_of_does_not_guess", _case_test_level_of_does_not_guess),
+        ("test_level_rank_puts_unmarked_last", _case_test_level_rank_puts_unmarked_last),
+        ("test_nogain_streak_two_marks_exhausted", _case_test_nogain_streak_two_marks_exhausted),
+        ("test_one_nogain_not_exhausted", _case_test_one_nogain_not_exhausted),
+        ("test_inconclusive_breaks_streak", _case_test_inconclusive_breaks_streak),
+        ("test_other_levels_do_not_break_streak", _case_test_other_levels_do_not_break_streak),
+        ("test_missing_level_in_record_is_skipped", _case_test_missing_level_in_record_is_skipped),
+        ("test_sort_key_prefers_low_level", _case_test_sort_key_prefers_low_level),
+        ("test_sort_key_pushes_exhausted_level_last", _case_test_sort_key_pushes_exhausted_level_last),
+        ("test_sort_key_priority_within_same_level", _case_test_sort_key_priority_within_same_level),
+        ("test_skip_note_when_lower_level_untried", _case_test_skip_note_when_lower_level_untried),
+        ("test_skip_note_mentions_exhausted_reason", _case_test_skip_note_mentions_exhausted_reason),
+        ("test_no_skip_note_when_already_lowest", _case_test_no_skip_note_when_already_lowest),
+    ])

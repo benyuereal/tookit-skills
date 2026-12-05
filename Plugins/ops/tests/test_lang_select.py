@@ -15,6 +15,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 SCRIPT = REPO / "scripts" / "lang_select.py"
 
@@ -42,7 +44,7 @@ class TestScenarioRouting:
     「什么时候该考虑 HIP」**，agent 按习惯从 Triton 起手。
     """
 
-    def test_memory_large_gap_prefers_hip(self):
+    def _case_test_memory_large_gap_prefers_hip(self):
         """**核心**：访存受限 + 差距大 ⇒ 必须建议先评估 HIP。"""
         roof = {"bound": "memory", "t_floor_us": 116.4, "t_actual_us": 140.0,
                 "remaining": 0.203}
@@ -51,7 +53,7 @@ class TestScenarioRouting:
         assert r["langs"][0] == "hip", r
         assert "HIP" in r["action"], r
 
-    def test_near_ceiling_does_not_recommend_hip(self):
+    def _case_test_near_ceiling_does_not_recommend_hip(self):
         """**反向**：已接近上限时不该建议 HIP —— 迭代成本不值。
 
         空间 <10% 还要付 HIP 的迭代成本，是把「能优化」当「值得优化」。
@@ -62,7 +64,7 @@ class TestScenarioRouting:
         assert r["rule"] == "memory-bound-near-ceiling", r
         assert "hip" not in r["langs"], r
 
-    def test_launch_bound_beats_everything(self):
+    def _case_test_launch_bound_beats_everything(self):
         """**反向**：launch 占比 >30% 时，换语言无效 —— 该做融合。"""
         roof = {"bound": "memory", "t_floor_us": 100.0, "t_actual_us": 200.0,
                 "remaining": 1.0, "launch_us": 70.0}
@@ -70,7 +72,7 @@ class TestScenarioRouting:
         assert r["rule"] == "launch-bound", r
         assert r["langs"] == [], "launch 受限时不该推荐任何语言"
 
-    def test_compute_near_ceiling_uses_library(self):
+    def _case_test_compute_near_ceiling_uses_library(self):
         """反向：算力受限且接近上限 ⇒ 库实现已够，别手写。"""
         roof = {"bound": "compute", "t_floor_us": 200.0, "t_actual_us": 210.0,
                 "remaining": 0.05}
@@ -78,11 +80,11 @@ class TestScenarioRouting:
         assert r["rule"] == "compute-bound-near-ceiling", r
         assert r["langs"] == ["triton"], r
 
-    def test_no_roofline_does_not_guess(self):
+    def _case_test_no_roofline_does_not_guess(self):
         """**反向**：没有 roofline 就明说不猜，不许默认给 Triton。"""
         assert L.route_scenario(None, "memory") is None
 
-    def test_rules_are_loaded_from_yaml_not_hardcoded(self):
+    def _case_test_rules_are_loaded_from_yaml_not_hardcoded(self):
         """规则必须来自 yaml（单一真源），不是代码里的 if 链。
 
         反向意义：如果哪天有人在 _rule_hit 里加了一条 yaml 里没有的规则，
@@ -94,3 +96,6 @@ class TestScenarioRouting:
         for rid in ("launch-bound", "memory-bound-large-gap",
                     "memory-bound-near-ceiling", "compute-bound-near-ceiling"):
             assert rid in ids, "yaml 里缺规则 %s" % rid
+
+    def test_cases_matrix(self):
+        run_class_cases(self)

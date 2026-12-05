@@ -21,6 +21,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 LOOP = REPO / "Plugins" / "ops" / "engine" / "loop.py"
 
@@ -43,7 +45,7 @@ def _d(*cands):
     return {c["id"]: c for c in cands}
 
 
-def test_p0_swap_library_exempt():
+def _case_test_p0_swap_library_exempt():
     declared = _d({"id": "p0-swap-aiter-ck-moe", "level": "P0",
                    "direction": "swap-library", "library": "aiter-ck-moe",
                    "action_class": "route-eval"})
@@ -52,28 +54,38 @@ def test_p0_swap_library_exempt():
     assert offenders == [] and undeclared == [], (offenders, undeclared)
 
 
-def test_p0_with_library_exempt_even_without_swap_direction():
+def _case_test_p0_with_library_exempt_even_without_swap_direction():
     declared = _d({"id": "p0-lib", "level": "P0", "direction": "tier",
                    "library": "hipblaslt", "action_class": "route-eval"})
     offenders, undeclared = L._ceiling_action_problems(declared, ["p0-lib"], ALLOWED)
     assert offenders == [] and undeclared == []
 
 
-def test_non_p0_bad_action_class_still_offends():
+def _case_test_non_p0_bad_action_class_still_offends():
     declared = _d({"id": "p2-occ", "level": "P2", "direction": "occupancy",
                    "action_class": "route-eval"})
     offenders, undeclared = L._ceiling_action_problems(declared, ["p2-occ"], ALLOWED)
     assert offenders == [("p2-occ", "route-eval")], offenders
 
 
-def test_non_p0_missing_action_class_still_rejected():
+def _case_test_non_p0_missing_action_class_still_rejected():
     declared = _d({"id": "p2-occ", "level": "P2", "direction": "occupancy"})
     offenders, undeclared = L._ceiling_action_problems(declared, ["p2-occ"], ALLOWED)
     assert offenders == [] and undeclared == ["p2-occ"], undeclared
 
 
-def test_calibration_still_exempt():
+def _case_test_calibration_still_exempt():
     declared = _d({"id": "impl-hip", "level": "P2", "purpose": "calibration"})
     offenders, undeclared = L._ceiling_action_problems(
         declared, ["impl-hip"], ALLOWED)
     assert offenders == [] and undeclared == []
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_p0_swap_library_exempt", _case_test_p0_swap_library_exempt),
+        ("test_p0_with_library_exempt_even_without_swap_direction", _case_test_p0_with_library_exempt_even_without_swap_direction),
+        ("test_non_p0_bad_action_class_still_offends", _case_test_non_p0_bad_action_class_still_offends),
+        ("test_non_p0_missing_action_class_still_rejected", _case_test_non_p0_missing_action_class_still_rejected),
+        ("test_calibration_still_exempt", _case_test_calibration_still_exempt),
+    ])
