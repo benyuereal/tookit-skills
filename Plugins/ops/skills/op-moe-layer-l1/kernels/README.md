@@ -64,3 +64,13 @@ waves_per_eu 压不动 VGPR），结构收益（90 → 133.7 TF）只能来自 H
 - `kernels/moe_ops.cpp`：**编译通过的模板**（签名/构建/加载链路齐全，kernel 逻辑待填）；
   参数按上一步推导结果取，而不是照抄某个「优化好的实现」。
 - 现实里没有现成答案：流程 = 公式推导参数 → 模板实现 → 编译 → `run` 实测 → 判定/归因。
+
+### 生成框架（公式 → 代码，业主批准）
+
+    # 1) 推导参数（VGPR 预算 / 可行 tile / 占用率上限）
+    python3 -I kernels/derive_hip_plan.py --card . --json > runs/hip-plan/plan.json
+    # 2) 生成框架（compute 段 TODO，非优化答案）
+    python3 -I kernels/gen_hip_kernel.py --card . --out kernels/gen/moe_ops_gen.cpp
+    # 3) 编译（可加载、可迭代）
+    SRC=kernels/gen/moe_ops_gen.cpp OUT=kernels/gen/libmoe_gen.so bash kernels/build.sh
+    # 4) 填 compute（MMA/LDS swizzle/流水）后真臂跑：run impl-hip-native

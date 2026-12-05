@@ -81,8 +81,10 @@ def test_discipline_no_baked_answer(tmp_path):
     assert "不预置答案" in readme
     doc = yaml.safe_load((CARD / "candidates.yaml").read_text(encoding="utf-8"))
     hip = [c for c in doc["candidates"] if str(c.get("id")) == "impl-hip-native"][0]
-    assert "derive_hip_plan" in str(hip.get("means") or ""), hip.get("means")
-    assert "参数不预置" in str(hip.get("means") or ""), hip.get("means")
+    means = str(hip.get("means") or "")
+    assert "derive_hip_plan" in means, means
+    # 具体参数可以有（业主：这类先验可以），但必须标明是「公式推导」来的
+    assert "公式推导" in means, means
 
 
 if __name__ == "__main__":

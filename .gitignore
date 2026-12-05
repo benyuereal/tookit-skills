@@ -73,3 +73,5 @@ Plugins/ops/skills/zz-*
 *.bak-persist-*
 # HIP 构建产物（脚手架 build.sh 生成）
 Plugins/ops/skills/*/kernels/*.so
+# HIP 公式生成物（gen_hip_kernel.py 产物）
+Plugins/ops/skills/*/kernels/gen/
