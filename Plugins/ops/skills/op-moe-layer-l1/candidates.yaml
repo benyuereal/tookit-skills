@@ -37,7 +37,7 @@ directions:
   level: P3
   status: open
   refutes: 0
-  statement: 用 HIP 原生 kernel **只替换冠军链里的某一段**（gemm1/gemm2），其余段保持 Triton/已有 HIP；按 kernel_trace 占比优先 gemm1（~42.6%）。与整层重写（native-kernel，已封）区分。
+  statement: 用 HIP 原生 kernel **只替换冠军链里的某一段**（gemm1/gemm2），其余段保持 Triton/已有 HIP；按 kernel_trace 占比优先 gemm1（~42.6%）。attempt-52 的两条 REJECTED（1.53x/1.57x）对应的是整层/结构走偏实现（reason 自述 dense-N×/多趟 HBM），**不是 async-copy 分段版**——该方法已由 refuted 机制条目覆盖，不封方向。
 - id: native-kernel
   statement: HIP 原生 kernel 重写：参数（VGPR 预算/tile/warps）由 kernels/derive_hip_plan.py 从硬件公式与实测数据推导，agent 按模板实现；不预置优化答案
   class: residency
@@ -552,7 +552,8 @@ candidates:
 - id: p1-fusion-boundary
   level: P1
   direction: fusion-boundary
-  status: pending
+  status: deferred
+  deferred_note: "暂缓：当前优先 impl-hip-gemm1 分段（PMC 靶向 gemm1 LDS 延迟）；fusion-boundary 待 gemm1 段有结果后再做"
   priority: 10
   change_scope: memory-path
   means: 融合是否真的减少了 HBM 往返（同时警惕把并行 kernel 串成依赖链）
@@ -725,3 +726,9 @@ refuted:
   true: 2026-12-05
   mechanism: "global→LDS 必须用 async copy（global_load_lds/buffer_load…lds）直写 LDS 做双缓冲；VGPR 暂存会涨寄存器、把驻留打到 1 CTA/CU，即使流水写好也慢。判据：先测 residency 与 VGPR 是否符合 2 CTA/CU/≤64，再谈优化。"
   pmc_evidence: "attempt-52 cost_account + kernel 实测：gemm1 HIP 160µs(8w)/176µs(16w) vs Triton 99µs；66 VGPR→1 CTA/CU"
+- id: gemm1-hip-mixed-structural
+  kind: mechanism
+  reason: "attempt-52 第二次尝试（据 reason：整层换库/dense-N×/多趟 HBM）整层 0.2405/0.4093ms vs 0.1572/0.2606（1.53x/1.57x）→ REJECTED_NO_GAIN；与 async-copy 分段版无关。"
+  true: 2026-12-05
+  mechanism: "分段方向必须保持\"只替换 gemm1 单段 + 冠军链其余段\"；一旦退回整层/dense/多趟 HBM，数值必然落在 1.5x 外，不能用来判断分段方向成立与否。判据：run 前检查实现 diff 只动 kernels/moe_gemm1*，整层入口与其它段不变。"
+  pmc_evidence: "attempt-52 records 09:32:24：0.2405/0.4093 vs 0.1572/0.2606（1.53x/1.57x）；同轮首版 VGPR 暂存 gemm1 段 160µs vs Triton 99µs"
