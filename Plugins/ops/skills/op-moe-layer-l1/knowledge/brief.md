@@ -3,8 +3,8 @@
 <!-- auto:begin faststart -->
 ## ⚡ 本轮第一件事（自动生成：照做，不要先通读其它文档）
 
-- 任务类型：`implement` · tag=`impl-hip-gemm1`
-- 为什么：候选 'impl-hip-gemm1' 已登记但变体 'impl-hip-gemm1' 不可用 —— 这是唯一必须你来做的步骤：把它实现出来并登记进 _common.VARIANTS，之后 loop.py 接管度量与判定
+- 任务类型：`implement` · tag=`impl-hip-gemm1-lds`
+- 为什么：候选 'impl-hip-gemm1-lds' 已登记但变体 'impl-hip-gemm1-lds' 不可用 —— 这是唯一必须你来做的步骤：把它实现出来并登记进 _common.VARIANTS，之后 loop.py 接管度量与判定
 
 **硬约束**：最低可做层 `P0`；要求语言 `hip`
 
@@ -16,12 +16,10 @@
 
 **实现边界**：只允许**分段替换**冠军链（combine HIP 已有 → gemm1/gemm2）；**禁止整层重写成 dense-8×/rocBLAS 版**（8 倍算力，attempt-46 实测 7.1× 慢），也禁止用默认库 GEMM 顶替现有 Triton 段。
 
-
 **速查卡**：`kernels/QUICKSTART.md`（三步命令+契约+禁止项，先看这页，再决定要不要读别的）
 
 **不许**：① 重跑已测过的基线（账本里有）；② 用 lightop 换库/基线复测代替 HIP；③ 通读 docs/judgment / 引擎源码（本简报已汇总）；④ 自己写 /tmp 脚本代替引擎工具；⑤ 用 `2>/dev/null` 吞错误。
 <!-- auto:end faststart -->
-
 ## 怎么改（人工维护 —— brief.py 不会重写这一段）
 
 **gemm1 怎么起步（先推导，别照抄）**：
@@ -47,28 +45,33 @@
 > 写在里面会被静默删掉（实测 attempt-55 的 persist 删过整段）。
 > 人工区由 sha256 保护，脚本一个字都不动。
 <!-- auto:begin summary -->
-- **当前最强（event_batched 口径）**：pub-2048 **0.1574 ms**（`impl-kpack`，比 base 快 3.7%）— runs/loop/20261204.jsonl:65
-- 参考（旧口径 event_isolated，**不可混比**）：0.1824 ms（impl-a）— knowledge/best_known.json:10
-- pub-4096 未测（账本里没有 pub-4096 的可采纳记录）
-- 账本 307 条 / 85 轮（重跑 222）· 最近 2026-12-05T07:12:42 p3-vmem-vector-width DIRECTION_REFUTED — runs/loop/20261205.jsonl:20
+- **当前最强（event_batched 口径）**：pub-2048 **0.1570 ms**（`impl-kpack`，比 base 快 15.6%）— runs/loop/20261205.jsonl:37
+- 参考（旧口径 event_isolated，**不可混比**）：0.1571 ms（impl-kpack）— knowledge/best_known.json:10
+- pub-4096 **0.2607 ms** — knowledge/best_known.json:27
+- 账本 364 条 / 105 轮（重跑 259）· 最近 2026-12-05T12:57:18 impl-hip-gemm1-lds REJECTED_NO_GAIN — runs/loop/20261205.jsonl:69
 - 分析层记录 binding=occupancy bound=mixed layer=implementation；实测 95.80 µs vs 地板 95.44 µs（**分析输出，非定论**）— roofline.json:7,56,55
 - ⚠️ **分析数据可能不准（自己核对，别直接采信）**：① `layer_why`/`task.md` 的 LDS 叙述与 `roofline.json` 的 `pmc_crosscheck` **不一致**（模型 64 KB vs PMC 实测 32 KB）；② 里面还有 `residency_by_lds` / `residency_by_vgpr` / `likely_limiter` 几个实测数。**先把两边对一遍再定方向** — roofline.json:pmc_crosscheck
-- 候选 16 条 / 默认 base lightop-1000-128 / 口径 event_batched — candidates.yaml:9,137
-- 变体 12 个：impl-kpack impl-hip impl-fastmath impl-q ref-heavy impl-a lightop-1000-128 lightop-577-64 lightop-568-32 lightop-500-16 lightop-persist fused-gate — _common.py:38
+- **PMC 读数**（`runs/pmc/20261205T223325.json` @ 20261205T223325，kernel `_gemm1_swiglu`×13）：LDS 32KB · VGPR 80 · grd 163840 / wgr 512 · 每条 LDS 均等 4.55 周期 · bank conflict 12% —— 原值，判定自己做
+- **PMC 对照**（最近 3 份，归因消融用；✗=已过期需重采）：20261205T223325 `_gemm1_swiglu` ✓ ｜ 20261205T222504 `_gemm1_swiglu` ✓ ｜ 20261205T204521 `_gemm1_swiglu` ✓
+- **ISA 直方图**（`runs/isa/gemm1_swiglu.ISA`，⚠️ 已过期：ISA 早于被测源码（gemm1_swiglu.ISA 之后 kernel 又改）：mfma 0 · lds_read 38 · lds_write 18 · global_load 0 · valu 587 —— 原文 800 行不进上下文，按需自己读
+- **kernel_trace 读数**（`runs/kernel-trace/trace.json` @ 2026-12-03T22:47:47+08:00）：总 1483.5 µs，_gemm1_swiglu.kd 42.5% / _gemm2.kd 25.1% / 'lambda' 19.3% —— 占比是读数
+- **推导区间**（`runs/hip-plan/20261205T202036.json`，公式推导**非实测**）：可行 tile 10 组，首组 BM64/BN64/warps4；residency×2 理想 47.9 µs（2.0x）
+- 候选 22 条 / 默认 base lightop-1000-128 / 口径 event_batched — candidates.yaml:9,163
+- 变体 14 个：impl-kpack lightop-moe-chain impl-hip-native impl-hip impl-fastmath impl-q ref-heavy impl-a lightop-1000-128 lightop-577-64 lightop-568-32 lightop-500-16 lightop-persist fused-gate — _common.py:38
 <!-- auto:end summary -->
 
 <!-- auto:begin reusable -->
 | 变体 | 耗时（当前口径） | 相对基线 | 怎么用 |
 |---|---|---|---|
-| `impl-kpack` | 0.1571 ms | -3.9% | `loop.py run impl-kpack --bench-std results/bench_std.json` |
-| `impl-hip` | 0.1627 ms | -0.4% | `loop.py run impl-hip --bench-std results/bench_std.json` |
-| `impl-q` | 0.1763 ms | +7.9% | ❌无候选 |
+| `impl-kpack` | 0.1570 ms | -15.6% | `loop.py run impl-kpack --bench-std results/bench_std.json` |
+| `impl-hip` | 0.1627 ms | -12.5% | `loop.py run impl-hip --bench-std results/bench_std.json` |
+| `impl-q` | 0.1763 ms | -5.2% | ❌无候选 |
 
 - **已注册**：`_common.py::VARIANTS` 里有、队列里也有候选（`impl-kpack`），**不用改 `_common.py`**
 - ⚠️ 上表另有 `impl-q` 无候选：**这些不能直接 run**（原因见上）
 - 源码：`baselines/impl-kpack.py`（入口 `moe_layer`）
-- ⚠️ **`impl-kpack` 是起点，不是终点**：你的任务是**超越它** —— pub-2048 < 0.1824、pub-4096 < 0.288（`must_beat` 硬判，见 `tasks/moe-layer-l1-opt/definition.json`）。直接交它的数字 = `no_progress`，不算完成。
-- 上一轮：`p3-vmem-vector-width` ? → **DIRECTION_REFUTED**，cand - ms — runs/loop/20261205.jsonl:20
+- ⚠️ **`impl-kpack` 是起点，不是终点**：目标是**超越它** —— pub-2048 < 0.15712、pub-4096 < 0.26072（**从 best_known 推算，非任务硬阈值**；task 里没写 `must_beat`）。直接交它的数字不算完成。
+- 上一轮：`impl-hip-gemm1` pub-4096 → **INCONCLUSIVE**，cand 1.8877 ms — runs/loop/20261205.jsonl:60
 <!-- auto:end reusable -->
 
 ## 这张卡是什么（**人工维护**）
@@ -99,9 +102,9 @@ MoE 整层前向（E=8, topk=2, H=1024, I=512）：`x[M,1024] / gate_w[8,1024] /
 <!-- auto:end tried -->
 
 <!-- auto:begin rounds -->
-- 2026-12-05T07:07:44 `p3-cross-lane-fold` ? → **DIRECTION_REFUTED**，cand - ms（口径未记）— runs/loop/20261205.jsonl:18
-- 2026-12-05T07:10:31 `p3-prefetch-depth-isa` ? → **DIRECTION_REFUTED**，cand - ms（口径未记）— runs/loop/20261205.jsonl:19
-- 2026-12-05T07:12:42 `p3-vmem-vector-width` ? → **DIRECTION_REFUTED**，cand - ms（口径未记）— runs/loop/20261205.jsonl:20
+- 2026-12-05T11:28:56 `impl-hip-gemm1-lds` pub-2048 → **INCONCLUSIVE**，cand 0.9335 ms，+78.8% vs base 0.5220 ms（event_batched）— runs/loop/20261205.jsonl:57
+- 2026-12-05T11:29:11 `impl-hip-gemm1-lds` pub-4096 → **REJECTED_NO_GAIN**，cand 0.8432 ms，+222.1% vs base 0.2618 ms（event_batched）— runs/loop/20261205.jsonl:58
+- 2026-12-05T11:10:44 `impl-hip-gemm1` pub-4096 → **INCONCLUSIVE**，cand 1.8877 ms，+601.6% vs base 0.2690 ms（event_batched）— runs/loop/20261205.jsonl:60
 <!-- auto:end rounds -->
 
 ## 怎么改（**人工维护**）

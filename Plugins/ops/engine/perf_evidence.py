@@ -1,0 +1,427 @@
+# -*- coding: utf-8 -*-
+"""性能证据门：没有 PMC / ISA 就没有优化依据（2026-12-05 业主定调）。
+
+## 为什么是硬门，不是流程规范
+之前把「先调 MCP」归到流程规范、决定不拦，这是错的。缺证据不是流程问题，是**判定无据**：
+不知道每条 LDS 等几个周期、不知道驻留被谁卡住、不知道内层循环用了哪些指令，
+所谓「优化」就是猜。它和脏分母同级 —— 判据不成立时不该产出结论。
+
+## 判据是「证据新不新鲜」，不是「调没调过」
+按调用次数判会逼出假合规：agent 空跑一次 `pmc_counters` 拿到没人看的数据就算过门。
+所以这里只看**产物**：
+  * 产物在；
+  * 产物描述的源码没变（指纹一致，或产物比被测源码新）。
+两条都满足 ⇒ 免采集，直接放行。源码一改 ⇒ 过期 ⇒ 必须重采。
+
+## 不限制主动采集
+门只要求「至少有一份**有效**证据」。归因消融需要多份对照（同一 kernel 不同实现、
+或同一实现不同阶段），所以卡里有几份都行，多多益善 —— 门不会因为「已经有了一份」
+就拦你再采第二份。
+
+## 按 direction 要证据，不按 stage
+stage（analyze / implement / ab_test…）和「需要什么数据」不对应；同一 stage 下
+不同方向需要的数据完全不同。所以表建在 direction 上（candidates.yaml 里已有 24 个）。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import time
+from pathlib import Path
+
+#: direction → 必需证据种类（"pmc" / "isa" / "trace"）
+#: 只列**优化方向**。baseline / swap-library 这类不是「改实现」的方向不要求，
+#: 否则第一轮就会被门卡死，连基线都测不出来。
+DIRECTION_EVIDENCE = {
+    # 手写 / 改 kernel：资源约束和指令级都得看
+    "native-kernel": ("pmc", "isa"),
+    "native-kernel-segment": ("pmc", "isa"),
+    # 指令级才看得出的方向
+    "lds-read-form": ("isa",),
+    "prefetch-depth-isa": ("isa",),
+    "prefetch-depth": ("isa",),
+    "cross-lane-fold": ("isa",),
+    "mls-path": ("isa",),
+    "vmem-vector-width": ("isa",),
+    "gather-path": ("isa",),
+    "layout-pack": ("isa",),
+    "table-miss": ("isa",),
+    # 资源 / 驻留 / 等待类：PMC 说话
+    "occupancy": ("pmc",),
+    "barrier-width": ("pmc",),
+    "structure-residency": ("pmc",),
+    "slc-policy": ("pmc",),
+    "epilogue-expansion": ("pmc",),
+    "precision-drop": ("pmc",),
+    # 切分 / 尾块：既要时间分布也要看 kernel 边界
+    "split-k": ("pmc", "trace"),
+    "grid-tail": ("pmc", "trace"),
+    # 融合边界：先看时间落在哪几个 kernel 上
+    "fusion-boundary": ("trace",),
+}
+
+#: 被测源码（决定证据作不作数）。刻意非递归：`kernels/reference/` 是参考资料，不参与编译。
+_SOURCE_GLOBS = ("kernels/*.hip", "kernels/*.cpp", "kernels/*.cu", "kernels/*.cc",
+                 "kernels/*.c", "kernels/*.h", "kernels/*.hpp",
+                 "baselines/impl*.py", "baselines/kernels*.py",
+                 "scripts/pmc_kernel_driver.py")
+
+#: 各证据种类的采集方式（写进拒绝信息，agent 不需要猜）
+COLLECT_HINT = {
+    "pmc": ("调用 MCP 工具 `pmc_counters`（真执行，会落盘 "
+            "`runs/pmc/<ts>.json`，含 geometry / metrics / profiled_source_sha256）"),
+    "isa": ("调用 MCP 工具 `isa_probe`（真执行，会落盘 `runs/isa/<kernel>.ISA`）"),
+    "trace": ("调用 MCP 工具 `kernel_trace`（真执行，会落盘 "
+              "`runs/kernel-trace/trace.json`，含每个 dispatch 的 dur_ns）"),
+}
+
+#: ISA 直方图关注的指令族（49KB 原文不能整份进上下文，只摘计数）
+_ISA_FAMILIES = (
+    ("mfma", r"\bv_mfma"),
+    ("lds_read", r"\bds_read"),
+    ("lds_write", r"\bds_write"),
+    ("global_load", r"\bglobal_load"),
+    ("global_store", r"\bglobal_store"),
+    ("buffer_load", r"\bbuffer_load"),
+    ("buffer_store", r"\bbuffer_store"),
+    ("barrier", r"\bs_barrier"),
+    ("branch", r"\bs_c?branch"),
+    ("valu", r"^\s*v_(?!mfma)"),
+    ("salu", r"^\s*s_(?!c?branch|barrier)"),
+)
+
+
+def _source_files(card: Path):
+    out, seen = [], set()
+    for pat in _SOURCE_GLOBS:
+        for p in Path(card).glob(pat):
+            try:
+                if not p.is_file():
+                    continue
+                key = p.resolve()
+            except OSError:
+                continue
+            if key in seen:
+                continue
+            seen.add(key)
+            out.append(p)
+    return out
+
+
+def _sha(path: Path):
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def newest_source_mtime(card: Path) -> float:
+    ms = []
+    for p in _source_files(card):
+        try:
+            ms.append(p.stat().st_mtime)
+        except OSError:
+            continue
+    return max(ms) if ms else 0.0
+
+
+def _load(path: Path):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError):
+        return None
+
+
+def _newest(paths):
+    paths = [p for p in paths if p.is_file()]
+    if not paths:
+        return None
+    try:
+        return max(paths, key=lambda p: p.stat().st_mtime)
+    except OSError:
+        return None
+
+
+
+def _resolve(card: Path, rel: str, absolute: str = ""):
+    """把记录里的 `rel` 解析成真实路径。
+
+    真卡实测（2026-12-05）：PMC 记录的 `profiled_files[].rel` 有两种口径 ——
+    `kernels/moe_ops.cpp`（相对**卡**）和 `Plugins/ops/skills/op-moe-layer-l1/kernels/moe_ops.cpp`
+    （相对**仓库根**），外加 `scripts/pmc_kernel_driver.py`（相对仓库根）。
+    只按卡目录拼会把后两种判成「读不到」⇒ 指纹永远对不上 ⇒ 门把**新鲜的** PMC 判成过期，
+    逼 agent 重采一遍。这个坑很贵：多采一次 PMC 要 18 秒采集开销 + 整轮预算。
+    """
+    card = Path(card)
+    cands = [card / rel]
+    try:
+        cands.append(card.parents[3] / rel)          # 卡在 Plugins/ops/skills/<卡>
+    except IndexError:
+        pass
+    cands.append(Path(rel))
+    if absolute:
+        cands.append(Path(absolute))
+    for c in cands:
+        try:
+            if c.is_file():
+                return c
+        except OSError:
+            continue
+    return None
+
+
+def _pmc_freshness(card: Path, rec: Path):
+    """(是否新鲜, 说明)。优先用记录自带的 profiled_files 逐个重算，mtime 兜底。"""
+    d = _load(rec)
+    if not isinstance(d, dict):
+        return False, "记录读不出来（%s 不是合法 JSON）" % rec.name
+    files = d.get("profiled_files")
+    if isinstance(files, list) and files:
+        bad = []
+        for f in files:
+            if not isinstance(f, dict):
+                continue
+            rel = f.get("rel") or f.get("path")
+            want = f.get("sha256")
+            if not rel or not want:
+                continue
+            p = _resolve(card, rel, str(f.get("path") or ""))
+            got = _sha(p) if p is not None else None
+            if got is None:
+                bad.append("%s（读不到）" % rel)
+            elif got != want:
+                bad.append("%s（已改）" % rel)
+        if bad:
+            return False, "记录里的源码指纹对不上：%s" % "、".join(bad[:4])
+        return True, "指纹一致（%d 个文件）" % len(files)
+    # 老记录没有 profiled_files：只能比 mtime
+    try:
+        rec_m = rec.stat().st_mtime
+    except OSError:
+        return False, "记录 mtime 读不到"
+    src_m = newest_source_mtime(card)
+    if src_m > rec_m + 1.0:
+        return False, "记录早于被测源码（记录 %s 之后 kernel 又改过）" % rec.name
+    return True, "记录比被测源码新（老记录无指纹，按 mtime 判）"
+
+
+def pmc_status(card: Path):
+    """最新一份 PMC 记录是否有效。返回 dict(ok, why, record, ts, n_records)。"""
+    card = Path(card)
+    d = card / "runs" / "pmc"
+    recs = sorted(d.glob("*.json")) if d.is_dir() else []
+    rec = _newest(recs)
+    if rec is None:
+        return {"ok": False, "why": "卡里没有任何 PMC 记录（runs/pmc/ 空）",
+                "record": None, "ts": "", "n_records": 0}
+    fresh, why = _pmc_freshness(card, rec)
+    data = _load(rec) or {}
+    return {"ok": fresh, "why": why, "record": str(rec.relative_to(card)),
+            "ts": str(data.get("ts") or ""), "n_records": len(recs)}
+
+
+def isa_status(card: Path):
+    """最新一份 ISA 是否有效。
+
+    ISA 产物是裸汇编（`runs/isa/<kernel>.ISA`，实测 49KB），**没有配套 JSON 记录**，
+    没有 `profiled_source_sha256`。所以「代码没变可免采集」这条只能靠 mtime：
+    .ISA 比被测源码新 ⇒ 认；源码在它之后改过 ⇒ 过期重采。
+    （给 isa_probe 补一条带源码 hash 的 sidecar 是更稳的做法，见 TODO。）
+    """
+    card = Path(card)
+    d = card / "runs" / "isa"
+    files = sorted(d.glob("*.ISA")) if d.is_dir() else []
+    rec = _newest(files)
+    if rec is None:
+        return {"ok": False, "why": "卡里没有任何 ISA 产物（runs/isa/ 空）",
+                "record": None, "n_records": 0}
+    side = _isa_sidecar_for(card, rec)
+    data = _load(side) if side is not None else None
+    if isinstance(data, dict) and isinstance(data.get("files"), list) and data["files"]:
+        bad = []
+        for f in data["files"]:
+            if not isinstance(f, dict):
+                continue
+            rel, want = f.get("rel"), f.get("sha256")
+            if not rel or not want:
+                continue
+            p = _resolve(card, rel, str(f.get("path") or ""))
+            got = _sha(p) if p is not None else None
+            if got != want:
+                bad.append(rel)
+        if bad:
+            return {"ok": False, "record": str(rec.relative_to(card)),
+                    "why": "sidecar 记录的源码指纹对不上：%s" % "、".join(bad[:4]),
+                    "n_records": len(files)}
+        return {"ok": True, "record": str(rec.relative_to(card)),
+                "why": "sidecar 指纹一致", "n_records": len(files)}
+    try:
+        rec_m = rec.stat().st_mtime
+    except OSError:
+        return {"ok": False, "why": "ISA mtime 读不到", "record": None,
+                "n_records": len(files)}
+    src_m = newest_source_mtime(card)
+    if src_m > rec_m + 1.0:
+        return {"ok": False, "record": str(rec.relative_to(card)),
+                "why": "ISA 早于被测源码（%s 之后 kernel 又改过）" % rec.name,
+                "n_records": len(files)}
+    return {"ok": True, "record": str(rec.relative_to(card)),
+            "why": "ISA 比被测源码新（无 sidecar，按 mtime 判）",
+            "n_records": len(files)}
+
+
+def trace_status(card: Path):
+    card = Path(card)
+    d = card / "runs" / "kernel-trace"
+    rec = _newest(list(d.glob("*.json")) if d.is_dir() else [])
+    if rec is None:
+        return {"ok": False, "why": "卡里没有任何 kernel_trace 记录（runs/kernel-trace/ 空）",
+                "record": None, "n_records": 0}
+    try:
+        rec_m = rec.stat().st_mtime
+    except OSError:
+        return {"ok": False, "why": "trace mtime 读不到", "record": None, "n_records": 0}
+    src_m = newest_source_mtime(card)
+    if src_m > rec_m + 1.0:
+        return {"ok": False, "record": str(rec.relative_to(card)),
+                "why": "trace 早于被测源码（%s 之后 kernel 又改过）" % rec.name,
+                "n_records": len(list(d.glob('*.json')))}
+    return {"ok": True, "record": str(rec.relative_to(card)),
+            "why": "trace 比被测源码新", "n_records": len(list(d.glob("*.json")))}
+
+
+_STATUS = {"pmc": pmc_status, "isa": isa_status, "trace": trace_status}
+
+
+def required_for(direction: str):
+    """该 direction 必需的证据种类；不要求则返回空元组。"""
+    return tuple(DIRECTION_EVIDENCE.get(str(direction or ""), ()))
+
+
+def check(card, direction: str):
+    """返回问题清单（空 = 齐了）。每项 dict(kind, why, hint)。"""
+    problems = []
+    for kind in required_for(direction):
+        try:
+            st = _STATUS[kind](Path(card))
+        except Exception as e:                # noqa: BLE001
+            # 判据自己坏了 ⇒ 不拦（宁可漏拦不可误锁）；真要拦得先修门。
+            problems.append({"kind": kind, "why": "判定异常：%s: %s" % (type(e).__name__, e),
+                             "hint": COLLECT_HINT.get(kind, ""), "soft": True})
+            continue
+        if not st.get("ok"):
+            problems.append({"kind": kind, "why": st.get("why") or "无效",
+                             "hint": COLLECT_HINT.get(kind, ""), "soft": False})
+    return problems
+
+
+def block_message(tag: str, direction: str, problems) -> str:
+    hard = [p for p in problems if not p.get("soft")]
+    if not hard:
+        return ""
+    lines = [
+        "性能证据门：候选 `%s` 的 direction=%s，缺**必需的性能证据**，拒绝 run。" % (tag, direction),
+        "",
+        "为什么必须：没有这些数据，「怎么优化」就没有依据 —— 不知道每条 LDS 等几个周期、",
+        "驻留被谁卡住、内层循环用了哪些指令，剩下的都是猜。这不是流程规范，是判定前提：",
+        "判据不成立时不该产出结论（和脏分母同级）。",
+        "",
+        "缺的是：",
+    ]
+    for p in hard:
+        lines.append("  - **%s**：%s" % (p["kind"].upper(), p["why"]))
+        if p.get("hint"):
+            lines.append("    采集：%s" % p["hint"])
+    lines += [
+        "",
+        "已经采集过、且被测源码没变的话**不用重采** —— 门只看产物在不在、指纹对不对，",
+        "不看你调了几次工具。归因消融需要多份对照时尽管多采，门不会因为「已经有一份」拦你。",
+        "",
+        "（测试/调试可 `OPS_GATE_PERF_EVIDENCE=off` 关掉本门。）",
+    ]
+    return "\n".join(lines)
+
+
+def isa_histogram(path):
+    """把 49KB 的 ISA 压成指令族计数 —— 原文不进上下文，只给这个。"""
+    try:
+        text = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    out = {}
+    for name, pat in _ISA_FAMILIES:
+        out[name] = len(re.findall(pat, text, re.M))
+    out["lines"] = text.count("\n") + 1
+    return out
+
+
+def pmc_records(card, n: int = 3):
+    """最近 n 份 PMC 记录，逐份判新鲜度 —— 归因消融要的是**多份对照**，不是只有最新那份。
+
+    返回按 mtime 降序的 `[{"file","ts","kernel","ok","why"}]`。
+    """
+    card = Path(card)
+    d = card / "runs" / "pmc"
+    recs = sorted(d.glob("*.json"), key=lambda q: q.stat().st_mtime, reverse=True)[:n] \
+        if d.is_dir() else []
+    out = []
+    for r in recs:
+        fresh, why = _pmc_freshness(card, r)
+        data = _load(r) or {}
+        out.append({"file": str(r.relative_to(card)), "ts": str(data.get("ts") or ""),
+                    "kernel": str(data.get("kernel") or "?"), "ok": fresh, "why": why})
+    return out
+
+
+def record_isa(card, kernel: str = "", text: str = "", isa_path=None):
+    """采集 ISA 时落一条**带源码指纹**的 sidecar（`<卡>/runs/isa/<kernel>.json`）。
+
+    ## 为什么必须补
+    真卡实测（2026-12-05）：`runs/isa/` 里只有裸汇编 `gemm1_swiglu.ISA`（49KB），
+    **没有任何 JSON 记录** —— 没有源码指纹、没有时刻。于是「代码没变可免采集」
+    这条规则对 ISA 只能退化成 mtime，而 `nextstep` / `verify_cmd_l4` 期望的
+    `runs/isa/*.json` 证据也一直是空的（声明了 isa_expect 却没有证据可查）。
+
+    sidecar 记三件事：被测源码的 sha256、ISA 文件自身的 sha256、采集时刻。
+    有了它，`isa_status` 就能像 PMC 那样按指纹判新鲜，而不是靠时间戳猜。
+    """
+    card = Path(card)
+    d = card / "runs" / "isa"
+    d.mkdir(parents=True, exist_ok=True)
+    if isa_path is None:
+        cands = sorted(d.glob("*.ISA"), key=lambda q: q.stat().st_mtime, reverse=True)
+        isa_path = cands[0] if cands else None
+    isa_path = Path(isa_path) if isa_path else None
+    files = []
+    for q in _source_files(card):
+        h = _sha(q)
+        if h:
+            files.append({"rel": str(q.relative_to(card)), "sha256": h})
+    rec = {"schema": 1, "kind": "isa",
+           "ts": time.strftime("%Y%m%dT%H%M%S"),
+           "kernel": kernel or (isa_path.stem if isa_path else ""),
+           "files": files,
+           "isa_file": (str(isa_path.relative_to(card)) if isa_path and isa_path.is_file()
+                        else None),
+           "isa_sha256": _sha(isa_path) if isa_path else None,
+           "text_head": (text or "")[:2000]}
+    stem = rec["kernel"] or "isa"
+    out = d / (stem + ".json")
+    out.write_text(json.dumps(rec, ensure_ascii=False, indent=1), encoding="utf-8")
+    return str(out.relative_to(card))
+
+
+def _isa_sidecar_for(card: Path, isa: Path):
+    """找这条 ISA 对应的 sidecar：同名优先，其次 `isa_file` 指向它的记录。"""
+    same = isa.with_suffix(".json")
+    if same.is_file():
+        return same
+    d = isa.parent
+    for p in sorted(d.glob("*.json")):
+        data = _load(p)
+        if isinstance(data, dict) and data.get("kind") == "isa":
+            f = data.get("isa_file")
+            if f and Path(str(f)).name == isa.name:
+                return p
+    return None

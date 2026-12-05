@@ -60,6 +60,33 @@ mcp = FastMCP("ops-toolbox")
 # ─────────────────────────────────────────── 基础设施
 
 
+def _record_isa_evidence(so_path, kernel: str, text: str) -> None:
+    """把反汇编结果连同**源码指纹**落到 `<卡>/runs/isa/<kernel>.json`。
+
+    卡从 so_path 往上找（找 candidates.yaml）—— MCP 的 isa_probe 只收 so_path，
+    不收 card，所以只能这样反推。找不到卡就什么都不做（不猜）。
+    """
+    import importlib.util as _u
+    p = Path(so_path).expanduser().resolve()
+    card = None
+    for cand in [p.parent] + list(p.parents):
+        try:
+            if (cand / "candidates.yaml").is_file():
+                card = cand
+                break
+        except OSError:
+            continue
+    if card is None:
+        return
+    eng = ENGINE / "perf_evidence.py"
+    if not eng.is_file():
+        return
+    spec = _u.spec_from_file_location("_ops_perf_evidence_mcp", str(eng))
+    m = _u.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    m.record_isa(str(card), kernel=kernel, text=text)
+
+
 def _shq(s) -> str:
     import shlex
     return shlex.quote(str(s))
@@ -322,7 +349,15 @@ def isa_probe(so_path: str, kernel: str, expect: str = "") -> str:
     args = [os.path.expanduser(so_path), "--kernel", kernel, "--json"]
     if expect:
         args += ["--expect", expect]
-    return _scripts("isa_probe.py", *args, timeout=120)
+    out = _scripts("isa_probe.py", *args, timeout=120)
+    # 落 sidecar：被测源码指纹 + ISA 自身 sha256 + 时刻（2026-12-05）。
+    # 不落的话「代码没变可免采集」对 ISA 只能靠 mtime 猜，而且 nextstep /
+    # verify_cmd_l4 期望的 `runs/isa/*.json` 证据一直是空的。
+    try:
+        _record_isa_evidence(so_path, kernel, out)
+    except Exception:      # noqa: BLE001
+        pass
+    return out
 
 
 @mcp.tool()

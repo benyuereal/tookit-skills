@@ -104,6 +104,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
@@ -120,6 +121,62 @@ MAX_ROUNDS = 3
 MAX_TRIED = 6
 #: reusable 表最多列几个变体（一段一屏；不是变体清单，清单在 summary）
 MAX_REUSABLE = 3
+
+#: PMC 快照的过期判据（2026-12-05 业主反例：算子改了，PMC 数据还印在简报里）
+#:
+#: 简报的人工段会把「真实驻留 2 CTA/CU、等 LDS 4.63 周期」这类 PMC 读数**抄进正文**。
+#: 一旦 `kernels/` 下的实现换了 tile 或 LDS 布局，这些数字就作废，但抄写文本不会自己变
+#: —— agent 读到的是旧结论，还当现状用。
+#:
+#: 台账那条链（`ctx.tool_evidence_fresh` + `profiled_source_sha256`）管不到这里：
+#: 它判的是「上一轮记的证据还能不能复用」，简报是**另一条投递通道**。
+#: 所以在这一层再判一次，判据刻意用**文件 mtime 对比记录时刻**，不重算 sha ——
+#: PMC 记录的指纹口径（driver + impl.py + kernels.py 合并）与单文件 hash 本来就不是
+#: 一回事，2026-12-05 我自己按单文件比过一次，比错了。
+PMC_SNAPSHOT_DIR = "runs/pmc"
+PMC_SOURCE_GLOBS = ("kernels/*.hip", "kernels/*.cpp", "kernels/*.cu", "kernels/*.cc",
+                    "kernels/*.c", "kernels/*.h", "kernels/*.hpp",
+                    "baselines/impl*.py", "baselines/kernels*.py",
+                    "scripts/pmc_kernel_driver.py")
+
+_PERF_EV = None
+
+
+def _perf_ev():
+    """加载 `Plugins/ops/engine/perf_evidence.py`（证据新鲜度 + ISA 直方图）。
+
+    简报和门禁**必须共用同一套判据**，否则会出现「简报说新鲜、门禁说过期」这种
+    两个数打架的情况 —— 那比没有数更糟。
+    """
+    global _PERF_EV
+    if _PERF_EV is not None:
+        return _PERF_EV
+    try:
+        import importlib.util as _u
+        path = REPO / "Plugins" / "ops" / "engine" / "perf_evidence.py"
+        if not path.is_file():
+            return None
+        spec = _u.spec_from_file_location("_ops_perf_evidence_brief", str(path))
+        m = _u.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        _PERF_EV = m
+        return m
+    except Exception:                       # noqa: BLE001
+        return None
+
+
+def _latest_isa(card: Path):
+    d = card / "runs" / "isa"
+    if not d.is_dir():
+        return None
+    fs = [p for p in d.glob("*.ISA") if p.is_file()]
+    if not fs:
+        return None
+    try:
+        return max(fs, key=lambda p: p.stat().st_mtime)
+    except OSError:
+        return None
+
 
 SECTIONS = ("summary", "reusable", "tried", "rounds")
 BEGIN = "<!-- auto:begin %s -->"
@@ -836,6 +893,205 @@ def read_pmc_crosscheck(card: Path):
     return pc
 
 
+def _latest_json(d: Path):
+    """目录下 mtime 最新的 .json（没有就 None）。"""
+    if not d.is_dir():
+        return None
+    try:
+        fs = [p for p in d.glob("*.json") if p.is_file()]
+        return max(fs, key=lambda p: p.stat().st_mtime) if fs else None
+    except OSError:
+        return None
+
+
+#: kernel-trace 里候选的耗时字段名（不同版本叫法不一，按顺序试）。
+#: 真卡实测（2026-12-05）：`trace.json` 的 dispatches 用的是 **`dur_ns`**（纳秒），
+#: 只认 `duration_us` 会让 kernel_trace 这一行永远渲染不出来 —— 而「没渲染出来」
+#: 在简报上看起来跟「没有这份数据」一模一样，最容易被忽略。
+_TRACE_US_KEYS = ("duration_us", "dur_us", "gpu_us", "duration")
+_TRACE_NS_KEYS = ("dur_ns", "duration_ns", "gpu_ns")
+
+
+def _num(v):
+    """转成 float；转不了就 None。
+
+    真卡实测（2026-12-05）：PMC 记录的 `geometry.lds` 是**字符串** `"32768"`
+    （CSV 里读出来就是字符串），按数值用会炸 `TypeError: str / float`，
+    而简报渲染是在 persist 里被捕获静默降级的 —— 一炸就等于简报再也不更新。
+    """
+    try:
+        if isinstance(v, bool) or v in (None, ""):
+            return None
+        return float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def artifact_digest(card: Path):
+    """把「agent 需要却不会去调工具拿」的三份产物预先摘出来。
+
+    ## 为什么放在简报里
+    实测 49-58 十轮：MCP 工具调用率长期 1-3%（57 是 1/75，58 是 2/121），
+    agent 全靠 Bash 自己 cat/grep 摸。加门没用 —— 57 加了推导门仍是 0 次执行，
+    58 把流程门全关之后反而自己调了 2 次。**缺的是供给，不是惩罚**：
+    数就在 `runs/` 里，只要摆到 agent 必经的摘要里，它不需要调工具也能用上。
+
+    所以这里把 `pmc_counters` / `kernel_trace` / `derive_hip_plan` 的产物各摘一行。
+    只摘**原始读数**，不给判定 —— 「哪条是瓶颈」仍归 agent 自己推（业主纪律）。
+
+    返回 `{"pmc": {...}|None, "trace": {...}|None, "plan": {...}|None}`。
+    """
+    out = {"pmc": None, "trace": None, "plan": None}
+
+    # ① PMC：最新一份记录里的原始计数器 + 算出来的两个比值（比值是读数，不是结论）
+    p = _latest_json(card / PMC_SNAPSHOT_DIR)
+    if p is not None:
+        d = _load_json(p)
+        if isinstance(d, dict):
+            m = d.get("metrics") if isinstance(d.get("metrics"), dict) else {}
+            geo = d.get("geometry") if isinstance(d.get("geometry"), dict) else {}
+            lds, wait, bank = (_num(m.get("SQ_INSTS_LDS")), _num(m.get("SQ_WAIT_INST_LDS")),
+                               _num(m.get("SQ_LDS_BANK_CONFLICT")))
+            out["pmc"] = {
+                "file": str(p.relative_to(card)),
+                "ts": str(d.get("ts") or ""),
+                "kernel": str(d.get("kernel") or "?"),
+                "launches": d.get("launches"),
+                "lds": _num(geo.get("lds")), "vgpr": _num(geo.get("arch_vgpr")),
+                "grd": geo.get("grd"), "wgr": geo.get("wgr"),
+                "insts_lds": lds, "wait_lds": wait, "bank": bank,
+                "wait_per_lds": (wait / lds) if (lds and wait) else None,
+                "bank_pct": (bank / lds * 100.0) if (lds and bank) else None,
+                "grbm": _num(m.get("GRBM_COUNT")),
+            }
+
+    # ② kernel_trace：各 kernel 的耗时占比（只取前三，简报是一屏不是报表）
+    t = _latest_json(card / "runs" / "kernel-trace")
+    if t is not None:
+        d = _load_json(t)
+        if isinstance(d, dict):
+            arts = d.get("artifacts") if isinstance(d.get("artifacts"), dict) else {}
+            disp = arts.get("dispatches") if isinstance(arts.get("dispatches"), list) else []
+            agg, total = {}, 0.0
+            for it in disp:
+                if not isinstance(it, dict):
+                    continue
+                us = None
+                for k in _TRACE_US_KEYS:
+                    v = _num(it.get(k))
+                    if v is not None:
+                        us = v
+                        break
+                if us is None:
+                    for k in _TRACE_NS_KEYS:
+                        v = _num(it.get(k))
+                        if v is not None:
+                            us = v / 1000.0
+                            break
+                if us is None:
+                    continue
+                name = str(it.get("kernel") or it.get("name") or "?")
+                # 归一：去掉命名空间前缀、void、以及参数表 —— 否则同一个 kernel 会因为
+                # 「void a::b(x)」和「a::b」两种写法被拆成两条，占比自然算错。
+                name = name.split("::")[-1].replace("void ", "").split("(")[0].strip()[:40]
+                agg[name] = agg.get(name, 0.0) + us
+                total += us
+            if total > 0:
+                top = sorted(agg.items(), key=lambda kv: kv[1], reverse=True)[:3]
+                out["trace"] = {
+                    "file": str(t.relative_to(card)), "ts": str(d.get("ts") or ""),
+                    "total_us": total,
+                    "top": [{"kernel": k, "us": v, "pct": v / total * 100.0}
+                            for k, v in top],
+                    "n_kernels": len(agg),
+                }
+
+    # ③ derive_hip_plan：公式推出的 tile 区间与 expected（**不是实测**，别混比）
+    hp = _latest_json(card / "runs" / "hip-plan")
+    if hp is not None:
+        d = _load_json(hp)
+        if isinstance(d, dict):
+            exp = d.get("expected") if isinstance(d.get("expected"), dict) else {}
+            r2 = exp.get("residency_2") if isinstance(exp.get("residency_2"), dict) else {}
+            tiles = d.get("tile_candidates") or []
+            out["plan"] = {
+                "file": str(hp.relative_to(card)), "ts": str(d.get("ts") or ""),
+                "n_tiles": len(tiles),
+                "ideal_us": _num(r2.get("ideal_us")),
+                "ideal_speedup": _num(r2.get("ideal_speedup")),
+                "t0": (tiles[0] if isinstance(tiles, list) and tiles
+                       and isinstance(tiles[0], dict) else None),
+            }
+    # ④ 多份 PMC 对照（归因消融要的是几份对照，不是只有最新那份）+ ISA 直方图
+    ev = _perf_ev()
+    if ev is not None:
+        try:
+            out["pmc_list"] = ev.pmc_records(card, n=3)
+        except Exception:                   # noqa: BLE001
+            out["pmc_list"] = None
+        try:
+            ip = _latest_isa(card)
+            if ip is not None:
+                st = ev.isa_status(card)
+                out["isa"] = {"file": str(ip.relative_to(card)),
+                              "ok": bool(st.get("ok")), "why": str(st.get("why") or ""),
+                              "hist": ev.isa_histogram(ip)}
+        except Exception:                   # noqa: BLE001
+            out["isa"] = None
+
+    return out
+
+
+def pmc_snapshot_status(card: Path):
+    """最新一份 `runs/pmc/*.json` 相对当前源码是否已过期。
+
+    没有 PMC 记录 ⇒ None（此时简报里的人话 PMC 结论无从谈起，不必标）。
+    否则 `{"record", "ts", "checked", "changed": [...], "stale": bool}`。
+
+    判据是 mtime：被测源码在记录落盘之后又改过，就说明记录里的驻留/LDS 描述的是**上一版**
+    实现。1 秒容差用于放过同一批写盘的文件（记录与源码同秒落盘不算改过）。
+    """
+    d = card / PMC_SNAPSHOT_DIR
+    if not d.is_dir():
+        return None
+    recs = [p for p in d.glob("*.json") if p.is_file()]
+    if not recs:
+        return None
+    try:
+        rec = max(recs, key=lambda p: p.stat().st_mtime)
+        rec_m = rec.stat().st_mtime
+    except OSError:
+        return None
+
+    files, seen = [], set()
+    for pat in PMC_SOURCE_GLOBS:
+        for p in card.glob(pat):           # 刻意非递归：kernels/reference/ 是参考资料，不参与编译
+            try:
+                if not p.is_file():
+                    continue
+                key = p.resolve()
+            except OSError:
+                continue
+            if key in seen:
+                continue
+            seen.add(key)
+            files.append(p)
+
+    changed = []
+    for p in files:
+        try:
+            if p.stat().st_mtime > rec_m + 1.0:
+                changed.append(str(p.relative_to(card)))
+        except OSError:
+            continue
+    return {"record": str(rec.relative_to(card)),
+            "ts": time.strftime("%Y-%m-%d %H:%M", time.localtime(rec_m)),
+            "checked": len(files),
+            "changed": sorted(changed),
+            "stale": bool(changed)}
+
+
+
 def _fmt_ms(v):
     return "%.4f" % v if isinstance(v, (int, float)) else "-"
 
@@ -988,6 +1244,71 @@ def render_summary(ctx: dict) -> list:
                        "`residency_by_lds` / `residency_by_vgpr` / `likely_limiter` "
                        "几个实测数。**先把两边对一遍再定方向** — roofline.json:pmc_crosscheck"
                        % (("（" + " vs ".join(_bits) + "）") if _bits else ""))
+
+    # ③c PMC 快照过期：人工段里的绝对值（驻留 / LDS 周期）是**抄进来的**，源码一改就作废
+    #     —— 而抄写文本不会自己变。台账那条失效链管不到简报，所以在这里单独标出来
+    #     （2026-12-05 业主反例：算子更新了，PMC 数据还在用）。
+    #     刻意**不放在 roofline 分支里**：有没有 roofline 与 PMC 是否过期无关，
+    #     老卡缺 roofline 时过期同样要喊（这正是最容易漏的一类卡）。
+    ps = ctx.get("pmc_snapshot")
+    if isinstance(ps, dict) and ps.get("stale"):
+        names = "、".join(ps["changed"][:3])
+        more = (" 等 %d 个文件" % len(ps["changed"])) if len(ps["changed"]) > 3 else ""
+        out.append("- ⚠️ **PMC 快照已过期**：`%s` 记于 %s，之后 `%s`%s 又改过 —— "
+                   "人工段里抄的驻留 / LDS / 等 LDS 周期**描述的是上一版实现**，"
+                   "别当现状用：要么重测 PMC，要么按推导的 `expected` 走"
+                   % (ps["record"], ps["ts"], names, more))
+
+    # ③d 工具产物摘要：pmc_counters / kernel_trace / derive_hip_plan 的输出直接摆出来。
+    #     实测 49-58 十轮 MCP 调用率 1-3%（57 是 1/75、58 是 2/121），agent 全靠 Bash 自己摸。
+    #     它不调不是因为不想看，是不愿意为一行数跑一次 MCP —— 摆在摘要里零调用也能用上。
+    #     只给**原始读数**，不给「谁是瓶颈」的结论（那样等于泄题）。
+    dg = ctx.get("digest") or {}
+    pm = dg.get("pmc")
+    if isinstance(pm, dict):
+        bits = []
+        if pm.get("lds") is not None:
+            bits.append("LDS %dKB" % round(pm["lds"] / 1024.0))
+        if pm.get("vgpr") is not None:
+            bits.append("VGPR %g" % pm["vgpr"])
+        if pm.get("grd") and pm.get("wgr"):
+            bits.append("grd %s / wgr %s" % (pm["grd"], pm["wgr"]))
+        if pm.get("wait_per_lds") is not None:
+            bits.append("每条 LDS 均等 %.2f 周期" % pm["wait_per_lds"])
+        if pm.get("bank_pct") is not None:
+            bits.append("bank conflict %.0f%%" % pm["bank_pct"])
+        out.append("- **PMC 读数**（`%s` @ %s，kernel `%s`×%s）：%s —— 原值，判定自己做"
+                   % (pm["file"], pm["ts"], pm["kernel"], pm.get("launches") or "?",
+                      " · ".join(bits) or "（记录里没有 geometry/metrics）"))
+    pl_list = dg.get("pmc_list")
+    if isinstance(pl_list, list) and pl_list:
+        bits = ["%s `%s` %s" % (r.get("ts") or "?", r.get("kernel") or "?",
+                               "✓" if r.get("ok") else "✗（%s）" % str(r.get("why") or "")[:22])
+                for r in pl_list]
+        out.append("- **PMC 对照**（最近 %d 份，归因消融用；✗=已过期需重采）：%s"
+                   % (len(pl_list), " ｜ ".join(bits)))
+    isa = dg.get("isa")
+    if isinstance(isa, dict) and isinstance(isa.get("hist"), dict):
+        h = isa["hist"]
+        out.append("- **ISA 直方图**（`%s`%s）：mfma %d · lds_read %d · lds_write %d · "
+                   "global_load %d · valu %d —— 原文 %d 行不进上下文，按需自己读"
+                   % (isa["file"],
+                      "" if isa.get("ok") else "，⚠️ 已过期：%s" % str(isa.get("why"))[:40],
+                      h.get("mfma", 0), h.get("lds_read", 0), h.get("lds_write", 0),
+                      h.get("global_load", 0), h.get("valu", 0), h.get("lines", 0)))
+    tr = dg.get("trace")
+    if isinstance(tr, dict) and tr.get("top"):
+        out.append("- **kernel_trace 读数**（`%s` @ %s）：总 %.1f µs，%s —— 占比是读数"
+                   % (tr["file"], tr["ts"], tr["total_us"],
+                      " / ".join("%s %.1f%%" % (x["kernel"], x["pct"]) for x in tr["top"])))
+    pl = dg.get("plan")
+    if isinstance(pl, dict) and pl.get("ideal_us") is not None:
+        t0 = pl.get("t0") or {}
+        out.append("- **推导区间**（`%s`，公式推导**非实测**）：可行 tile %d 组，首组 "
+                   "BM%s/BN%s/warps%s；residency×2 理想 %.1f µs（%.1fx）"
+                   % (pl["file"], pl["n_tiles"], t0.get("BM"), t0.get("BN"),
+                      t0.get("warps"), pl["ideal_us"], pl.get("ideal_speedup") or 0))
+
 
     # ④ 候选与口径
     n_cand, base, mode = ctx["candidates"]
@@ -1240,6 +1561,11 @@ def build_ctx(card: Path, extra_roots=None) -> dict:
         "must_beat_miss": (None if must_beat
                            else must_beat_miss(card, extra_roots)),
         "pmc": read_pmc_crosscheck(card),
+        # 简报里抄进来的 PMC 数字还作不作数（源码改过就过期，见 PMC_SNAPSHOT_DIR 注释）
+        "pmc_snapshot": pmc_snapshot_status(card),
+        # 工具产物摘要：agent 不会去调 pmc_counters / kernel_trace / derive，
+        # 就把它们的输出摆到简报里（见 artifact_digest 的注释）
+        "digest": artifact_digest(card),
     }
 
 
@@ -1294,6 +1620,24 @@ def render(text: str, ctx: dict) -> str:
         lines = lines[:bi + 1] + body + lines[ei:]
     out = "\n".join(lines)
     return out + "\n" if text.endswith("\n") else out
+
+
+def auto_line_count(text: str) -> int:
+    """**auto 区**的行数（四对标记之间，含标记行）。
+
+    行数上限只管这一段。人工区是人写的，机器不该因为人写得多就拒绝刷新自己那段 ——
+    真卡实测（2026-12-05）：`op-moe-layer-l1` 的 brief 168 行里 150+ 行是人工区，
+    `--update` 一直判 `over_limit` 拒写，简报**冻结在最后一次成功渲染的状态**。
+    冻结之后往里加什么都不会到达 agent，所谓「工具产物没人用」就永远治不好。
+    """
+    lines = text.splitlines()
+    n = 0
+    for name in SECTIONS:
+        span = _section_span(lines, name)
+        if span is None:
+            continue
+        n += span[1] - span[0] + 1
+    return n
 
 
 def manual_sha(text: str) -> str:
@@ -1372,28 +1716,30 @@ def update_card(card_dir, repo_root=None, extra_roots=None) -> dict:
         before_manual = manual_sha(before)
         after = render(before, ctx)
         out["lines"] = len(after.splitlines())
+        out["auto_lines"] = auto_line_count(after)
         if manual_sha(after) != before_manual:
             out["ok"] = False
             out["status"] = "manual_changed"
             out["errors"].append({"what": "brief",
                                   "reason": "渲染改动了人工区（拒绝写入）"})
             return out
-        if out["lines"] > LINE_LIMIT:
+        if out["auto_lines"] > LINE_LIMIT:
             out["ok"] = False
             # **失败必须显式**：status 不能停在默认的 "no-op"（那会被读成
             # "已经是最新"）。这里如实报 "over_limit"，调用方才能区分
             # 「没变化」与「想写但写不了」。
             out["status"] = "over_limit"
             out["errors"].append({"what": "brief",
-                                  "reason": "渲染结果 %d 行 > 上限 %d"
-                                         % (out["lines"], LINE_LIMIT)})
+                                  "reason": "auto 区渲染出 %d 行 > 上限 %d"
+                                            "（人工区 %d 行不计入上限）"
+                                         % (out["auto_lines"], LINE_LIMIT,
+                                            out["lines"] - out["auto_lines"])})
             return out
-        if out["lines"] > LINE_LIMIT - MANUAL_HEADROOM:
+        if out["auto_lines"] > LINE_LIMIT - MANUAL_HEADROOM:
             out.setdefault("warnings", []).append(
-                "简报 %d 行，距上限 %d 只剩 %d 行（人工区余量 %d）："
-                "往人工区加内容前先删掉等量的旧表述"
-                % (out["lines"], LINE_LIMIT, LINE_LIMIT - out["lines"],
-                   MANUAL_HEADROOM))
+                "auto 区 %d 行，距上限 %d 只剩 %d 行："
+                "往 auto 区加内容前先删掉等量的旧表述"
+                % (out["auto_lines"], LINE_LIMIT, LINE_LIMIT - out["auto_lines"]))
         if after != before:
             _write_atomic(target, after)
             out["status"] = "written"
@@ -1446,15 +1792,17 @@ def main(argv=None) -> int:
         return 2
 
     n_lines = len(after.splitlines())
+    n_auto = auto_line_count(after)
     changed = after != before
     if after_manual != before_manual:
         print("ERROR 人工区被改动了（sha256 %s → %s）—— 这是 bug，拒绝写入"
               % (before_manual[:12], after_manual[:12]), file=sys.stderr)
         return 2
-    over = n_lines > LINE_LIMIT
+    over = n_auto > LINE_LIMIT
     if over and not a.dry_run:
-        print("ERROR 渲染结果 %d 行 > 上限 %d 行（超过就没人读了）：先删重复表述，"
-              "或把细节挪进 references/。拒绝写入。" % (n_lines, LINE_LIMIT),
+        print("ERROR auto 区渲染出 %d 行 > 上限 %d 行（人工区 %d 行不计）："
+              "先删 auto 区的重复表述，或把细节挪进 references/。拒绝写入。"
+              % (n_auto, LINE_LIMIT, n_lines - n_auto),
               file=sys.stderr)
         return 3
 
@@ -1493,7 +1841,8 @@ def main(argv=None) -> int:
         print(json.dumps({
             "card": card.name, "path": str(target), "existed": existed,
             "dry_run": bool(a.dry_run), "changed": bool(changed),
-            "lines": n_lines, "line_limit": LINE_LIMIT, "over_limit": over,
+            "lines": n_lines, "auto_lines": n_auto,
+            "line_limit": LINE_LIMIT, "over_limit": over,
             "manual_sha256": after_manual,
             # 阈值从哪来：真硬阈值（must_beat）或推算（推算时 must_beat=null）
             "must_beat": ctx.get("must_beat"),
@@ -1516,13 +1865,13 @@ def main(argv=None) -> int:
         sys.stdout.write(after)
         print("--- dry-run：%d 行（上限 %d），%s"
               % (n_lines, LINE_LIMIT, "会变" if changed else "无变化"), file=sys.stderr)
-    elif n_lines > LINE_LIMIT - MANUAL_HEADROOM:
-        print("%s %s（%d 行：账本 %d 条 / %d 轮 / 失效路线 %d 条）"
-              "\nWARN 距上限 %d 只剩 %d 行：加人工内容前先删等量旧表述"
-              % ("更新" if existed else "新建", target, n_lines,
-                 len(ctx["records"]), len(ctx["rounds"]),
+    elif n_auto > LINE_LIMIT - MANUAL_HEADROOM:
+        print("%s %s（%d 行：auto %d + 人工 %d；账本 %d 条 / %d 轮 / 失效路线 %d 条）"
+              "\nWARN auto 区距上限 %d 只剩 %d 行：加 auto 内容前先删等量旧表述"
+              % ("更新" if existed else "新建", target, n_lines, n_auto,
+                 n_lines - n_auto, len(ctx["records"]), len(ctx["rounds"]),
                  len(ctx["strategy_entries"]), LINE_LIMIT,
-                 LINE_LIMIT - n_lines))
+                 LINE_LIMIT - n_auto))
     else:
         print("%s %s（%d 行：账本 %d 条 / %d 轮 / 失效路线 %d 条）"
               % ("更新" if existed else "新建", target, n_lines,

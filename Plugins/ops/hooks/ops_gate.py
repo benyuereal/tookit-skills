@@ -1538,6 +1538,86 @@ def _mcp_named(payload, names):
     return False
 
 
+
+_PERF_EV_MOD = None
+
+
+def _perf_ev_mod():
+    """加载 engine/perf_evidence.py（与本文件同属 Plugins/ops）。"""
+    global _PERF_EV_MOD
+    if _PERF_EV_MOD is not None:
+        return _PERF_EV_MOD
+    try:
+        import importlib.util as _u
+        path = pathlib.Path(__file__).resolve().parents[1] / "engine" / "perf_evidence.py"
+        if not path.is_file():
+            return None
+        spec = _u.spec_from_file_location("_ops_perf_evidence", str(path))
+        m = _u.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        _PERF_EV_MOD = m
+        return m
+    except Exception:                       # noqa: BLE001
+        return None
+
+
+def _perf_evidence_gate(payload):
+    """run 前必须备齐该 direction 必需的**性能证据**（PMC / ISA / trace），否则拒绝 run。
+
+    ## 为什么是硬门（2026-12-05 业主定调）
+    之前把「先调 MCP」归到流程规范、决定不拦 —— 归类错了。缺证据不是流程问题，是
+    **判定无据**：不知道每条 LDS 等几个周期、驻留被谁卡住、内层循环用了哪些指令，
+    「怎么优化」就只是猜。它和脏分母同级：判据不成立时不该产出结论。
+
+    ## 判据是产物，不是调用次数
+    按调用次数判会逼出假合规（空跑一次工具就算过门）。所以只看：
+      1 产物在（runs/pmc/*.json / runs/isa/*.ISA / runs/kernel-trace/*.json）；
+      2 产物描述的源码没变（指纹一致，或产物比被测源码新）。
+    两条都满足 ⇒ 免采集放行。源码一改 ⇒ 过期 ⇒ 必须重采。
+
+    ## 不限制主动采集
+    只要求「至少一份有效证据」。归因消融要多份对照时尽管多采，门不会因为
+    「已经有一份」拦第二次。
+
+    ## 按 direction 要证据，不按 stage
+    stage 和「需要什么数据」不对应；同一 stage 下不同方向需要的数据完全不同。
+    """
+    if str(os.environ.get("OPS_GATE_PERF_EVIDENCE") or "").lower() in ("off", "0", "false"):
+        return ALLOW, ""
+    if (payload.get("tool_name") or "") != "Bash":
+        return ALLOW, ""
+    cmd = str((payload.get("tool_input") or {}).get("command") or "")
+    if not cmd or "--help" in cmd:
+        return ALLOW, ""
+    m = re.search(r"loop[.]py[^\n]*?run[^\n]*?[ ]([A-Za-z0-9_.-]+)", cmd)
+    if not m:
+        return ALLOW, ""
+    tag = m.group(1)
+    if tag.startswith("-"):
+        return ALLOW, ""
+    try:
+        cwd = payload.get("cwd") or os.getcwd()
+        card = _find_card_dir(cwd)
+    except Exception:                       # noqa: BLE001
+        return ALLOW, ""
+    if not card:
+        return ALLOW, ""
+    direction = _cand_direction(str(card), tag)
+    if not direction:
+        return ALLOW, ""
+    mod = _perf_ev_mod()
+    if mod is None:
+        return ALLOW, ""                    # 模块缺失 = 门自己坏了，不误锁
+    try:
+        problems = mod.check(str(card), direction)
+        msg = mod.block_message(tag, direction, problems)
+    except Exception:                       # noqa: BLE001
+        return ALLOW, ""
+    if msg:
+        return BLOCK, msg
+    return ALLOW, ""
+
+
 def _evidence_gate(payload):
     """报告落盘时，若这轮调过测量类工具，报告里必须引用它的输出。
 
@@ -1593,6 +1673,13 @@ def main():
     if name and name != "PreToolUse":
         return ALLOW
     payload = _normalize_payload(payload)
+    # 性能证据门：**run 前**必须备齐该 direction 必需的 PMC / ISA / trace。
+    # 放在最前面：判据不成立时，后面那些门判的东西都没意义。
+    _prc, _prwhy = _perf_evidence_gate(payload)
+    if _prc == BLOCK:
+        print(_prwhy, file=sys.stderr)
+        _emit_decision(_prwhy)
+        return BLOCK
     # 证据门：报告落盘时必须引用工具输出（只拦一次）
     _egrc, _egwhy = _evidence_gate(payload)
     if _egrc == BLOCK:
