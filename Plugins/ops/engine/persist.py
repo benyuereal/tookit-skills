@@ -1496,6 +1496,108 @@ def _step_direction_counts(ctx: dict) -> dict:
             "merged": merged}
 
 
+_FASTSTART_BEGIN = "<!-- auto:begin faststart -->"
+_FASTSTART_END = "<!-- auto:end faststart -->"
+
+
+def _render_faststart(ctx: dict) -> str:
+    """从 `nextstep.plan_next` 生成「本轮第一件事」块（失败返回空串，不阻塞）。
+
+    慢的根因（attempt-37 实测）：brief 是**状态快照**，agent 还得自己
+    「读 brief → 跑 next → 读文档」才能知道第一步；前 5 分钟 60 次工具调用、
+    0 条记录。把 next 的结论直接钉在 brief 最顶部，agent 抄命令即可。
+    """
+    import contextlib
+    import importlib.util as _ilu
+    import io as _io
+
+    eng = Path(__file__).resolve().parent
+    try:
+        spec = _ilu.spec_from_file_location("_faststart_ns", str(eng / "nextstep.py"))
+        ns = _ilu.module_from_spec(spec)
+        spec.loader.exec_module(ns)
+        with contextlib.redirect_stdout(_io.StringIO()):
+            plan = ns.plan_next(ctx["card_dir"]) or {}
+    except Exception as e:                               # noqa: BLE001
+        return "<!-- faststart 生成失败：%s -->\n" % type(e).__name__
+    det = plan.get("detail") or {}
+    lines = ["## ⚡ 本轮第一件事（自动生成：照做，不要先通读其它文档）", ""]
+    lines.append("- 任务类型：`%s`%s" % (
+        plan.get("task_type") or "?",
+        (" · tag=`%s`" % det.get("tag")) if det.get("tag") else ""))
+    why = str(plan.get("why") or "").strip()
+    if why:
+        lines.append("- 为什么：%s" % why[:400])
+    cmd = str(plan.get("cmd") or "").strip()
+    if cmd:
+        lines += ["", "```bash", cmd, "```"]
+    fl = det.get("fast_lane") or {}
+    if fl:
+        lines += ["", "**快速公路**（变体/候选已预置，只需实现 kernel 体）："]
+        if fl.get("kernel_file"):
+            lines.append("- 实现文件：`%s`" % fl["kernel_file"])
+        if fl.get("build"):
+            lines.append("- 编译：`%s`" % fl["build"])
+        if fl.get("run"):
+            lines.append("- 跑：`%s`" % fl["run"])
+        if fl.get("note"):
+            lines.append("- 说明：%s" % fl["note"])
+    steps = plan.get("manual_steps") or []
+    if steps:
+        lines += ["", "**步骤**："]
+        lines += ["%d. %s" % (i + 1, str(x)) for i, x in enumerate(steps[:8])]
+    # 硬约束与禁止事项
+    try:
+        _esc = _ilu.spec_from_file_location("_faststart_esc",
+                                            str(eng / "escalation.py"))
+        esc = _ilu.module_from_spec(_esc)
+        _esc.loader.exec_module(esc)
+        rep = esc.escalation_report(ctx["card_dir"]) or {}
+        lang = str(rep.get("required_language") or "")
+        lvl = str(rep.get("required_level") or "")
+        if lang or lvl:
+            lines += ["", "**硬约束**：%s%s" % (
+                ("最低可做层 `%s`；" % lvl) if lvl else "",
+                ("要求语言 `%s`" % lang) if lang else "")]
+    except Exception:                                    # noqa: BLE001
+        pass
+    lines += ["", "**不许**：① 重跑已测过的基线（账本里有）；② 用 lightop 换库/基线复测"
+              "代替 HIP；③ 通读 docs/judgment / 引擎源码（本简报已汇总）；"
+              "④ 自己写 /tmp 脚本代替引擎工具。"]
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _inject_faststart(text: str, block: str) -> str:
+    """把 faststart 块插到简报最顶部（标题之后）；已有则替换。"""
+    if not block:
+        return text
+    wrapped = _FASTSTART_BEGIN + "\n" + block + _FASTSTART_END + "\n"
+    i, j = text.find(_FASTSTART_BEGIN), text.find(_FASTSTART_END)
+    if i != -1 and j != -1 and j > i:
+        return text[:i] + wrapped + text[j + len(_FASTSTART_END):].lstrip("\n")
+    # 插到第一个标题行之后
+    lines = text.splitlines(keepends=True)
+    for k, ln in enumerate(lines):
+        if ln.startswith("# "):
+            return "".join(lines[:k + 1]) + "\n" + wrapped + "".join(lines[k + 1:])
+    return wrapped + text
+
+
+def _apply_faststart(ctx: dict, target: Path) -> bool:
+    """把「本轮第一件事」块写进简报（**独立于 update_card**：brief 的 80 行
+    上限会拒绝重渲染，但顶部行动块必须能更新）。返回是否真的改了文件。"""
+    try:
+        cur = _read_bytes(target, "简报").decode("utf-8", "replace")
+        fs = _render_faststart(ctx)
+        new = _inject_faststart(cur, fs).encode("utf-8")
+        if new != cur.encode("utf-8"):
+            _write_bytes(target, new)
+            return True
+    except Exception as e:                               # noqa: BLE001
+        ctx["warnings"].append("brief faststart 注入失败：%s" % e)
+    return False
+
+
 def _step_brief(ctx: dict) -> dict:
     """brief：用**卡里已有的数据**重新派生 `knowledge/brief.md` 的 auto 区。
 
@@ -1524,15 +1626,21 @@ def _step_brief(ctx: dict) -> dict:
     except Exception as e:                        # noqa: BLE001
         ctx["warnings"].append("简报刷新抛异常（不影响本轮写回）：%s: %s"
                                % (type(e).__name__, e))
-        return {"status": "error", "wrote": False, "reason": str(e), "lines": None}
+        _fs_wrote = _apply_faststart(ctx, target)
+        return {"status": "error", "wrote": bool(_fs_wrote), "reason": str(e),
+                "lines": None, "faststart": bool(_fs_wrote)}
 
     if not res.get("ok"):
         why = "; ".join(str(x.get("reason")) for x in (res.get("errors") or [])) \
             or "unknown"
         ctx["warnings"].append("简报刷新未完成（不影响本轮写回）：%s" % why)
-        return {"status": res.get("status") or "error", "wrote": False,
-                "reason": why, "lines": res.get("lines")}
+        _fs_wrote = _apply_faststart(ctx, target)        # 行动块仍要更新
+        return {"status": res.get("status") or "error", "wrote": bool(_fs_wrote),
+                "reason": why, "lines": res.get("lines"),
+                "faststart": bool(_fs_wrote)}
 
+    after = _read_bytes(target, "仓库 brief")
+    _apply_faststart(ctx, target)                        # 行动块（幂等）
     after = _read_bytes(target, "仓库 brief")
     wrote = after != before
     if not wrote:

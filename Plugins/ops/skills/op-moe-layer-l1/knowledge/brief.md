@@ -1,5 +1,22 @@
 # op-moe-layer-l1 工作简报
 
+<!-- auto:begin faststart -->
+## ⚡ 本轮第一件事（自动生成：照做，不要先通读其它文档）
+
+- 任务类型：`implement` · tag=`impl-hip-native`
+- 为什么：**强制 HIP**（硬标准，不是建议：E 条件命中 required_language=hip）。当前卡里没有真 HIP 产物（moe_ops.cpp 仍是 TODO 骨架，也没有 impl-hip-native 有效记录）—— 这轮只接受 HIP 实现，lightop 换库适配器不算 HIP 交付。
+
+**快速公路**（变体/候选已预置，只需实现 kernel 体）：
+- 实现文件：`kernels/moe_ops.cpp`
+- 编译：`bash kernels/build.sh`
+- 跑：`python3 -I /workspace/tookit-skills/Plugins/ops/engine/loop.py -C . run impl-hip-native --base-impl impl-kpack`
+- 说明：强制 HIP：这轮**不许**用 lightop 换库/基线复测代替；先 derive→gen→填 compute→build→run。kernel 失败判 impl-broken（不耗方向预算），但必须有 HIP 源。
+
+**硬约束**：最低可做层 `P3`；要求语言 `hip`
+
+**不许**：① 重跑已测过的基线（账本里有）；② 用 lightop 换库/基线复测代替 HIP；③ 通读 docs/judgment / 引擎源码（本简报已汇总）；④ 自己写 /tmp 脚本代替引擎工具。
+<!-- auto:end faststart -->
+
 <!-- auto:begin summary -->
 - **当前最强（event_batched 口径）**：pub-2048 **0.1574 ms**（`impl-kpack`，比 base 快 3.7%）— runs/loop/20261204.jsonl:65
 - 参考（旧口径 event_isolated，**不可混比**）：0.1824 ms（impl-a）— knowledge/best_known.json:10
