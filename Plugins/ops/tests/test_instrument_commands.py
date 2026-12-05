@@ -34,7 +34,7 @@ class TestCommandTemplate(unittest.TestCase):
 
     def test_explore(self):
         got = self.m.command("explore", repo="/r", card="/c")
-        self.assertEqual(got, "python3 -I /r/scripts/explore.py --card /c --apply")
+        self.assertEqual(got, "python3 -I /r/scripts/tools/explore.py --card /c --apply")
 
     def test_missing_key_is_loud(self):
         with self.assertRaises(KeyError):

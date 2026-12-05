@@ -5,7 +5,7 @@
 
 `nextstep.plan_next` 的 isa 分支生成的命令是：
 
-    python3 -I scripts/isa_probe.py <产物> --kernel <符号> \
+    python3 -I scripts/tools/isa_probe.py <产物> --kernel <符号> \
         --expect <指令> --out <卡>/runs/isa/isa_check.json --json
 
 而 `isa_probe.py` 原来只在两处调 `write_json`：`--method` 分支、身份校验分支。
@@ -36,7 +36,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[3]
-ISA = REPO / "scripts" / "isa_probe.py"
+ISA = REPO / "scripts" / "tools/isa_probe.py"
 
 #: 真产物：本机 hipBLASLt 自带（没有就声明显式 skip，不假装跑过）。
 _CO_CANDIDATES = (

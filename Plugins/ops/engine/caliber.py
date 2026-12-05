@@ -11,7 +11,7 @@
     iters=rounds(5)      → 缺「口径」        （分母未知，置信度无法判断）
     A 臂被 final_stats 覆盖 → 缺「代码 md5」  （跑的是两份不同文件，一对 md5 就露馅）
 
-核心原则：**缺字段 = 不可比较 = 拒收**，不是警告。比较器 `scripts/compare_bench.py`
+核心原则：**缺字段 = 不可比较 = 拒收**，不是警告。比较器 `scripts/tools/compare_bench.py`
 只认 `caliber.sha256`，而指纹只覆盖影响可比性的字段（不含时间/sclk）。
 
 测量物身份（2026-12-02 补）

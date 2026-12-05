@@ -1,7 +1,7 @@
 可用工具（当前状态：已有冠军 —— 我已经有冠军，但还没说清收益来自哪）
-  · ablate            消融归因：收益来自哪一步      python3 -I <REPO>/scripts/ablate.py --card <TMP>/snapshot-card --spec ...
-  · att_trace         指令级 trace（= SQTT 等价物） python3 -I <REPO>/scripts/rocprof_trace.py --mode att --out <TMP>/att-trace -- python3 -I <REPO>/scripts/pmc_kernel_driver.py --card <TMP>/snapshot-card --iters 1 --warmup 1
-  · pmc_counters      本卡可用 PMC 计数器清单       python3 -I <REPO>/scripts/pmc_counters.py --list --filter SQ
-  · check_diagnosis   诊断必须带「假设→判定」四字段 python3 -I <REPO>/scripts/check_diagnosis.py
-  · check_closed_loop 闭环四查：产出被下一环消费    python3 -I <REPO>/scripts/check_closed_loop.py --records <TMP>/snapshot-card/runs/loop
+  · ablate            消融归因：收益来自哪一步      python3 -I <REPO>/scripts/tools/ablate.py --card <TMP>/snapshot-card --spec ...
+  · att_trace         指令级 trace（= SQTT 等价物） python3 -I <REPO>/scripts/tools/rocprof_trace.py --mode att --out <TMP>/att-trace -- python3 -I <REPO>/scripts/pmc_kernel_driver.py --card <TMP>/snapshot-card --iters 1 --warmup 1
+  · pmc_counters      本卡可用 PMC 计数器清单       python3 -I <REPO>/scripts/tools/pmc_counters.py --list --filter SQ
+  · check_diagnosis   诊断必须带「假设→判定」四字段 python3 -I <REPO>/scripts/tools/check_diagnosis.py
+  · check_closed_loop 闭环四查：产出被下一环消费    python3 -I <REPO>/scripts/tools/check_closed_loop.py --records <TMP>/snapshot-card/runs/loop
   另有 12 个工具按状态另显（全部清单 + 何时用：python3 -I <REPO>/Plugins/ops/engine/loop.py -C <卡> toolbox --all）

@@ -22,7 +22,7 @@ import pytest
 
 REPO = Path(__file__).resolve().parents[3]
 LOOP = REPO / "Plugins/ops/engine/loop.py"
-EXPLORE = REPO / "scripts/explore.py"
+EXPLORE = REPO / "scripts/tools/explore.py"
 
 
 def _load_loop():
@@ -72,7 +72,7 @@ def test_hint_lists_proposed_candidates(loop):
 def test_hint_points_at_explore_when_totally_empty(loop):
     h, needs = loop.next_step_hint(cands(), [], "Plugins/ops/skills/op-x")
     assert needs is True
-    assert "explore.py" in h
+    assert "tools/explore.py" in h
     assert "Plugins/ops/skills/op-x" in h
     # 必须说清"拟做不是待做"，否则下一轮的 agent 会以为可以直接 run
     assert "拟做" in h and "不是待做" in h

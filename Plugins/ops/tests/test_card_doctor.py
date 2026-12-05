@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""`scripts/card_doctor.py` 的守卫：它必须能红，也必须对已知好卡保持绿。
+"""`scripts/tools/card_doctor.py` 的守卫：它必须能红，也必须对已知好卡保持绿。
 
 反向优先：先造一张「缺胶水」的卡，证明 doctor 会报出来；再断言
 op-moe-gating-curated（已经补全的那张）零 FAIL —— 这样它既不是空测试，
@@ -12,7 +12,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "scripts"))
 
-import card_doctor as D  # noqa: E402
+from tools import card_doctor as D  # noqa: E402
 
 
 def _fails(items):

@@ -1,7 +1,7 @@
 可用工具（当前状态：还没候选 —— 我不知道该改什么，但还没出题、也没先验）
-  · distill_knowledge 从账本蒸馏历史最好成绩        python3 -I <REPO>/scripts/distill_knowledge.py --card <TMP>/snapshot-card --dry-run
-  · card_doctor       体检：这张卡能否产出可信数字  python3 -I <REPO>/scripts/card_doctor.py --card <TMP>/snapshot-card
-  · explore           队列空时从通用信号出题        python3 -I <REPO>/scripts/explore.py --card <TMP>/snapshot-card
-  · design_space      枚举 tile 配置并预测哪个好    python3 -I <REPO>/scripts/design_space.py --m 8192 --n 8192 --k 8192 --top 5
-  · check_means       手工候选先写清算理再开跑      python3 -I <REPO>/scripts/check_means.py <TMP>/snapshot-card
+  · distill_knowledge 从账本蒸馏历史最好成绩        python3 -I <REPO>/scripts/tools/distill_knowledge.py --card <TMP>/snapshot-card --dry-run
+  · card_doctor       体检：这张卡能否产出可信数字  python3 -I <REPO>/scripts/tools/card_doctor.py --card <TMP>/snapshot-card
+  · explore           队列空时从通用信号出题        python3 -I <REPO>/scripts/tools/explore.py --card <TMP>/snapshot-card
+  · design_space      枚举 tile 配置并预测哪个好    python3 -I <REPO>/scripts/tools/design_space.py --m 8192 --n 8192 --k 8192 --top 5
+  · check_means       手工候选先写清算理再开跑      python3 -I <REPO>/scripts/tools/check_means.py <TMP>/snapshot-card
   另有 12 个工具按状态另显（全部清单 + 何时用：python3 -I <REPO>/Plugins/ops/engine/loop.py -C <卡> toolbox --all）

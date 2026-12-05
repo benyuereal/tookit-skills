@@ -342,10 +342,10 @@ def test_diagnosis_records_carry_hypothesis_and_falsifier():
 
     由来：那天 4 次结论里前 3 次被推翻，每次都写成「结案」「最终结论」
     （commit 2f22f6f / cf5d49a），却没说「什么实测结果能推翻它」。
-    正确形态是「当前最优假设 + 可观测的 falsifier」—— 见 scripts/check_diagnosis.py。
+    正确形态是「当前最优假设 + 可观测的 falsifier」—— 见 scripts/tools/check_diagnosis.py。
     """
     sys.path.insert(0, str(REPO / "scripts"))
-    from check_diagnosis import counts, scan
+    from tools.check_diagnosis import counts, scan
 
     bad = scan()
     cnt = counts()
@@ -354,11 +354,11 @@ def test_diagnosis_records_carry_hypothesis_and_falsifier():
         detail = "，".join("%s %d/%d" % (k, b, t) for k, (t, b) in sorted(cnt.items()))
         warnings.warn(
             "诊断记录缺「假设/可推翻判据」四字段：%d/%d 条不合规（%s）。"
-            "详见 python3 -I scripts/check_diagnosis.py"
+            "详见 python3 -I scripts/tools/check_diagnosis.py"
             % (len(bad), sum(t for t, _ in cnt.values()), detail),
             stacklevel=1)
     # 不 assert，避免把存量补录变成阻塞项 —— 但会出现在 pytest -W 输出里。
-    # 契约本身由 scripts/check_diagnosis.py --selftest 守护（含反向用例）。
+    # 契约本身由 scripts/tools/check_diagnosis.py --selftest 守护（含反向用例）。
     assert isinstance(bad, list)
 
 
@@ -370,7 +370,7 @@ def test_check_diagnosis_selftest_catches_bad_falsifier():
     这条断言在测试进程内直接调函数，不靠子进程输出 —— 免得命令悄悄失效还显示绿。
     """
     sys.path.insert(0, str(REPO / "scripts"))
-    from check_diagnosis import STATUSES, check_record
+    from tools.check_diagnosis import STATUSES, check_record
 
     good = {
         "hypothesis": "d=512 不支持",

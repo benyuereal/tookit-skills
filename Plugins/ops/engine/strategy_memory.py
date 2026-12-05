@@ -3,7 +3,7 @@
 
 ## 为什么要有它
 
-`scripts/method_options.py` 早就有「已知死路过滤」的代码（`known_refuted_from_card`），
+`scripts/tools/method_options.py` 早就有「已知死路过滤」的代码（`known_refuted_from_card`），
 但它读的 `knowledge/refuted_methods.json` **本卡不存在** → 过滤集合永远为空 →
 agent 每轮都会重踩已证死路（真臂实测：tile 扫描、压寄存器两条各又试了一遍）。
 

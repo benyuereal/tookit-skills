@@ -108,7 +108,7 @@ flowchart TB
     LEDGER["ledger.py<br/>候选计划 · 判死/stalled · overlay · replan"]
     NEXT["nextstep.py<br/>“下一步”的唯一策略实现"]
     GUARD["guard.py<br/>命令级守卫：禁止直跑 bench"]
-    MEASURE["scripts/measure_mode.py<br/>测量模式单一真源（按路径加载）"]
+    MEASURE["scripts/tools/measure_mode.py<br/>测量模式单一真源（按路径加载）"]
   end
 
   subgraph ASSETS["资产、工具链与门禁"]
@@ -172,7 +172,7 @@ flowchart TB
 | `engine/ledger.py` | 候选计划、判死/停滞流水、overlay、进度文件、replan；**只读判定，不产生判定** |
 | `engine/nextstep.py` | 「下一步做什么」的唯一策略实现，输出可直接执行的 `{action, why, cmd}` |
 | `engine/guard.py` | 命令级守卫：测量只能走 `loop.py run`，只读查看放行 |
-| `scripts/measure_mode.py` | 测量模式单一真源；`loop.py` 用 importlib 按路径加载它，而不是复制一份 |
+| `scripts/tools/measure_mode.py` | 测量模式单一真源；`loop.py` 用 importlib 按路径加载它，而不是复制一份 |
 
 ---
 
@@ -221,11 +221,11 @@ flowchart LR
   N1["runs/loop/*.jsonl<br/>实验记录（权威）"]
   N2["loop.py::write_bench_std<br/>+ caliber stamp"]
   N3["results/bench_std.json<br/>caliber / code / env / window / denominator"]
-  N4["scripts/compare_bench.py<br/>任一不符 → NOT_COMPARABLE"]
+  N4["scripts/tools/compare_bench.py<br/>任一不符 → NOT_COMPARABLE"]
   N5["op-atlas/cards/*.yaml<br/>last_verdict.comparison"]
   N6["scripts/scorecard.py<br/>D/C/Q 三维"]
   N7["scripts/opbench_progress.py<br/>三臂进度（只读）"]
-  N8["scripts/card_doctor.py<br/>卡片可复核性体检"]
+  N8["scripts/tools/card_doctor.py<br/>卡片可复核性体检"]
   N9["scripts/caliber_stamp.py<br/>旧文件标 comparable=false（不改数）"]
 
   N1 -->|"读记录 + 取五元组"| N2
@@ -277,13 +277,13 @@ tookit-skills/
 | # | 约束 | 机器怎么保证 | 出处 |
 |---|---|---|---|
 | 1 | 实验只经 `loop.py run`，不直接调 `bench/ab.py` | `engine/guard.py::guard_no_bench` 拦截；`loop.py` 是唯一跑 bench 的地方 | `CLAUDE.md`；`docs/operations/HOW-TO-USE.md` §8.3 |
-| 2 | 任何「快了多少」必须同批 base + 可 claim 的 `measure_mode`（`CLAUDE.md` 默认写 `event_isolated`；代码另接受与 opbench 同协议的 `event_batched`） | `caliber.py` 记 mode；`measure_mode.claimable` 拒绝 `back_to_back` | `CLAUDE.md`；`scripts/measure_mode.py` |
+| 2 | 任何「快了多少」必须同批 base + 可 claim 的 `measure_mode`（`CLAUDE.md` 默认写 `event_isolated`；代码另接受与 opbench 同协议的 `event_batched`） | `caliber.py` 记 mode；`measure_mode.claimable` 拒绝 `back_to_back` | `CLAUDE.md`；`scripts/tools/measure_mode.py` |
 | 3 | 新卡登记用 `scripts/card_sync.py`，不许手工补 5 处 | `--check` + CI；5 处 = 卡片 / registry.json / INDEX.md / ops/SKILL.md / gaps.md | `CLAUDE.md`；`scripts/card_sync.py` 文件头 |
 | 4 | 「做出东西」需三条同时成立：显著 + 口径 + 精度；相对基线 `ratio < 0.95` | `loop.py` 记录 `significant/measure_mode/acc_ok`；卡片 `last_verdict.comparison.ratio` | `CLAUDE.md` 判定表；`docs/operations/OPBENCH-USAGE.md` §三 |
 | 5 | `runs/loop/*.jsonl` 权威，`memory/ledger.jsonl` 只是索引 | `loop.py::append_record` 写流水，顺手镜像一条索引 | `docs/architecture/ENGINE.md` §二 |
 | 6 | 引擎不含算子知识；`data/` 不含代码；`skill/` 不 import engine | 契约测试 + 目录规则 | `docs/architecture/ENGINE.md` §一 |
-| 7 | `measure_mode` 是独立前置门，不能折进显著性检验 | `judge()` 只判噪声（MAD），判不了偏差；`measure_mode` 单独拦 | `scripts/measure_mode.py` 文件头 |
-| 8 | 缺五元组 = 不可比较 = 拒收 | `caliber.py` 只认指纹；`compare_bench.py` 非零退出 | `engine/caliber.py`；`scripts/compare_bench.py` |
+| 7 | `measure_mode` 是独立前置门，不能折进显著性检验 | `judge()` 只判噪声（MAD），判不了偏差；`measure_mode` 单独拦 | `scripts/tools/measure_mode.py` 文件头 |
+| 8 | 缺五元组 = 不可比较 = 拒收 | `caliber.py` 只认指纹；`compare_bench.py` 非零退出 | `engine/caliber.py`；`scripts/tools/compare_bench.py` |
 | 9 | `claim` 五项：口径可 claim / 可复现 / 实现可定位 / 环境已冻结 / 有精度证据 | `loop.py::CLAIM_CHECKS`，任一项 FAIL 即 FAIL | `engine/loop.py` §claim |
 | 10 | 完成判定由外部命令裁决，不由模型口述 | `done_when` 返回 0 才允许 `adopted`；否则 rc=2 | `Plugins/ops/skills/auto-iteration/SKILL.md` §七；`loop.py::cmd_verify` |
 | 11 | judge 生成/校准失败必须 fail-closed | `judge.py` 生成不出 → `rc=2`，且不写 `tolerance.json` | `engine/judge.py` 文件头；`engine/JUDGE-CONTRACT.md` |

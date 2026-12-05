@@ -1033,7 +1033,7 @@ def test_isa_reachable_when_candidate_id_differs_from_variant(tmp_path):
     plan = ns.plan_next(card)
     assert plan["task_type"] == "isa", (plan["task_type"], plan["detail"])
     assert (plan["detail"] or {}).get("declared") == "ds_read_b128", plan["detail"]
-    assert "isa_probe.py" in plan["cmd"] and "--kernel gemm_kernel" in plan["cmd"], \
+    assert "tools/isa_probe.py" in plan["cmd"] and "--kernel gemm_kernel" in plan["cmd"], \
         plan["cmd"]
 
 

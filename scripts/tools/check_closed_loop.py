@@ -27,7 +27,7 @@ import os
 import sys
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[2]
 DEFAULT_RECORDS = REPO / ".artifacts" / "driver" / "records"
 _OPB_ROOT = (os.environ.get("OPBENCH_ISOLATED_ROOT")
              or os.path.join(os.environ.get("OPBENCH_ROOT",

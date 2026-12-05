@@ -156,7 +156,7 @@ design_space.py --card X --shape Y [--json]
 
 **验收**：
 ```bash
-python3 -I scripts/design_space.py --card gemm-bf16 --shape prefill-8k --json | \
+python3 -I scripts/tools/design_space.py --card gemm-bf16 --shape prefill-8k --json | \
   python3 -I -c "import json,sys; d=json.load(sys.stdin); assert len(d['configs'])>=20"
 ```
 判据：**≥20 个合法配置；每个带预测地板与 bound；非法配置要给出被拒理由**。
@@ -193,7 +193,7 @@ python3 -I scripts/model_golden.py --model matmul --against impl-ranking
 ```bash
 python3 -I scripts/kernel_scaffold.py --card X --lang triton --params BM=128,BN=128,BK=64 --out /tmp/a.py
 python3 -I scripts/kernel_scaffold.py --card X --lang triton --params BM=64,BN=128,BK=64  --out /tmp/b.py
-python3 -I scripts/isa_probe.py /tmp/a.py --build --json   # 与 b 的 VGPR/LDS 必须不同
+python3 -I scripts/tools/isa_probe.py /tmp/a.py --build --json   # 与 b 的 VGPR/LDS 必须不同
 ```
 判据：**4 个参数组合 → 4 份能编译的骨架 → isa_probe 读出 4 组不同的资源画像**。
 
@@ -320,17 +320,17 @@ python3 -I scripts/check_transform.py --legality   # legality 可解析
 
 # C2
 python3 -I scripts/variant_forge.py --card X --cand bm64 --build
-python3 -I scripts/isa_probe.py <生成的变体> --json | jq '.vgpr,.lds'   # 与 parent 不同
+python3 -I scripts/tools/isa_probe.py <生成的变体> --json | jq '.vgpr,.lds'   # 与 parent 不同
 
 # C3
-python3 -I scripts/design_space.py --card gemm-bf16 --shape prefill-8k --json | jq '.configs|length'   # ≥20
+python3 -I scripts/tools/design_space.py --card gemm-bf16 --shape prefill-8k --json | jq '.configs|length'   # ≥20
 
 # C4
 python3 -I scripts/model_golden.py --model matmul --against impl-ranking   # 误差 <30%
 
 # C5
 python3 -I scripts/kernel_scaffold.py --card X --lang triton --params BM=128,BN=128,BK=64 --out /tmp/a.py
-python3 -I scripts/isa_probe.py /tmp/a.py --build --json
+python3 -I scripts/tools/isa_probe.py /tmp/a.py --build --json
 
 # C6
 python3 -I scripts/advance.py --card <有壳的卡> --max-rounds 3

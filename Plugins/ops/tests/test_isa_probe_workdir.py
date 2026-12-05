@@ -23,7 +23,7 @@ import pytest
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "scripts"))
 
-import isa_probe  # noqa: E402
+from tools import isa_probe  # noqa: E402
 
 # dccobjdump 的产物族（事故里的 .out 也在内，不能只查 .co/.ISA）
 ARTIFACT_GLOBS = ("*.out", "*.out.*", "*.co", "*.ISA")

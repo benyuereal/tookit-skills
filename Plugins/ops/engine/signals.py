@@ -3,7 +3,7 @@
 
 ## 为什么单独一个模块
 
-`scripts/explore.py` 原来的 600 行里，前面 330 行全是**采数**（跑 derive 模型、
+`scripts/tools/explore.py` 原来的 600 行里，前面 330 行全是**采数**（跑 derive 模型、
 读 runs/loop 的已达成耗时、扫 _common.py 找已实现变体、数方向预算、
 读 surfaces 白名单），后面才是「信号 → 候选」的规则。两者混在一个文件里的
 后果是：想知道「这张卡为什么没出候选」，只能把整个文件读一遍。
@@ -29,7 +29,7 @@ REPO_ROOT = next((p for p in Path(__file__).resolve().parents if (p / ".git").ex
 
 _ENGINE_DIR = Path(__file__).resolve().parent
 
-# `python3 -I scripts/explore.py` 时脚本目录是 scripts/，engine/ 不在 sys.path 上，
+# `python3 -I scripts/tools/explore.py` 时脚本目录是 scripts/，engine/ 不在 sys.path 上，
 # 所以 `import _loader` 之前要先把 engine/ 放进去（按路径加载本模块时同理）。
 if str(_ENGINE_DIR) not in sys.path:
     sys.path.insert(0, str(_ENGINE_DIR))
@@ -92,7 +92,7 @@ _MM_MOD = None
 
 
 def _claimable_mode(mode) -> bool:
-    """口径能不能 claim —— 调 `scripts/measure_mode.py::claimable`（唯一真源）。
+    """口径能不能 claim —— 调 `scripts/tools/measure_mode.py::claimable`（唯一真源）。
 
     与 `loop._claimable_mode` / `nextstep._claimable_mode` 同语义，**三处必须一起改**。
     本模块被 explore/propose 按路径加载，不能 import loop（会拖起整套引擎）。
@@ -102,7 +102,7 @@ def _claimable_mode(mode) -> bool:
     try:
         if _MM_MOD is None:
             import importlib.util as _ilu
-            p = Path(__file__).resolve().parents[3] / "scripts" / "measure_mode.py"
+            p = Path(__file__).resolve().parents[3] / "scripts" / "tools/measure_mode.py"
             if not p.is_file():
                 raise FileNotFoundError(str(p))
             spec = _ilu.spec_from_file_location("_mm_for_signals", str(p))
@@ -118,7 +118,7 @@ def _rec_shape_name(rec):
     """记录属于哪个形状（`pub-2048` 这种档位名）。**与 `nextstep.rec_shape_name`
     同语义，改一处必须改两处。**
 
-    为什么不直接 `import nextstep`：本模块被 `scripts/explore.py` 按路径加载，
+    为什么不直接 `import nextstep`：本模块被 `scripts/tools/explore.py` 按路径加载，
     而 nextstep 会拖起整套引擎依赖（含 torch）；只为读一个字段不值。仓库里
     `distill_knowledge._shape_of` / `scripts/brief.py` 也各有一份同逻辑副本。
 

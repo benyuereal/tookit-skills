@@ -124,7 +124,7 @@ def _leb_bw_from_ledger(card: Path, roof: dict) -> tuple:
     的 `cand_ms` 里。
 
     口径**只认 event_isolated / event_batched / end_to_end**（与
-    `scripts/measure_mode.py::claimable` 同源），back-to-back 不算 ——
+    `scripts/tools/measure_mode.py::claimable` 同源），back-to-back 不算 ——
     那口径的 kernel 会重叠，比值系统性偏乐观。
 
     字节数取 roofline 的 `bytes_denominator_mb`（模型算的**分母**，
@@ -149,7 +149,7 @@ def _leb_bw_from_ledger(card: Path, roof: dict) -> tuple:
         return None, ""
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        import measure_mode as _mm                     # 口径判定唯一真源
+        from tools import measure_mode as _mm                     # 口径判定唯一真源
     except Exception:                                  # noqa: BLE001
         _mm = None
     # 账本路径：优先 .artifacts（当前布局），退回卡内 runs/loop（旧布局）
@@ -298,7 +298,7 @@ def _ledger_best_us(card):
     cands.append(card / "runs" / "loop")
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
-        import measure_mode as _mm
+        from tools import measure_mode as _mm
     except Exception:                                  # noqa: BLE001
         _mm = None
     for d in cands:

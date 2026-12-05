@@ -289,7 +289,7 @@ select_axes()          agent                Attribution.check()
    禁止临时改代码做对照。
 2. **基线冻结**：先锚定「全开」与「全关」两个极端，消融期间不动无关代码。
 3. **测量**：预热 ≥3 次丢弃、正式 ≥20 次取中位数、条件随机顺序、**每变体独立进程**、
-   锁频、bootstrap 置信区间。本仓的口径真源是 `scripts/measure_mode.py` +
+   锁频、bootstrap 置信区间。本仓的口径真源是 `scripts/tools/measure_mode.py` +
    `engine/caliber.py`（五元组缺一即不可比）。
 4. **正确性门槛**：每个条件先过数值校验，性能数据才有效
    （本仓：`acc_ok`，bf16 走 bit-exact 硬闸门）。

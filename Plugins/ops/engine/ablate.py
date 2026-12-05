@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """消融流水线：**只编排，不判定**。
 
-归因判据只有一份实现（`scripts/ablate.py` + `loop.py::_significant`）。本模块
+归因判据只有一份实现（`scripts/tools/ablate.py` + `loop.py::_significant`）。本模块
 只补它前面缺的那一环：
 
     preflight_ablate   开跑前的三条判据（不满足就 fail fast）
@@ -48,7 +48,7 @@ def _repo_root(card: Path) -> Path | None:
     """卡片所在仓库根（`.artifacts` 的锚点）。找不到就退到卡片父目录。"""
     for p in (card, *card.parents):
         if (p / ".git").exists() or (p / "Plugins" / "ops").is_dir() \
-                or (p / "scripts" / "ablate.py").is_file():
+                or (p / "scripts" / "tools/ablate.py").is_file():
             return p
     return card.parent if card.parent != card else None
 
@@ -101,7 +101,7 @@ def _record_files(card: Path):
 def read_records(card: Path) -> dict[str, dict]:
     """tag → 最新一条记录（只读）。同一 tag 多条时按 `ts` 取最新。
 
-    与 `scripts/ablate.py::read_records` 同一口径：只读 `runs/loop/*.jsonl`
+    与 `scripts/tools/ablate.py::read_records` 同一口径：只读 `runs/loop/*.jsonl`
     顶层，`noise/` 隔离区不读。
     """
     card = Path(card)
@@ -204,7 +204,7 @@ def preflight_ablate(card: Path, champion_tag: str) -> list[str]:
         # 原来硬编码 `!= "event_isolated"`，于是 `event_batched` 的记录
         # （本卡 `defaults.bench_args` 实际在用的口径）被判「不可 claim，
         # 消融没有意义」→ **ablate 结构性不可达**。
-        # 而 `scripts/measure_mode.py::claimable()` 对 event_batched 返回 True，
+        # 而 `scripts/tools/measure_mode.py::claimable()` 对 event_batched 返回 True，
         # `paired.CLAIMABLE_MODES` 也认它 —— 三处判据不一致，
         # 这是最后一处（nextstep / paired 已于 2026-12-03 修）。
         _mode = str(rec.get("measure_mode") or "")
@@ -219,14 +219,14 @@ def preflight_ablate(card: Path, champion_tag: str) -> list[str]:
 
 
 def _measure_mode_claimable(mode: str) -> bool:
-    """调 `scripts/measure_mode.py::claimable`（唯一真源）。
+    """调 `scripts/tools/measure_mode.py::claimable`（唯一真源）。
 
     import 失败时**保守退化**为只认 event_isolated（fail-closed），
     与 `nextstep._claimable_mode` 同策略 —— 两处必须一起改。
     """
     try:
         import importlib.util as _ilu
-        p = Path(__file__).resolve().parents[3] / "scripts" / "measure_mode.py"
+        p = Path(__file__).resolve().parents[3] / "scripts" / "tools/measure_mode.py"
         if not p.is_file():
             raise FileNotFoundError(str(p))
         key = "_measure_mode_for_ablate"
@@ -245,7 +245,7 @@ def _claimable_modes() -> tuple:
     """可 claim 的口径名（报错文案用；与 `measure_mode` 保持同源）。"""
     try:
         import importlib.util as _ilu
-        p = Path(__file__).resolve().parents[3] / "scripts" / "measure_mode.py"
+        p = Path(__file__).resolve().parents[3] / "scripts" / "tools/measure_mode.py"
         spec = _ilu.spec_from_file_location("_mm_modes", str(p))
         m = _ilu.module_from_spec(spec)
         spec.loader.exec_module(m)
@@ -346,7 +346,7 @@ def _baseline_tag(champion: dict | None, recs: dict[str, dict],
         return str(override)
     # `base_variant` 是 `loop.py run` **实际写的**字段（记录里恒有）；
     # 原实现只查 base_tag/baseline_tag ⇒ 找不到就返回字面 "base"，
-    # 而账本没有叫 base 的记录 ⇒ scripts/ablate.py 报「tag 不存在：base」
+    # 而账本没有叫 base 的记录 ⇒ scripts/tools/ablate.py 报「tag 不存在：base」
     # （实测 op-flash-mla）。
     for k in ("base_variant", "base_tag", "baseline_tag"):
         v = (champion or {}).get(k)
@@ -367,7 +367,7 @@ def build_spec(champion_tag: str, methods, records,
     """按计划 §2.3 生成 ablate.py 的 spec。
 
     `share` 是**毛比值** `cand_ms / champion_ms`（诊断用）——不是归因份额。
-    真正的 `delta/gain` 由 `scripts/ablate.py` 单一实现计算，这里不复制判据。
+    真正的 `delta/gain` 由 `scripts/tools/ablate.py` 单一实现计算，这里不复制判据。
     """
     ms = normalize_methods(methods)
     recs = _records_map(records)
@@ -432,14 +432,14 @@ def ablate_variants(backend, card, champion_tag: str, methods) -> dict:
 #     attribution(m) = ms_ablated(m) - ms_champion
 #     **没有 ablated kernel 时 = None（unknown，不记 0）**
 #
-# 现状（2026-12-02 盘点）：`scripts/ablate.py::load_spec` 遇到 spec 里有、账本里
+# 现状（2026-12-02 盘点）：`scripts/tools/ablate.py::load_spec` 遇到 spec 里有、账本里
 # 没有的 tag 会**直接 SpecError**（"先用 loop.py run 测出来，不许在这里补测"）。
 # 这个门本身是对的（不许在这里补测），但它把「消融件没提供」和「spec 写错」
 # 混成了同一种错误。hygon 的 ablate.py:79-109 是前者记 None、后者才报错。
 #
 # 正确解法（lead 2026-12-02 定）：**判据只有一份** —— 能测的 top-2 交给
-# `scripts/ablate.py`；缺记录的项由本模块输出 `attribution: None`，
-# **不动 scripts/ablate.py 的判据**。
+# `scripts/tools/ablate.py`；缺记录的项由本模块输出 `attribution: None`，
+# **不动 scripts/tools/ablate.py 的判据**。
 TOP_N = 2          # 只做冠军 top-2 改动（控制成本，hygon 同款）
 
 
@@ -570,7 +570,7 @@ def retry_reason_problems(cands, tags) -> list:
 
 def attribute_with_none(card, champion_tag: str, changes=None, limit: int = TOP_N,
                         baseline: str | None = None) -> dict:
-    """冠军 top-2 归因：能测的交给 scripts/ablate.py，缺件 → attribution=None。
+    """冠军 top-2 归因：能测的交给 scripts/tools/ablate.py，缺件 → attribution=None。
 
     返回 report dict：
       {ok, champion, champion_ms, baseline, changes:[...], measurable_n,
@@ -612,13 +612,13 @@ def attribute_with_none(card, champion_tag: str, changes=None, limit: int = TOP_
             spec_path = f.name
         try:
             cp = subprocess.run(
-                [sys.executable, "-I", str(_repo_root(card) / "scripts" / "ablate.py"),
+                [sys.executable, "-I", str(_repo_root(card) / "scripts" / "tools/ablate.py"),
                  "--card", str(card), "--spec", spec_path, "--json"],
                 capture_output=True, text=True, timeout=180)
             if cp.returncode not in (0, 1):
                 err = ((cp.stdout or "") + (cp.stderr or "")).strip().splitlines()[-3:]
                 return {"ok": False, "status": "ablate_error",
-                        "reason": "scripts/ablate.py rc=%d：%s" % (cp.returncode, " / ".join(err)),
+                        "reason": "scripts/tools/ablate.py rc=%d：%s" % (cp.returncode, " / ".join(err)),
                         "champion": champion_tag, "changes": []}
             try:
                 script_rep = json.loads((cp.stdout or "").strip())
@@ -630,7 +630,7 @@ def attribute_with_none(card, champion_tag: str, changes=None, limit: int = TOP_
                 os.unlink(spec_path)
             except OSError:
                 pass
-    # 合并：可测项取 scripts/ablate.py 的 delta_ms（attribution = ablated - champion），
+    # 合并：可测项取 scripts/tools/ablate.py 的 delta_ms（attribution = ablated - champion），
     # 缺件项 attribution=None。**不复制判据**：delta/significant 都来自脚本。
     items = {}
     if script_rep:
@@ -649,7 +649,7 @@ def attribute_with_none(card, champion_tag: str, changes=None, limit: int = TOP_
                                   else None,
                 "attribution_pct": None, "contributed": None,
                 "state": "unverified_methods",
-                "note": "可测但 scripts/ablate.py 没有给出归因（见 status）"})
+                "note": "可测但 scripts/tools/ablate.py 没有给出归因（见 status）"})
             continue
         delta = it.get("delta_ms")
         changes_out.append({
@@ -693,7 +693,7 @@ def attribute_with_none(card, champion_tag: str, changes=None, limit: int = TOP_
         "measurable_n": len(measurable), "missing_n": len(missing),
         "sum_share": (script_rep or {}).get("sum_share"),
         "script_status": (script_rep or {}).get("status"),
-        "attribution_evidence": ("scripts/ablate.py（3×MAD，单一判据实现）"
+        "attribution_evidence": ("scripts/tools/ablate.py（3×MAD，单一判据实现）"
                                  if script_rep else "无（缺件项 attribution=None）"),
     }
 

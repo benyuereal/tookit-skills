@@ -245,7 +245,7 @@ D6 别人怎么做的（参考解）     同算子厂商 kernel 的 ISA 对照  
 ### P0-1 · `measure_mode` 进 record，且决定结论强度
 
 ```python
-# scripts/measure_mode.py —— 单一真源
+# scripts/tools/measure_mode.py —— 单一真源
 MODES = {
     "event_isolated": {"claimable": True,  "note": "event 隔离 + 预分配 + 40 次中位"},
     "end_to_end":     {"claimable": True,  "note": "每次 empty_like，含分配"},

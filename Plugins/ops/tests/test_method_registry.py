@@ -27,7 +27,7 @@ REF = ROOT / "Plugins" / "ops" / "references"
 REG = REF / "method_registry.json"
 CAT = REF / "method_catalog.md"
 SKILL = ROOT / "Plugins" / "ops" / "skills" / "auto-iteration" / "SKILL.md"
-OPTS = ROOT / "scripts" / "method_options.py"
+OPTS = ROOT / "scripts" / "tools/method_options.py"
 
 AXES = ("compute", "memory", "latency")
 DIRECTIONS = ("low_is_bad", "high_is_bad", "manual")

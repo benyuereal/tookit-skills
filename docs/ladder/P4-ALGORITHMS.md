@@ -190,7 +190,7 @@ P4 候选 **必须**带这些字段（缺一条 → 候选有效性不成立）�
 | **HBM 字节下降** | PMC 读写字节 | L3 消除中间落地 |
 | **launch 数下降** | 端到端计时分解 | L1 消除 launch |
 | **计算/带宽利用率同时上升** | PMC 综合 | L2 重叠（不是此消彼长）|
-| **SASS 里有异步拷贝 + waitcnt 深度 > 0** | `scripts/isa_probe.py` | 真的在飞 |
+| **SASS 里有异步拷贝 + waitcnt 深度 > 0** | `scripts/tools/isa_probe.py` | 真的在飞 |
 | **bit-identical 对拍** | `loop.py run` 的 acc 结果 | L1/L2/MHC 类融合 |
 | **端到端 < 分段之和** | `loop.py run` 与分段计时 | 重叠真的发生 |
 

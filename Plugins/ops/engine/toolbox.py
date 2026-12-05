@@ -36,7 +36,7 @@ owner 提出的 **XProf / XCompute / SQTT** 三个名字在本机**不存在**�
   kernel_trace   rocprofv2 --kernel-trace   每次 launch 的 grid/耗时/占用
   att_trace      rocprofv2 --plugin att     **SQTT 等价物**（AMD ATT 指令级 trace）
   kernel_stack   hipprof --kernel-stack     kernel 调用链（谁调它）
-  pmc_counters   scripts/pmc_counters.py    本卡可用 PMC 计数器清单（XML 解析）
+  pmc_counters   scripts/tools/pmc_counters.py    本卡可用 PMC 计数器清单（XML 解析）
 
 **命令走 playbook**：这四条声明 `template`（`instrument/prompts/commands.yaml`
 里的模板名），`render_command` 优先用 playbook 渲染；playbook 不可用（单文件部署）
@@ -132,109 +132,109 @@ STAGE_ORDER = {
 TOOLS = [
     {
         "id": "distill_knowledge",
-        "path": "scripts/distill_knowledge.py",
+        "path": "scripts/tools/distill_knowledge.py",
         "what": "从账本蒸馏历史最好成绩",
         "when": "我要判断这张卡有没有历史成绩，但 status 说「共记录 0 条」",
-        "cmd": "python3 -I scripts/distill_knowledge.py --card {card} --dry-run",
+        "cmd": "python3 -I scripts/tools/distill_knowledge.py --card {card} --dry-run",
         "stages": ("no_candidate",),
     },
     {
         "id": "card_doctor",
-        "path": "scripts/card_doctor.py",
+        "path": "scripts/tools/card_doctor.py",
         "what": "体检：这张卡能否产出可信数字",
         "when": "我刚接手一张卡，但还没确认它产出的数可不可复核",
-        "cmd": "python3 -I scripts/card_doctor.py --card {card}",
+        "cmd": "python3 -I scripts/tools/card_doctor.py --card {card}",
         "stages": ("no_candidate",),
     },
     {
         "id": "explore",
-        "path": "scripts/explore.py",
+        "path": "scripts/tools/explore.py",
         "what": "队列空时从通用信号出题",
         "when": "候选队列空了，我不知道下一步该改什么",
-        "cmd": "python3 -I scripts/explore.py --card {card}",
+        "cmd": "python3 -I scripts/tools/explore.py --card {card}",
         "stages": ("no_candidate",),
     },
     {
         "id": "design_space",
-        "path": "scripts/design_space.py",
+        "path": "scripts/tools/design_space.py",
         "what": "枚举 tile 配置并预测哪个好",
         "when": "我想改 tile/配置，但还没先验知道哪个可能更好",
-        "cmd": "python3 -I scripts/design_space.py --m 8192 --n 8192 --k 8192 --top 5",
+        "cmd": "python3 -I scripts/tools/design_space.py --m 8192 --n 8192 --k 8192 --top 5",
         "stages": ("no_candidate",),
     },
     {
         "id": "method_options",
-        "path": "scripts/method_options.py",
+        "path": "scripts/tools/method_options.py",
         "what": "按瓶颈轴从 31 个方法里挑候选（带触发指标 + 耦合约束 + 已知死路过滤）",
         "when": "我知道卡在 compute/memory/latency 哪一轴，但不知道该试什么方法",
-        "cmd": "python3 -I scripts/method_options.py --roofline {card}/roofline.json",
+        "cmd": "python3 -I scripts/tools/method_options.py --roofline {card}/roofline.json",
         # 有候选但不确定方向 → 按瓶颈轴复核该试哪些方法
         # （不放进 no_candidate：那个阶段已有 5 条，且此刻还没瓶颈分析可用）
         "stages": ("has_candidate",),
     },
     {
         "id": "check_means",
-        "path": "scripts/check_means.py",
+        "path": "scripts/tools/check_means.py",
         "what": "手工候选先写清算理再开跑",
         "when": "我想加一个新候选，但还没算过它划不划算、卡在哪",
-        "cmd": "python3 -I scripts/check_means.py {card}",
+        "cmd": "python3 -I scripts/tools/check_means.py {card}",
         "stages": ("no_candidate", "has_candidate"),
     },
     {
         "id": "check_expect",
-        "path": "scripts/check_expect.py",
+        "path": "scripts/tools/check_expect.py",
         "what": "候选的 expect 必须是数值",
         "when": "我要跑一个候选，但还没确认它的 expect 能被机器校验",
-        "cmd": "python3 -I scripts/check_expect.py --skill {card}",
+        "cmd": "python3 -I scripts/tools/check_expect.py --skill {card}",
         "stages": ("has_candidate",),
     },
     {
         "id": "isa_probe",
-        "path": "scripts/isa_probe.py",
+        "path": "scripts/tools/isa_probe.py",
         "what": "反汇编：看 kernel 编成了什么",
         "when": "我要写这个候选的实现，但还没看它最终会编成哪些指令",
-        "cmd": "python3 -I scripts/isa_probe.py /opt/dtk/lib/hipblaslt/library/extop_gfx928.co",
+        "cmd": "python3 -I scripts/tools/isa_probe.py /opt/dtk/lib/hipblaslt/library/extop_gfx928.co",
         "stages": ("has_candidate",),
     },
     {
         "id": "measure_mode",
-        "path": "scripts/measure_mode.py",
+        "path": "scripts/tools/measure_mode.py",
         "what": "测量模式真源：结论可否 claim",
         "when": "我要 claim 一个结论，但还没确认两边 measure_mode 可比",
-        "cmd": "python3 -I scripts/measure_mode.py",
+        "cmd": "python3 -I scripts/tools/measure_mode.py",
         "stages": ("has_candidate", "has_champion"),
     },
     {
         "id": "ablate",
-        "path": "scripts/ablate.py",
+        "path": "scripts/tools/ablate.py",
         "engine": "Plugins/ops/engine/ablate.py",
         "what": "消融归因：收益来自哪一步",
         "when": "我已经有冠军，但还没弄清收益到底是哪一步带来的",
-        "cmd": "python3 -I scripts/ablate.py --card {card} --spec ...",
+        "cmd": "python3 -I scripts/tools/ablate.py --card {card} --spec ...",
         "stages": ("has_champion",),
     },
     {
         "id": "check_diagnosis",
-        "path": "scripts/check_diagnosis.py",
+        "path": "scripts/tools/check_diagnosis.py",
         "what": "诊断必须带「假设→判定」四字段",
         "when": "我要下结论/记诊断，但还没写清什么实测能推翻它",
-        "cmd": "python3 -I scripts/check_diagnosis.py",
+        "cmd": "python3 -I scripts/tools/check_diagnosis.py",
         "stages": ("has_champion",),
     },
     {
         "id": "check_closed_loop",
-        "path": "scripts/check_closed_loop.py",
+        "path": "scripts/tools/check_closed_loop.py",
         "what": "闭环四查：产出被下一环消费",
         "when": "我要说这一轮闭环成立，但还没查产出有没有被下一环消费",
-        "cmd": "python3 -I scripts/check_closed_loop.py --records {card}/runs/loop",
+        "cmd": "python3 -I scripts/tools/check_closed_loop.py --records {card}/runs/loop",
         "stages": ("has_champion",),
     },
     {
         "id": "compare_bench",
-        "path": "scripts/compare_bench.py",
+        "path": "scripts/tools/compare_bench.py",
         "what": "两份 bench_std 是否可比",
         "when": "我要比较两份测量，但还没确认它们是不是同一件事",
-        "cmd": "python3 -I scripts/compare_bench.py A.json B.json",
+        "cmd": "python3 -I scripts/tools/compare_bench.py A.json B.json",
         "stages": ("has_champion",),
     },
     # ------------------------------------------------------------------ #
@@ -246,11 +246,11 @@ TOOLS = [
     # ------------------------------------------------------------------ #
     {
         "id": "kernel_trace",
-        "path": "scripts/rocprof_trace.py",
+        "path": "scripts/tools/rocprof_trace.py",
         "what": "每次 launch 的 grid/耗时/占用",
         "when": "候选跑出来了，但我说不清时间花在哪个 kernel、每次 launch 多大",
         # 真命令：rocprofv2 --kernel-trace -d <out> <被采集命令>
-        "cmd": "python3 -I scripts/rocprof_trace.py --mode kernel-trace "
+        "cmd": "python3 -I scripts/tools/rocprof_trace.py --mode kernel-trace "
                "--out /tmp/kernel-trace -- python3 -I scripts/pmc_kernel_driver.py "
                "--card {card} --iters 1 --warmup 1",
         "template": "kernel_trace",
@@ -259,12 +259,12 @@ TOOLS = [
     },
     {
         "id": "att_trace",
-        "path": "scripts/rocprof_trace.py",
+        "path": "scripts/tools/rocprof_trace.py",
         "what": "指令级 trace（= SQTT 等价物）",
         "when": "我要看冠军 kernel 的真实执行流与 stall，但静态 ISA 计数说明不了动态权重",
         # 真命令：rocprofv2 -i <cfg> --plugin att <ISA> --mode off -d <out> <cmd>
         # `--mode off` = 只采集不分析（分析阶段的 att.py 缺 matplotlib，见 known_issue）
-        "cmd": "python3 -I scripts/rocprof_trace.py --mode att "
+        "cmd": "python3 -I scripts/tools/rocprof_trace.py --mode att "
                "--out /tmp/att-trace -- python3 -I scripts/pmc_kernel_driver.py "
                "--card {card} --iters 1 --warmup 1",
         "template": "att_trace",
@@ -279,11 +279,11 @@ TOOLS = [
     },
     {
         "id": "kernel_stack",
-        "path": "scripts/rocprof_trace.py",
+        "path": "scripts/tools/rocprof_trace.py",
         "what": "kernel 调用链：谁调它",
         "when": "我要改这个 kernel，但还没确认它是从哪条 Python/HIP 路径调起来的",
         # 真命令：hipprof -d <out> -o <name> --kernel-stack --hip-trace <cmd>
-        "cmd": "python3 -I scripts/rocprof_trace.py --mode kernel-stack "
+        "cmd": "python3 -I scripts/tools/rocprof_trace.py --mode kernel-stack "
                "--out /tmp/kernel-stack -- python3 -I scripts/pmc_kernel_driver.py "
                "--card {card} --iters 1 --warmup 1",
         "template": "kernel_stack",
@@ -292,10 +292,10 @@ TOOLS = [
     },
     {
         "id": "pmc_counters",
-        "path": "scripts/pmc_counters.py",
+        "path": "scripts/tools/pmc_counters.py",
         "what": "本卡可用 PMC 计数器清单",
         "when": "我要写 pmc.txt 采计数器，但不知道这卡到底有哪些列名",
-        "cmd": "python3 -I scripts/pmc_counters.py --list --filter SQ",
+        "cmd": "python3 -I scripts/tools/pmc_counters.py --list --filter SQ",
         "template": "pmc_counters",
         "tool": "rocprofiler XML（gfx_metrics.xml / metrics.xml）",
         "stages": ("has_candidate", "has_champion"),

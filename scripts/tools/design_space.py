@@ -32,7 +32,7 @@ import json
 import sys
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[2]
 MODEL = REPO / "Plugins/ops/skills/op-roofline/models/matmul.py"
 CARDS = REPO / "Plugins/ops/op-atlas/cards"
 SKILLS = REPO / "Plugins/ops/skills"

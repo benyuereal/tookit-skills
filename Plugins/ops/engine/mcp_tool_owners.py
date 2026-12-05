@@ -8,8 +8,10 @@
 ## 为什么
 实测 49-58 十轮，MCP 调用率 1-3%（58 是 2/121）。排查到最后发现三层原因：
   1 简报被行数上限冻结，数据到不了 agent（已修，见 `brief.auto_line_count`）；
-  2 17 个工具里只有 8 个**真执行**，另外 9 个是 `loop.py toolbox --show` —— 只返回
-    使用说明，名字却叫 distill_knowledge / card_doctor / check_*（agent 以为做完了）；
+  2 曾经有 10 个工具只是 `loop.py toolbox --show` —— 只返回使用说明，名字却叫
+    distill_knowledge / card_doctor / check_*（agent 以为做完了）。
+    **2026-12-05 已全部改成真执行**（`_run_tool` 读 TOOLS 表登记的 cmd），
+    缺必需参数的（ablate 的 spec、compare_bench 的两份 json）如实报缺，不假装执行；
   3 没有任何地方声明「哪个工具的产物被谁消费」—— 于是工具成了孤儿：既没人保证它被用，
     也没人保证它的产物进了上下文。
 
@@ -62,61 +64,71 @@ TOOLS = {
         "owners": ("status:方向枚举", "manual:找还没试过的方向"),
         "note": "11 条预枚举攻击面 + 已判死方向",
     },
+    "check_expect": {
+        "executes": True,
+        "owners": ("manual:声明预期前自检", "status:isa_expect 对账"),
+        "note": "2026-12-05 补声明：候选声明的 isa_expect / predicted_effect 是否自洽",
+    },
+    "explore": {
+        "executes": True,
+        "owners": ("manual:列候选方向",),
+        "note": "2026-12-05 补声明：TOOLS 的 explore.py（与 explore_surfaces 的 loop enumerate 不同）",
+    },
     "engine_status": {
         "executes": True,
         "owners": ("status:引擎自检",),
         "note": "引擎状态自检",
     },
-    # ── 只返回使用说明，不执行（9 个）────────────────────
+    # ── 2026-12-05 起全部真执行（走 TOOLS 表登记的 cmd）────
     "measure_mode_help": {
-        "executes": False,
+        "executes": True,
         "owners": ("manual:查计时口径",),
         "note": "名字带 help，如实反映它只给说明",
     },
     "method_options": {
-        "executes": False,
+        "executes": True,
         "owners": ("manual:查可用方法",),
-        "note": "只给说明；真执行要照它给的命令跑",
+        "note": "已改为真执行；真执行要照它给的命令跑",
     },
     "design_space": {
-        "executes": False,
+        "executes": True,
         "owners": ("manual:查设计空间",),
-        "note": "只给说明",
+        "note": "已改为真执行",
     },
     "ablate_help": {
-        "executes": False,
+        "executes": True,
         "owners": ("manual:查消融用法",),
-        "note": "只给说明",
+        "note": "已改为真执行",
     },
     "check_means": {
-        "executes": False,
+        "executes": True,
         "owners": ("manual:查口径",),
-        "note": "只给说明；名字像动作，容易误以为做完了",
+        "note": "已改为真执行；名字像动作，容易误以为做完了",
     },
     "check_diagnosis": {
-        "executes": False,
+        "executes": True,
         "owners": ("manual:查诊断入口",),
-        "note": "只给说明",
+        "note": "已改为真执行",
     },
     "check_closed_loop": {
-        "executes": False,
+        "executes": True,
         "owners": ("manual:查闭环检查入口",),
-        "note": "只给说明",
+        "note": "已改为真执行",
     },
     "compare_bench": {
-        "executes": False,
+        "executes": True,
         "owners": ("manual:查对比入口",),
-        "note": "只给说明",
+        "note": "已改为真执行",
     },
     "distill_knowledge": {
-        "executes": False,
+        "executes": True,
         "owners": ("manual:查沉淀入口",),
-        "note": "只给说明。实测 56：调它想沉淀，拿到「命令怎么写」以为做完了",
+        "note": "已改为真执行。实测 56：调它想沉淀，拿到「命令怎么写」以为做完了",
     },
     "card_doctor": {
-        "executes": False,
+        "executes": True,
         "owners": ("manual:查卡体检入口",),
-        "note": "只给说明",
+        "note": "已改为真执行",
     },
 }
 
@@ -149,6 +161,8 @@ def evidence_tools():
 
 
 def summary_line() -> str:
+    if not doc_tools():
+        return "工具 %d 个：全部真执行（%s）" % (len(TOOLS), "、".join(real_tools()))
     return ("工具 %d 个：真执行 %d（%s）· 只给说明 %d（%s）"
             % (len(TOOLS), len(real_tools()), "、".join(real_tools()),
                len(doc_tools()), "、".join(doc_tools())))

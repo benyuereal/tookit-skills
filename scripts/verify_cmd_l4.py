@@ -685,7 +685,7 @@ def _find_isa_target():
             continue
         try:
             out = subprocess.run(
-                ["python3", "-I", str(REPO / "scripts/isa_probe.py"), str(p),
+                ["python3", "-I", str(REPO / "scripts/tools/isa_probe.py"), str(p),
                  "--list-symbols"],
                 capture_output=True, text=True, timeout=60)
         except (OSError, subprocess.SubprocessError):

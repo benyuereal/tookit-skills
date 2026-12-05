@@ -21,7 +21,7 @@
 
 - 读卡只走 `engine/card.py::load_candidates`（归一化 + overlay 只在那里）。
 - `_common.py` 的 `VARIANTS`/`HIP_VARIANTS` **AST 读、不执行**（与
-  `scripts/check_closed_loop.py::_registered` 同口径）：执行卡片模块会把
+  `scripts/tools/check_closed_loop.py::_registered` 同口径）：执行卡片模块会把
   torch/hip 拖进来，而这里只需要名字。
 - 只产出文本与一条判据，**不测量、不判定、不写卡**。
 - prompt 文本在 `instrument/prompts/task.md`，本文件只填上下文。

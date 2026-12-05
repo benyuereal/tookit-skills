@@ -19,7 +19,7 @@ opt 复盘里点名的错误（多轮干净窗口取中位，不是挑最好）�
 
 · **不写 `runs/loop/`**：配对是验证，不是候选实验。它不产生 ACCEPTED/claimable
   记录，写成 run 记录会让「本批有几个候选」被重复计数。
-· **不改 `scripts/ablate.py` 的判据**，也不复制 3×MAD 公式：配对门只判断
+· **不改 `scripts/tools/ablate.py` 的判据**，也不复制 3×MAD 公式：配对门只判断
   「四轮比值是否全部 > 1/(1-noise)」，以及每轮退化是否超限；显著性判据仍归
   `loop._significant`（ablate 用它）。这里比的是**同一对实现跨轮比值**，
   不是两个 tag 的中位数相减。

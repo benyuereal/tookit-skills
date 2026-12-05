@@ -87,6 +87,56 @@ def _record_isa_evidence(so_path, kernel: str, text: str) -> None:
     m.record_isa(str(card), kernel=kernel, text=text)
 
 
+_TOOLBOX = None
+
+
+def _toolbox_tools():
+    """读 `engine/toolbox.py` 的 TOOLS 表（17 条），按 id 建索引并缓存。"""
+    global _TOOLBOX
+    if _TOOLBOX is not None:
+        return _TOOLBOX
+    try:
+        import importlib.util as _ilu
+        p = REPO / "Plugins" / "ops" / "engine" / "toolbox.py"
+        spec = _ilu.spec_from_file_location("_tb_for_mcp_run", str(p))
+        m = _ilu.module_from_spec(spec)
+        sys.modules["_tb_for_mcp_run"] = m
+        spec.loader.exec_module(m)
+        _TOOLBOX = {str(t.get("id")): t for t in (getattr(m, "TOOLS", []) or [])
+                    if isinstance(t, dict) and t.get("id")}
+    except Exception:      # noqa: BLE001
+        _TOOLBOX = {}
+    return _TOOLBOX
+
+
+def _run_tool(card: str, tool_id: str, extra: str = "",
+              timeout: int = DEFAULT_TIMEOUT):
+    """**真执行** TOOLS 表里登记的 cmd（`{card}` 换成卡路径）。查不到返回 None。
+
+    ## 为什么（2026-12-05 业主要求：注册到 MCP 的工具都要能真调用）
+    之前这 10 个工具走 `_show_help` → `loop.py toolbox --show <id>`，**只返回使用说明**，
+    名字却叫 distill_knowledge / card_doctor / check_*。实测 attempt-56：agent 调
+    `distill_knowledge` 想沉淀，拿到「命令怎么写」以为做完了，随后自己跑命令还因相对
+    路径报错。TOOLS 表里明明有真 `cmd`，MCP 包装没接上 —— 缺的只是这一层。
+
+    查不到 cmd 时返回 None，调用方退回 `_show_help`：宁可给说明，也不要假装执行过。
+    """
+    ent = _toolbox_tools().get(tool_id)
+    if not ent or not ent.get("cmd"):
+        return None
+    c = _resolve_card(card)
+    cmd = str(ent["cmd"]).replace("{card}", str(c))
+    if " ..." in cmd:
+        # TOOLS 里用 `...` 标「这里要你填」（如 ablate 的 --spec ...）
+        if not extra:
+            return None
+        cmd = cmd.replace(" ...", " " + extra)
+    elif extra:
+        cmd = cmd + " " + extra
+    out = _run(cmd, timeout=timeout, cwd=REPO)
+    return "[已执行] %s\n%s" % (cmd, out)
+
+
 def _shq(s) -> str:
     import shlex
     return shlex.quote(str(s))
@@ -250,7 +300,7 @@ def pmc_counters(filter: str = "", source: str = "xml") -> str:
         args += ["--filter", filter]
     if source and source != "xml":
         args += ["--source", source]
-    return _scripts("pmc_counters.py", *args)
+    return _scripts("tools/pmc_counters.py", *args)
 
 
 @mcp.tool()
@@ -275,7 +325,7 @@ def kernel_trace(card: str, kernel_filter: str = "", iters: int = 1) -> str:
            "--warmup", "1"]
     if kernel_filter:
         drv += ["--filter", kernel_filter]
-    return _scripts("rocprof_trace.py", "--mode", "kernel-trace",
+    return _scripts("tools/rocprof_trace.py", "--mode", "kernel-trace",
                     "--out", str(outdir), "--", *drv, timeout=400)
 
 
@@ -294,7 +344,7 @@ def att_trace(card: str, timeout_s: int = 240) -> str:
     outdir = c / "runs" / "att"
     drv = [sys.executable, "-I", str(SCRIPTS / "pmc_kernel_driver.py"),
            "--card", str(c), "--iters", "1", "--warmup", "1"]
-    return _scripts("rocprof_trace.py", "--mode", "att", "--out", str(outdir),
+    return _scripts("tools/rocprof_trace.py", "--mode", "att", "--out", str(outdir),
                     "--", *drv, timeout=timeout_s)
 
 
@@ -308,7 +358,7 @@ def kernel_stack(card: str) -> str:
     outdir = c / "runs" / "kernel-stack"
     drv = [sys.executable, "-I", str(SCRIPTS / "pmc_kernel_driver.py"),
            "--card", str(c), "--iters", "1", "--warmup", "1"]
-    return _scripts("rocprof_trace.py", "--mode", "kernel-stack",
+    return _scripts("tools/rocprof_trace.py", "--mode", "kernel-stack",
                     "--out", str(outdir), "--", *drv, timeout=400)
 
 
@@ -319,7 +369,8 @@ def measure_mode_help(card: str) -> str:
     用途：**跨臂比较数字之前必须调这个** —— 两种口径在小算子上差 4 倍
     （38.6µs vs 9.3µs），混比会得出完全错误的结论。
     """
-    return _show_help(card, "measure_mode")
+    out = _run_tool(card, "measure_mode")
+    return out if out is not None else _show_help(card, "measure_mode")
 
 
 @mcp.tool()
@@ -331,7 +382,8 @@ def method_options(card: str, intent: str = "") -> str:
         card: 卡目录
         intent: 你打算做的方向（如 "降 VGPR" / "换 HIP"），用于过滤
     """
-    return _show_help(card, "method_options")
+    out = _run_tool(card, "method_options")
+    return out if out is not None else _show_help(card, "method_options")
 
 
 @mcp.tool()
@@ -349,7 +401,7 @@ def isa_probe(so_path: str, kernel: str, expect: str = "") -> str:
     args = [os.path.expanduser(so_path), "--kernel", kernel, "--json"]
     if expect:
         args += ["--expect", expect]
-    out = _scripts("isa_probe.py", *args, timeout=120)
+    out = _scripts("tools/isa_probe.py", *args, timeout=120)
     # 落 sidecar：被测源码指纹 + ISA 自身 sha256 + 时刻（2026-12-05）。
     # 不落的话「代码没变可免采集」对 ISA 只能靠 mtime 猜，而且 nextstep /
     # verify_cmd_l4 期望的 `runs/isa/*.json` 证据一直是空的。
@@ -382,16 +434,26 @@ def design_space(card: str, limit: int = 20) -> str:
 
     用途：明确「可以搜哪些参数」，而不是随机调。
     """
-    return _show_help(card, "design_space")
+    out = _run_tool(card, "design_space")
+    if out is None:
+        return _show_help(card, "design_space")
+    if limit and int(limit) != 5:
+        out += "\n（注：TOOLS 登记的命令固定 `--top 5`，limit=%s 未生效；要改条数请直接跑 scripts/tools/design_space.py）" % limit
+    return out
 
 
 @mcp.tool()
-def ablate_help(card: str) -> str:
+def ablate_help(card: str, spec: str = "") -> str:
     """消融怎么做：回答「我这轮改动里**哪一项**真的有效」。
 
     用途：交付前必做 —— 只说「快了 x%」不算完成，要能归因到具体改动。
     """
-    return _show_help(card, "ablate")
+    if not spec:
+        return ("✗ ablate 需要 spec（要消融掉的那一项，如 `--spec tile`）。\n"
+                "没有 spec 无从执行 —— 下面是它的用法说明：\n\n"
+                + _show_help(card, "ablate"))
+    out = _run_tool(card, "ablate", extra=_shq(spec))
+    return out if out is not None else _show_help(card, "ablate")
 
 
 @mcp.tool()
@@ -400,7 +462,8 @@ def check_means(card: str) -> str:
 
     用途：写完 candidates.yaml 后自检 —— 含糊的 means 会被判「不可证伪」。
     """
-    return _show_help(card, "check_means")
+    out = _run_tool(card, "check_means")
+    return out if out is not None else _show_help(card, "check_means")
 
 
 @mcp.tool()
@@ -409,7 +472,8 @@ def check_diagnosis(card: str) -> str:
 
     用途：交付前自检，避免「跑出好数字但说不出为什么」。
     """
-    return _show_help(card, "check_diagnosis")
+    out = _run_tool(card, "check_diagnosis")
+    return out if out is not None else _show_help(card, "check_diagnosis")
 
 
 @mcp.tool()
@@ -418,18 +482,25 @@ def check_closed_loop(card: str) -> str:
 
     用途：claim 之前跑，确认每一环都有产物可追溯。
     """
-    return _show_help(card, "check_closed_loop")
+    out = _run_tool(card, "check_closed_loop")
+    return out if out is not None else _show_help(card, "check_closed_loop")
 
 
 @mcp.tool()
-def compare_bench(card: str, tags: str = "") -> str:
+def compare_bench(card: str, tags: str = "", a: str = "", b: str = "") -> str:
     """多变体对比：把几个变体的耗时/口径放在一张表里比。
 
     用途：**跨变体比较时必须核对口径**（event_batched vs event_isolated 不可混比）。
     Args:
         tags: 逗号分隔的变体名（空=所有可跑的）
     """
-    return _show_help(card, "compare_bench")
+    paths = [a, b] if (a and b) else [x for x in (tags or "").split() if x]
+    if len(paths) < 2:
+        return ("✗ compare_bench 需要两份 bench 结果（a / b 两个 json 路径）。\n"
+                "下面是它的用法说明：\n\n" + _show_help(card, "compare_bench"))
+    out = _run_tool(card, "compare_bench",
+                     extra="%s %s" % (_shq(paths[0]), _shq(paths[1])))
+    return out if out is not None else _show_help(card, "compare_bench")
 
 
 @mcp.tool()
@@ -438,7 +509,34 @@ def distill_knowledge(card: str) -> str:
 
     用途：**收尾必做** —— 不沉淀的话下一轮（或下一个 agent）会重踩同样的坑。
     """
-    return _show_help(card, "distill_knowledge")
+    out = _run_tool(card, "distill_knowledge")
+    return out if out is not None else _show_help(card, "distill_knowledge")
+
+
+@mcp.tool()
+def check_expect(card: str) -> str:
+    """候选声明的预期（isa_expect / predicted_effect 等）是否自洽。
+
+    用途：**声明「我用了 ds_read_b128」之前先跑它** —— 声明和实现对不上会在
+    escalate 时被翻出来，那时已经在错误方向上烧了预算。
+    Args:
+        card: 卡目录
+    """
+    out = _run_tool(card, "check_expect")
+    return out if out is not None else _show_help(card, "check_expect")
+
+
+@mcp.tool()
+def explore(card: str) -> str:
+    """列候选方向（TOOLS 登记的 `scripts/tools/explore.py`）。
+
+    与 `explore_surfaces` 的区别：那个走 `loop.py enumerate`（11 条预枚举攻击面），
+    这个是工具脚本版的方向枚举 —— 两条路都留着，别混用。
+    Args:
+        card: 卡目录
+    """
+    out = _run_tool(card, "explore")
+    return out if out is not None else _show_help(card, "explore")
 
 
 @mcp.tool()
@@ -447,7 +545,8 @@ def card_doctor(card: str) -> str:
 
     用途：卡跑不起来 / 判定异常时先调这个。
     """
-    return _show_help(card, "card_doctor")
+    out = _run_tool(card, "card_doctor")
+    return out if out is not None else _show_help(card, "card_doctor")
 
 
 @mcp.tool()

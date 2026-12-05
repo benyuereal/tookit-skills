@@ -295,14 +295,14 @@ def claimable(rec: dict) -> bool:
 
 
 def _claimable_mode(mode: str) -> bool:
-    """调 `scripts/measure_mode.py::claimable`（唯一真源）。
+    """调 `scripts/tools/measure_mode.py::claimable`（唯一真源）。
 
     import 失败时**保守退化**为只认 event_isolated（而不是放行一切）——
     fail-closed 优于 fail-open。
     """
     try:
         import importlib.util as _ilu
-        p = _REPO / "scripts" / "measure_mode.py"
+        p = _REPO / "scripts" / "tools/measure_mode.py"
         if not p.is_file():
             raise FileNotFoundError(str(p))
         if "_measure_mode_for_ns" in sys.modules:
@@ -1117,8 +1117,8 @@ CARD_FILES = ("candidates.yaml", "_common.py", "bench/ab.py")
 
 #: 12 类里各命令用到的脚本（绝对路径：调用者 cwd 不一定是仓库根）。
 _DERIVE_PY = _REPO / "Plugins" / "ops" / "skills" / "op-roofline" / "derive.py"
-_ISA_PROBE = _REPO / "scripts" / "isa_probe.py"
-_DISTILL = _REPO / "scripts" / "distill_knowledge.py"
+_ISA_PROBE = _REPO / "scripts" / "tools/isa_probe.py"
+_DISTILL = _REPO / "scripts" / "tools/distill_knowledge.py"
 
 
 def _q(x) -> str:
@@ -2098,7 +2098,7 @@ def paired_control_problem(card, cands, tag, control) -> tuple:
 #     · atlas / 方法状态 / standings；
 #   而 `deliver`/`sediment` 的产物仍按原判据生成，只是**入口可达了**。
 
-#: 首轮冠军必须完整的五元组键（与 `scripts/distill_knowledge.py::FIVE_KEYS`
+#: 首轮冠军必须完整的五元组键（与 `scripts/tools/distill_knowledge.py::FIVE_KEYS`
 #: 同一口径）。缺一格就不能当冠军 —— 与「口径不全的数不进知识/交付物」同原则。
 FIVE_KEYS = ("caliber_sha256", "impl_sha256", "sclk_mhz", "contention",
              "denominator_variant")

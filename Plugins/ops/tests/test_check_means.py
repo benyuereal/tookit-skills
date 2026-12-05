@@ -17,7 +17,7 @@ REPO = Path(__file__).resolve().parents[3]
 
 def _load():
     spec = importlib.util.spec_from_file_location(
-        "_check_means", str(REPO / "scripts/check_means.py"))
+        "_check_means", str(REPO / "scripts/tools/check_means.py"))
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
@@ -130,13 +130,13 @@ class TestCheckMeans(unittest.TestCase):
         ok = _card([FULL])
         bad = _card([dict(FULL, means=None)])
         r0 = subprocess.run([sys.executable, "-I",
-                             str(REPO / "scripts/check_means.py"), str(ok)],
+                             str(REPO / "scripts/tools/check_means.py"), str(ok)],
                             capture_output=True, text=True)
         r1 = subprocess.run([sys.executable, "-I",
-                             str(REPO / "scripts/check_means.py"), str(bad)],
+                             str(REPO / "scripts/tools/check_means.py"), str(bad)],
                             capture_output=True, text=True)
         r2 = subprocess.run([sys.executable, "-I",
-                             str(REPO / "scripts/check_means.py"),
+                             str(REPO / "scripts/tools/check_means.py"),
                              str(ok / "nope")], capture_output=True, text=True)
         self.assertEqual(r0.returncode, 0, r0.stdout + r0.stderr)
         self.assertEqual(r1.returncode, 1, r1.stdout + r1.stderr)
@@ -146,7 +146,7 @@ class TestCheckMeans(unittest.TestCase):
         import json
         bad = _card([dict(FULL, predicted_effect="省一次写回")])
         r = subprocess.run([sys.executable, "-I",
-                            str(REPO / "scripts/check_means.py"), str(bad),
+                            str(REPO / "scripts/tools/check_means.py"), str(bad),
                             "--json"], capture_output=True, text=True)
         out = json.loads(r.stdout)
         self.assertFalse(out["ok"])

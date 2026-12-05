@@ -7,7 +7,7 @@
 7 条吸收纪律里有 4 条落在 `loop.py run` 的**前置校验**上。把它们塞进 4600 行的
 loop.py，会让「所有候选的必经之路」长在一个没法单测的文件里。本模块只做一件事：
 **把判据写成函数**。loop.py 在 cmd_run 里 import 一次、调两次；diagnose 直接
-复用同一份 `layer` 判据。判据只有一份实现（和 scripts/ablate.py 复用
+复用同一份 `layer` 判据。判据只有一份实现（和 scripts/tools/ablate.py 复用
 `loop._significant` 是同一条纪律）。
 
 ## 与 hygon / V4.1 的对应
@@ -990,7 +990,7 @@ def precheck_run(card, cands, tags, forced=()) -> dict:
 #     判定链上 `precheck_run(card, ...)` 记下的上下文（loop.py cmd_run 进 bench
 #     前必调）。两者都用 `rec["card"]` 校验同一张卡，防止跨卡串证据。
 #   · 判据不在本模块复制：ablate 的 delta/significant/claimable 来自
-#     `engine/ablate.py`（其判据又是 `scripts/ablate.py` 的 3×MAD 唯一实现）；
+#     `engine/ablate.py`（其判据又是 `scripts/tools/ablate.py` 的 3×MAD 唯一实现）；
 #     paired 的四轮 AB/BA 判定来自 `engine/paired.py::assess`。本模块只做
 #     「读产物 → 归纳成 effective/ineffective → 回填字段」，不重算显著性。
 _EVIDENCE_CARD = None
@@ -1050,7 +1050,7 @@ def derive_ablation_evidence(card, tag) -> dict | None:
         调用方保持 `unverified_methods`。
     字段形状（对齐 hygon state.py 的 method 证据，见 BORROW-R2 §B1）：
       {method_id, attribution_ms, noise_floor_ms, verdict, source, ts, changes...}
-    `noise_floor_ms` 恒为 None：3×MAD 阈值在 scripts/ablate.py 里用完就丢了，
+    `noise_floor_ms` 恒为 None：3×MAD 阈值在 scripts/tools/ablate.py 里用完就丢了，
     记录里没有回存 —— 不编造；显著性以记录的 `significant`/`claimable` 为准。
     """
     tag = str(tag or "")

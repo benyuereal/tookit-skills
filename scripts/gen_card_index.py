@@ -16,7 +16,7 @@
 - `roofline.json`     => `t_floor_us`（没有就当「未标定」）
 
 口径取不到时写 `event_isolated`：这是**唯一可 claim** 的口径，写成别的会把
-探索数字伪装成结论（见 `scripts/measure_mode.py`）。
+探索数字伪装成结论（见 `scripts/tools/measure_mode.py`）。
 
 ## 用法
 

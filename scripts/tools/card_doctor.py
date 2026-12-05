@@ -29,7 +29,7 @@ import re
 import sys
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[2]
 SKILLS = REPO / "Plugins" / "ops" / "skills"
 #: 题面目录（两个仓平级）。测试 monkeypatch 它，不要再从 REPO 现算。
 TASKS_DIR = REPO.parent / "toolkit-opbench" / "tasks"

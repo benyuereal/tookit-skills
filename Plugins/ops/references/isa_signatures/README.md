@@ -1,7 +1,7 @@
 # ISA 方法签名判据表（dcu_isa_signatures.json）
 
 一句话：**「我认为的优化」→「产物里该出现的指令」的可机检映射。**
-消费方：`scripts/isa_probe.py --method <id> --kernel <sym>`。
+消费方：`scripts/tools/isa_probe.py --method <id> --kernel <sym>`。
 
 ## 来源与许可
 
@@ -88,11 +88,11 @@
 
 ```sh
 # 单个方法（必须绑符号块；结果落盘 {matched, missing, verdict}）
-python3 -I scripts/isa_probe.py k.so --kernel my_kernel \
+python3 -I scripts/tools/isa_probe.py k.so --kernel my_kernel \
     --method memory.lds_tiling --json --out runs/isa/isa_check.json
 
 # 一次校验多个方法（或 all = 全表）
-python3 -I scripts/isa_probe.py k.so --kernel my_kernel --method all --json
+python3 -I scripts/tools/isa_probe.py k.so --kernel my_kernel --method all --json
 
 # 未知 method id → exit 2 并列出有效 id
 ```

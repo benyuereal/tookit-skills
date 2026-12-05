@@ -15,7 +15,7 @@ sys.path.insert(0, str(REPO / "Plugins/ops/engine"))
 sys.path.insert(0, str(REPO / "scripts"))
 
 import caliber as CAL  # noqa: E402
-import compare_bench as CB  # noqa: E402
+from tools import compare_bench as CB  # noqa: E402
 import caliber_stamp as CS  # noqa: E402
 
 

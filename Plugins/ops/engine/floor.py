@@ -9,7 +9,7 @@
   · `scripts/advance.py::read_roofline()`        —— 只读 `<卡>/roofline.json`
   · `scripts/floor.py::card_spec()`              —— 只读 `op-atlas/cards/<id>.yaml`
                                                    的 `floor_inputs`
-  · `scripts/explore.py::derive_floor()` /
+  · `scripts/tools/explore.py::derive_floor()` /
     `floor_via_script()`                         —— 先试 `op-roofline/derive.py`，
                                                    失败再**起子进程**调 floor.py
 

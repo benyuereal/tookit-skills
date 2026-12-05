@@ -18,7 +18,7 @@ REPO = Path(__file__).resolve().parents[3]
 
 def _load():
     spec = importlib.util.spec_from_file_location(
-        "_check_expect", str(REPO / "scripts/check_expect.py"))
+        "_check_expect", str(REPO / "scripts/tools/check_expect.py"))
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
@@ -39,7 +39,7 @@ class TestCheckExpect(unittest.TestCase):
         它逼着写候选时就给一个可证伪的数，或者明说"未实测"。
         """
         r = subprocess.run([sys.executable, "-I",
-                            str(REPO / "scripts/check_expect.py"), "--all"],
+                            str(REPO / "scripts/tools/check_expect.py"), "--all"],
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0,
                          "有候选的 expect 不可校准：\n%s" % r.stdout)

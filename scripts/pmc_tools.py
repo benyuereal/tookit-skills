@@ -47,7 +47,7 @@
    （本机实测：`vadd` kernel 在 2 个 shader engine 上各出 380+ KB）。
    **AMD ATT = Advanced Thread Trace，就是 RDNA/CDNA 的 SQTT 同族能力** ——
    所以「要看指令级执行流」这件事，本机是**能做到**的，别再答「没有」。
-   包装器：`scripts/rocprof_trace.py --mode att`（`--mode off` = 只采集不分析）。
+   包装器：`scripts/tools/rocprof_trace.py --mode att`（`--mode off` = 只采集不分析）。
    *已知缺陷（**两个依赖，不是一个**）*：ATT 的 python 后处理 `att.py`
      (a) 第 12 行 → `trace_view` → `drawing` → `import matplotlib.pyplot`，
          本机 DTK 的 python3 没装 matplotlib；
@@ -64,7 +64,7 @@
    的 206 列计数器，「按 section 归类」这步仍缺。
 3. 新增两条真工具入口（都在 `engine/toolbox.py` 注册）：
    * `kernel_trace`：`rocprofv2 --kernel-trace` —— 每次 launch 的 grid/耗时/占用；
-   * `pmc_counters`：`scripts/pmc_counters.py` —— 本卡可用 PMC 计数器清单
+   * `pmc_counters`：`scripts/tools/pmc_counters.py` —— 本卡可用 PMC 计数器清单
      （从 `gfx_metrics.xml` / `metrics.xml` 解析；`--verify` 可与
      `rocprof --list-basic` 的 1645 条真机枚举核对）。
    **本机实测**：四个 XML 里都没有 `gfx938` 段（`grep -c gfx938` 全 0），
@@ -79,9 +79,9 @@
     python3 -I scripts/pmc_tools.py selftest              # 无 GPU 自检
 
     # 2026-12-03 新增（等价能力，不是 XCompute 的替代品）
-    python3 -I scripts/pmc_counters.py --list              # 本卡 PMC 计数器清单
-    python3 -I scripts/rocprof_trace.py --mode kernel-trace --out /tmp/kt -- <cmd>
-    python3 -I scripts/rocprof_trace.py --mode att --out /tmp/att -- <cmd>   # = SQTT 等价物
+    python3 -I scripts/tools/pmc_counters.py --list              # 本卡 PMC 计数器清单
+    python3 -I scripts/tools/rocprof_trace.py --mode kernel-trace --out /tmp/kt -- <cmd>
+    python3 -I scripts/tools/rocprof_trace.py --mode att --out /tmp/att -- <cmd>   # = SQTT 等价物
 
 退出码：0 成功；1 采集/解析失败；2 用法错误；3 工具不可用（explicit-unavailable）。
 """
@@ -301,7 +301,7 @@ def probe_xcompute_tools():
                 "reason": "本机无 sqtt* 可执行文件/库（find /opt /usr/local /workspace = 0）",
                 "equivalent": "rocprofv2 --plugin att",
                 "equivalent_path": "/opt/dtk/rocprofiler/lib/rocprofiler/libatt_plugin.so",
-                "entry": "python3 -I scripts/rocprof_trace.py --mode att",
+                "entry": "python3 -I scripts/tools/rocprof_trace.py --mode att",
                 "what_you_get": "每个 shader engine 的原始 .att 指令级 trace（本机实测可采）",
                 "known_issue": "att.py 后处理缺两个依赖：python 的 matplotlib + "
                                "librocprofv2_att.so（本机无此文件）⇒ 逐指令 CSV 出不来；"
@@ -312,8 +312,8 @@ def probe_xcompute_tools():
                 "equivalent": None,
                 "reason": "section 视图（speed_of_light/memory_workload/occupancy）是分析侧 GUI，"
                        "本机没有；ATT 回答的是指令执行流，不是 section 归因",
-                "partial": ["python3 -I scripts/rocprof_trace.py --mode kernel-trace",
-                            "python3 -I scripts/pmc_counters.py --list",
+                "partial": ["python3 -I scripts/tools/rocprof_trace.py --mode kernel-trace",
+                            "python3 -I scripts/tools/pmc_counters.py --list",
                             "python3 -I scripts/pmc_tools.py collect"],
             },
         },

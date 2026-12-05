@@ -46,7 +46,7 @@ memory/  ✗ 不许是代码（数据 + 只读检索脚本）
 | `memory/` 只由 engine 写 | 两套记账，数字对不上 | `ledger.md`（人写散文）vs `runs/loop/*.jsonl`（机器写），DS 的 R 项数的是散文 |
 | engine 不含算子知识 | 每加一个算子就改引擎 | `loop.py` 硬编码 sparse-mla 的 `--s/--topk/--heads/--skv`，rmsnorm 直接跑不了 |
 
-**当前最危险的一处**：`loop.py` 用 `parents[4]` 硬编码去找 `scripts/measure_mode.py`。
+**当前最危险的一处**：`loop.py` 用 `parents[4]` 硬编码去找 `scripts/tools/measure_mode.py`。
 跨了四个目录层级，改一次目录结构就断。这是「两者不在同一依赖层」的症状。
 
 ---

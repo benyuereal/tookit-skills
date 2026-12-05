@@ -723,7 +723,7 @@ def test_isa_cmd_binds_each_flag_to_the_right_value():
         "--out 必须是固定文件名（可复制粘贴 => 幂等），实际：%r" % out)
     assert "runs/isa" in out, "--out 没落到 runs/isa/：%r" % out
     # 目标产物必须真的在命令里（不是占位符）
-    assert "isa_probe.py" in toks[2] or "isa_probe.py" in cmd, cmd
+    assert "tools/isa_probe.py" in toks[2] or "tools/isa_probe.py" in cmd, cmd
 
 
 def test_fix_branch_has_two_legitimate_shapes():

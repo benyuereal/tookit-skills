@@ -54,7 +54,7 @@ if str(ENGINE) not in sys.path:
 
 
 def _engine(name):
-    """按路径加载 engine/<name>.py（与 scripts/explore.py 同一方式）。"""
+    """按路径加载 engine/<name>.py（与 scripts/tools/explore.py 同一方式）。"""
     key = "_ops_engine_" + name
     if key in sys.modules:
         return sys.modules[key]

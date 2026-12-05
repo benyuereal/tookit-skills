@@ -285,7 +285,7 @@ def _compile_hip(src, out_so, work):
 
 def module_M3():
     print("\n── M3 · ISA 链真编译真反汇编 ──")
-    isa = REPO / "scripts" / "isa_probe.py"
+    isa = REPO / "scripts" / "tools/isa_probe.py"
     work = Path(tempfile.mkdtemp(prefix="gate-m3-"))
     try:
         # 正例：真编译 → 反汇编 → 签名命中 + kernel_resources

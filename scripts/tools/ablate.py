@@ -18,7 +18,7 @@ import tempfile
 from pathlib import Path
 
 REPO_ROOT = next((p for p in Path(__file__).resolve().parents if (p / ".git").exists()),
-                 Path(__file__).resolve().parents[1])
+                 Path(__file__).resolve().parents[2])
 class SpecError(Exception):
     """spec/数据不可用 → 退出码 2（不是判据失败，判据失败是退出码 1）。"""
 def _load(name, relpath):
@@ -33,7 +33,7 @@ def _load(name, relpath):
         return None
 
 # 判据只有一份实现；加载失败 fail-closed（宁可不出结论，也不许长出第二套算法）。
-_MM = _load("_ablate_measure_mode", "scripts/measure_mode.py")
+_MM = _load("_ablate_measure_mode", "scripts/tools/measure_mode.py")
 _LOOP = _load("_ablate_loop", "Plugins/ops/engine/loop.py")
 def _num(rec, key):
     v = rec.get(key)

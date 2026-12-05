@@ -27,18 +27,18 @@
 
 | # | 步骤 | 谁做 | 命令 / 入口 | 产物 / 落点 |
 |---|---|---|---|---|
-| 01 | **环境体检** | engine | `python3 -I scripts/card_doctor.py` | 14 项机检报告（卡 / 驱动 / profiler / PMC） |
+| 01 | **环境体检** | engine | `python3 -I scripts/tools/card_doctor.py` | 14 项机检报告（卡 / 驱动 / profiler / PMC） |
 | 02 | **基线 + 正确性门** | engine | `loop.py -C <卡> run <tag>`（每轮**重测** base，不信任上一轮的数） | `runs/loop/<date>.jsonl` |
 | — | 正确性不通过 | engine | 自动判 | `REJECTED_ACCURACY`，**不进优化循环** |
 | 03 | **PMC Profiling** | engine | `hipprof --pmc`（`scripts/pmc_probe.py`） | `runs/pmc/*.json` |
 | 04 | **瓶颈归因** | engine | `op-roofline/derive.py grouped-gemm -C <卡> --shape <形状>` | `<卡>/roofline.json`（`binding` + 三轴 `gaps` + 天花板） |
 | 05 | **瓶颈分类** | engine | 同上（`bound` 字段） | compute / memory / latency 三选一 |
-| 06 | **方法选择** | agent + engine | `scripts/method_options.py --metrics` · `engine/opt_matrix.py` | `analysis.md`；允许的攻击面 class |
+| 06 | **方法选择** | agent + engine | `scripts/tools/method_options.py --metrics` · `engine/opt_matrix.py` | `analysis.md`；允许的攻击面 class |
 | 07 | **分支生成 K** | agent | `scripts/variant_forge.py` / `scripts/forge_step.py`（或手写，标 `forge: manual`） | `candidates.yaml` 一批待测变体 |
 | 08 | **分支选优** | engine | 复用 `loop.py run` 同口径（`loop.py branch` 仅在规划中） | 同口径记录，不另写计时器 |
 | 09 | **实现 + 注册** | agent | 写 `baselines/impl-*.py` + 注册 `_common.VARIANTS` | 语言按阶梯选（见 §四） |
 | 10 | **验证收益** | engine | `loop.py -C <卡> run <tag>` 六道门 → `bench/ab.py` → `judge.py` | `must_beat` + 精度 + 3×MAD 噪声门 |
-| 11 | **归因 + SASS 验证** | engine | `scripts/ablate.py` · `scripts/isa_probe.py` | 收益来自哪一步；`isa_expect` 是否真进指令 |
+| 11 | **归因 + SASS 验证** | engine | `scripts/tools/ablate.py` · `scripts/tools/isa_probe.py` | 收益来自哪一步；`isa_expect` 是否真进指令 |
 | 12 | **记录策略** | engine | 自动 append（含**负知识**） | `runs/loop/*.jsonl`：effective / ineffective / failed |
 | — | 迭代上限？ | engine | 预算 + `FLOOR_STOP` | 没到 → 回 03；到了 → 往下 |
 | 13 | **选最优** | engine | `loop.py -C <卡> promote --tag <tag>` | `knowledge/best_known.json` · `baselines/base.json` · `baseline_history.jsonl` |

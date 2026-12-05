@@ -217,7 +217,7 @@ differ in hyperparameters (tile size, num_stages, num_warps, etc.).
 **输出**：每个变换的 `attribution = ms(去掉它) − ms(冠军)`
 
 ```python
-# scripts/ablate.py
+# scripts/tools/ablate.py
 """
 逐项消融：把冠军版本拆掉一项，看慢多少。
 
@@ -240,7 +240,7 @@ differ in hyperparameters (tile size, num_stages, num_warps, etc.).
 **验收**：
 ```bash
 # 对已有 C6 冠军（fused-3pass-tilelang）做消融
-python3 -I scripts/ablate.py \
+python3 -I scripts/tools/ablate.py \
   --card Plugins/ops/skills/op-rmsnorm-fused \
   --champion fused-3pass-tilelang \
   --methods tile_pack,vec4,num_warps4 \
@@ -358,7 +358,7 @@ python3 -I scripts/advance.py --card Plugins/ops/skills/op-rmsnorm-fused \
 #   AND measure_mode=event_isolated
 
 # ② 归因闭合（D1）
-python3 -I scripts/ablate.py --card <卡> --champion <新冠军> --methods <全部> --json | \
+python3 -I scripts/tools/ablate.py --card <卡> --champion <新冠军> --methods <全部> --json | \
   python3 -I -c "import json,sys; d=json.load(sys.stdin); s=sum(a['attribution_share'] for a in d['ablations']); assert 0.8<=s<=1.2"
 
 # ③ 反作弊通过（S5 已有）

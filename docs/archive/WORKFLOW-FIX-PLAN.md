@@ -114,7 +114,7 @@
 
 ### B3 · 读点：`method_options` 输出 `blocked_by`
 
-`scripts/method_options.py` 现有的 `known_refuted` 读取代码已在，**只是文件不存在**。
+`scripts/tools/method_options.py` 现有的 `known_refuted` 读取代码已在，**只是文件不存在**。
 喂真 `refuted_methods.json` → 输出 `blocked_by: "本卡已实测否掉"`。
 
 ### B4 · 冠军变体持久化
@@ -160,7 +160,7 @@ loop.py -C <卡> branch --tag <候选> \
 | Agent | 负责 | 写作用域 | 交付 |
 |---|---|---|---|
 | `fix-roofline` | **A2** roofline 自洽门 | `engine/nextstep.py`（仅 roofline_state 函数）| 自洽门函数 + 单测（喂矛盾/自洽两份 roofline）|
-| `fix-memory` | **B1 + B3** 策略记忆数据层 + 读取 | 新建 `engine/strategy_memory.py`、`scripts/method_options.py`（仅读数段）| 模块（schema/load/append/query）+ 初始 JSON + method_options 的 blocked_by |
+| `fix-memory` | **B1 + B3** 策略记忆数据层 + 读取 | 新建 `engine/strategy_memory.py`、`scripts/tools/method_options.py`（仅读数段）| 模块（schema/load/append/query）+ 初始 JSON + method_options 的 blocked_by |
 | `fix-persist` | **B4** 冠军源码持久化 | `engine/persist.py` | promote 时复制源码 + 注册变体 + 单测 |
 | `fix-branch` | **C1 骨架** branch runner | 新建 `scripts/branch.py`（**不碰 loop.py**）| branch runner 实现（space→生成→选优→落盘），CLI 可单跑 |
 

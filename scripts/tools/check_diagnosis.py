@@ -57,7 +57,7 @@ import json
 import pathlib
 import sys
 
-REPO = pathlib.Path(__file__).resolve().parents[1]
+REPO = pathlib.Path(__file__).resolve().parents[2]
 
 # status 的四个枚举值。任何一处判 status 都引用这里，不另抄一份。
 STATUSES = ("未验", "部分证实", "已证", "已被推翻")

@@ -113,7 +113,7 @@ P0–P3 是「把现有实现调到硬件顶」；**P4 是换算法本身**，�
 ### SASS 信号从哪来
 
 ```bash
-python3 -I scripts/isa_probe.py kernels/<name>.so --json
+python3 -I scripts/tools/isa_probe.py kernels/<name>.so --json
 ```
 
 输出里的 `patterns` 字段（`isa_probe.py` 的 `PATTERNS` 表）：

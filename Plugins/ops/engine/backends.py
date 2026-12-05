@@ -29,7 +29,7 @@ def _load_candidates(card: Path) -> dict:
     此前这里直接 `yaml.safe_load`，于是**裸 list 布局的卡**（op-gemm-bf16 /
     op-mqa-logits / op-fusion-rmsnorm-rope / op-fusion-add-rmsnorm-quant）在
     `next_candidate()` 里抛 `'list' object has no attribute 'get'` —— 同一个坑
-    在 `scripts/check_expect.py` 已经踩过一次（见 engine/card.py 的头注释）。
+    在 `scripts/tools/check_expect.py` 已经踩过一次（见 engine/card.py 的头注释）。
     """
     try:
         from card import load_candidates            # engine/card.py

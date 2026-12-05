@@ -246,7 +246,7 @@ if _CARD is None:                       # 单文件部署（见 _FallbackCard）
 
 
 def _load_measure_mode():
-    """加载 scripts/measure_mode.py —— measure_mode 的**唯一真源**。
+    """加载 scripts/tools/measure_mode.py —— measure_mode 的**唯一真源**。
 
     用 importlib 按路径加载，而不是 `import measure_mode`：loop.py 平时以
     `python3 -I .../loop.py` 运行，-I 会把脚本目录（不是仓库根）放进 sys.path，
@@ -254,7 +254,7 @@ def _load_measure_mode():
     调用方把「没有真源」判成不可主张，而不是放行。
     """
     import importlib.util
-    p = REPO_ROOT / "scripts" / "measure_mode.py"
+    p = REPO_ROOT / "scripts" / "tools/measure_mode.py"
     try:
         spec = importlib.util.spec_from_file_location("_op_measure_mode", str(p))
         mod = importlib.util.module_from_spec(spec)
@@ -952,7 +952,7 @@ _ATLAS_OK_DECISIONS = ("CALIBRATION_ONLY", "ACCEPTED_BITEXACT",
                        "ACCEPTED_NUMERICS", "ACCEPTED_NUMERICS_PENDING_E2E")
 
 
-#: 可 claim 的口径缓存（`scripts/measure_mode.py::claimable` 是唯一真源）
+#: 可 claim 的口径缓存（`scripts/tools/measure_mode.py::claimable` 是唯一真源）
 _MM_MOD = None
 
 
@@ -970,7 +970,7 @@ def _claimable_mode(mode) -> bool:
       · `report.md` 把 event_batched 记录渲染成「不可 claim」（与判定相反）
       · `signals.achieved_us` 忽略 150 条记录 → 达成率失真
 
-    **判据必须只有一个**：`scripts/measure_mode.py::claimable()`。
+    **判据必须只有一个**：`scripts/tools/measure_mode.py::claimable()`。
     本函数是它在 loop.py 里的薄封装（带模块缓存，避免热路径反复 import）。
 
     import 失败时**保守退化**为只认 event_isolated（fail-closed）——
@@ -981,7 +981,7 @@ def _claimable_mode(mode) -> bool:
     try:
         if _MM_MOD is None:
             import importlib.util as _ilu
-            p = Path(__file__).resolve().parents[3] / "scripts" / "measure_mode.py"
+            p = Path(__file__).resolve().parents[3] / "scripts" / "tools/measure_mode.py"
             if not p.is_file():
                 raise FileNotFoundError(str(p))
             spec = _ilu.spec_from_file_location("_mm_for_loop", str(p))
@@ -2917,7 +2917,7 @@ def next_step_hint(cands, runnable, card_name=""):
             if isinstance(c, dict) and c.get("status", "pending") == "pending"]
     prop = [c for c in cands.get("candidates") or []
             if isinstance(c, dict) and c.get("status") == "proposed"]
-    cmd = _agent_cmd("scripts/explore.py",
+    cmd = _agent_cmd("scripts/tools/explore.py",
                      "--card %s --apply" % (card_name or "<卡>"))
     if runnable:
         return "", False
@@ -4244,7 +4244,7 @@ def write_report(out_path, card, rec, plan=None, floor=None, cmdline=""):
     try:
         import sys as _sys_r
         _sys_r.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
-        import measure_mode as _mm_r
+        from tools import measure_mode as _mm_r
         _claimable = _mm_r.claimable(str(d.get("measure_mode") or ""))
     except Exception:                                  # noqa: BLE001
         _claimable = str(d.get("measure_mode") or "") == "event_isolated"

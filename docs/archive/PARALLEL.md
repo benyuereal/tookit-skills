@@ -33,8 +33,8 @@
 | agent | 写范围 | 状态 |
 |---|---|---|
 | **主线程** | `scripts/advance.py` · `scripts/forge_step.py` · `docs/PARALLEL.md` · 所有 git commit | 进行中 |
-| agent-A 前置推理闸门 | `scripts/check_means.py`（新建）· `Plugins/ops/tests/test_check_means.py`（新建）· `scripts/check_expect.py` | 派发中 |
-| agent-B 消融归因 | `scripts/ablate.py`（新建）· `Plugins/ops/tests/test_ablate.py`（新建） | 派发中 |
+| agent-A 前置推理闸门 | `scripts/tools/check_means.py`（新建）· `Plugins/ops/tests/test_check_means.py`（新建）· `scripts/tools/check_expect.py` | 派发中 |
+| agent-B 消融归因 | `scripts/tools/ablate.py`（新建）· `Plugins/ops/tests/test_ablate.py`（新建） | 派发中 |
 
 **第 3 批不许碰**：`scripts/advance.py` · `scripts/forge_step.py` · `Plugins/ops/engine/loop.py`
 · `Plugins/ops/skills/auto-iteration/references/surfaces.yaml` · `candidates.yaml` · `runs/`
@@ -135,7 +135,7 @@ flock /tmp/opbench-gpu.lock -c "<bench 命令>"
 - `Plugins/ops/engine/loop.py`（1,955 行，0 次故障，不动）
 - `Plugins/ops/op-atlas/cards/*.yaml`（主线程在改 fused-add-rmsnorm）
 - `data/ops/registry.json`（card_sync 独占）
-- `scripts/ablate.py` · `scripts/check_means.py`（第 3 批的产物）
+- `scripts/tools/ablate.py` · `scripts/tools/check_means.py`（第 3 批的产物）
 
 **GPU 互斥**：agent-G 要跑 bench，必须 `flock /tmp/opbench-gpu.lock`。
 agent-E/F 纯文档+代码，不碰 GPU，可任意并行。

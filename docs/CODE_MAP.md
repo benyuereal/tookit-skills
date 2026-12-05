@@ -16,7 +16,7 @@
 | `Plugins/ops/tests/` | **契约测试** | 每条测试对应一条纪律，不是覆盖率 |
 
 **同名不是笔误，是分层**：`scripts/floor.py` 是 CLI，`engine/floor.py` 是实现；
-`scripts/explore.py` 是 CLI，`engine/propose.py` 是实现。找实现去 engine/，找命令去 scripts/。
+`scripts/tools/explore.py` 是 CLI，`engine/propose.py` 是实现。找实现去 engine/，找命令去 scripts/。
 
 ## 二、命名约定
 
@@ -36,7 +36,7 @@
 | 来一个全新算子（只有题目和数学式） | `scripts/op_bootstrap.py` | 算分母、建 9 个文件、自动登记；建完就能 `loop run` |
 | 跑一次实验并记账 | `Plugins/ops/engine/loop.py -C <卡> run <候选>` | 六道门 + 精度门 + 落账 + 写回 atlas |
 | 让引擎自己多跑几轮 | `scripts/advance.py` | plan → gate → run → judge → record → replan |
-| 卡上没有候选了，出几道题 | `scripts/explore.py` | 从 roofline/带宽/占用率出**拟做**；不是待做 |
+| 卡上没有候选了，出几道题 | `scripts/tools/explore.py` | 从 roofline/带宽/占用率出**拟做**；不是待做 |
 | 知道「还能优化多少」 | `scripts/floor.py` | 内存/算力地板 + remaining + gate |
 | 判一个实现对不对 | `scripts/opcheck.py` | 正确性 / padding / 边界 |
 | 判一次 run 算不算数 | `scripts/opverify.py` | 按 contract.yaml 裁决 |
@@ -60,7 +60,7 @@
 | `scripts/analyze_transcript.py` | attempt transcript 缺陷分析器（A–J 规则，定时巡检用） |
 | `scripts/advance.py` | 多轮编排：plan → gate → run → judge → record → replan，一轮没人值守也能走完 |
 | `scripts/acceptance_gate.py` | 开 C 臂前的「模块化真卡验收闸」：M1 PMC / M2 流水线文档 / M3 ISA / M4 判定链，每模块 1 正 1 反，FAIL 或 SKIP 都不许开 C |
-| `scripts/explore.py` | 没有候选时从通用信号出题（**拟做**，不是待做）。CLI，实现在 engine/propose.py |
+| `scripts/tools/explore.py` | 没有候选时从通用信号出题（**拟做**，不是待做）。CLI，实现在 engine/propose.py |
 | `scripts/floor.py` | 「还能优化多少」出一个数。CLI，实现在 engine/floor.py |
 
 ### ② 库（engine/，无 CLI）
@@ -77,7 +77,7 @@
 | `Plugins/ops/engine/decisions.py` | 判定字符串的唯一解释处：is_accepted() 排除 ACCEPTED_VS_TASK_BASELINE（只赢题目基线不算接受，防假胜利从冠军层漏回） |
 | `Plugins/ops/engine/cli.py` | explore / floor 的薄 CLI 层：只解析参数、打印、定退出码 |
 | `Plugins/ops/engine/judge.py` | 从 description+shapes 生成 judge、GPU 校准并**冻结容差**（fail-closed） |
-| `Plugins/ops/engine/ablate.py` | 消融流水线：champion 逐项删方法 → 引擎测 → 自动生成 ablate spec（归因仍由 scripts/ablate.py 算） |
+| `Plugins/ops/engine/ablate.py` | 消融流水线：champion 逐项删方法 → 引擎测 → 自动生成 ablate spec（归因仍由 scripts/tools/ablate.py 算） |
 | `Plugins/ops/engine/attribution.py` | 按运行阶段消融归因：六族 × 分段 × 消融轴表 + Attribution 账本（加总对账 / 显著性 / 轴筛选） |
 | `Plugins/ops/engine/_loader.py` | 按路径加载模块的唯一实现（sys.modules 缓存；失败清理缓存） |
 | `Plugins/ops/engine/guard.py` | 命令级守卫：测量只能走 loop.py run；只读查看放行（D1 的代码级强制） |
@@ -104,12 +104,12 @@
 | `scripts/opverify.py` | 按 contract.yaml 判定一次 run 是否通过（done_when 的外部裁决点） |
 | `scripts/check_semantics.py` | 比较两个实现前，先断言它们干的活是一样的 |
 | `scripts/check_skill_names.py` | SKILL.md 的 frontmatter name 必须与目录名一致 —— 否则 Claude Code 静默丢弃该 skill（实测 25 个里丢 4 个） |
-| `scripts/check_means.py` | 手工候选必须先写清算理，再开跑 |
-| `scripts/check_expect.py` | 候选的 expect 必须是数值（散文要显式带 expect_confidence: low） |
+| `scripts/tools/check_means.py` | 手工候选必须先写清算理，再开跑 |
+| `scripts/tools/check_expect.py` | 候选的 expect 必须是数值（散文要显式带 expect_confidence: low） |
 | `scripts/check_card_semantics.py` | 卡片与源文件语义一致性检查（D8 的机器判据） |
 | `scripts/check_schema_fields.py` | 加字段前先问一句：这个字段 schema 认不认 |
 | `scripts/check_transform.py` | C1 验收：每条 surface 必须能落到「具体改法」 |
-| `scripts/check_diagnosis.py` | 诊断记录必须带「假设 → 判定」四字段 |
+| `scripts/tools/check_diagnosis.py` | 诊断记录必须带「假设 → 判定」四字段 |
 | `scripts/check_curriculum.py` | surfaces.yaml 与 curriculum.yaml 的一致性 |
 | `scripts/check_s_direction.py` | 找出「S 项满分但整体没变快」的卡（方向门） |
 | `scripts/anticheat.py` | 盲测前的最后一道闸：实现里不许夹带题目特定信息 |
@@ -119,7 +119,7 @@
 | 文件 | 职责 |
 |---|---|
 | `scripts/opbench.py` | 算子微基准的通用计时与统计（标准库优先，torch 可选） |
-| `scripts/measure_mode.py` | 测量模式的单一真源。**它决定一个结论能不能被 claim** |
+| `scripts/tools/measure_mode.py` | 测量模式的单一真源。**它决定一个结论能不能被 claim** |
 | `scripts/bench_preflight.py` | 跑任何 bench 之前的前置检查。**默认开，不是可选项** |
 | `scripts/efficiency.py` | MFU / MBU 利用率计算器（分母带来源，放置条件必填） |
 | `scripts/results_schema.py` | 给 perf 实测结果强制加上「运行放置条件」 |
@@ -136,7 +136,7 @@
 | `scripts/probe_pattern.py` | 访存 run-length 扫描：拿到「这个访问模式自己的带宽上限」 |
 | `scripts/probe_stream.py` | 本机流式带宽实测（只读 / copy / 纯写三种口径分开命名） |
 | `scripts/bw_calibrate.py` | 标定「访存模式 → 可达带宽」的阶梯，产出 bw-ladder.yaml |
-| `scripts/isa_probe.py` | 让 agent 自己能看汇编，而不是靠人肉查一次 |
+| `scripts/tools/isa_probe.py` | 让 agent 自己能看汇编，而不是靠人肉查一次 |
 | `scripts/env_probe.py` | 跑任何 kernel/bench 之前，先确认环境真的能用 |
 | `scripts/gpu_guard.py` | 这块卡现在能不能用来做测量 |
 | `scripts/lang_select.py` | 这个算子、这个场景，该用什么语言实现 |
@@ -148,13 +148,13 @@
 | `scripts/kernel_scaffold.py` | 从访问模式模板生成**可编译的** kernel 骨架 |
 | `scripts/variant_forge.py` | 从现有 Triton 模板生成**参数化变体** |
 | `scripts/forge_step.py` | 「诊断 → 造变体 → 编译 → 测量」里造+编译的那一环 |
-| `scripts/design_space.py` | 枚举 tile 配置并预测哪个好 |
+| `scripts/tools/design_space.py` | 枚举 tile 配置并预测哪个好 |
 | `scripts/branch.py` | K-Branch 生成骨架：空间 → 生成变体 → 体检（**不实现计时**，选优复用 loop.py run 同口径） |
-| `scripts/method_options.py` | 从方法目录里挑「当前瓶颈轴该试哪些方法」：只排序、不判定 |
+| `scripts/tools/method_options.py` | 从方法目录里挑「当前瓶颈轴该试哪些方法」：只排序、不判定 |
 | `scripts/innovate.py` | P0–P3 全失效后的算法级重写候选：gate（P0–P3 否证）+ precondition 三态判定，只排序、不判定 |
 | `scripts/fmla_patch.py` | 给 FlashMLA-das 打 d=512 支持补丁 |
 | `scripts/minimal_repro.py` | kernel 崩了/算错了，用递减实验定位到根因 |
-| `scripts/ablate.py` | 消融归因（纯读：不跑 bench / 不写 runs/ / 不改卡片） |
+| `scripts/tools/ablate.py` | 消融归因（纯读：不跑 bench / 不写 runs/ / 不改卡片） |
 | `scripts/attribution.py` | 阶段消融的 CLI：menu 出本轮该试的轴 / prompt 给 agent / record 写账本 / show 读回 |
 
 ### ⑦ 评分与治理（深度 / 覆盖 / 质量）
@@ -201,14 +201,14 @@
 | `scripts/gen_code_map.py` | 生成 docs/CODE_MAP.md 本身（按角色分组；由测试守护，不许腐烂） |
 | `scripts/template_render.py` | scripts 侧的模板渲染器（{{key}} 占位；与 Plugins/ops/instrument 同语义） |
 | `scripts/backfill_atlas_comparison.py` | 一次性回填：已有 event_isolated 实测 → atlas last_verdict.comparison（D3） |
-| `scripts/check_closed_loop.py` | 闭环四查：prompt 携带记录 / KEEP 落点 / 交付可追溯 / 自量 vs 引擎同变体差 |
+| `scripts/tools/check_closed_loop.py` | 闭环四查：prompt 携带记录 / KEEP 落点 / 交付可追溯 / 自量 vs 引擎同变体差 |
 | `scripts/card_spec_check.py` | 卡 vs 题面：逐条比对输入/形状/dtype/常量/归一化，防止在错题上跑出假赢 |
 | `scripts/smoke_e2e.py` | 端到端冒烟：候选→出数→主仓 ledger→证据→claim→计分器，六步串跑 |
-| `scripts/card_doctor.py` | 卡片可复核性体检：口径/证据源/候选参数/精度门，离线可跑，有 FAIL 即非零退出 |
+| `scripts/tools/card_doctor.py` | 卡片可复核性体检：口径/证据源/候选参数/精度门，离线可跑，有 FAIL 即非零退出 |
 | `scripts/baseline_history.py` | 基线晋升历史（跨卡索引）：面对新题先查同族上谁赢过，只读 |
-| `scripts/distill_knowledge.py` | 从卡的 runs/loop 账本蒸馏 knowledge/best_known.json（知识/证据分离；幂等，--check 可校验） |
+| `scripts/tools/distill_knowledge.py` | 从卡的 runs/loop 账本蒸馏 knowledge/best_known.json（知识/证据分离；幂等，--check 可校验） |
 | `scripts/opbench_progress.py` | 三臂进度一览：status/wall/bench_std/每档 ms+TF，并标 uuid 不合题面与缺 impl |
-| `scripts/compare_bench.py` | 只用五元组判断两份 bench_std 是否可比；缺字段/口径/代码/同频/窗口/分母任一不符即拒收 |
+| `scripts/tools/compare_bench.py` | 只用五元组判断两份 bench_std 是否可比；缺字段/口径/代码/同频/窗口/分母任一不符即拒收 |
 | `scripts/caliber_stamp.py` | 给旧 bench_std 标 comparable=false（不改数字）；缺字段就是不可比，不编造 sclk |
 | `scripts/doc_cmd_check.py` | 文档里的 `python3 -I <path>` 是否存在：把「文档写了但跑不到」变成可执行门禁（--baseline 只报新增） |
 | `scripts/segment_profile.py` | 不改被测实现，按 kernel 拆段 + 量段间空档：回答「固定开销占比」和「该不该换段」 |
@@ -216,8 +216,8 @@
 | `scripts/ctx_status.py` | ctx.py 的 CLI 入口（engine 层不放 CLI） |
 | `scripts/verify_cmd_l4.py` | L4（业务）验证：真跑 plan_next 给的 cmd 并检查产物 |
 | `scripts/brief.py` | 从工作沉淀 brief.md：分区 + 幂等 + 人工区保护 |
-| `scripts/pmc_counters.py` | 本卡可用 PMC 计数器清单（从 XML 定义解析 + 真机核对） |
-| `scripts/rocprof_trace.py` | rocprofv2 / hipprof 的统一 trace 包装器（三种模式一个 JSON） |
+| `scripts/tools/pmc_counters.py` | 本卡可用 PMC 计数器清单（从 XML 定义解析 + 真机核对） |
+| `scripts/tools/rocprof_trace.py` | rocprofv2 / hipprof 的统一 trace 包装器（三种模式一个 JSON） |
 | `scripts/mcp_toolbox_server.py` | MCP 工具服务器：把 engine/toolbox.py 的 17 个工具注册成 Claude Code 可调用的 MCP tools |
 | `Plugins/ops/engine/tool_evidence.py` | 工具输出落盘与格式化：report「依据」段的数据源 |
 | `Plugins/ops/engine/stage_prompt.py` | stage 模板渲染：role/rules/context/next 四段 |

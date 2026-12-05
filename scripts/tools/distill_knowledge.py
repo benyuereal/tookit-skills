@@ -66,7 +66,7 @@ def _claimable_mode(m) -> bool:
 
 
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[2]
 
 # 五元组：口径指纹 / 实现哈希 / 时钟 / 争用 / 分母变体。
 FIVE_KEYS = ("caliber_sha256", "impl_sha256", "sclk_mhz", "contention",

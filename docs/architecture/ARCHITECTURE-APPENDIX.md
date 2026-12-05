@@ -174,7 +174,7 @@ scripts/op_bootstrap.py  ← 出现 1 次
 | 空槽预建 | `branches/b1..bK` 先建好 | 无 | **缺** |
 | **K 分支选冠军** | `branch_explore.py` 串行跑 + 选 champion + 非冠军进 frontier | **`advance.py` 已实现**（批量 top-K + base 只测一次）| ✅ **有** |
 | **四轮 ABBA 配对** | `paired_measurement.py`，四轮全过才 improved | 只有 `_significant` 3×MAD 单次 | **缺** |
-| 消融归因 | `ablate.py` | `scripts/ablate.py` + `engine/ablate.py` | ✅ 有 |
+| 消融归因 | `ablate.py` | `scripts/tools/ablate.py` + `engine/ablate.py` | ✅ 有 |
 | ISA 验证 | `sass_check.py`（**符号唯一匹配，匹配不到不许扫整文件**）| `isa_probe.py`（整文件扫）| ⚠️ 缺符号作用域 |
 | 三方法分类 | `effective` / `ineffective` / `implementation_failed`（SASS ✓/✗ + attribution >/≤ noise）| 只有 `INCONCLUSIVE` | **缺** |
 | 终止语义 | 缺产物 → 终止整个 run（**这条我们不抄**）| 记 blocked 继续 | ✅ **我们更好** |

@@ -35,7 +35,7 @@ C 臂在三臂测试里**唯一一次**执行 loop.py 是：
 import sys
 from pathlib import Path
 
-REPO_ROOT = Path(__file__).resolve().parents[1]
+REPO_ROOT = Path(__file__).resolve().parents[2]
 ENGINE_DIR = REPO_ROOT / "Plugins/ops/engine"
 
 

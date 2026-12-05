@@ -3,107 +3,107 @@
 distill_knowledge  从账本蒸馏历史最好成绩
   什么时候用：我要判断这张卡有没有历史成绩，但 status 说「共记录 0 条」
   适用状态  ：no_candidate
-  文件      ：scripts/distill_knowledge.py
-  命令      ：python3 -I scripts/distill_knowledge.py --card {card} --dry-run
+  文件      ：scripts/tools/distill_knowledge.py
+  命令      ：python3 -I scripts/tools/distill_knowledge.py --card {card} --dry-run
 
 card_doctor  体检：这张卡能否产出可信数字
   什么时候用：我刚接手一张卡，但还没确认它产出的数可不可复核
   适用状态  ：no_candidate
-  文件      ：scripts/card_doctor.py
-  命令      ：python3 -I scripts/card_doctor.py --card {card}
+  文件      ：scripts/tools/card_doctor.py
+  命令      ：python3 -I scripts/tools/card_doctor.py --card {card}
 
 explore  队列空时从通用信号出题
   什么时候用：候选队列空了，我不知道下一步该改什么
   适用状态  ：no_candidate
-  文件      ：scripts/explore.py
-  命令      ：python3 -I scripts/explore.py --card {card}
+  文件      ：scripts/tools/explore.py
+  命令      ：python3 -I scripts/tools/explore.py --card {card}
 
 design_space  枚举 tile 配置并预测哪个好
   什么时候用：我想改 tile/配置，但还没先验知道哪个可能更好
   适用状态  ：no_candidate
-  文件      ：scripts/design_space.py
-  命令      ：python3 -I scripts/design_space.py --m 8192 --n 8192 --k 8192 --top 5
+  文件      ：scripts/tools/design_space.py
+  命令      ：python3 -I scripts/tools/design_space.py --m 8192 --n 8192 --k 8192 --top 5
 
 method_options  按瓶颈轴从 31 个方法里挑候选（带触发指标 + 耦合约束 + 已知死路过滤）
   什么时候用：我知道卡在 compute/memory/latency 哪一轴，但不知道该试什么方法
   适用状态  ：has_candidate
-  文件      ：scripts/method_options.py
-  命令      ：python3 -I scripts/method_options.py --roofline {card}/roofline.json
+  文件      ：scripts/tools/method_options.py
+  命令      ：python3 -I scripts/tools/method_options.py --roofline {card}/roofline.json
 
 check_means  手工候选先写清算理再开跑
   什么时候用：我想加一个新候选，但还没算过它划不划算、卡在哪
   适用状态  ：no_candidate / has_candidate
-  文件      ：scripts/check_means.py
-  命令      ：python3 -I scripts/check_means.py {card}
+  文件      ：scripts/tools/check_means.py
+  命令      ：python3 -I scripts/tools/check_means.py {card}
 
 check_expect  候选的 expect 必须是数值
   什么时候用：我要跑一个候选，但还没确认它的 expect 能被机器校验
   适用状态  ：has_candidate
-  文件      ：scripts/check_expect.py
-  命令      ：python3 -I scripts/check_expect.py --skill {card}
+  文件      ：scripts/tools/check_expect.py
+  命令      ：python3 -I scripts/tools/check_expect.py --skill {card}
 
 isa_probe  反汇编：看 kernel 编成了什么
   什么时候用：我要写这个候选的实现，但还没看它最终会编成哪些指令
   适用状态  ：has_candidate
-  文件      ：scripts/isa_probe.py
-  命令      ：python3 -I scripts/isa_probe.py /opt/dtk/lib/hipblaslt/library/extop_gfx928.co
+  文件      ：scripts/tools/isa_probe.py
+  命令      ：python3 -I scripts/tools/isa_probe.py /opt/dtk/lib/hipblaslt/library/extop_gfx928.co
 
 measure_mode  测量模式真源：结论可否 claim
   什么时候用：我要 claim 一个结论，但还没确认两边 measure_mode 可比
   适用状态  ：has_candidate / has_champion
-  文件      ：scripts/measure_mode.py
-  命令      ：python3 -I scripts/measure_mode.py
+  文件      ：scripts/tools/measure_mode.py
+  命令      ：python3 -I scripts/tools/measure_mode.py
 
 ablate  消融归因：收益来自哪一步
   什么时候用：我已经有冠军，但还没弄清收益到底是哪一步带来的
   适用状态  ：has_champion
-  文件      ：scripts/ablate.py + Plugins/ops/engine/ablate.py
-  命令      ：python3 -I scripts/ablate.py --card {card} --spec ...
+  文件      ：scripts/tools/ablate.py + Plugins/ops/engine/ablate.py
+  命令      ：python3 -I scripts/tools/ablate.py --card {card} --spec ...
 
 check_diagnosis  诊断必须带「假设→判定」四字段
   什么时候用：我要下结论/记诊断，但还没写清什么实测能推翻它
   适用状态  ：has_champion
-  文件      ：scripts/check_diagnosis.py
-  命令      ：python3 -I scripts/check_diagnosis.py
+  文件      ：scripts/tools/check_diagnosis.py
+  命令      ：python3 -I scripts/tools/check_diagnosis.py
 
 check_closed_loop  闭环四查：产出被下一环消费
   什么时候用：我要说这一轮闭环成立，但还没查产出有没有被下一环消费
   适用状态  ：has_champion
-  文件      ：scripts/check_closed_loop.py
-  命令      ：python3 -I scripts/check_closed_loop.py --records {card}/runs/loop
+  文件      ：scripts/tools/check_closed_loop.py
+  命令      ：python3 -I scripts/tools/check_closed_loop.py --records {card}/runs/loop
 
 compare_bench  两份 bench_std 是否可比
   什么时候用：我要比较两份测量，但还没确认它们是不是同一件事
   适用状态  ：has_champion
-  文件      ：scripts/compare_bench.py
-  命令      ：python3 -I scripts/compare_bench.py A.json B.json
+  文件      ：scripts/tools/compare_bench.py
+  命令      ：python3 -I scripts/tools/compare_bench.py A.json B.json
 
 kernel_trace  每次 launch 的 grid/耗时/占用
   什么时候用：候选跑出来了，但我说不清时间花在哪个 kernel、每次 launch 多大
   适用状态  ：has_candidate / has_champion
-  文件      ：scripts/rocprof_trace.py
+  文件      ：scripts/tools/rocprof_trace.py
   底层工具  ：rocprofv2 --kernel-trace
-  命令      ：python3 -I scripts/rocprof_trace.py --mode kernel-trace --out <TMP>/kernel-trace -- python3 -I scripts/pmc_kernel_driver.py --card {card} --iters 1 --warmup 1
+  命令      ：python3 -I scripts/tools/rocprof_trace.py --mode kernel-trace --out <TMP>/kernel-trace -- python3 -I scripts/pmc_kernel_driver.py --card {card} --iters 1 --warmup 1
 
 att_trace  指令级 trace（= SQTT 等价物）
   什么时候用：我要看冠军 kernel 的真实执行流与 stall，但静态 ISA 计数说明不了动态权重
   适用状态  ：has_champion
-  文件      ：scripts/rocprof_trace.py
+  文件      ：scripts/tools/rocprof_trace.py
   底层工具  ：rocprofv2 --plugin att
   等价于    ：SQTT（本机没有这个工具名，用上面的真工具替代）
   已知缺陷  ：采集出 .att 原件可核验；逐指令 CSV 需 att.py 后处理，而它缺**两个**依赖：python 的 matplotlib + librocprofv2_att.so（/opt/dtk/rocprofiler/lib/hsa-amd-aqlprofile/librocprofv2_att.so，本机不存在）⇒ 分析阶段 skip。两个都补上后把 --mode off 改 file 即可。
-  命令      ：python3 -I scripts/rocprof_trace.py --mode att --out <TMP>/att-trace -- python3 -I scripts/pmc_kernel_driver.py --card {card} --iters 1 --warmup 1
+  命令      ：python3 -I scripts/tools/rocprof_trace.py --mode att --out <TMP>/att-trace -- python3 -I scripts/pmc_kernel_driver.py --card {card} --iters 1 --warmup 1
 
 kernel_stack  kernel 调用链：谁调它
   什么时候用：我要改这个 kernel，但还没确认它是从哪条 Python/HIP 路径调起来的
   适用状态  ：has_candidate
-  文件      ：scripts/rocprof_trace.py
+  文件      ：scripts/tools/rocprof_trace.py
   底层工具  ：hipprof --kernel-stack
-  命令      ：python3 -I scripts/rocprof_trace.py --mode kernel-stack --out <TMP>/kernel-stack -- python3 -I scripts/pmc_kernel_driver.py --card {card} --iters 1 --warmup 1
+  命令      ：python3 -I scripts/tools/rocprof_trace.py --mode kernel-stack --out <TMP>/kernel-stack -- python3 -I scripts/pmc_kernel_driver.py --card {card} --iters 1 --warmup 1
 
 pmc_counters  本卡可用 PMC 计数器清单
   什么时候用：我要写 pmc.txt 采计数器，但不知道这卡到底有哪些列名
   适用状态  ：has_candidate / has_champion
-  文件      ：scripts/pmc_counters.py
+  文件      ：scripts/tools/pmc_counters.py
   底层工具  ：rocprofiler XML（gfx_metrics.xml / metrics.xml）
-  命令      ：python3 -I scripts/pmc_counters.py --list --filter SQ
+  命令      ：python3 -I scripts/tools/pmc_counters.py --list --filter SQ

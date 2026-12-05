@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""闭环四查（scripts/check_closed_loop.py）的判据测试。
+"""闭环四查（scripts/tools/check_closed_loop.py）的判据测试。
 
 判据本身要能被反例推翻：每条都至少给一个"应该失败"的用例，
 否则"0/4 通过"这种结论就没有意义。
@@ -11,7 +11,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "scripts"))
-import check_closed_loop as C  # noqa: E402
+from tools import check_closed_loop as C  # noqa: E402
 
 
 def _bench(tmp, unit="C", name="task-x", shapes=(0.0443,), **kw):

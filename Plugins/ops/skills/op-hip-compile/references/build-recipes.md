@@ -123,7 +123,7 @@ python3 -I Plugins/ops/skills/op-hip-compile/inspect_so.py kernels/<name>.so --j
    强制门 `escalation.gate_problems()` 会核对 —— **不声明 = 拒绝跑**。
 2. **编译产物身份进账本**：`loop.py run` 会采 `.so` 的 sha256 进
    `caliber.artifact_sha256`；改了源码没重编会被判 `measured_binary_missing_or_changed`。
-3. **SASS 验证**：`python3 -I scripts/isa_probe.py kernels/<name>.so --json`
+3. **SASS 验证**：`python3 -I scripts/tools/isa_probe.py kernels/<name>.so --json`
    → 写进 `<卡>/runs/isa/<ts>.json`（`patterns` 字段）。
    硬标准 E2/E3/E7 读这个文件；**没证据不会替你编结论**。
 4. **重跑 next**：`required_language` 变 hip 后，`next` 会给换语言配方；

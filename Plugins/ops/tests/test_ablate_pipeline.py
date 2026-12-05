@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """消融流水线（`engine/ablate.py`）的编排守卫。
 
-只测**编排**，不测归因判据（那在 `scripts/ablate.py` / `test_ablate.py`）：
+只测**编排**，不测归因判据（那在 `scripts/tools/ablate.py` / `test_ablate.py`）：
   · preflight 三条判据各失败一次（记录缺失 / 口径不可 claim / 方法数 < 2）
   · ablation_tags / build_spec 的 tag 与 share
   · ablate_variants 对 N 个 method 各 eval 一次，绝不启动 agent、不调 ablate.py

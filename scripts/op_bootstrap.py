@@ -696,7 +696,7 @@ def build_methods_skeleton(pattern):
 #:
 #: 任务 B1 要求「候选带 source=method_options + trigger_metric 的 PMC 实测值」。
 #: 在建卡这一刻，这三样都不存在：
-#:   ① **没有 PMC**：还没跑过任何 kernel。`scripts/method_options.py` 在
+#:   ① **没有 PMC**：还没跑过任何 kernel。`scripts/tools/method_options.py` 在
 #:      `metrics=None` 时对全部 31 条方法返回 `trigger_hit=False`，理由逐条是
 #:      「未采到该指标（不是命中，只是不知道）」（2026-12-04 实跑核对）。
 #:   ② **没有方法→方向的映射**：`method_registry.json` 的 31 个方法 id 与
@@ -845,7 +845,7 @@ def build_candidates_yaml(name, pattern, bytes_mb, shape_names=None):
             "blocked_by": ["no_pmc_reading",
                            "no_method_to_surface_map",
                            "no_pattern_field_in_bottleneck_surfaces"],
-            "produced_by": "direction 阶段：scripts/method_options.py --metrics <PMC>",
+            "produced_by": "direction 阶段：scripts/tools/method_options.py --metrics <PMC>",
             "reason": BOOTSTRAP_NO_METHOD_OPTIONS_WHY,
         },
         "refuted": [],

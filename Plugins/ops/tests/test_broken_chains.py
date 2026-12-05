@@ -87,7 +87,7 @@ def _ablate_record(card, tag, *, contributed=True, status="ok"):
         }],
         "measurable_n": 1, "missing_n": 0, "sum_share": 1.0,
         "script_status": "ok",
-        "attribution_evidence": "scripts/ablate.py（3×MAD，单一判据实现）",
+        "attribution_evidence": "scripts/tools/ablate.py（3×MAD，单一判据实现）",
     }
 
 

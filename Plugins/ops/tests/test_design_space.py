@@ -14,7 +14,7 @@ REPO = Path(__file__).resolve().parents[3]
 
 def _load():
     spec = importlib.util.spec_from_file_location(
-        "_ds", str(REPO / "scripts/design_space.py"))
+        "_ds", str(REPO / "scripts/tools/design_space.py"))
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m

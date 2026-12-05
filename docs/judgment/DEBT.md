@@ -202,15 +202,15 @@ python3 -I -m pytest Plugins/ops/tests/test_mlp_gelu_semantics.py -v
 
 ## D6 · 前置推理闸门若强制，会 100% 拒跑
 
-**发现**：2026-11-24。`scripts/check_means.py`（借鉴 v7.1「借 1」）能检出手工候选
+**发现**：2026-11-24。`scripts/tools/check_means.py`（借鉴 v7.1「借 1」）能检出手工候选
 缺 `means` / `predicted_effect` / `expected_bottleneck`。
 
 但实测全仓：**11 个 pending 候选，0 个写了这三个字段**。
 
 ```bash
-python3 -I scripts/check_means.py Plugins/ops/skills/op-rmsnorm-fused   # rc=1
-python3 -I scripts/check_means.py Plugins/ops/skills/op-moe-w8a8        # rc=1
-python3 -I scripts/check_means.py Plugins/ops/skills/op-sparse-mla      # rc=1
+python3 -I scripts/tools/check_means.py Plugins/ops/skills/op-rmsnorm-fused   # rc=1
+python3 -I scripts/tools/check_means.py Plugins/ops/skills/op-moe-w8a8        # rc=1
+python3 -I scripts/tools/check_means.py Plugins/ops/skills/op-sparse-mla      # rc=1
 ```
 
 **风险**：如果直接把闸门接进 `loop.py run` 的注册门（rc=2），

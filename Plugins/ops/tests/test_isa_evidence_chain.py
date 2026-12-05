@@ -39,13 +39,13 @@ REPO = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(REPO / "scripts"))
 sys.path.insert(0, str(REPO / "Plugins/ops/engine"))
 
-import isa_probe  # noqa: E402
+from tools import isa_probe  # noqa: E402
 import caliber as CAL  # noqa: E402
 
 ARCH = "gfx938"
 HIPCC = shutil.which("hipcc") or "/opt/dtk/bin/hipcc"
 DCC = isa_probe.find_disassembler()
-PROBE = REPO / "scripts" / "isa_probe.py"
+PROBE = REPO / "scripts" / "tools/isa_probe.py"
 SIGNATURES = REPO / "Plugins/ops/references/isa_signatures/dcu_isa_signatures.json"
 
 # ---------------------------------------------------------------- 真源码（常量即证据）

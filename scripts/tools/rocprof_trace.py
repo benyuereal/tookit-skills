@@ -53,7 +53,7 @@ import subprocess
 import sys
 from datetime import datetime, timezone
 
-REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 #: 工具路径（顺序 = 优先级；绝对路径优先，再退回 PATH）。
 TOOLS = {

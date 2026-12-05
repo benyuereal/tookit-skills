@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""`scripts/ablate.py` 的判据守卫：该报错时必须报错。
+"""`scripts/tools/ablate.py` 的判据守卫：该报错时必须报错。
 
 重点全是**反向** —— 消融最容易退化成「凑一个份额数字」：
   · 全不显著却给出 share（硬凑）
@@ -18,7 +18,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[3]
-SCRIPT = REPO / "scripts" / "ablate.py"
+SCRIPT = REPO / "scripts" / "tools/ablate.py"
 
 
 def _load():

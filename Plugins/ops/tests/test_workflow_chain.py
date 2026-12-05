@@ -609,9 +609,9 @@ def test_artifact_chain_order(tmp_path, monkeypatch):
     nextstep = _load("_flow_nextstep", ENGINE / "nextstep.py")
     ablate = _load("_flow_ablate", ENGINE / "ablate.py")
     paired = _load("_flow_paired", ENGINE / "paired.py")
-    isa_probe = _load("_flow_isa_probe", SCRIPTS / "isa_probe.py")
+    isa_probe = _load("_flow_isa_probe", SCRIPTS / "tools/isa_probe.py")
     op_bootstrap = _load("_flow_op_bootstrap", SCRIPTS / "op_bootstrap.py")
-    distill = _load("_flow_distill", SCRIPTS / "distill_knowledge.py")
+    distill = _load("_flow_distill", SCRIPTS / "tools/distill_knowledge.py")
 
     failures = []
 

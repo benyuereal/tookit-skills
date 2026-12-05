@@ -12,7 +12,7 @@
      op-fusion-add-rmsnorm-quant）
 
 这个兼容原本只修在 `engine/loop.py::load_candidates()` 一处。后果不是「风格不统一」，
-而是**别的读卡点直接崩**：`scripts/check_expect.py` 按字母序扫到第 5 张卡
+而是**别的读卡点直接崩**：`scripts/tools/check_expect.py` 按字母序扫到第 5 张卡
 （`op-fusion-add-rmsnorm-quant`）就 `AttributeError: 'list' object has no attribute 'get'`，
 整轮扫描中止 —— 它后面所有卡（含任何新卡）的 expect 质量根本没被检查过。
 一个兼容补丁只修在**一个调用点**，等于只修了九分之一的读卡路径。

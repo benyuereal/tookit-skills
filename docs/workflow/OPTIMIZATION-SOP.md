@@ -58,10 +58,10 @@
 | **动作** | `loop.py -C <card> run <tag> --deliver results/bench_std.json --report report.md` |
 | **输出** | `<card>/runs/loop/*.jsonl`（账本）、`<card>/runs/receipts/*.json`（收据）、`results/bench_std.json` |
 | **判据** | ①账本有本轮记录 ②收据 ≥1 张 ③`caliber` 五元组齐全（sha256/impl_sha256/sclk/contention/variant）|
-| **工具** | `engine/loop.py run`、`scripts/measure_mode.py`（口径真源）|
+| **工具** | `engine/loop.py run`、`scripts/tools/measure_mode.py`（口径真源）|
 | **证据** | `report.md` 里的数字必须能指到 `runs/receipts/` |
 
-> ⚠️ 口径不可混比：`event_isolated` 与 `event_batched` 数字差 2–4×，判据见 `scripts/measure_mode.py`。
+> ⚠️ 口径不可混比：`event_isolated` 与 `event_batched` 数字差 2–4×，判据见 `scripts/tools/measure_mode.py`。
 
 ---
 
@@ -119,10 +119,10 @@
 | 项 | 内容 |
 |---|---|
 | **目的** | 按 ③ 的受限类型 + ②的 PMC 读数，从 31 个方法里挑出**有序**候选 |
-| **动作** | `scripts/method_options.py --roofline <card>/roofline.json --metrics '<PMC映射JSON>' --card <card>` |
+| **动作** | `scripts/tools/method_options.py --roofline <card>/roofline.json --metrics '<PMC映射JSON>' --card <card>` |
 | **输出** | 带 `★`（trigger 命中）和 `P<优先级>` 的方法列表 |
 | **判据** | ①至少 1 个 `★` ②选中的方法有 `trigger_metric` 支撑 ③不在 `known_refuted` 里 |
-| **工具** | `scripts/method_options.py` |
+| **工具** | `scripts/tools/method_options.py` |
 | **证据** | 输出里的 `trigger ... : <读数>` 行 |
 
 > ⚠️ **必须带 `--metrics`**，否则所有 trigger 都是"未采到"，排序无效。
@@ -138,7 +138,7 @@
 | **动作** | 在 `<card>` 里写实现（Triton / HIP / 调用厂商库），**保持语义不变** |
 | **输出** | 实现文件 + 注册变体（`_common.py::VARIANTS` + `candidates.yaml` 条目） |
 | **判据** | ①`candidates.yaml` 条目字段齐全（`means`/`predict_effect`/`expected_bottleneck`/`change_scope`）②`done_when` 可证伪 |
-| **工具** | `scripts/check_means.py`、`scripts/check_expect.py` |
+| **工具** | `scripts/tools/check_means.py`、`scripts/tools/check_expect.py` |
 | **证据** | `change_scope` 写明改了几处、分别是什么 |
 
 ---
@@ -172,7 +172,7 @@ status = ok           ⇒ 进 ⑦
 | **动作** | `loop.py -C <card> ablate --champion <tag>` |
 | **输出** | 消融表（每个改动单独测）|
 | **判据** | ①每个改动有独立测量 ②收益 > 噪声（3×MAD / 配对门）|
-| **工具** | `scripts/ablate.py`、`loop.py paired`（4 轮 AB/BA 配对）|
+| **工具** | `scripts/tools/ablate.py`、`loop.py paired`（4 轮 AB/BA 配对）|
 | **证据** | `runs/ablate/` |
 
 ---

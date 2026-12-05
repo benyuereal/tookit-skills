@@ -4,12 +4,12 @@
 ## 事故
 
 `toolbox.render` 过滤用 `repo_root()`、输出用裸相对路径
-（`python3 -I scripts/check_means.py <card>`）。
+（`python3 -I scripts/tools/check_means.py <card>`）。
 
 臂里 cwd = `attempt-1/`，它的 `scripts/` 是 **agent 自己的** impl_b.py / kernels.py；
 仓库脚本在 `attempt-1/skill/scripts/`。于是：
-- 过滤通过（`skill/scripts/check_means.py` 存在）
-- 执行失败（`attempt-1/scripts/check_means.py` 不存在）
+- 过滤通过（`skill/scripts/tools/check_means.py` 存在）
+- 执行失败（`attempt-1/scripts/tools/check_means.py` 不存在）
 - agent 猜路径也错（r10 猜 `skill/Plugins/scripts/`、r9 猜 `card/scripts/`）
 - **放弃 → 回 `loop.py run` → 注册表工具使用数 ≈ 0**（70 样本里 69 个零工具）
 
@@ -96,8 +96,8 @@ def test_rendered_command_runs_from_arm_cwd(tmp_path):
     """**核心测试**：从臂形态的 cwd 执行渲染出的脚本 `--help`，必须 rc=0。
 
     这正是旧代码会红的地方：
-    - 旧代码渲染 `scripts/check_means.py`（相对）
-    - 从 `attempt-1/` 执行 → `attempt-1/scripts/check_means.py` 不存在 → rc!=0
+    - 旧代码渲染 `scripts/tools/check_means.py`（相对）
+    - 从 `attempt-1/` 执行 → `attempt-1/scripts/tools/check_means.py` 不存在 → rc!=0
     - 新代码渲染绝对路径 → 从任何 cwd 都能跑
     """
     arm = tmp_path / "attempt-1"
@@ -136,7 +136,7 @@ def test_relative_path_would_fail_in_arm(tmp_path):
     if not paths:
         pytest.skip("无工具可渲染")
     abs_p = Path(paths[0])
-    rel = abs_p.relative_to(REPO)                      # 例如 scripts/check_means.py
+    rel = abs_p.relative_to(REPO)                      # 例如 scripts/tools/check_means.py
     assert not (arm / rel).is_file(), (
         "反证前提不成立：%s 在臂 cwd 下居然存在" % rel)
     r = subprocess.run([sys.executable, "-I", str(rel), "--help"],

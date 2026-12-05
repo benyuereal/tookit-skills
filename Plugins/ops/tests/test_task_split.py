@@ -39,7 +39,7 @@ def test_empty_queue_suggests_ablation(tmp_path):
     t = T.next_task(card, 1, [])
     assert t["kind"] == "ablate"
     _block_ok(t["prompt_block"])
-    assert "ablate.py" in t["prompt_block"]
+    assert "tools/ablate.py" in t["prompt_block"]
     assert "消融" in t["prompt_block"]
     assert t["success_check"]
 

@@ -7,7 +7,7 @@
 本模块**不允许**出现：判定口径、地板公式、候选规则 —— 那些在
 `floor.py` / `probe.py` / `propose.py` 里。
 
-## 为什么 `scripts/explore.py` 不直接写这些
+## 为什么 `scripts/tools/explore.py` 不直接写这些
 
 因为它还要能被 `python3 -I` 跑（脚本目录不进 sys.path）、被 importlib 按路径
 加载（测试）、被别的脚本当模块调。把「参数与打印」放在这里、把「怎么算」放在

@@ -19,7 +19,7 @@ roofline.json 178 / contract+best_known 100）。
 * **人工区**（这张卡是什么 / 怎么改）—— 人写，脚本一个字都不动；
 * **auto 区**（summary / tried / rounds）—— 脚本从**已有数据**机械汇总，同状态两次逐字节相同。
 
-`knowledge/best_known.json` 已验证这条路可行（`scripts/distill_knowledge.py` 从账本
+`knowledge/best_known.json` 已验证这条路可行（`scripts/tools/distill_knowledge.py` 从账本
 **可复现地**蒸馏，人工核定字段原样保留）。本脚本是同一思路的第二份：蒸馏的是
 「这张卡该怎么看」，不是「最好多少 ms」。
 

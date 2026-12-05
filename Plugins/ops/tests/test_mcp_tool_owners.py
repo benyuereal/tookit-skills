@@ -75,12 +75,25 @@ def test_evidence_tools_are_real_and_mentioned():
         assert t in hints, "%s 没出现在 COLLECT_HINT 里" % t
 
 
-def test_doc_tools_are_marked_not_executing():
-    for name in REG.doc_tools():
-        assert REG.executes(name) is False
-    assert "distill_knowledge" in REG.doc_tools()
+def test_all_tools_execute():
+    """2026-12-05 业主要求：注册到 MCP 的工具都要能真调用。"""
+    assert REG.doc_tools() == [], "还有工具只给说明不执行：%s" % REG.doc_tools()
+    assert len(REG.real_tools()) == len(REG.TOOLS)
+
+
+def test_previously_doc_only_tools_now_run_real_cmd():
+    """这 10 个曾经只返回说明；现在源码里必须真的走 `_run_tool`。"""
+    src = (ROOT / "scripts/mcp_toolbox_server.py").read_text(encoding="utf-8", errors="replace")
+    for engine_id in ("measure_mode", "method_options", "design_space", "ablate",
+                      "check_means", "check_diagnosis", "check_closed_loop",
+                      "compare_bench", "distill_knowledge", "card_doctor"):
+        assert '_run_tool(card, "%s"' % engine_id in src, \
+            "%s 还没接上真执行" % engine_id
+    # 缺参数时必须如实报缺，而不是假装执行
+    assert "ablate 需要 spec" in src
+    assert "compare_bench 需要两份 bench" in src
 
 
 def test_summary_line_counts():
     line = REG.summary_line()
-    assert "真执行 8" in line and "只给说明" in line
+    assert "%d 个" % len(REG.TOOLS) in line and "全部真执行" in line

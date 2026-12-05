@@ -33,7 +33,7 @@ import re
 import sys
 from pathlib import Path
 
-REPO = Path(__file__).resolve().parents[1]
+REPO = Path(__file__).resolve().parents[2]
 SKILLS = REPO / "Plugins/ops/skills"
 ENGINE_DIR = REPO / "Plugins/ops/engine"
 

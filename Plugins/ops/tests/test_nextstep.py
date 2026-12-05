@@ -195,7 +195,7 @@ def test_empty_queue_becomes_explore(tmp_path):
     # 修复后该分支是 fail-closed：cmd 为空 + blocked_by/need 写明缺什么。
     # 两种形态都合法（有地板给命令，没地板给 need），断言放宽为二选一。
     if plan["cmd"]:
-        assert "explore.py" in plan["cmd"], plan
+        assert "tools/explore.py" in plan["cmd"], plan
     else:
         assert plan["blocked_by"] or (plan.get("detail") or {}).get("need"), plan
 
