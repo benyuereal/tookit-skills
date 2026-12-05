@@ -44,7 +44,7 @@
 | 查「这个操作以前谁做过」 | `scripts/atlas_query.py` / `scripts/recall.py` | 图谱查询 / 跨卡检索 |
 | 算分：深度/覆盖/质量 | `scripts/scorecard.py` / `scripts/depth.py` | 三维可机检 |
 
-## 四、全量清单（按角色分组，共 152 个文件）
+## 四、全量清单（按角色分组，共 153 个文件）
 
 ### ① 驱动一次优化（入口）
 
@@ -54,6 +54,7 @@
 | `scripts/roofline_inputs.py` | 推导/补齐 roofline_inputs.json —— 结构性字段从卡内登记算，实测类写 null 并给测法；--from-ledger 取账本可 claim 的最小实测 |
 | `Plugins/ops/engine/loop.py` | 队列 → 单实验 → 机器判定 → 落盘记账。**六道门都在这里**，也是唯一会跑 bench 的地方 |
 | `Plugins/ops/engine/loop_output.py` | loop 的输出契约 + 公共设施：`--json` 单行契约、给 agent 的命令串格式化、路径/卡读取、measure_mode/caliber/floor/nextstep 加载（P3.3 的 L1 层） |
+| `Plugins/ops/engine/loop_ledger.py` | loop 的账本/atlas 层：记录读取、测量子进程、噪声隔离、可 claim 口径、atlas 实测/对比写回、追加账本（P3.3 的 L2 层） |
 | `Plugins/ops/engine/strategy.py` | 优化策略分情况：baseline 后端（triton/cuda/hip/vendor）+ 性能等级（util）→ hip-rewrite / port-then-optimize / native-tune / vendor-tune |
 | `Plugins/ops/engine/deliverable.py` | 交付物校验（bench_std/口径/引擎指纹） |
 | `Plugins/ops/engine/paths.py` | 仓库/卡/产物路径解析 |
