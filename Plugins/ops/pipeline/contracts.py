@@ -54,9 +54,20 @@ __all__ = [
     "Action",
     "StageId",
     "BlackboardView",
+    "Binding",
+    "BINDINGS",
+    "BINDING_ALIASES",
+    "normalize_binding",
+    "DENOMINATOR_POLICIES",
+    "LEGACY_ROOFLINE",
     "STAGE_ORDER",
+    "STAGE_NAMES",
+    "STAGE_NAME_TO_ID",
+    "stage_id_from_name",
     "COST_LEVELS",
     "ARTIFACT_KINDS",
+    "ACTION_KIND_BY_TASK",
+    "action_kind_for_task",
     "validate_stage_specs",
     "dumps",
     "loads",
@@ -219,7 +230,12 @@ def json_copy(value: Any, where: str) -> Any:
 
 
 class ArtifactKind(str, Enum):
-    """产物类型。**新增只能加，不能改名**（改名会让历史黑板上所有 evidence 失效）。"""
+    """产物类型。**新增只能加，不能改名**（改名会让历史黑板上所有 evidence 失效）。
+
+    P2-A（2026-12-06）补齐了 `tools/registry.py::ARTIFACT_KINDS` 里已有、但契约层
+    没有对应的 7 种产物（att/stack/bench/ablation/diagnosis/closed_loop/status）——
+    否则 P2-B 的 StageSpec `requires/produces` 无法表达这些工具的真实产物。
+    """
 
     SPEC = "spec"                        # 卡面：contract/shapes/bench/baselines
     BASELINE_RECEIPT = "baseline_receipt"  # S0：基线可 claim 的实测
@@ -227,6 +243,8 @@ class ArtifactKind(str, Enum):
     PMC = "pmc"                          # S1：PMC 计数
     ISA = "isa"                          # S1/S4：ISA sidecar（带源码指纹）
     TRACE = "trace"                      # S1：per-kernel 计时
+    ATT = "att"                          # S1：指令级 trace（SQTT 等价物）
+    STACK = "stack"                      # S1：栈/采样证据
     DESIGN = "design"                    # S2：设计空间/方案
     CALIB = "calib"                      # S3：口径/校准
     ROUTE_DECISION = "route_decision"    # S2 出口
@@ -235,9 +253,14 @@ class ArtifactKind(str, Enum):
     BUILD = "build"                      # S4 出口：构建产物
     ISA_SIDECAR = "isa_sidecar"          # S4 出口：ISA 对账证据
     RECEIPTS = "receipts"                # S5 出口：引擎收据
+    BENCH = "bench"                      # S5：bench_std / 基准结果
+    ABLATION = "ablation"                # S5：消融归因
+    DIAGNOSIS = "diagnosis"              # S5：诊断结论
+    CLOSED_LOOP = "closed_loop"          # S5：闭环检查
     VERDICT = "verdict"                  # S5 出口：ACCEPTED/REJECTED
     KNOWLEDGE_UPDATE = "knowledge_update"  # S6 出口
     SEDIMENT = "sediment"                # S6：沉积物（brief/refuted 计数）
+    STATUS = "status"                    # meta：状态快照（engine_status 等）
 
     @classmethod
     def parse(cls, raw: Any, *, where: str = "ArtifactKind") -> "ArtifactKind":
@@ -282,6 +305,122 @@ class BlackboardView(str, Enum):
     @classmethod
     def parse(cls, raw: Any, *, where: str = "BlackboardView") -> "BlackboardView":
         return enum_parse(cls, raw, where)
+
+
+# ---------------------------------------------------------------------------
+# binding / 分母口径 / stage 别名（**枚举单源**，P1-B 缺口 ①⑤，P2-A 归一）
+# ---------------------------------------------------------------------------
+#
+# 为什么放在 contracts：P1-B 实测两套枚举互不相容 ——
+#   · ``blackboard.BINDINGS``（8 值）没有 perf_targets 判出的 ``occupancy`` / ``mixed``
+#     ⇒ 真实卡（moe）的 binding 永远渲染成 unknown；
+#   · ``perf_targets.BINDING_VALUES``（9 值）没有历史渲染用的 ``dispatch``。
+# 解法不是翻译（翻译会掩盖新值），而是**取并集做单源**（10 值）：
+# 两个消费方都只许读这一份，越界值一律 unknown（不静默翻译）。
+#
+# 注意：contracts 不许 import engine（P0-D 硬纪律）。「与 perf_targets 一致」由
+# ``Plugins/ops/tests/test_blackboard_fields.py`` 用 AST 读源码做 CI 锁断言，
+# 不在运行期 import。
+
+
+class Binding(str, Enum):
+    """roofline 瓶颈类型。**新增只能加，不能改名**（历史 roofline.json 要能读）。"""
+
+    COMPUTE = "compute"
+    MEMORY = "memory"
+    LATENCY = "latency"
+    OCCUPANCY = "occupancy"                  # perf_targets 产出（P1-B 前 Blackboard 没有）
+    GRID_QUANTIZATION = "grid_quantization"
+    PADDING = "padding"
+    GATHER = "gather"
+    MIXED = "mixed"                          # perf_targets 产出（多维同时受限）
+    DISPATCH = "dispatch"                    # 历史渲染词（旧 brief/status）
+    UNKNOWN = "unknown"                      # 证据不足，**不是**一个瓶颈类型
+
+    @classmethod
+    def parse(cls, raw: Any, *, where: str = "Binding") -> "Binding":
+        return enum_parse(cls, raw, where)
+
+
+#: binding 合法值（单源；顺序稳定，便于渲染/测试）。
+BINDINGS: tuple[str, ...] = tuple(member.value for member in Binding)
+
+#: 历史/外部写法 → 规范 binding 值。只收**已实测出现过**的写法：
+#: ``launch`` 来自 ``auto-iteration/references/implementations/validate.py``，
+#: ``none``/空串来自「没测出来」的卡（承载为 unknown，不猜）。
+BINDING_ALIASES: dict[str, str] = {
+    "bandwidth": "memory",
+    "memory_bound": "memory",
+    "compute_bound": "compute",
+    "launch": "dispatch",
+    "launch_overhead": "dispatch",
+    "grid": "grid_quantization",
+    "none": "unknown",
+    "": "unknown",
+}
+
+
+def normalize_binding(raw: Any) -> str:
+    """任意来源的 binding → 单源枚举值；认不出的一律 ``unknown``（不猜）。
+
+    幂等：``normalize_binding(normalize_binding(x)) == normalize_binding(x)``。
+    """
+    if isinstance(raw, Binding):
+        return raw.value
+    text = str(raw or "").strip().lower()
+    if text in BINDINGS:
+        return text
+    return BINDING_ALIASES.get(text, "unknown")
+
+
+#: achievable（分母）来源枚举（ADR-001 的四个 rank + unknown）。
+#: ``legacy_roofline`` 是 P1-B 缺口：旧卡只有 ``roofline.achievable_tf``
+#: （rank-3，语义是同形状可达但 quality 可能 unknown），没有对应档位，
+#: 以前被承载成 dense_reference（抬高了质量）。现在显式成独立档。
+DENOMINATOR_POLICIES: tuple[str, ...] = (
+    "same_shape_measured",  # rank-1：roofline_inputs 同形状实测（首选）
+    "dense_reference",      # rank-2：roofline.achievable_tf_dense_reference
+    "legacy_roofline",      # rank-3：旧 schema roofline.achievable_tf（quality 不提升）
+    "pure_compute",         # rank-4：纯算力地板（最弱，必须标注）
+    "unknown",              # 分母缺失：显式 unknown，不许 fallback
+)
+
+#: rank-3 的规范名（消费方用常量，别手写字符串）。
+LEGACY_ROOFLINE = "legacy_roofline"
+
+#: ``tools/registry.py::STAGES`` 的 8 个 stage 名（设计 §6，S3 分 select/plan 两半）。
+#: P2-B 的 StageSpec 注册表用这份名字对工具 id 归类；映射到 7 个 :class:`StageId`。
+STAGE_NAMES: tuple[str, ...] = (
+    "intake", "profile", "route", "select", "plan", "implement", "verify", "sediment",
+)
+
+#: stage 名 → 7 阶段 id（select/plan 都是 S3 的两半）。
+STAGE_NAME_TO_ID: dict[str, "StageId"] = {
+    "intake": StageId.S0_INTAKE,
+    "profile": StageId.S1_PROFILE,
+    "route": StageId.S2_ROUTE,
+    "select": StageId.S3_SELECT_PLAN,
+    "plan": StageId.S3_SELECT_PLAN,
+    "implement": StageId.S4_IMPLEMENT,
+    "verify": StageId.S5_VERIFY,
+    "sediment": StageId.S6_SEDIMENT,
+}
+
+
+def stage_id_from_name(raw: Any) -> "StageId | None":
+    """stage 名（``intake``…）或 stage id（``s0_intake``…）→ StageId；认不出返回 None。
+
+    不抛异常：调用方（scheduler/registry）自己决定「不认识」要告警还是跳过。
+    """
+    if isinstance(raw, StageId):
+        return raw
+    text = str(raw or "").strip().lower()
+    if text in STAGE_NAME_TO_ID:
+        return STAGE_NAME_TO_ID[text]
+    try:
+        return StageId.parse(text)
+    except ContractError:
+        return None
 
 
 # ---------------------------------------------------------------------------
@@ -675,7 +814,12 @@ class StageSpec:
 
 
 class ActionKind(str, Enum):
-    """引擎唯一输出 ``Action`` 的种类。**不允许 LLM 自造新种类**。"""
+    """引擎唯一输出 ``Action`` 的种类。**不允许 LLM 自造新种类**。
+
+    P2-A 补齐 nextstep 的 12 类 task_type（+ fix）所需的动作，P1-B 缺口
+    ``action_kinds``：以前 implement/explore/fix/sediment 都映射不了，只能丢成
+    ``next_action=None``。新增值只加不改（历史黑板 JSON 要能读）。
+    """
 
     RUN = "run"                # 跑一次实验/测量（必须给 command）
     MEASURE = "measure"        # 只测数（必须给 command）
@@ -685,10 +829,65 @@ class ActionKind(str, Enum):
     FINISH = "finish"          # 结束（达标/预算用尽；必须给 reason）
     BLOCKED = "blocked"        # 卡死（必须给 reason；不许静默丢）
     WAIT = "wait"              # 等外部（GPU 被占等）
+    # ---- P2-A：nextstep 12 类 task_type 的动作（只加不改）----
+    CARD = "card"              # 建卡/补卡面契约
+    EXPLORE = "explore"        # 定方向/探索（nextstep direction 的旧别名）
+    IMPLEMENT = "implement"    # 写实现变体
+    ABLATE = "ablate"          # 消融归因
+    ISA = "isa"                # ISA 证据采集/核对
+    PAIRED = "paired"          # 配对复测
+    CLAIM = "claim"            # 审计五项/收据
+    PROMOTE = "promote"        # 晋升基线
+    DELIVER = "deliver"        # 交付报告
+    SEDIMENT = "sediment"      # 沉淀知识
+    FIX = "fix"                # 修预检问题（异常分支）
 
     @classmethod
     def parse(cls, raw: Any, *, where: str = "ActionKind") -> "ActionKind":
         return enum_parse(cls, raw, where)
+
+    @classmethod
+    def values(cls) -> tuple[str, ...]:
+        return tuple(member.value for member in cls)
+
+
+#: ``nextstep.plan_next()`` 的 task_type / 兼容 action → ActionKind 的**唯一映射表**。
+#: 12 类 task_type 见 ``engine/nextstep.py::TASK_TYPES``；``_RUN_ACTIONS`` 的历史别名
+#: （ab_test→run、direction→explore、deliver→report）也被覆盖，避免出现第二套映射。
+#: ``tests/test_blackboard_fields.py`` 会 AST 读 nextstep.py 断言本表覆盖全部 task_type。
+ACTION_KIND_BY_TASK: dict[str, ActionKind] = {
+    # 12 类 task_type（ARCH-COORDINATOR §3）
+    "card": ActionKind.CARD,
+    "analyze": ActionKind.ANALYZE,
+    "direction": ActionKind.EXPLORE,
+    "implement": ActionKind.IMPLEMENT,
+    "ab_test": ActionKind.RUN,
+    "ablate": ActionKind.ABLATE,
+    "isa": ActionKind.ISA,
+    "paired": ActionKind.PAIRED,
+    "claim": ActionKind.CLAIM,
+    "promote": ActionKind.PROMOTE,
+    "deliver": ActionKind.DELIVER,
+    "sediment": ActionKind.SEDIMENT,
+    # 异常分支 / 旧 action 词
+    "fix": ActionKind.FIX,
+    "stop": ActionKind.FINISH,
+    "blocked": ActionKind.BLOCKED,
+    "run": ActionKind.RUN,
+    "measure": ActionKind.MEASURE,
+    "explore": ActionKind.EXPLORE,
+    "report": ActionKind.DELIVER,
+    "baseline": ActionKind.RUN,
+    "record": ActionKind.RECORD,
+    "wait": ActionKind.WAIT,
+}
+
+
+def action_kind_for_task(raw: Any) -> ActionKind | None:
+    """task_type/action 字符串 → ActionKind；认不出返回 None（**不猜**）。"""
+    if isinstance(raw, ActionKind):
+        return raw
+    return ACTION_KIND_BY_TASK.get(str(raw or "").strip().lower())
 
 
 _ACTION_NEEDS_COMMAND = (ActionKind.RUN, ActionKind.MEASURE, ActionKind.RECORD)
@@ -701,7 +900,13 @@ _ACTION_NEEDS_REASON = (
 
 @dataclass(frozen=True)
 class Action:
-    """引擎的下一步（next_action）。它是**唯一输出**：brief/status/stage 都只渲染它。"""
+    """引擎的下一步（next_action）。它是**唯一输出**：brief/status/stage 都只渲染它。
+
+    P2-A 补两个字段（P1-B 缺口）：
+    - ``task_type``：nextstep 的 12 类规范名（可追溯；不参与分派）；
+    - ``requires_artifact``：该动作**消费**哪些产物（StageSpec.requires 的运行时版），
+      P2-B 的 scheduler 用它判断「这一步的入口证据齐了没有」。
+    """
 
     kind: ActionKind
     reason: str
@@ -709,6 +914,8 @@ class Action:
     tool: str = ""
     command: str = ""
     payload: dict[str, Any] = field(default_factory=dict)
+    task_type: str = ""
+    requires_artifact: tuple[ArtifactKind, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.kind, ActionKind):
@@ -720,6 +927,16 @@ class Action:
                 self, "stage", StageId.parse(self.stage, where="Action.stage")
             )
         object.__setattr__(self, "payload", json_copy(dict(self.payload), "Action.payload"))
+        if isinstance(self.requires_artifact, (list, tuple)):
+            object.__setattr__(
+                self,
+                "requires_artifact",
+                tuple(
+                    member if isinstance(member, ArtifactKind)
+                    else ArtifactKind.parse(member, where="Action.requires_artifact")
+                    for member in self.requires_artifact
+                ),
+            )
 
     def validate(self) -> list[str]:
         problems: list[str] = []
@@ -746,6 +963,16 @@ class Action:
             problems.append("kind=analyze 必须给 tool")
         if not is_jsonable(self.payload):
             problems.append("payload 必须是纯 JSON 类型")
+        if self.task_type and not _ID_RE.match(self.task_type):
+            problems.append("task_type 必须是 snake_case：%r" % (self.task_type,))
+        if not isinstance(self.requires_artifact, tuple):
+            problems.append("requires_artifact 必须是 ArtifactKind 元组")
+        else:
+            for index, kind in enumerate(self.requires_artifact):
+                if not isinstance(kind, ArtifactKind):
+                    problems.append("requires_artifact[%d] 必须是 ArtifactKind" % index)
+            if len(set(self.requires_artifact)) != len(self.requires_artifact):
+                problems.append("requires_artifact 有重复项")
         return problems
 
     def to_dict(self) -> dict[str, Any]:
@@ -756,6 +983,8 @@ class Action:
             "tool": self.tool,
             "command": self.command,
             "payload": json_copy(self.payload, "Action.payload"),
+            "task_type": self.task_type,
+            "requires_artifact": [kind.value for kind in self.requires_artifact],
         }
 
     @classmethod
@@ -763,7 +992,10 @@ class Action:
         where = "Action"
         data = check_mapping(raw, where)
         expect_keys(
-            data, where, ("kind",), ("reason", "stage", "tool", "command", "payload")
+            data,
+            where,
+            ("kind",),
+            ("reason", "stage", "tool", "command", "payload", "task_type", "requires_artifact"),
         )
         stage_raw = data.get("stage")
         payload_raw = data.get("payload", {})
@@ -775,6 +1007,10 @@ class Action:
             tool=as_str(data.get("tool", ""), where + ".tool"),
             command=as_str(data.get("command", ""), where + ".command"),
             payload=dict(payload),
+            task_type=as_str(data.get("task_type", ""), where + ".task_type"),
+            requires_artifact=as_enum_list(
+                data.get("requires_artifact", []), ArtifactKind, where + ".requires_artifact"
+            ),
         )
 
 

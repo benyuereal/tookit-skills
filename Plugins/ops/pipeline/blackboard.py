@@ -37,6 +37,8 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from .contracts import (
+    BINDINGS,
+    DENOMINATOR_POLICIES,
     Action,
     ActionKind,
     ArtifactKind,
@@ -56,6 +58,7 @@ from .contracts import (
     is_filled,
     is_single_line,
     is_timestamp,
+    normalize_binding,
 )
 
 __all__ = [
@@ -65,6 +68,8 @@ __all__ = [
     "BINDINGS",
     "DENOMINATOR_POLICIES",
     "CANDIDATE_LEVELS",
+    "CANDIDATE_LEVEL_VALUES",
+    "LEVEL_UNKNOWN",
     "CANDIDATE_STATUSES",
     "TRIAL_DECISIONS",
     "BEST_SOURCES",
@@ -76,12 +81,20 @@ __all__ = [
     "TrialRef",
     "BestKnown",
     "StopState",
+    "LedgerSummary",
+    "BudgetState",
+    "FreshnessState",
     "Blackboard",
     "clip_lines",
     "render",
 ]
 
 #: Blackboard JSON schema 版本（与 contracts.SCHEMA_VERSION 独立演进）。
+#:
+#: P2-A 2：新增 ledger / budget / freshness / stage_spec / stage_spec_source
+#: 字段与 CandidateState.refutes / BestKnown.runnable / StopState.directive(s)。
+#: **只加字段**，旧 JSON（schema=1）继续可读，所以 SCHEMA_VERSION 仍是 1；
+#: 读到 schema>1 的 JSON 仍按「不支持」拒绝（前向不兼容显式炸）。
 SCHEMA_VERSION = 1
 
 #: 每种视图的行数硬上限。**stage 必须 ≤60**（设计文档 §3.7「上下文切片 ≤60 行」）。
@@ -90,28 +103,20 @@ VIEW_LINE_LIMITS: dict[str, int] = {"brief": 60, "status": 40, "stage": 60}
 #: stage 上下文行数上限（业主设计原则第 7 条：每 stage 注入 ≤60 行）。
 MAX_STAGE_CONTEXT_LINES = 60
 
-#: roofline.binding 的合法值。**guard 是「证据不足」状态，不是一个瓶颈类型**。
-BINDINGS = (
-    "compute",
-    "memory",
-    "latency",
-    "grid_quantization",
-    "padding",
-    "gather",
-    "dispatch",
-    "unknown",
-)
-
-#: 分母口径（achievable_tf 从哪来）。由 P0-A 的 ADR-001 冻结；这里只做枚举白名单。
-DENOMINATOR_POLICIES = (
-    "same_shape_measured",  # 同形状 dense 实测（首选）
-    "dense_reference",      # 库/参考实现实测
-    "pure_compute",         # 纯算力理论值（最弱，必须标注）
-    "unknown",              # 分母缺失：显式 unknown，不许 fallback
-)
+#: ``BINDINGS`` / ``DENOMINATOR_POLICIES`` 的唯一真源在 :mod:`pipeline.contracts`
+#: （P1-B 缺口 ①⑤ 的修法：两套 binding 枚举取并集后单源化；contracts 不 import engine，
+#: 与 perf_targets 的一致性由 CI 用 AST 读源码锁）。这里 re-export 只是兼容旧 import。
 
 #: 候选级别（沿用 escalation 的 P0–P4 词表，不新造词）。
 CANDIDATE_LEVELS = ("P0", "P1", "P2", "P3", "P4")
+
+#: 级别缺失时的显式值。P1-B 实测 moe 9/22、flash 9/13 条候选没有 ``level``：
+#: 以前一律跳过（候选数比旧 brief 少），P2-A 改成**承载为 unknown**（不编级别）
+#: —— 候选不能因为缺一个升级预算键就从黑板消失。
+LEVEL_UNKNOWN = "unknown"
+
+#: ``CandidateState.level`` 的合法值（P0–P4 + 显式 unknown）。
+CANDIDATE_LEVEL_VALUES = CANDIDATE_LEVELS + (LEVEL_UNKNOWN,)
 
 #: 候选状态。
 CANDIDATE_STATUSES = ("todo", "doing", "accepted", "refuted", "stalled", "dead")
@@ -355,28 +360,41 @@ class RooflineSnapshot:
 
 @dataclass(frozen=True)
 class CandidateState:
-    """候选池里的一条（candidates.yaml 的运行时投影）。"""
+    """候选池里的一条（candidates.yaml 的运行时投影）。
+
+    P1-B 缺口：
+    - ``refutes``：方向/候选被机制性证伪的次数（旧 brief 的「已封方向」带计数，
+      以前只保留方向名）；
+    - ``level``：缺 level 的候选以前被整条跳过（moe 9/22、flash 9/13），现在
+      承载为 :data:`LEVEL_UNKNOWN`（不编级别，但也不丢候选）。
+    """
 
     id: str
-    level: str
-    direction: str
+    level: str = LEVEL_UNKNOWN
+    direction: str = ""
     status: str = "todo"
     expect: str = ""
     cost: str = "mid"
     isa_expect: tuple[str, ...] = ()
+    refutes: int = 0
 
     def __post_init__(self) -> None:
         if isinstance(self.isa_expect, str):
             object.__setattr__(self, "isa_expect", (self.isa_expect,))
         elif isinstance(self.isa_expect, (list, tuple)):
             object.__setattr__(self, "isa_expect", tuple(self.isa_expect))
+        if not self.direction:
+            object.__setattr__(self, "direction", "unspecified")
 
     def validate(self) -> list[str]:
         problems: list[str] = []
         if not is_filled(self.id) or not _is_name(self.id):
             problems.append("id 必须是小写字母/数字/._-：%r" % (self.id,))
-        if self.level not in CANDIDATE_LEVELS:
-            problems.append("level 必须是 %s 之一：%r" % ("/".join(CANDIDATE_LEVELS), self.level))
+        if self.level not in CANDIDATE_LEVEL_VALUES:
+            problems.append(
+                "level 必须是 %s 之一：%r"
+                % ("/".join(CANDIDATE_LEVEL_VALUES), self.level)
+            )
         if self.status not in CANDIDATE_STATUSES:
             problems.append(
                 "status 必须是 %s 之一：%r" % ("/".join(CANDIDATE_STATUSES), self.status)
@@ -394,7 +412,18 @@ class CandidateState:
                 problems.append("isa_expect 项非法（例：mfma>=1）：%r" % (item,))
         if len(set(self.isa_expect)) != len(self.isa_expect):
             problems.append("isa_expect 有重复项")
+        if isinstance(self.refutes, bool) or not isinstance(self.refutes, int):
+            problems.append("refutes 必须是整数")
+        elif self.refutes < 0:
+            problems.append("refutes 不能为负")
+        elif self.refutes > 1000:
+            problems.append("refutes 超出合理范围 [0, 1000]：%r" % (self.refutes,))
         return problems
+
+    @property
+    def level_known(self) -> bool:
+        """级别是否已知（``unknown`` 是显式缺失，不是 P0–P4 之一）。"""
+        return self.level != LEVEL_UNKNOWN
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -405,6 +434,7 @@ class CandidateState:
             "expect": self.expect,
             "cost": self.cost,
             "isa_expect": list(self.isa_expect),
+            "refutes": self.refutes,
         }
 
     @classmethod
@@ -414,17 +444,18 @@ class CandidateState:
         expect_keys(
             data,
             where,
-            ("id", "level", "direction"),
-            ("status", "expect", "cost", "isa_expect"),
+            ("id",),
+            ("level", "direction", "status", "expect", "cost", "isa_expect", "refutes"),
         )
         return cls(
             id=as_str(data["id"], where + ".id"),
-            level=as_str(data["level"], where + ".level"),
-            direction=as_str(data["direction"], where + ".direction"),
+            level=as_str(data.get("level", LEVEL_UNKNOWN), where + ".level"),
+            direction=as_str(data.get("direction", ""), where + ".direction"),
             status=as_str(data.get("status", "todo"), where + ".status"),
             expect=as_str(data.get("expect", ""), where + ".expect"),
             cost=as_str(data.get("cost", "mid"), where + ".cost"),
             isa_expect=as_str_list(data.get("isa_expect", []), where + ".isa_expect"),
+            refutes=as_int(data.get("refutes", 0), where + ".refutes"),
         )
 
 
@@ -516,7 +547,12 @@ class TrialRef:
 
 @dataclass(frozen=True)
 class BestKnown:
-    """当前冠军（必须**比本轮账本更权威或同等权威**；是不是本轮证据由消费方判）。"""
+    """当前冠军（必须**比本轮账本更权威或同等权威**；是不是本轮证据由消费方判）。
+
+    ``runnable``（P1-B 缺口 ``variant_runnability``）：冠军实现是否在当前源码里
+    可运行（``_common.py::VARIANTS`` 注册且候选队列有对应项）。``None`` = 没有
+    判据（卡里没有 ``_common.py`` / 数据不足），不是「不可运行」。
+    """
 
     tag: str
     shape: str
@@ -525,6 +561,7 @@ class BestKnown:
     sha256: str = ""
     source: str = "loop"
     ts: str = ""
+    runnable: bool | None = None
 
     def validate(self) -> list[str]:
         problems: list[str] = []
@@ -546,6 +583,8 @@ class BestKnown:
             problems.append("source 必须是 %s 之一：%r" % ("/".join(BEST_SOURCES), self.source))
         if self.ts and not is_timestamp(self.ts):
             problems.append("ts 格式非法：%r" % (self.ts,))
+        if self.runnable is not None and not isinstance(self.runnable, bool):
+            problems.append("runnable 必须是布尔或 null（null=没有判据，不是不可运行）")
         return problems
 
     def to_dict(self) -> dict[str, Any]:
@@ -557,6 +596,7 @@ class BestKnown:
             "sha256": self.sha256,
             "source": self.source,
             "ts": self.ts,
+            "runnable": self.runnable,
         }
 
     @classmethod
@@ -567,8 +607,12 @@ class BestKnown:
             data,
             where,
             ("tag", "shape", "ms"),
-            ("iters", "sha256", "source", "ts"),
+            ("iters", "sha256", "source", "ts", "runnable"),
         )
+        runnable_raw = data.get("runnable")
+        if runnable_raw is not None and not isinstance(runnable_raw, bool):
+            raise contract_fail(where + ".runnable", "期望布尔或 null，实际 %s"
+                                % type(runnable_raw).__name__)
         return cls(
             tag=as_str(data["tag"], where + ".tag"),
             shape=as_str(data["shape"], where + ".shape"),
@@ -577,17 +621,35 @@ class BestKnown:
             sha256=as_str(data.get("sha256", ""), where + ".sha256"),
             source=as_str(data.get("source", "loop"), where + ".source"),
             ts=as_str(data.get("ts", ""), where + ".ts"),
+            runnable=runnable_raw,
         )
 
 
 @dataclass(frozen=True)
 class StopState:
-    """停止判定的**结果**（谁算的：P1 的 stop_policy；本模块只承载与校验一致性）。"""
+    """停止判定的**结果**（谁算的：P1 的 stop_policy；本模块只承载与校验一致性）。
+
+    P2-A 补 P1-B 缺口 ``stop_policy``：P1-A ``stop_policy.decide()`` 的细粒度动作
+    （``change_route`` / ``change_language`` / ``change_algorithm`` / ``next_candidate``
+    / ``run_engine_first`` / ``wrap_up`` / ``deliver`` / ``sediment`` …）不能塞进
+    ``action``（P0-D 校验器要求「不停 ⇒ action=continue」），所以单独承载在
+    ``directive`` / ``directives``：``action`` 是枚举，``directive`` 是建议。
+    """
 
     should_stop: bool = False
     reason: str = "none"
     action: str = "continue"
     detail: str = ""
+    directive: str = ""
+    directives: tuple[str, ...] = ()
+    target_level: str = ""
+    target_language: str = ""
+
+    def __post_init__(self) -> None:
+        if isinstance(self.directives, str):
+            object.__setattr__(self, "directives", (self.directives,))
+        elif isinstance(self.directives, (list, tuple)):
+            object.__setattr__(self, "directives", tuple(self.directives))
 
     def validate(self) -> list[str]:
         problems: list[str] = []
@@ -606,6 +668,26 @@ class StopState:
                 problems.append("should_stop=true 时必须给 reason（不许无理由停）")
         if self.detail and not is_single_line(self.detail):
             problems.append("detail 必须单行")
+        for label, values in (("directive", (self.directive,)), ("directives", self.directives)):
+            for item in values:
+                if not item:
+                    continue
+                if not isinstance(item, str) or not re.match(r"^[a-z][a-z0-9_]*$", item):
+                    problems.append("%s 必须是小写 snake_case 动作名：%r" % (label, item))
+            if len(set(values)) != len(values):
+                problems.append("%s 有重复项" % label)
+        if self.directive and self.directives and self.directive not in self.directives:
+            problems.append(
+                "directive=%r 不在 directives=%r 里（两个字段打架）"
+                % (self.directive, list(self.directives))
+            )
+        if self.target_level and self.target_level not in CANDIDATE_LEVEL_VALUES:
+            problems.append(
+                "target_level 必须是 %s 之一：%r"
+                % ("/".join(CANDIDATE_LEVEL_VALUES), self.target_level)
+            )
+        if self.target_language and not is_single_line(self.target_language):
+            problems.append("target_language 必须单行")
         return problems
 
     def to_dict(self) -> dict[str, Any]:
@@ -614,18 +696,290 @@ class StopState:
             "reason": self.reason,
             "action": self.action,
             "detail": self.detail,
+            "directive": self.directive,
+            "directives": list(self.directives),
+            "target_level": self.target_level,
+            "target_language": self.target_language,
         }
 
     @classmethod
     def from_dict(cls, raw: Any) -> "StopState":
         where = "StopState"
         data = check_mapping(raw, where)
-        expect_keys(data, where, (), ("should_stop", "reason", "action", "detail"))
+        expect_keys(
+            data,
+            where,
+            (),
+            ("should_stop", "reason", "action", "detail", "directive", "directives",
+             "target_level", "target_language"),
+        )
         return cls(
             should_stop=as_bool(data.get("should_stop", False), where + ".should_stop"),
             reason=as_str(data.get("reason", "none"), where + ".reason"),
             action=as_str(data.get("action", "continue"), where + ".action"),
             detail=as_str(data.get("detail", ""), where + ".detail"),
+            directive=as_str(data.get("directive", ""), where + ".directive"),
+            directives=as_str_list(data.get("directives", []), where + ".directives"),
+            target_level=as_str(data.get("target_level", ""), where + ".target_level"),
+            target_language=as_str(
+                data.get("target_language", ""), where + ".target_language"
+            ),
+        )
+
+
+@dataclass(frozen=True)
+class LedgerSummary:
+    """账本摘要（P1-B 缺口 ``ledger_total`` + ``round_best``）。
+
+    旧 brief / loop status 都渲染「账本 N 条 / M 轮 / 本轮最好」，但
+    ``Blackboard.history`` 只承载最近 ``MAX_HISTORY`` 条 —— 冠军若在窗口外，
+    「本轮最好」会显示 ``—``（moe 实测）。本结构把**全量**统计单独承载：
+
+    - ``total``：有 tag 的测量记录条数（与 ``loop.py::_status_records`` 同契约）；
+    - ``rounds``：与 ``loop.py::round_stats`` 同规则（同 key 首次出现算一轮）；
+    - ``round_best_ms``：全账本 ``ACCEPTED*`` 的最小 ``cand_ms``（排除
+      ``ACCEPTED_VS_TASK_BASELINE``，与 brief 的「本轮最好」同规则）——
+      **和 ``best`` 口径不同**：best 取 knowledge/base/账本三源最小者，round_best
+      只认账本，是「本轮证据」的冠军。
+    """
+
+    total: int = 0
+    rounds: int = 0
+    accepted: int = 0
+    rejected: int = 0
+    inconclusive: int = 0
+    other: int = 0
+    round_best_ms: float | None = None
+    last_ts: str = ""
+    path: str = ""
+
+    def validate(self) -> list[str]:
+        problems: list[str] = []
+        counters = {
+            "total": self.total,
+            "rounds": self.rounds,
+            "accepted": self.accepted,
+            "rejected": self.rejected,
+            "inconclusive": self.inconclusive,
+            "other": self.other,
+        }
+        for name, value in counters.items():
+            if isinstance(value, bool) or not isinstance(value, int):
+                problems.append("%s 必须是整数" % name)
+            elif value < 0:
+                problems.append("%s 不能为负" % name)
+        if not any(isinstance(v, bool) or not isinstance(v, int) for v in counters.values()):
+            if self.rounds > self.total:
+                problems.append(
+                    "rounds(%d) 不能大于 total(%d)（一轮至少一条记录）"
+                    % (self.rounds, self.total)
+                )
+            counted = self.accepted + self.rejected + self.inconclusive + self.other
+            if counted != self.total:
+                problems.append(
+                    "accepted+rejected+inconclusive+other=%d 必须等于 total=%d"
+                    "（每条记录都要被归一类，不许静默丢）" % (counted, self.total)
+                )
+        if self.round_best_ms is not None:
+            if isinstance(self.round_best_ms, bool) or not isinstance(
+                self.round_best_ms, (int, float)
+            ):
+                problems.append("round_best_ms 必须是数字或 null")
+            elif float(self.round_best_ms) <= 0:
+                problems.append("round_best_ms 必须 > 0")
+        if self.last_ts and not is_timestamp(self.last_ts):
+            problems.append("last_ts 格式非法：%r" % (self.last_ts,))
+        if self.path and not is_single_line(self.path):
+            problems.append("path 必须单行")
+        return problems
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "total": self.total,
+            "rounds": self.rounds,
+            "accepted": self.accepted,
+            "rejected": self.rejected,
+            "inconclusive": self.inconclusive,
+            "other": self.other,
+            "round_best_ms": self.round_best_ms,
+            "last_ts": self.last_ts,
+            "path": self.path,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> "LedgerSummary":
+        where = "LedgerSummary"
+        data = check_mapping(raw, where)
+        expect_keys(
+            data,
+            where,
+            (),
+            ("total", "rounds", "accepted", "rejected", "inconclusive", "other",
+             "round_best_ms", "last_ts", "path"),
+        )
+
+        def _opt_float(key: str) -> float | None:
+            value = data.get(key)
+            return None if value is None else as_float(value, where + "." + key)
+
+        return cls(
+            total=as_int(data.get("total", 0), where + ".total"),
+            rounds=as_int(data.get("rounds", 0), where + ".rounds"),
+            accepted=as_int(data.get("accepted", 0), where + ".accepted"),
+            rejected=as_int(data.get("rejected", 0), where + ".rejected"),
+            inconclusive=as_int(data.get("inconclusive", 0), where + ".inconclusive"),
+            other=as_int(data.get("other", 0), where + ".other"),
+            round_best_ms=_opt_float("round_best_ms"),
+            last_ts=as_str(data.get("last_ts", ""), where + ".last_ts"),
+            path=as_str(data.get("path", ""), where + ".path"),
+        )
+
+
+@dataclass(frozen=True)
+class BudgetState:
+    """预算余量（P1-B 缺口 ``budget``）。
+
+    来源与 ``loop.py::_budget_line`` / ``_budget_from_records`` 同口径：
+    ``OPBENCH_DEADLINE_TS``（绝对 unix 秒）优先；否则 ``OPBENCH_BUDGET_S`` +
+    账本最近 ts 推算。**拿不到就 remain=None，不编**。
+    """
+
+    budget_s: int | None = None
+    remain_s: int | None = None
+    remain_ratio: float | None = None
+    source: str = ""
+    deadline_ts: str = ""
+
+    def validate(self) -> list[str]:
+        problems: list[str] = []
+        if self.budget_s is not None:
+            if isinstance(self.budget_s, bool) or not isinstance(self.budget_s, int):
+                problems.append("budget_s 必须是整数或 null")
+            elif self.budget_s <= 0:
+                problems.append("budget_s 必须 > 0")
+        if self.remain_s is not None:
+            if isinstance(self.remain_s, bool) or not isinstance(self.remain_s, int):
+                problems.append("remain_s 必须是整数或 null")
+            elif self.remain_s < 0:
+                problems.append("remain_s 不能为负")
+            if (
+                self.budget_s is not None
+                and isinstance(self.remain_s, int)
+                and not isinstance(self.remain_s, bool)
+                and self.remain_s > self.budget_s
+            ):
+                problems.append(
+                    "remain_s(%d) 不能大于 budget_s(%d)" % (self.remain_s, self.budget_s)
+                )
+        if self.remain_ratio is not None:
+            if isinstance(self.remain_ratio, bool) or not isinstance(
+                self.remain_ratio, (int, float)
+            ):
+                problems.append("remain_ratio 必须是数字或 null")
+            elif not (0.0 <= float(self.remain_ratio) <= 1.0):
+                problems.append("remain_ratio 必须在 [0, 1]：%r" % (self.remain_ratio,))
+        if self.source and not is_single_line(self.source):
+            problems.append("source 必须单行")
+        if self.deadline_ts and not is_timestamp(self.deadline_ts):
+            problems.append("deadline_ts 格式非法：%r" % (self.deadline_ts,))
+        return problems
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "budget_s": self.budget_s,
+            "remain_s": self.remain_s,
+            "remain_ratio": self.remain_ratio,
+            "source": self.source,
+            "deadline_ts": self.deadline_ts,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> "BudgetState":
+        where = "BudgetState"
+        data = check_mapping(raw, where)
+        expect_keys(
+            data, where, (), ("budget_s", "remain_s", "remain_ratio", "source", "deadline_ts")
+        )
+
+        def _opt_int(key: str) -> int | None:
+            value = data.get(key)
+            return None if value is None else as_int(value, where + "." + key)
+
+        def _opt_float(key: str) -> float | None:
+            value = data.get(key)
+            return None if value is None else as_float(value, where + "." + key)
+
+        return cls(
+            budget_s=_opt_int("budget_s"),
+            remain_s=_opt_int("remain_s"),
+            remain_ratio=_opt_float("remain_ratio"),
+            source=as_str(data.get("source", ""), where + ".source"),
+            deadline_ts=as_str(data.get("deadline_ts", ""), where + ".deadline_ts"),
+        )
+
+
+@dataclass(frozen=True)
+class FreshnessState:
+    """证据新鲜度（P1-B 缺口 ``evidence_freshness``）。
+
+    判据**不在这里算**：``engine/perf_evidence.py`` 的 ``pmc_status/isa_status/
+    trace_status`` 才是单一真源（它做源码指纹/mtime 对账）。本结构只承载结果：
+    ``stale=True`` 表示产物早于被测源码（ISA/PMC 描述的是上一版实现）。
+    """
+
+    kind: ArtifactKind
+    stale: bool = False
+    why: str = ""
+    record: str = ""
+    n_records: int = 0
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.kind, ArtifactKind):
+            object.__setattr__(
+                self, "kind", ArtifactKind.parse(self.kind, where="FreshnessState.kind")
+            )
+
+    def validate(self) -> list[str]:
+        problems: list[str] = []
+        if not isinstance(self.kind, ArtifactKind):
+            problems.append("kind 必须是 ArtifactKind")
+        elif self.kind not in (ArtifactKind.PMC, ArtifactKind.ISA, ArtifactKind.TRACE):
+            problems.append(
+                "kind 必须是 pmc/isa/trace 之一（只有这三种有新鲜度判据）：%r"
+                % getattr(self.kind, "value", self.kind)
+            )
+        if not isinstance(self.stale, bool):
+            problems.append("stale 必须是布尔")
+        if self.why and not is_single_line(self.why):
+            problems.append("why 必须单行")
+        if self.record and not is_single_line(self.record):
+            problems.append("record 必须单行")
+        if isinstance(self.n_records, bool) or not isinstance(self.n_records, int):
+            problems.append("n_records 必须是整数")
+        elif self.n_records < 0:
+            problems.append("n_records 不能为负")
+        return problems
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "kind": self.kind.value,
+            "stale": self.stale,
+            "why": self.why,
+            "record": self.record,
+            "n_records": self.n_records,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: Any) -> "FreshnessState":
+        where = "FreshnessState"
+        data = check_mapping(raw, where)
+        expect_keys(data, where, ("kind",), ("stale", "why", "record", "n_records"))
+        return cls(
+            kind=ArtifactKind.parse(data["kind"], where=where + ".kind"),
+            stale=as_bool(data.get("stale", False), where + ".stale"),
+            why=as_str(data.get("why", ""), where + ".why"),
+            record=as_str(data.get("record", ""), where + ".record"),
+            n_records=as_int(data.get("n_records", 0), where + ".n_records"),
         )
 
 
@@ -643,6 +997,12 @@ class Blackboard:
     """单一运行时状态。**可变**（引擎每步 commit 一次），但不允许绕过 validate 写盘。
 
     字段与设计文档 §5.1 一一对应；缺数据的字段用 ``None`` / 空列表，**不许编造**。
+
+    P2-A 新增字段（全部带默认值，旧 JSON 兼容）：
+    - ``ledger``：全量账本摘要（total/rounds/round_best），替代「history 只载最近 N 条」；
+    - ``budget``：预算余量（``None`` = 没注入，不编）；
+    - ``freshness``：PMC/ISA/TRACE 的新鲜度判定（判据来自 perf_evidence）；
+    - ``stage_spec`` / ``stage_spec_source``：当前 stage 的契约（P2-B 注册表按 stage 注入）。
     """
 
     spec: CardSpec
@@ -656,6 +1016,11 @@ class Blackboard:
     stop: StopState = field(default_factory=StopState)
     next_action: Action | None = None
     warnings: list[str] = field(default_factory=list)
+    ledger: LedgerSummary = field(default_factory=LedgerSummary)
+    budget: BudgetState | None = None
+    freshness: dict[ArtifactKind, FreshnessState] = field(default_factory=dict)
+    stage_spec: StageSpec | None = None
+    stage_spec_source: str = ""
 
     def __post_init__(self) -> None:
         if isinstance(self.spec, dict):
@@ -686,6 +1051,23 @@ class Blackboard:
         if isinstance(self.next_action, dict):
             self.next_action = Action.from_dict(self.next_action)
         self.warnings = list(self.warnings or ())
+        if isinstance(self.ledger, dict):
+            self.ledger = LedgerSummary.from_dict(self.ledger)
+        elif self.ledger is None:
+            self.ledger = LedgerSummary()
+        if isinstance(self.budget, dict):
+            self.budget = BudgetState.from_dict(self.budget)
+        freshness: dict[ArtifactKind, FreshnessState] = {}
+        for key, value in dict(self.freshness or {}).items():
+            kind = ArtifactKind.parse(key, where="Blackboard.freshness 键")
+            state = (
+                value if isinstance(value, FreshnessState) else FreshnessState.from_dict(value)
+            )
+            freshness[kind] = state
+        self.freshness = freshness
+        if isinstance(self.stage_spec, dict):
+            self.stage_spec = StageSpec.from_dict(self.stage_spec)
+        self.stage_spec_source = str(self.stage_spec_source or "")
 
     # -- 校验 ---------------------------------------------------------------
 
@@ -805,6 +1187,54 @@ class Blackboard:
                         % self.next_action.kind.value
                     )
 
+        if not isinstance(self.ledger, LedgerSummary):
+            problems.append("ledger 必须是 LedgerSummary")
+        else:
+            problems.extend(_problems("ledger", self.ledger.validate()))
+
+        if self.budget is not None:
+            if not isinstance(self.budget, BudgetState):
+                problems.append("budget 必须是 BudgetState 或 null")
+            else:
+                problems.extend(_problems("budget", self.budget.validate()))
+
+        freshness = self.freshness if isinstance(self.freshness, dict) else None
+        if freshness is None:
+            problems.append("freshness 必须是 dict[ArtifactKind, FreshnessState]")
+        else:
+            for key, state in freshness.items():
+                label = "freshness[%s]" % getattr(key, "value", key)
+                if not isinstance(key, ArtifactKind):
+                    problems.append("%s 键必须是 ArtifactKind" % label)
+                if not isinstance(state, FreshnessState):
+                    problems.append("%s 值必须是 FreshnessState" % label)
+                    continue
+                if isinstance(key, ArtifactKind) and state.kind is not key:
+                    problems.append(
+                        "%s 的 kind 与键不一致（键=%s，state.kind=%s）"
+                        % (label, key.value, getattr(state.kind, "value", state.kind))
+                    )
+                problems.extend(_problems(label, state.validate()))
+
+        if self.stage_spec is not None:
+            if not isinstance(self.stage_spec, StageSpec):
+                problems.append("stage_spec 必须是 StageSpec 或 null")
+            else:
+                problems.extend(_problems("stage_spec", self.stage_spec.validate()))
+                if (
+                    isinstance(self.stage, StageId)
+                    and isinstance(self.stage_spec.id, StageId)
+                    and self.stage_spec.id is not self.stage
+                ):
+                    problems.append(
+                        "stage_spec.id=%s 与 blackboard.stage=%s 不一致"
+                        % (self.stage_spec.id.value, self.stage.value)
+                    )
+        if self.stage_spec_source and not is_single_line(self.stage_spec_source):
+            problems.append("stage_spec_source 必须单行")
+        elif self.stage_spec_source and not isinstance(self.stage_spec_source, str):
+            problems.append("stage_spec_source 必须是字符串")
+
         if not isinstance(self.warnings, list):
             problems.append("warnings 必须是 list[str]")
         else:
@@ -841,6 +1271,13 @@ class Blackboard:
             "stop": self.stop.to_dict(),
             "next_action": None if self.next_action is None else self.next_action.to_dict(),
             "warnings": list(self.warnings),
+            "ledger": self.ledger.to_dict(),
+            "budget": None if self.budget is None else self.budget.to_dict(),
+            "freshness": {
+                kind.value: state.to_dict() for kind, state in self.freshness.items()
+            },
+            "stage_spec": None if self.stage_spec is None else self.stage_spec.to_dict(),
+            "stage_spec_source": self.stage_spec_source,
         }
 
     @classmethod
@@ -863,6 +1300,11 @@ class Blackboard:
                 "stop",
                 "next_action",
                 "warnings",
+                "ledger",
+                "budget",
+                "freshness",
+                "stage_spec",
+                "stage_spec_source",
             ),
         )
         kind = data.get("kind", "blackboard")
@@ -878,10 +1320,18 @@ class Blackboard:
         for key, value in evidence_raw.items():
             kind = ArtifactKind.parse(key, where=where + ".evidence 键")
             evidence[kind] = ArtifactRef.from_dict(value)
+        freshness_raw = check_mapping(data.get("freshness", {}), where + ".freshness")
+        freshness: dict[ArtifactKind, FreshnessState] = {}
+        for key, value in freshness_raw.items():
+            kind = ArtifactKind.parse(key, where=where + ".freshness 键")
+            freshness[kind] = FreshnessState.from_dict(value)
         roofline_raw = data.get("roofline")
         best_raw = data.get("best")
         stop_raw = data.get("stop")
         action_raw = data.get("next_action")
+        budget_raw = data.get("budget")
+        stage_spec_raw = data.get("stage_spec")
+        ledger_raw = data.get("ledger")
         return cls(
             spec=CardSpec.from_dict(data["spec"]),
             stage=StageId.parse(data["stage"], where=where + ".stage"),
@@ -900,6 +1350,13 @@ class Blackboard:
             stop=None if stop_raw is None else StopState.from_dict(stop_raw),
             next_action=None if action_raw is None else Action.from_dict(action_raw),
             warnings=list(as_str_list(data.get("warnings", []), where + ".warnings")),
+            ledger=LedgerSummary() if ledger_raw is None else LedgerSummary.from_dict(ledger_raw),
+            budget=None if budget_raw is None else BudgetState.from_dict(budget_raw),
+            freshness=freshness,
+            stage_spec=None if stage_spec_raw is None else StageSpec.from_dict(stage_spec_raw),
+            stage_spec_source=as_str(
+                data.get("stage_spec_source", ""), where + ".stage_spec_source"
+            ),
         )
 
     # -- 渲染（纯函数） -----------------------------------------------------
@@ -945,13 +1402,16 @@ def _best_line(bb: Blackboard) -> str:
     best = bb.best
     if best is None:
         return "—（尚无冠军）"
-    return "%s %s @ %s · %d iters（%s）" % (
+    text = "%s %s @ %s · %d iters（%s）" % (
         best.tag,
         _fmt_ms(best.ms),
         best.shape,
         best.iters,
         best.source,
     )
+    if best.runnable is False:
+        text += " · ⚠️ 当前不可运行（不在 _common.py::VARIANTS）"
+    return text
 
 
 def _best_short(bb: Blackboard) -> str:
@@ -1033,15 +1493,33 @@ def _candidate_counts(bb: Blackboard) -> str:
         for status in CANDIDATE_STATUSES
         if status in counts
     )
-    return "%d 条（%s）" % (len(bb.candidates), detail)
+    return "%d 条（%s）%s%s" % (
+        len(bb.candidates),
+        detail,
+        _candidate_level_note(bb),
+        _refutes_note(bb),
+    )
 
 
 def _refuted_directions(bb: Blackboard) -> str:
-    dead = [item.direction for item in bb.candidates if item.status in ("refuted", "dead")]
-    # 去重保序
+    dead = [item for item in bb.candidates if item.status in ("refuted", "dead")]
+    # 去重保序（同一方向可能有多条候选）
     seen: set[str] = set()
-    unique = [item for item in dead if not (item in seen or seen.add(item))]
-    return "、".join(unique) if unique else "—"
+    unique = []
+    for item in dead:
+        if item.direction in seen:
+            continue
+        seen.add(item.direction)
+        unique.append(item)
+    if not unique:
+        return "—"
+    rendered = []
+    for item in unique:
+        if item.refutes > 0:
+            rendered.append("%s（refutes=%d）" % (item.direction, item.refutes))
+        else:
+            rendered.append(item.direction)
+    return "、".join(rendered)
 
 
 def _history_lines(bb: Blackboard, limit: int = 3) -> list[str]:
@@ -1068,6 +1546,88 @@ def _accepted_best_ms(bb: Blackboard) -> float | None:
         if item.decision == "ACCEPTED" and item.cand_ms is not None
     ]
     return min(values) if values else None
+
+
+def _round_best_ms(bb: Blackboard) -> float | None:
+    """「本轮最好」= 全账本 ACCEPTED 最小值（``ledger.round_best_ms``）优先。
+
+    P1-B 缺口 ``round_best``：``history`` 只载最近 N 条，冠军在窗口外时旧渲染
+    只剩 ``—``；``ledger.round_best_ms`` 由全量账本算出（与 best 同源不同口径）。
+    没有 ledger 摘要（v0 黑板/旧 JSON）时退回 history 窗口内最小值。
+    """
+    if isinstance(bb.ledger, LedgerSummary) and bb.ledger.round_best_ms is not None:
+        return bb.ledger.round_best_ms
+    return _accepted_best_ms(bb)
+
+
+def _fmt_budget(budget: "BudgetState") -> str:
+    """预算一行的值部分（**只在 budget 不是 None 时调用**，保持旧快照不变）。"""
+    if budget.remain_s is None:
+        source = budget.source or "未注入"
+        return "—（无 deadline；来源=%s）" % source
+    minutes, seconds = divmod(int(budget.remain_s), 60)
+    text = "剩 %d 分 %02d 秒" % (minutes, seconds)
+    if budget.remain_ratio is not None:
+        text += "（%.0f%%）" % (budget.remain_ratio * 100.0)
+    if budget.source:
+        text += " · 来源=%s" % budget.source
+    if budget.remain_s < 180:
+        text += "  ← 先写 report.md / 落交付物，别再开新一轮"
+    return text
+
+
+def _ledger_line(bb: Blackboard, *, bullet: str = "- ") -> list[str]:
+    """账本摘要行（P1-B 缺口 ``ledger_total``）。空账本不渲染（保持旧快照）。"""
+    ledger = bb.ledger
+    if not isinstance(ledger, LedgerSummary) or ledger.total <= 0:
+        return []
+    bits = ["%d 条 / %d 轮" % (ledger.total, ledger.rounds)]
+    if ledger.accepted:
+        bits.append("ACCEPTED %d" % ledger.accepted)
+    if ledger.rejected:
+        bits.append("REJECTED %d" % ledger.rejected)
+    if ledger.inconclusive:
+        bits.append("INCONCLUSIVE %d" % ledger.inconclusive)
+    if ledger.other:
+        bits.append("其它 %d" % ledger.other)
+    if ledger.last_ts:
+        bits.append("最近 %s" % ledger.last_ts)
+    if ledger.round_best_ms is not None:
+        bits.append("本轮最好 %s" % _fmt_ms(ledger.round_best_ms))
+    return ["%s账本      %s" % (bullet, " · ".join(bits))]
+
+
+def _freshness_line(bb: Blackboard, *, bullet: str = "- ") -> list[str]:
+    """证据新鲜度行（P1-B 缺口 ``evidence_freshness``）。没有判据就不渲染。"""
+    if not bb.freshness:
+        return []
+    tokens = []
+    for kind in (ArtifactKind.PMC, ArtifactKind.ISA, ArtifactKind.TRACE):
+        state = bb.freshness.get(kind)
+        if state is None:
+            continue
+        if state.stale:
+            why = state.why[:36] + "…" if len(state.why) > 36 else state.why
+            tokens.append("%s✗（过期：%s）" % (kind.value, why or "源码已改"))
+        else:
+            tokens.append("%s✓" % kind.value)
+    if not tokens:
+        return []
+    return ["%s新鲜度    %s" % (bullet, " ".join(tokens))]
+
+
+def _candidate_level_note(bb: Blackboard) -> str:
+    """候选里 level=unknown 的计数（P1-B 缺口「候选 level 兼容」的可见提示）。"""
+    unknown = [item.id for item in bb.candidates if not item.level_known]
+    if not unknown:
+        return ""
+    return " · level=unknown×%d" % len(unknown)
+
+
+def _refutes_note(bb: Blackboard) -> str:
+    """候选 refutes 合计（P1-B 缺口 ``refutes`` 的可见提示）。"""
+    total = sum(item.refutes for item in bb.candidates)
+    return " · refutes=%d" % total if total else ""
 
 
 def _available_artifacts(bb: Blackboard) -> set[ArtifactKind]:
@@ -1142,7 +1702,21 @@ def _stop_lines(bb: Blackboard) -> list[str]:
     ]
     if stop.detail:
         lines.append("- 判据说明  %s" % stop.detail)
-    lines.append("- 预算      —（v0 不在 blackboard；由 harness 环境提供）")
+    if stop.directive or stop.directives:
+        directives = "、".join(stop.directives) if stop.directives else stop.directive
+        target = []
+        if stop.target_level:
+            target.append("目标层=%s" % stop.target_level)
+        if stop.target_language:
+            target.append("目标语言=%s" % stop.target_language)
+        suffix = "（%s）" % " · ".join(target) if target else ""
+        lines.append("- 判据动作  %s%s" % (directives, suffix))
+    # 预算行：``budget=None`` 时保持 P0-D 的旧文案（快照测试锁的就是这条），
+    # 有 BudgetState 才渲染真实余量（P1-B 缺口 ``budget``）。
+    if bb.budget is None:
+        lines.append("- 预算      —（v0 不在 blackboard；由 harness 环境提供）")
+    else:
+        lines.append("- 预算      %s" % _fmt_budget(bb.budget))
     return lines
 
 
@@ -1164,7 +1738,7 @@ def _render_brief(bb: Blackboard) -> list[str]:
 
     lines.append("## 2. 当前最好")
     lines.append("- 冠军      %s" % _best_line(bb))
-    accepted = _accepted_best_ms(bb)
+    accepted = _round_best_ms(bb)
     lines.append("- 本轮最好  %s" % ("—" if accepted is None else _fmt_ms(accepted)))
     lines.append("")
 
@@ -1175,10 +1749,12 @@ def _render_brief(bb: Blackboard) -> list[str]:
     lines.append("## 4. 证据")
     lines.append("- 概览      %s（%d 条）" % (_evidence_tokens(bb), len(bb.evidence)))
     lines.extend(_evidence_detail(bb))
+    lines.extend(_freshness_line(bb))
     lines.append("")
 
     lines.append("## 5. 候选与历史")
     lines.append("- 候选      %s" % _candidate_counts(bb))
+    lines.extend(_ledger_line(bb))
     lines.extend(_history_lines(bb))
     lines.append("- 已封方向  %s" % _refuted_directions(bb))
     lines.append("")
@@ -1203,7 +1779,9 @@ def _render_status(bb: Blackboard) -> list[str]:
     lines.append("最好      %s" % _best_short(bb))
     lines.append("瓶颈      %s" % _roofline_line(bb))
     lines.append("证据      %s（%d 条）" % (_evidence_tokens(bb), len(bb.evidence)))
+    lines.extend(_freshness_line(bb, bullet=""))
     lines.append("候选      %s" % _candidate_counts(bb))
+    lines.extend(_ledger_line(bb, bullet=""))
     history = bb.history[-3:]
     if history:
         summary = "；".join(
@@ -1216,6 +1794,8 @@ def _render_status(bb: Blackboard) -> list[str]:
     lines.append("历史      %s" % summary)
     stop = bb.stop
     lines.append("停止      %s（reason=%s）" % ("停止" if stop.should_stop else "继续", stop.reason))
+    if bb.budget is not None:
+        lines.append("预算      %s" % _fmt_budget(bb.budget))
     lines.extend(_action_lines(bb, bullet=""))
     if bb.warnings:
         lines.append("警告      %s（共 %d 条）" % (bb.warnings[0], len(bb.warnings)))
@@ -1225,6 +1805,9 @@ def _render_status(bb: Blackboard) -> list[str]:
 
 
 def _render_stage(bb: Blackboard, stage_spec: StageSpec | None) -> list[str]:
+    # P2-B：调用方没显式传 StageSpec 时用 Blackboard 自带的（registry 注入）。
+    if stage_spec is None:
+        stage_spec = bb.stage_spec
     lines: list[str] = []
     lines.append(
         "# Stage %s · %s · 第 %d 轮" % (bb.stage.short, bb.spec.card, bb.iteration)
@@ -1240,7 +1823,7 @@ def _render_stage(bb: Blackboard, stage_spec: StageSpec | None) -> list[str]:
 
     lines.append("## 2. 当前最好")
     lines.append("- 冠军       %s" % _best_line(bb))
-    accepted = _accepted_best_ms(bb)
+    accepted = _round_best_ms(bb)
     lines.append("- 本轮最好   %s" % ("—" if accepted is None else _fmt_ms(accepted)))
     lines.append("")
 
@@ -1255,6 +1838,9 @@ def _render_stage(bb: Blackboard, stage_spec: StageSpec | None) -> list[str]:
         "- 证据       %s · roofline@%s · 共 %d 条"
         % (_evidence_tokens(bb), roofline_sha, len(bb.evidence))
     )
+    lines.extend(_freshness_line(bb))
+    if stage_spec is not None and bb.stage_spec_source:
+        lines.append("- 契约来源   %s" % bb.stage_spec_source)
     lines.append("")
 
     lines.append("## 4. 本 stage 必需")
@@ -1263,6 +1849,7 @@ def _render_stage(bb: Blackboard, stage_spec: StageSpec | None) -> list[str]:
 
     lines.append("## 5. 历史摘要")
     lines.append("- 候选       %s" % _candidate_counts(bb))
+    lines.extend(_ledger_line(bb))
     lines.extend(_history_lines(bb))
     lines.append("- 已封方向   %s" % _refuted_directions(bb))
     lines.append("")

@@ -39,35 +39,49 @@ P0-D 定义了 ``Blackboard`` 与纯渲染函数，但运行时仍然各拼各�
 """
 from __future__ import annotations
 
+import ast
+import dataclasses
 import hashlib
 import importlib.util
 import json
+import os
 import re
 import sys
+import time
 from pathlib import Path
 from typing import Any, Iterable
 
 from .blackboard import (
     BINDINGS,
     CANDIDATE_LEVELS,
+    CANDIDATE_LEVEL_VALUES,
+    LEVEL_UNKNOWN,
+    STOP_REASONS,
     VIEW_LINE_LIMITS,
     BestKnown,
     Blackboard,
+    BudgetState,
     CandidateState,
     CardSpec,
+    FreshnessState,
+    LedgerSummary,
     RooflineSnapshot,
     StopState,
     TrialRef,
     render,
 )
 from .contracts import (
+    LEGACY_ROOFLINE,
     Action,
     ActionKind,
     ArtifactKind,
     ArtifactRef,
+    ContractError,
     StageId,
     StageSpec,
+    action_kind_for_task,
     is_timestamp,
+    normalize_binding,
 )
 
 __all__ = [
@@ -82,6 +96,7 @@ __all__ = [
     "shadow_compare",
     "ledger_records",
     "roofline_view",
+    "stop_from_decision",
     "ENGINE_FILES",
 ]
 
@@ -93,11 +108,11 @@ MAX_HISTORY = 5
 
 #: perf_targets 的分母 rank → Blackboard 的 denominator_policy 枚举。
 #: rank-3 是旧 schema 的 ``roofline.achievable_tf``（quality 可能 unknown）：
-#: Blackboard 没有 legacy 档，承载为 dense_reference 并告警（不抬质量）。
+#: P2-A 起承载为独立的 ``legacy_roofline`` 档（不再冒充 dense_reference，不抬质量）。
 DENOMINATOR_BY_RANK = {
     1: "same_shape_measured",
     2: "dense_reference",
-    3: "dense_reference",
+    3: LEGACY_ROOFLINE,
     4: "pure_compute",
 }
 
@@ -357,7 +372,7 @@ def _map_decision(raw: Any) -> str:
 def _history(records: list[dict], shapes: tuple[str, ...], warnings: list[str]) -> list[TrialRef]:
     """最近 ``MAX_HISTORY`` 条可映射的账本记录 → ``TrialRef``。"""
     if records:
-        warnings.append("账本共 %d 条：Blackboard.history 只载最近 %d 条（全量/轮次统计仍由 loop status 提供）"
+        warnings.append("账本共 %d 条：Blackboard.history 只载最近 %d 条（全量统计见 ledger 字段）"
                         % (len(records), MAX_HISTORY))
     skipped: dict[str, int] = {}
     out: list[TrialRef] = []
@@ -426,8 +441,237 @@ def _ledger_best(records: Iterable[dict], shapes: tuple[str, ...]) -> dict | Non
     return best
 
 
+# ---------------------------------------------------------------------------
+# 账本摘要 / 预算 / 新鲜度 / 变体可运行性（P1-B 缺口 ledger_total / round_best /
+# budget / evidence_freshness / variant_runnability —— P2-A 补字段并在此填充）
+# ---------------------------------------------------------------------------
+
+
+def _round_key(record: dict):
+    """与 ``loop.py::round_stats`` / ``scripts/brief.py::_rounds`` 同一去重键。"""
+    return (
+        record.get("card"),
+        json.dumps(record.get("shape") or {}, sort_keys=True, ensure_ascii=False),
+        record.get("direction"),
+        record.get("tag"),
+    )
+
+
+def _ledger_summary(card: Path, records: list[dict]) -> LedgerSummary:
+    """全量账本摘要（只读；口径与 loop status / brief 同源）。
+
+    - ``rounds``：同 key 首次出现算一轮（与 ``loop.py::round_stats`` 一致）；
+    - ``round_best_ms``：账本内 ``ACCEPTED*`` 的最小 ``cand_ms``（排除
+      ``ACCEPTED_VS_TASK_BASELINE``，与 brief「本轮最好」同规则）——
+      **不受 history 窗口截断影响**（P1-B 缺口 round_best 的修法）。
+    """
+    path = _rel(card / "runs" / "loop")
+    if not records:
+        return LedgerSummary(path=path)
+    accepted = rejected = inconclusive = other = 0
+    best_ms: float | None = None
+    for record in records:
+        decision = str(record.get("decision") or "").strip().upper()
+        if decision.startswith("ACCEPTED"):
+            accepted += 1
+            if decision == "ACCEPTED_VS_TASK_BASELINE":
+                continue
+            ms = _num(record.get("cand_ms"))
+            if ms is not None and ms > 0 and (best_ms is None or ms < best_ms):
+                best_ms = ms
+        elif decision.startswith("REJECTED"):
+            rejected += 1
+        elif decision.startswith("INCONCLUSIVE"):
+            inconclusive += 1
+        else:
+            other += 1
+    last_ts = ""
+    for record in reversed(records):
+        last_ts = _opt_ts(record.get("ts"))
+        if last_ts:
+            break
+    return LedgerSummary(
+        total=len(records),
+        rounds=len({_round_key(record) for record in records}),
+        accepted=accepted,
+        rejected=rejected,
+        inconclusive=inconclusive,
+        other=other,
+        round_best_ms=best_ms,
+        last_ts=last_ts,
+        path=path,
+    )
+
+
+def _deadline_iso(epoch: float) -> str:
+    try:
+        return time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(epoch))
+    except (OSError, OverflowError, ValueError):
+        return ""
+
+
+def _budget(records: list[dict], warnings: list[str]) -> BudgetState | None:
+    """预算余量（只读环境变量 + 账本 ts；与 ``loop.py::_budget_left_s`` 同口径）。
+
+    来源优先级与 loop.py 一致：
+    ① ``OPBENCH_DEADLINE_TS``（绝对 unix 秒）→ 直接算剩余；
+    ② ``OPBENCH_BUDGET_S`` + 账本最近 ts 推「本轮已过多久」；
+    ③ 都没有 → ``None``（不编；旧渲染也是「—」）。
+    """
+    deadline_raw = os.environ.get("OPBENCH_DEADLINE_TS") or ""
+    budget_raw = os.environ.get("OPBENCH_BUDGET_S") or ""
+    try:
+        budget_s = int(float(budget_raw)) if budget_raw.strip() else None
+    except (TypeError, ValueError):
+        budget_s = None
+    if budget_s is not None and budget_s <= 0:
+        budget_s = None
+    try:
+        deadline = float(deadline_raw) if deadline_raw.strip() else None
+    except (TypeError, ValueError):
+        deadline = None
+
+    if deadline is not None and deadline > 0:
+        remain = max(0, int(deadline - time.time()))
+        ratio = None
+        if budget_s:
+            ratio = max(0.0, min(1.0, remain / float(budget_s)))
+        return BudgetState(
+            budget_s=budget_s,
+            remain_s=remain,
+            remain_ratio=ratio,
+            source="OPBENCH_DEADLINE_TS",
+            deadline_ts=_deadline_iso(deadline),
+        )
+    if budget_s:
+        last_ts = ""
+        for record in reversed(records):
+            last_ts = _opt_ts(record.get("ts"))
+            if last_ts:
+                break
+        if last_ts:
+            try:
+                started = time.mktime(time.strptime(last_ts[:19], "%Y-%m-%dT%H:%M:%S"))
+            except (ValueError, OverflowError):
+                started = None
+            if started is not None:
+                remain = max(0, int(budget_s - (time.time() - started)))
+                return BudgetState(
+                    budget_s=budget_s,
+                    remain_s=remain,
+                    remain_ratio=max(0.0, min(1.0, remain / float(budget_s))),
+                    source="OPBENCH_BUDGET_S+账本 ts",
+                )
+        warnings.append(
+            "预算：有 OPBENCH_BUDGET_S 但账本无 ISO ts → 只能给总预算，remain=None（不编）"
+        )
+        return BudgetState(budget_s=budget_s, source="OPBENCH_BUDGET_S")
+    warnings.append(
+        "预算余量缺失：OPBENCH_DEADLINE_TS / OPBENCH_BUDGET_S 都没注入 → budget=None"
+        "（旧 status 同样只能显示「—」）"
+    )
+    return None
+
+
+#: 有新鲜度判据的证据种类 → perf_evidence 里的状态函数名。
+_FRESHNESS_FUNCS = {
+    ArtifactKind.PMC: "pmc_status",
+    ArtifactKind.ISA: "isa_status",
+    ArtifactKind.TRACE: "trace_status",
+}
+
+
+def _freshness(card: Path, evidence: dict, warnings: list[str]) -> dict:
+    """证据新鲜度（判据单一真源：``engine/perf_evidence.py`` 的 status 三函数）。
+
+    Blackboard 只承载结果；没采过的证据（不在 evidence 里）不产生状态行。
+    """
+    if not evidence:
+        return {}
+    try:
+        perf_evidence = _engine("perf_evidence")
+    except BaseException as exc:  # noqa: BLE001  影子不许因工具缺失崩掉
+        warnings.append(
+            "perf_evidence 加载失败（%s: %s）→ 新鲜度全缺"
+            % (type(exc).__name__, _single_line(str(exc), 120))
+        )
+        return {}
+    out: dict = {}
+    for kind, func_name in _FRESHNESS_FUNCS.items():
+        if kind not in evidence:
+            continue
+        func = getattr(perf_evidence, func_name, None)
+        if not callable(func):
+            continue
+        try:
+            status = func(card) or {}
+        except BaseException as exc:  # noqa: BLE001
+            warnings.append(
+                "%s 新鲜度判定失败（%s: %s）→ 该证据不标新鲜度"
+                % (kind.value, type(exc).__name__, _single_line(str(exc), 100))
+            )
+            continue
+        if not isinstance(status, dict):
+            continue
+        out[kind] = FreshnessState(
+            kind=kind,
+            stale=not bool(status.get("ok")),
+            why=_single_line(status.get("why"), 160),
+            record=_single_line(status.get("record"), 160),
+            n_records=_int(status.get("n_records"), 0),
+        )
+    return out
+
+
+def _variants(card: Path) -> tuple[str, ...] | None:
+    """``_common.py::VARIANTS`` 字面量（AST 读，不 import torch）。
+
+    ``None`` = 卡里没有 ``_common.py``（没有判据，runnable 只能是 None）；
+    空元组 = 有文件但没声明 VARIANTS（等价于「没有任何可运行变体」）。
+    """
+    path = card / "_common.py"
+    if not path.is_file():
+        return None
+    try:
+        tree = ast.parse(_read_text(path))
+    except SyntaxError:
+        return None
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1:
+            target = node.targets[0]
+            if not isinstance(target, ast.Name) or target.id != "VARIANTS":
+                continue
+            try:
+                value = ast.literal_eval(node.value)
+            except ValueError:
+                return None
+            if isinstance(value, (tuple, list)):
+                return tuple(str(item) for item in value)
+            return None
+    return ()
+
+
+def _variant_runnable(card: Path, data: dict, tag: str) -> bool | None:
+    """冠军实现是否可运行：在 VARIANTS 里，且候选队列有对应 variant/id。
+
+    与 ``scripts/brief.py::read_persisted_variants`` 同一口径（brief 已实现，
+    但 shadow 不 import brief 内部函数——它读盘且格式会漂）。``None`` = 没有判据。
+    """
+    variants = _variants(card)
+    if variants is None:
+        return None
+    if not tag or tag not in variants:
+        return False
+    for item in data.get("candidates") or []:
+        if not isinstance(item, dict):
+            continue
+        if str(item.get("variant") or "") == tag or str(item.get("id") or "") == tag:
+            return True
+    return False
+
+
 def _best_known(card: Path, shapes: tuple[str, ...], records: list[dict],
-                warnings: list[str]) -> tuple[BestKnown | None, dict]:
+                data: dict, warnings: list[str]) -> tuple[BestKnown | None, dict]:
     """三源取最小：knowledge（card-knowledge）/ base.json（loop）/ 账本最快接受（loop）。
 
     返回 ``(best, sources)``；``sources`` 是各源候选（对账/告警用，不参与渲染）。
@@ -498,6 +742,16 @@ def _best_known(card: Path, shapes: tuple[str, ...], records: list[dict],
 
     candidates.sort(key=lambda item: (item[0], item[1], item[2].tag))
     best = candidates[0][2]
+    # P1-B 缺口 variant_runnability：冠军实现跑不跑得起来（旧 brief 会显式告警）。
+    runnable = _variant_runnable(card, data, best.tag)
+    if runnable is False:
+        warnings.append(
+            "冠军 %r 当前不可运行（不在 _common.py::VARIANTS 或候选队列无对应项）"
+            " —— 追数前先把源码恢复/注册，见 BestKnown.runnable" % best.tag
+        )
+    elif runnable is None:
+        warnings.append("冠军可运行性无判据（卡里没有 _common.py）→ BestKnown.runnable=None")
+    best = dataclasses.replace(best, runnable=runnable)
     if len({round(item[0], 12) for item in candidates}) > 1:
         texts = " / ".join("%s %.5f ms（%s）" % (item[3], item[0], item[2].tag)
                            for item in candidates[:3])
@@ -541,49 +795,69 @@ def _isa_expect(raw: Any) -> tuple[str, ...]:
 
 
 def _candidates(data: dict, warnings: list[str]) -> list[CandidateState]:
-    """candidates.yaml 三段（candidates / directions / methods）+ knowledge 已封方向
-    → ``CandidateState`` 列表。
+    """candidates.yaml 四段（candidates / directions / refuted / stalled）+ knowledge
+    已封方向 → ``CandidateState`` 列表。
 
-    * ``candidates``（实现变体）是旧 brief 数「候选 N 条」的那一段，**必须全部承载**；
-    * ``directions`` 只承载**有 level** 的（level 是升级预算的键，不能编）；
-    * ``methods`` 没有 level/方向 ⇒ 不承载（旧渲染也不把它们算候选），只告警计数；
-    * ``knowledge.refuted_directions``：能在 directions/candidates 里找到 level 的承载
-      为 refuted；找不到的告警（否则「已封方向」会比旧 brief 少）。
+    P2-A 相对 P1-B 的三处修正：
+
+    1. **level 缺失兼容**（P1-B 缺口「候选 level 兼容」）：旧实现把缺 ``level`` 的
+       候选整条跳过（moe 9/22、flash 9/13 → 候选数比旧 brief 少、ids diff 永远解释
+       不完）。现在承载为 ``LEVEL_UNKNOWN``（不编级别），只在 warnings 里报数量。
+    2. **refutes 计数**（P1-B 缺口 ``refutes``）：``candidates[]/directions[]`` 里的
+       ``refutes`` 原样进 ``CandidateState.refutes``。
+    3. **refuted / stalled 段也承载**：这两段是「已判死/卡住」的方向记录，旧 brief
+       的「已封方向」会数到它们；带上 ``refutes`` 才能和旧渲染对上。
     """
     levels = _direction_levels(data)
     out: list[CandidateState] = []
     seen: set[str] = set()
     unmapped: dict[str, int] = {}
-    no_level: list[str] = []
     bad_isa = 0
+    bad_id: list[str] = []
+    unknown_level: list[str] = []
+    carried_refuted = 0
+    carried_stalled = 0
 
     def _add(item: dict, *, source: str, level: str, direction: str,
-             expect: str, cost: str, status_override: str = "") -> bool:
-        nonlocal bad_isa
+             expect: str, cost: str, status_override: str = "",
+             refutes_default: int = 0) -> bool:
+        nonlocal bad_isa, carried_refuted, carried_stalled
         cid = _single_line(item.get("id"), 80)
         if not _name_ok(cid) or cid in seen:
+            if cid and not _name_ok(cid):
+                bad_id.append("%s（%s）" % (cid, source))
             return False
         status_raw = status_override or str(item.get("status") or "todo")
         status = CANDIDATE_STATUS_BY_SOURCE.get(status_raw.strip().lower())
         if status is None:
             unmapped[status_raw] = unmapped.get(status_raw, 0) + 1
             return False
-        if level not in CANDIDATE_LEVELS:
-            no_level.append("%s（%s）" % (cid, source))
-            return False
+        level_value = level if level in CANDIDATE_LEVEL_VALUES else LEVEL_UNKNOWN
+        if level_value == LEVEL_UNKNOWN and level not in CANDIDATE_LEVELS:
+            unknown_level.append(cid)
         isa = _isa_expect(item.get("isa_expect"))
-        if item.get("isa_expect") and len(isa) != len(item["isa_expect"] if isinstance(item["isa_expect"], (list, tuple)) else [item["isa_expect"]]):
+        if item.get("isa_expect") and len(isa) != len(
+            item["isa_expect"] if isinstance(item["isa_expect"], (list, tuple))
+            else [item["isa_expect"]]
+        ):
             bad_isa += 1
+        refutes = _int(item.get("refutes"), refutes_default)
+        refutes = max(0, min(1000, refutes))
         seen.add(cid)
         out.append(CandidateState(
             id=cid,
-            level=level,
+            level=level_value,
             direction=_single_line(direction or "unspecified", 200),
             status=status,
             expect=_single_line(expect, 300),
             cost=cost if cost in ("cheap", "mid", "expensive") else "mid",
             isa_expect=isa,
+            refutes=refutes,
         ))
+        if status_override == "refuted" or status == "refuted":
+            carried_refuted += 1
+        if status_override == "stalled" or status == "stalled":
+            carried_stalled += 1
         return True
 
     for item in data.get("candidates") or []:
@@ -594,50 +868,63 @@ def _candidates(data: dict, warnings: list[str]) -> list[CandidateState]:
              level=str(item.get("level") or levels.get(direction) or ""),
              direction=direction, expect=str(item.get("expect") or ""),
              cost=str(item.get("cost") or "mid"))
+
     for item in data.get("directions") or []:
         if not isinstance(item, dict):
             continue
         cid = str(item.get("id") or "")
-        _add(item, source="directions", level=str(item.get("level") or levels.get(cid) or ""),
+        _add(item, source="directions",
+             level=str(item.get("level") or levels.get(cid) or ""),
              direction=cid, expect=str(item.get("statement") or ""), cost="mid")
+
+    # refuted / stalled 段：历史判死记录（旧 brief 的「已封方向」来源之一）。
+    for section, status_override in (("refuted", "refuted"), ("stalled", "stalled")):
+        for item in data.get(section) or []:
+            if not isinstance(item, dict):
+                continue
+            direction = str(item.get("direction") or item.get("id") or "")
+            _add(item, source=section,
+                 level=str(item.get("level") or levels.get(direction) or ""),
+                 direction=direction, expect=str(item.get("reason") or ""),
+                 cost="mid", status_override=status_override,
+                 refutes_default=1 if status_override == "refuted" else 0)
 
     refuted_missing: list[str] = []
     for direction in data.get("_knowledge_refuted") or []:
         if direction in seen:
             continue
         level = levels.get(str(direction))
-        if level is None:
-            refuted_missing.append(str(direction))
-            continue
         if not _add({"id": direction, "status": "refuted"}, source="knowledge.refuted",
-                    level=level, direction=str(direction),
+                    level=str(level or ""), direction=str(direction),
                     expect="knowledge 已封方向", cost="mid",
-                    status_override="refuted"):
+                    status_override="refuted", refutes_default=1):
             refuted_missing.append(str(direction))
 
     if unmapped:
         warnings.append("候选状态词表未映射：%s（未进 Blackboard.candidates；P2 补翻译表）"
                         % "、".join("%s×%d" % (k, v) for k, v in sorted(unmapped.items())))
-    if no_level:
-        warnings.append("%d 条候选/方向缺 level（%s）→ 未进 Blackboard.candidates（level 不能编）"
-                        % (len(no_level), "、".join(no_level[:6]) + ("…" if len(no_level) > 6 else "")))
+    if unknown_level:
+        warnings.append(
+            "%d 条候选/方向缺 level → 承载为 level=unknown（不编级别；卡侧补齐后消失）"
+            % len(unknown_level)
+        )
+    if bad_id:
+        warnings.append("%d 条候选 id 不合法被跳过：%s"
+                        % (len(bad_id), "、".join(bad_id[:6])))
     if refuted_missing:
-        warnings.append("knowledge 已封方向 %s 在 candidates.yaml 里无 level 映射 → 未进候选池（P2 补 refutes/level）"
+        warnings.append("knowledge 已封方向 %s 未进候选池（id 不合法或状态未映射）"
                         % "、".join(refuted_missing[:6]))
     if bad_isa:
         warnings.append("isa_expect 有 %d 条非法写法被丢弃（合法例：mfma>=1）" % bad_isa)
+    if carried_refuted:
+        warnings.append("已承载 %d 条 refuted 记录（含 refuted 段 + knowledge 已封方向）"
+                        % carried_refuted)
+    if carried_stalled:
+        warnings.append("已承载 %d 条 stalled 记录（状态词表 stalled）" % carried_stalled)
     methods = [m for m in data.get("methods") or [] if isinstance(m, dict)]
     if methods:
         warnings.append("methods 段 %d 条不进 Blackboard.candidates（无 level/方向；旧 brief 也不计数）"
                         % len(methods))
-    refutes = 0
-    for section in ("directions", "candidates"):
-        for item in data.get(section) or []:
-            if isinstance(item, dict) and _int(item.get("refutes"), 0) > 0:
-                refutes += 1
-    if refutes:
-        warnings.append("%d 条候选/方向带 refutes 计数：Blackboard.CandidateState 无该字段（P2 补 refutes:int）"
-                        % refutes)
     return out
 
 
@@ -723,8 +1010,9 @@ def _evidence(card: Path, roofline_path: Path, warnings: list[str]) -> dict[Arti
 # 阶段推断 / plan 注入（P2 由 loop.py 提供；此处只做显式、单线映射）
 # ---------------------------------------------------------------------------
 
-#: plan_next().action → ActionKind。**不全**：ActionKind 没有 implement/explore/fix 等
-#: （这是 P2 的枚举缺口，见 gaps），没映射的一律 None + 告警。
+#: 历史 ``plan.action`` 里仍按「跑一次」处理的兼容值（P1-B 老测试/老调用方）。
+#: **新 plan 一律带 ``task_type``，走 contracts.ACTION_KIND_BY_TASK 的唯一映射表**；
+#: 这张集合只服务「没有 task_type 的旧 plan」，不许在别处再抄第二份 task 映射。
 _RUN_ACTIONS = frozenset({"run", "ab_test", "isa", "paired", "claim", "promote",
                           "sediment", "baseline"})
 _MEASURE_ACTIONS = frozenset({"measure"})
@@ -747,40 +1035,213 @@ def _stop_reason(plan: dict) -> str:
     return "stagnation"
 
 
+def _plan_requires(plan: dict, warnings: list[str]) -> tuple[ArtifactKind, ...]:
+    """plan 里显式声明的入口证据（``requires`` / ``requires_artifact``）→ ArtifactKind。
+
+    只认**显式 list**：``upstream`` 是路径字符串（``<卡>/roofline.json``），不能
+    可靠映射成 ArtifactKind，**不猜**（猜错会让 scheduler 误判入口齐没齐）。
+    """
+    raw = plan.get("requires_artifact")
+    if raw is None:
+        raw = plan.get("requires")
+    if raw is None:
+        return ()
+    values = raw if isinstance(raw, (list, tuple)) else [raw]
+    out: list[ArtifactKind] = []
+    for item in values:
+        try:
+            out.append(ArtifactKind.parse(item))
+        except ContractError:
+            warnings.append("plan.requires=%r 不是合法 artifact kind → 丢弃该项（P2 修 plan 字段）"
+                            % (item,))
+    return tuple(dict.fromkeys(out))
+
+
+def _valid_tool_id(value: Any) -> str:
+    text = _single_line(value, 80)
+    return text if _ID_OK_RE.match(text) else ""
+
+
+_ID_OK_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
 def _from_plan(plan: dict, warnings: list[str]) -> tuple[Action | None, StopState]:
     """nextstep 的 plan dict → (next_action, stop)。
 
-    只做**动作映射**；不在这里重算「该不该停」—— 停判是 plan_next 的结论，
-    本模块只翻译成 Blackboard 的枚举并如实告知有损之处。
+    P2-A 起两条路径：
+
+    * **带 task_type 的新 plan**（loop.py 实际注入的形态）：task_type 走
+      ``contracts.ACTION_KIND_BY_TASK`` 唯一映射表，12 类 + fix 全部可映射
+      （P1-B 缺口 ``action_kinds``）；
+    * **只有 action 的旧 plan**：保持 P1-B 的兼容映射（run/measure/stop/blocked），
+      其余仍然 ``next_action=None`` + 告警 —— **不硬塞**没有语义的动作。
     """
     action_name = _single_line(plan.get("action"), 40).lower()
+    task_type = _single_line(plan.get("task_type"), 40).lower()
     reason = _single_line(plan.get("reason"), 300) or "plan_next 未给 reason"
     command = _single_line(plan.get("cmd"), 500)
+    tool = _valid_tool_id(plan.get("tool"))
     stage_id = None
     if isinstance(plan.get("stage"), str) and plan["stage"]:
         try:
             stage_id = StageId.parse(plan["stage"], where="plan.stage")
-        except Exception:  # noqa: BLE001
+        except ContractError:
             stage_id = None
 
     if action_name == "stop":
         stop_reason = _stop_reason(plan)
         warnings.append("stop 原因按 plan 文本映射为 %r（有损：StopState.reason 枚举比 nextstep 粗）"
                         % stop_reason)
-        stop = StopState(should_stop=True, reason=stop_reason, action="finish", detail=reason[:100])
+        stop = StopState(should_stop=True, reason=stop_reason, action="finish",
+                         detail=reason[:100])
         return Action(kind=ActionKind.FINISH, reason=reason, stage=stage_id), stop
     if action_name == "blocked":
-        stop = StopState(should_stop=True, reason="blocked", action="blocked", detail=reason[:100])
+        stop = StopState(should_stop=True, reason="blocked", action="blocked",
+                         detail=reason[:100])
         return Action(kind=ActionKind.BLOCKED, reason=reason, stage=stage_id), stop
+
+    if task_type:
+        kind = action_kind_for_task(task_type)
+        if kind is None:
+            warnings.append(
+                "plan.task_type=%r 不在 ACTION_KIND_BY_TASK（唯一映射表）→ next_action=None"
+                % task_type
+            )
+            return None, StopState()
+        if kind in (ActionKind.FINISH, ActionKind.BLOCKED):
+            # task_type=stop/blocked 是异常分支，按停判处理（不走动作映射）
+            return _from_plan(dict(plan, action=kind.value), warnings)
+        if kind in _ACTION_NEEDS_COMMAND and not command:
+            warnings.append(
+                "plan.task_type=%r 映射为 %s 但缺可执行 cmd → next_action=None（不硬塞）"
+                % (task_type, kind.value)
+            )
+            return None, StopState()
+        return Action(
+            kind=kind,
+            reason=reason,
+            stage=stage_id,
+            tool=tool,
+            command=command,
+            task_type=task_type,
+            requires_artifact=_plan_requires(plan, warnings),
+        ), StopState()
+
+    # ---- 旧 plan（无 task_type）：P1-B 兼容路径 ----
     if action_name in _RUN_ACTIONS and command:
         return Action(kind=ActionKind.RUN, reason=reason, stage=stage_id,
-                      command=command), StopState()
+                      command=command, task_type=task_type), StopState()
     if action_name in _MEASURE_ACTIONS and command:
         return Action(kind=ActionKind.MEASURE, reason=reason, stage=stage_id,
-                      command=command), StopState()
-    warnings.append("plan.action=%r 无合法 ActionKind 或缺少可执行 cmd → next_action=None（P2 扩 ActionKind）"
-                    % action_name)
+                      command=command, task_type=task_type), StopState()
+    warnings.append(
+        "plan.action=%r 无合法 ActionKind 或缺少可执行 cmd → next_action=None"
+        "（新 plan 必须带 task_type 才走唯一映射表）" % action_name
+    )
     return None, StopState()
+
+
+#: ``ActionKind`` 里必须带 command 的种类（与 contracts._ACTION_NEEDS_COMMAND 同义；
+#: 这里 import 私有名不值得，用行为断言锁住即可）。
+_ACTION_NEEDS_COMMAND = (ActionKind.RUN, ActionKind.MEASURE, ActionKind.RECORD)
+
+
+#: P1-A ``stop_policy`` 的细粒度 directive 词表（**不在此重写**：只做格式过滤，
+#: 词表真源仍在 ``pipeline/stop_policy.py::DIRECTIVES``；见 P2-A-NOTES 的接口约定）。
+_DIRECTIVE_RE = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+def _map_stop_reason(decision: dict, warnings: list[str]) -> str:
+    """P1-A decide() 的 reason/reasons → ``STOP_REASONS``（fail-closed，不猜）。"""
+    reason = _single_line(decision.get("reason"), 40)
+    raw_reasons = [str(item) for item in (decision.get("reasons") or [])]
+    candidates = [reason] + raw_reasons
+    for candidate in candidates:
+        if candidate in STOP_REASONS and candidate != "none":
+            return candidate
+    if bool(decision.get("stop")):
+        warnings.append(
+            "stop 决策 reason=%r 不在 STOP_REASONS（%s）→ 承载为 stagnation（P1-A 换细枚举）"
+            % (reason, "/".join(STOP_REASONS))
+        )
+        return "stagnation"
+    return "none"
+
+
+def stop_from_decision(decision: dict, warnings: list[str]) -> StopState:
+    """P1-A ``stop_policy.decide()`` 的输出 → Blackboard ``StopState``（无损）。
+
+    与 P1-A 的 ``to_blackboard_stop()`` 的区别：那个只映射 4 个粗字段（directive 丢掉），
+    影子需要 directive/directives/target 才能渲染「不是只 stop」的建议动作。
+    """
+    if not isinstance(decision, dict):
+        raise ContractError("stop_decision 必须是 dict（P1-A decide() 的返回值）")
+    should_stop = bool(decision.get("stop"))
+    reason = _map_stop_reason(decision, warnings)
+    directive = _single_line(decision.get("directive"), 40)
+    directives = tuple(
+        dict.fromkeys(
+            text for text in (
+                _single_line(decision.get("directive"), 40),
+                *(_single_line(item, 40) for item in (decision.get("directives") or [])),
+            )
+            if text
+        )
+    )
+    if directive and not _DIRECTIVE_RE.match(directive):
+        warnings.append("stop.directive=%r 不是 snake_case → 丢弃" % (directive,))
+        directive = ""
+    clean = tuple(text for text in directives if _DIRECTIVE_RE.match(text))
+    if should_stop:
+        action = "blocked" if reason == "blocked" else "finish"
+    else:
+        action = "continue"
+    target = decision.get("target") if isinstance(decision.get("target"), dict) else {}
+    level = _single_line(target.get("level"), 20).upper()
+    language = _single_line(target.get("language"), 20)
+    return StopState(
+        should_stop=should_stop,
+        reason=reason,
+        action=action,
+        detail=_single_line(decision.get("detail"), 300),
+        directive=directive if directive in clean else (clean[0] if clean else ""),
+        directives=clean,
+        target_level=level if level in CANDIDATE_LEVEL_VALUES else "",
+        target_language=language,
+    )
+
+
+def _reconcile(action: Action | None, stop: StopState,
+               warnings: list[str]) -> tuple[Action | None, StopState]:
+    """让 ``stop`` 与 ``next_action`` 不打架（Blackboard.validate 的硬约束）。
+
+    P0-D 规则：stop=true ⇒ next_action 只许 finish/blocked；stop=false ⇒ 不许
+    finish/blocked。plan 与 stop_policy 可能分叉（P1-A 影子），这里以**停判为准**，
+    并显式告警（P2 由 scheduler 统一成一个出口）。
+    """
+    if stop.should_stop:
+        if action is not None and action.kind not in (ActionKind.FINISH, ActionKind.BLOCKED):
+            warnings.append(
+                "stop=%s 但 plan 动作是 %s → 以停判为准，next_action 改写为 finish"
+                % (stop.reason, action.kind.value)
+            )
+            return Action(
+                kind=ActionKind.FINISH,
+                reason=stop.detail or action.reason or ("停判：%s" % stop.reason),
+                stage=action.stage,
+                task_type=action.task_type,
+            ), stop
+        if action is None:
+            detail = stop.detail or ("停判：%s" % stop.reason)
+            return Action(kind=ActionKind.FINISH, reason=detail), stop
+        return action, stop
+    if action is not None and action.kind in (ActionKind.FINISH, ActionKind.BLOCKED):
+        warnings.append(
+            "plan 给结束动作 %s 但停判=continue → next_action=None（不许无理由停）"
+            % action.kind.value
+        )
+        return None, stop
+    return action, stop
 
 
 def _infer_stage(records: int, roofline_ok: bool, has_best: bool) -> StageId:
@@ -863,8 +1324,8 @@ def _roofline(card: Path, view: dict, warnings: list[str]) -> RooflineSnapshot |
         warnings.append("denominator_policy=%s 但 achievable_tf=null → 降级 unknown（契约要求配套）" % policy)
         policy = "unknown"
     if rank == 3:
-        warnings.append("分母用 rank-3（roofline.achievable_tf 旧 schema，quality=%r）→ 承载为 dense_reference，质量不提升"
-                        % (den.get("quality"),))
+        warnings.append("分母用 rank-3（roofline.achievable_tf 旧 schema，quality=%r）"
+                        "→ 承载为 legacy_roofline，质量不提升" % (den.get("quality"),))
 
     raw_binding = str(view.get("binding_raw") or "").strip().lower()
     binding = raw_binding if raw_binding in BINDINGS else "unknown"
@@ -897,8 +1358,80 @@ def _roofline(card: Path, view: dict, warnings: list[str]) -> RooflineSnapshot |
     )
 
 
+def _stage_spec(stage_id: StageId, warnings: list[str]) -> tuple[StageSpec | None, str]:
+    """从 P2-B 的 StageSpec 注册表取当前 stage 契约（**可选依赖**，没有就 None）。
+
+    接口约定（与 P2-B 已交付的实现对齐，见 ``updates/handoff/P2-A-NOTES.md``）::
+
+        pipeline/stage_registry.py:
+            BY_ID: dict[StageId, StageSpec]          # 主查询表
+            SPECS: tuple[StageSpec, ...]             # 顺序 = S0–S6
+            by_id(stage_id) / get_spec(stage_id) -> StageSpec | None   # 两种都认
+
+    探测顺序：``get_spec`` → ``by_id`` → ``spec_for`` → ``get`` → ``BY_ID`` → 遍历
+    ``SPECS``；任一失败/返回 None 都 fail-open（spec=None + 告警），不抛。
+
+    P2-B 未交付时 ``stage_spec=None`` + 一句告警：stage 视图的入口/出口/门/模板
+    继续渲染 ``—``（P0-D 行为，不编）。
+    """
+    try:
+        from . import stage_registry  # noqa: PLC0415  P2-B 的产物，可能尚未存在
+    except ImportError:
+        warnings.append(
+            "StageSpec 注册表未就绪（pipeline/stage_registry.py 不存在）→ stage 的"
+            " 入口/出口/门/模板渲染 —（P2-B 交付 get_spec() 后自动生效）"
+        )
+        return None, ""
+    source = "Plugins/ops/pipeline/stage_registry.py"
+    try:
+        spec: Any = None
+        for getter_name in ("get_spec", "by_id", "spec_for", "get"):
+            getter = getattr(stage_registry, getter_name, None)
+            if callable(getter):
+                spec = getter(stage_id)
+                break
+        if spec is None:
+            by_id = getattr(stage_registry, "BY_ID", None)
+            if isinstance(by_id, dict):
+                spec = by_id.get(stage_id)
+        if spec is None:
+            specs = getattr(stage_registry, "SPECS", None)
+            if isinstance(specs, (list, tuple)):
+                for item in specs:
+                    if isinstance(item, StageSpec) and item.id is stage_id:
+                        spec = item
+                        break
+    except BaseException as exc:  # noqa: BLE001  注册表坏了不许让影子崩掉
+        warnings.append(
+            "StageSpec 注册表读取失败（%s: %s）→ stage_spec=None"
+            % (type(exc).__name__, _single_line(str(exc), 120))
+        )
+        return None, ""
+    if spec is None:
+        warnings.append("stage=%s 不在 StageSpec 注册表里 → stage_spec=None（不编）"
+                        % stage_id.value)
+        return None, ""
+    if isinstance(spec, dict):
+        try:
+            spec = StageSpec.from_dict(spec)
+        except ContractError as exc:
+            warnings.append("StageSpec 注册表返回非法 dict（%s）→ stage_spec=None"
+                            % _single_line(str(exc), 120))
+            return None, source
+    if not isinstance(spec, StageSpec):
+        warnings.append("StageSpec 注册表返回 %s（期望 StageSpec）→ stage_spec=None"
+                        % type(spec).__name__)
+        return None, source
+    if spec.id is not stage_id:
+        warnings.append("StageSpec 注册表给的 id=%s 与当前 stage=%s 不一致 → 不采用"
+                        % (spec.id.value, stage_id.value))
+        return None, source
+    return spec, source
+
+
 def _assemble(card: Path, *, view: dict, records: list[dict], stage: Any = None,
-              plan: dict | None = None) -> Blackboard:
+              plan: dict | None = None, stop_decision: dict | None = None,
+              stage_spec: Any = None) -> Blackboard:
     """``build_blackboard`` 的内部装配（records/view 由调用方读一次传入，便于对账复用）。"""
     warnings: list[str] = []
     card_mod = _card_mod()
@@ -906,8 +1439,10 @@ def _assemble(card: Path, *, view: dict, records: list[dict], stage: Any = None,
     spec = _card_spec(card, shapes, warnings)
     roofline_snap = _roofline(card, view, warnings)
     evidence = _evidence(card, card / "roofline.json", warnings)
+    freshness = _freshness(card, evidence, warnings)
     history = _history(records, shapes, warnings)
-    best, _sources = _best_known(card, shapes, records, warnings)
+    ledger = _ledger_summary(card, records)
+    budget = _budget(records, warnings)
     try:
         data = card_mod.load_candidates(card)
     except BaseException as exc:  # noqa: BLE001  读卡失败不许让影子崩掉
@@ -921,13 +1456,8 @@ def _assemble(card: Path, *, view: dict, records: list[dict], stage: Any = None,
                if isinstance(item, dict) and item.get("direction")]
     data = dict(data, _knowledge_refuted=refuted)
     candidates = _candidates(data, warnings)
+    best, _sources = _best_known(card, shapes, records, data, warnings)
     iteration = _iteration(card, warnings)
-
-    next_action, stop = (None, StopState())
-    if isinstance(plan, dict) and plan:
-        next_action, stop = _from_plan(plan, warnings)
-    else:
-        warnings.append("next_action=None / stop=continue：planner 结果未注入（P2 由 loop.py 把 plan_next 传给 build_blackboard）")
 
     if isinstance(stage, str):
         stage_id = StageId.parse(stage, where="build_blackboard(stage)")
@@ -938,7 +1468,40 @@ def _assemble(card: Path, *, view: dict, records: list[dict], stage: Any = None,
     else:
         stage_id = StageId.parse(stage, where="build_blackboard(stage)")
 
-    warnings.append("预算余量未进 Blackboard（P0-D 无 budget 字段；旧 status 从 OPBENCH_DEADLINE_TS 取）")
+    # stage 契约（P1-B 缺口 stage_spec_source）：显式传入优先，否则从 P2-B 注册表取。
+    stage_spec_source = ""
+    if stage_spec is not None:
+        if isinstance(stage_spec, dict):
+            stage_spec = StageSpec.from_dict(stage_spec)
+        if not isinstance(stage_spec, StageSpec):
+            warnings.append("build_blackboard(stage_spec=) 不是 StageSpec → 忽略")
+            stage_spec = None
+        elif stage_spec.id is not stage_id:
+            warnings.append("build_blackboard(stage_spec=) 的 id=%s 与 stage=%s 不一致 → 忽略"
+                            % (stage_spec.id.value, stage_id.value))
+            stage_spec = None
+        else:
+            stage_spec_source = "build_blackboard(stage_spec=)"
+    if stage_spec is None:
+        stage_spec, stage_spec_source = _stage_spec(stage_id, warnings)
+
+    # 下一步 / 停判（P1-B 缺口 next_action / stop_policy）
+    next_action: Action | None = None
+    stop = StopState()
+    if isinstance(plan, dict) and plan:
+        next_action, stop = _from_plan(plan, warnings)
+    if isinstance(stop_decision, dict) and stop_decision:
+        decision_stop = stop_from_decision(stop_decision, warnings)
+        if isinstance(plan, dict) and plan:
+            warnings.append("plan 与 stop_decision 同时注入 → 停判以 P1-A decide() 为准"
+                            "（plan 只提供 next_action）")
+        stop = decision_stop
+    elif not (isinstance(plan, dict) and plan):
+        warnings.append(
+            "next_action=None / stop=continue：planner 结果未注入"
+            "（P2 由 loop.py 把 plan_next / stop_policy.decide() 传给 build_blackboard）"
+        )
+    next_action, stop = _reconcile(next_action, stop, warnings)
 
     bb = Blackboard(
         spec=spec,
@@ -952,6 +1515,11 @@ def _assemble(card: Path, *, view: dict, records: list[dict], stage: Any = None,
         stop=stop,
         next_action=next_action,
         warnings=warnings,
+        ledger=ledger,
+        budget=budget,
+        freshness=freshness,
+        stage_spec=stage_spec,
+        stage_spec_source=stage_spec_source,
     )
     problems = bb.validate()
     if problems:
@@ -961,19 +1529,32 @@ def _assemble(card: Path, *, view: dict, records: list[dict], stage: Any = None,
 
 
 def build_blackboard(card, *, stage: Any = None, plan: dict | None = None,
-                     roofline: dict | None = None) -> Blackboard:
+                     roofline: dict | None = None, stop_decision: dict | None = None,
+                     stage_spec: StageSpec | None = None) -> Blackboard:
     """从**磁盘既有产物**构建一份 Blackboard（纯只读）。
 
     :param card: 卡目录（str/Path）。
     :param stage: 显式阶段（StageId 或字符串）；缺省按账本/画像保守推断。
     :param plan: ``nextstep.plan_next()`` 的结果（P2 由 loop.py 注入）；缺省
-                 ``next_action=None``、``stop=continue``。
+                 ``next_action=None``。
     :param roofline: 已算好的 ``roofline_view()``（对账时复用，避免同一函数读两遍）。
+    :param stop_decision: ``stop_policy.decide()`` 的结果（P1-A；P2 由 loop.py 注入）。
+                 与 ``plan`` 同时给时**停判以本参数为准**（单源策略），plan 只提供动作。
+    :param stage_spec: 当前 stage 的契约（P2-B 注册表/调度器可显式传）；缺省尝试从
+                 ``pipeline/stage_registry.py`` 读，读不到渲染 ``—``（不编）。
     :return: 合法 Blackboard（``bb.validate() == []``）；缺数据进 ``warnings``。
     """
     card_p = _as_path(card)
     view = roofline if isinstance(roofline, dict) else roofline_view(card_p)
-    return _assemble(card_p, view=view, records=ledger_records(card_p), stage=stage, plan=plan)
+    return _assemble(
+        card_p,
+        view=view,
+        records=ledger_records(card_p),
+        stage=stage,
+        plan=plan,
+        stop_decision=stop_decision,
+        stage_spec=stage_spec,
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1009,6 +1590,8 @@ def render_stage(target, stage_spec: StageSpec | None = None) -> str:
 _MUST_MATCH = frozenset({
     "roofline.achieved_tf", "roofline.achievable_tf", "roofline.ceiling_tf",
     "roofline.measured_ms", "brief.achieved_tf",
+    # P2-A 新字段里「必须同源」的：refutes 计数（candidates.yaml → Blackboard）
+    "candidates.refutes_total",
 })
 
 #: 允许漂移的键 → 静态原因（动态数值在 ``_add`` 里补）。
@@ -1017,8 +1600,8 @@ _DRIFT_REASON = {
         "roofline.json 的存量 achieved_tf 是旧口径（ADR-001 已冻结为 roofline_view）；"
         "Blackboard 只承载冻结口径，旧值不再进结论",
     "roofline.stored.binding":
-        "存量 binding 与 Blackboard 渲染值差在枚举翻译上（Blackboard.BINDINGS 8 值 vs "
-        "perf_targets.BINDING_VALUES 10 值：occupancy/mixed 不在前者）",
+        "存量 binding 与 Blackboard 渲染值不同：P2-A 起 binding 单源（occupancy/mixed 合法），"
+        "仍不一致只可能是老卡写了别名（launch→dispatch）或非法值（渲染 unknown）",
     "roofline.binding_view":
         "perf_targets 的 binding 若不在 Blackboard.BINDINGS 里，渲染为 unknown（不静默翻译）",
     "best.ms":
@@ -1033,9 +1616,11 @@ _DRIFT_REASON = {
     "stage.shape":
         "stage_prompt 用 knowledge 回退的档位；Blackboard.best 取三源冠军的档位",
     "candidates.ids":
-        "Blackboard 只承载可映射的候选（状态词表/level 缺失的条目会跳过，见 warnings）",
+        "Blackboard 只承载可映射的候选（状态词表未映射/id 非法的条目会跳过，见 warnings）；"
+        "P2-A 起 level 缺失不再跳过（承载 unknown），真实卡上本项应为 match",
     "candidates.count":
-        "旧 brief 只数 candidates 段；Blackboard.candidates 另含 directions 段（有 level 的）与 knowledge 已封方向",
+        "旧 brief 只数 candidates 段；Blackboard.candidates 另含 directions/refuted/stalled 段"
+        "与 knowledge 已封方向，用「交集」对账（旧 ids 是否全部承载）",
     "brief.best_ms":
         "旧 brief 从账本渲染冠军（4 位小数），Blackboard.best 是三源最小者（5 位小数）；格式化后仍可能差一档",
     "brief.best_tag":
@@ -1043,6 +1628,12 @@ _DRIFT_REASON = {
     "stage.ledger_n":
         "stage_prompt._ledger_n 数所有非空行（含无 tag 的 iteration 行）；Blackboard 的账本 reader "
         "只收有 tag 的测量记录（与 loop.py::_status_records 同一契约）",
+    "ledger.round_best":
+        "旧渲染的「本轮最好」只在最近 MAX_HISTORY 条窗口内取；ledger.round_best_ms 取全账本 "
+        "ACCEPTED 最小值（P1-B 缺口 round_best 的修法：窗口外冠军不再显示 —）",
+    "next_action.kind":
+        "plan.action 是旧兼容别名（ab_test→run / direction→explore / deliver→report），"
+        "Blackboard 用 task_type 走 contracts.ACTION_KIND_BY_TASK 唯一映射表",
 }
 
 
@@ -1091,26 +1682,35 @@ def _brief_old(card: Path) -> tuple[list[str], dict, str]:
         return [], {}, "%s: %s" % (type(exc).__name__, _single_line(str(exc), 160))
 
 
-def shadow_compare(card) -> dict:
+def shadow_compare(card, *, plan: dict | None = None,
+                   stop_decision: dict | None = None,
+                   stage_spec: StageSpec | None = None) -> dict:
     """影子 vs 旧渲染/旧产物的 diff 报告（**只读**；不改变任何运行时输出）。
 
     返回::
 
         {"schema","card","ok","views":{...},"diffs":[...],"counts":{...},
-         "gaps":[...],"sources":[...],"engine_files":[...]}
+         "gaps":[...],"fields":{...},"sources":[...],"engine_files":[...]}
 
     判定：
     * ``ok`` = 没有任何 ``unexplained`` diff，且三个视图都在行数上限内；
     * ``diffs[i].status``：``match`` / ``explained``（允许漂移且有原因）/
       ``unexplained``（bug）；
-    * ``diff_zero``：``explained + unexplained == 0``（当前真实卡不可能为 True：
-      两套枚举/字段还没统一，这正是 P1-B 要交付的缺口清单）。
-    * ``gaps``：旧渲染有、Blackboard 没有的字段（每条都带 P2 接入建议）。
+    * ``diff_zero``：``explained + unexplained == 0``（真实活卡上仍会有已解释漂移：
+      渠道口径不同 / 账本窗口不同；P2-A 已把枚举/字段缺口清成 match）；
+    * ``gaps``：P1-B 的 12 项缺口，带 ``state``（closed/interface/open）和 P2 接线建议；
+    * ``fields``：P2-A 新字段的当前值（ledger/budget/freshness/runnable/…），
+      供 P2-B 接线时直接读，不必再自己 build 一遍。
+
+    :param plan: 可选注入 nextstep plan（P2 由 loop.py 传）；有它才会对账 next_action。
+    :param stop_decision: 可选注入 P1-A decide() 结果（停判单源）。
+    :param stage_spec: 可选注入 StageSpec（否则自动尝试 P2-B 注册表）。
     """
     card_p = _as_path(card)
     view = roofline_view(card_p)
     records = ledger_records(card_p)
-    bb = _assemble(card_p, view=view, records=records)
+    bb = _assemble(card_p, view=view, records=records, plan=plan,
+                   stop_decision=stop_decision, stage_spec=stage_spec)
     diffs: list[dict] = []
 
     def _add(key: str, old: Any, new: Any, sources: list[str], *, drift: str = "") -> None:
@@ -1204,6 +1804,63 @@ def shadow_compare(card) -> dict:
     _add("candidates.count", len(old_ids), len(old_ids & new_ids), ["candidates.yaml"],
          drift=_DRIFT_REASON["candidates.count"])
 
+    # ---- G. P2-A 新字段（ledger / refutes / freshness / next_action） ----
+    raw_sections = ("candidates", "directions")
+    raw_ids = {
+        str(item.get("id"))
+        for section in raw_sections
+        for item in (old_candidates.get(section) or [])
+        if isinstance(item, dict) and item.get("id")
+    }
+    old_refutes = sum(
+        _int(item.get("refutes"), 0)
+        for section in raw_sections
+        for item in (old_candidates.get(section) or [])
+        if isinstance(item, dict)
+    )
+    new_refutes = sum(item.refutes for item in bb.candidates if item.id in raw_ids)
+    if old_refutes:
+        _add("candidates.refutes_total", old_refutes, new_refutes, ["candidates.yaml"])
+    # 旧渲染的「本轮最好」= history 窗口内 ACCEPTED 最小值（P1-B 口径）；用于对账 round_best。
+    window_best = min(
+        (item.cand_ms for item in bb.history
+         if item.decision == "ACCEPTED" and item.cand_ms is not None),
+        default=None,
+    )
+    _add("ledger.round_best", window_best, bb.ledger.round_best_ms,
+         ["runs/loop/*.jsonl", "pipeline/blackboard.py"])
+    # 新鲜度：判据来自 perf_evidence（同一真源），此处只做「有没有被承载」的对账；
+    # 活卡在构建与对账之间可能被并发写盘，所以不放进 must-match（避免抖动误报）。
+    if bb.freshness:
+        try:
+            perf_evidence = _engine("perf_evidence")
+        except BaseException:  # noqa: BLE001
+            perf_evidence = None
+        for kind, func_name in _FRESHNESS_FUNCS.items():
+            state = bb.freshness.get(kind)
+            if state is None or perf_evidence is None:
+                continue
+            func = getattr(perf_evidence, func_name, None)
+            if not callable(func):
+                continue
+            try:
+                status = func(card_p) or {}
+            except BaseException:  # noqa: BLE001
+                continue
+            old_state = "stale" if not status.get("ok") else "fresh"
+            new_state = "stale" if state.stale else "fresh"
+            _add(
+                "freshness.%s" % kind.value, old_state, new_state,
+                ["runs/%s/*" % kind.value, "engine/perf_evidence.py"],
+                drift="新鲜度判据是活文件指纹/mtime；构建与对账之间证据被并发改写时会差一档"
+                      "（以构建时快照为准，见 fields.freshness）",
+            )
+    if isinstance(plan, dict) and plan:
+        old_action = _single_line(plan.get("task_type") or plan.get("action"), 40)
+        new_kind = None if bb.next_action is None else bb.next_action.kind.value
+        _add("next_action.kind", old_action, new_kind,
+             ["engine/nextstep.py", "pipeline/contracts.py"])
+
     # ---- E. stage_prompt 旧字段（无 plan 时回退 knowledge 冠军）
     try:
         stage_fields = _engine("stage_prompt").build_fields(card_p)
@@ -1253,6 +1910,23 @@ def shadow_compare(card) -> dict:
     for item in diffs:
         counts[item["status"]] += 1
     ok = counts["unexplained"] == 0 and all(item["within_limit"] for item in views.values())
+    level_unknown = [item.id for item in bb.candidates if not item.level_known]
+    fields = {
+        "ledger": bb.ledger.to_dict(),
+        "budget": None if bb.budget is None else bb.budget.to_dict(),
+        "freshness": {
+            kind.value: state.to_dict() for kind, state in bb.freshness.items()
+        },
+        "best_runnable": None if bb.best is None else bb.best.runnable,
+        "next_action": None if bb.next_action is None else bb.next_action.to_dict(),
+        "stop": bb.stop.to_dict(),
+        "candidate_count": len(bb.candidates),
+        "candidate_level_unknown": len(level_unknown),
+        "candidate_refutes": sum(item.refutes for item in bb.candidates),
+        "action_kinds": len(ActionKind),
+        "stage_spec_source": bb.stage_spec_source,
+        "schema": bb.to_dict()["schema"],
+    }
     return {
         "schema": SHADOW_SCHEMA,
         "card": bb.spec.card,
@@ -1262,6 +1936,7 @@ def shadow_compare(card) -> dict:
         "diffs": diffs,
         "counts": counts,
         "gaps": _gaps(),
+        "fields": fields,
         "sources": ["roofline.json", "roofline_inputs.json", "runs/loop/*.jsonl",
                     "baselines/base.json", "knowledge/best_known.json", "candidates.yaml",
                     "runs/pmc/*", "runs/isa/*.ISA", "runs/kernel-trace/*", "runs/receipts/*"],
@@ -1270,44 +1945,83 @@ def shadow_compare(card) -> dict:
 
 
 def _gaps() -> list[dict]:
-    """旧渲染有、Blackboard 没有的字段（每条：是什么 / 为什么 / P2 怎么接）。"""
+    """P1-B 的 12 项缺口（**P2-A 逐项给出状态**，不再是「Blackboard 没有」清单）。
+
+    ``state`` 三态：
+    - ``closed``：P2-A 已补齐字段/枚举，真实卡上 ``shadow_compare`` 已转 match；
+    - ``interface``：契约/字段已就绪，等 P2-B/P2 接线（不接运行时的硬边界）；
+    - ``open``：仍未解决（诚实列，不许藏）。
+
+    每条都带 ``p2``（接线怎么做），P2-B 的 scheduler/registry 按 id 对号入座。
+    """
     return [
-        {"id": "next_action", "what": "旧 status 的「下一步/命令」来自 engine/nextstep.plan_next",
+        {"id": "next_action", "state": "interface",
+         "what": "旧 status 的「下一步/命令」来自 engine/nextstep.plan_next",
          "why": "Blackboard.next_action 需值，但 plan_next 要 2–6s 且会 print，shadow 不自己跑",
-         "p2": "loop.py 调 plan_next 后把 plan= 传给 build_blackboard（本模块已支持 plan 注入）"},
-        {"id": "budget", "what": "预算余量（OPBENCH_DEADLINE_TS / 账本 started_at 推算）",
-         "why": "Blackboard 无 budget 字段；StopState.detail 承载的是停判原因，不是余量",
-         "p2": "P1-A StopPolicy 完成后新增 BudgetState 或 StopState.budget_left_s"},
-        {"id": "ledger_total", "what": "账本全量条数 / 轮次统计（旧 brief 的「N 条 / M 轮」）",
+         "p2": "loop.py 调 plan_next 后把 plan= 传给 build_blackboard（已支持；12 类 "
+               "task_type 走 contracts.ACTION_KIND_BY_TASK 唯一映射表）"},
+        {"id": "budget", "state": "closed",
+         "what": "预算余量（OPBENCH_DEADLINE_TS / OPBENCH_BUDGET_S + 账本 ts 推算）",
+         "why": "P0-D 无 budget 字段；StopState.detail 承载的是停判原因，不是余量",
+         "p2": "已加 BudgetState（budget_s/remain_s/remain_ratio/source）；P2 由 loop.py "
+               "注入或直接用 shadow 构建结果"},
+        {"id": "ledger_total", "state": "closed",
+         "what": "账本全量条数 / 轮次统计（旧 brief 的「N 条 / M 轮」）",
          "why": "Blackboard.history 只承载最近 MAX_HISTORY 条",
-         "p2": "Blackboard 增 ledger 摘要字段（total / rounds / last_ts）"},
-        {"id": "refutes", "what": "候选/方向的 refutes 计数（direction.refutes / refuted[] 判死次数）",
+         "p2": "已加 LedgerSummary（total/rounds/accepted/rejected/inconclusive/other/"
+               "last_ts/path），与 loop.py::round_stats 同规则"},
+        {"id": "refutes", "state": "closed",
+         "what": "候选/方向的 refutes 计数（direction.refutes / refuted[] 判死次数）",
          "why": "CandidateState 无 refutes 字段，brief 的「已封方向」只能拿到名字",
-         "p2": "CandidateState 加 refutes:int（默认 0）"},
-        {"id": "binding_enum", "what": "binding 两套枚举：Blackboard.BINDINGS(8) vs perf_targets.BINDING_VALUES(10)",
-         "why": "occupancy/mixed 在 perf_targets 合法、在 Blackboard 非法 → 渲染 unknown；dispatch 反之",
-         "p2": "contracts.py 的 BINDINGS 与 perf_targets.BINDING_VALUES 单源化（加 migration 断言）"},
-        {"id": "denominator_legacy", "what": "denominator rank-3「roofline.achievable_tf 旧 schema」没有对应 policy",
-         "why": "DENOMINATOR_POLICIES 只有 same_shape_measured/dense_reference/pure_compute/unknown",
-         "p2": "增 legacy_roofline 档（quality=unknown）或强制卡迁到 roofline_inputs"},
-        {"id": "action_kinds", "what": "ActionKind 无 implement / explore / fix / sediment 等 nextstep 动作",
-         "why": "plan_next 的 12 类 action 无法全部映射成合法 Action",
-         "p2": "扩展 ActionKind 枚举 + 唯一 action 映射表；Action 加 requires_artifact"},
-        {"id": "stage_spec_source", "what": "没有真实 StageSpec 注册表（tools/registry.py 只有 ToolSpec）",
+         "p2": "已加 CandidateState.refutes（默认 0）+ refuted/stalled 段承载；"
+               "shadow 用 candidates.refutes_total 做 must-match 对账"},
+        {"id": "binding_enum", "state": "closed",
+         "what": "binding 两套枚举：Blackboard.BINDINGS(8) vs perf_targets.BINDING_VALUES(9)",
+         "why": "occupancy/mixed 在 perf_targets 合法、在 Blackboard 非法 → 渲染 unknown",
+         "p2": "contracts.BINDINGS 取并集单源（10 值，含 occupancy/mixed/dispatch）；"
+               "normalize_binding() 归一别名；tests AST 锁与 perf_targets 一致"},
+        {"id": "denominator_legacy", "state": "closed",
+         "what": "denominator rank-3「roofline.achievable_tf 旧 schema」没有对应 policy",
+         "why": "以前被承载成 dense_reference（抬高质量），与 quality=unknown 矛盾",
+         "p2": "DENOMINATOR_POLICIES 增 legacy_roofline 档；shadow 映射 rank3 → "
+               "legacy_roofline（质量不提升）"},
+        {"id": "action_kinds", "state": "closed",
+         "what": "ActionKind 无 implement / explore / fix / sediment 等 nextstep 动作",
+         "why": "plan_next 的 12 类 task_type 无法全部映射成合法 Action",
+         "p2": "ActionKind 扩到 19 值 + contracts.ACTION_KIND_BY_TASK 唯一映射表 + "
+               "Action.task_type/requires_artifact；带 task_type 的新 plan 全可映射"},
+        {"id": "stage_spec_source", "state": "interface",
+         "what": "没有真实 StageSpec 注册表（tools/registry.py 只有 ToolSpec）",
          "why": "stage 视图的入口/出口 artifact、门、模板只能由调用方传入；shadow 不造",
-         "p2": "P0-B registry 增 stage 段，shadow 从 registry 读 StageSpec"},
-        {"id": "stop_policy", "what": "StopState 未接入 P1-A stop_policy",
-         "why": "shadow 不判停，恒 continue（plan 注入时才翻译 nextstep 的 stop）",
-         "p2": "P1-A 完成后由 loop.py 注入 decide() 结果"},
-        {"id": "evidence_freshness", "what": "证据新鲜度（ISA 是否早于被测源码）",
+         "p2": "Blackboard 已加 stage_spec/stage_spec_source；shadow 自动读取 "
+               "pipeline/stage_registry.py（按 by_id()/BY_ID/SPECS 任一接口），"
+               "P2-B 交付后 stage 视图入口/出口/门/模板自动生效"},
+        {"id": "stop_policy", "state": "interface",
+         "what": "StopState 未接入 P1-A stop_policy",
+         "why": "shadow 不判停；plan 注入时只能按文本有损模糊映射",
+         "p2": "build_blackboard(stop_decision=) 接 stop_policy.decide() 输出"
+               "（shadow.stop_from_decision 无损保留 directive/directives/target）；"
+               "P2 由 loop.py 注入，停判单源"},
+        {"id": "evidence_freshness", "state": "closed",
+         "what": "证据新鲜度（ISA 是否早于被测源码）",
          "why": "Blackboard.evidence 只有 sha256/ts，没有 Freshness 判定；旧 brief 有「⚠️ 已过期」",
-         "p2": "复用 ToolSpec.freshness（source_sha/ttl_s），由 pmc_counters/isa_probe 声明"},
-        {"id": "variant_runnability", "what": "变体可运行性（_common.py::VARIANTS / 账本最快但跑不了的冠军）",
+         "p2": "已加 FreshnessState（pmc/isa/trace），判据复用 engine/perf_evidence.py "
+               "的 pmc_status/isa_status/trace_status（单一真源）"},
+        {"id": "variant_runnability", "state": "closed",
+         "what": "变体可运行性（_common.py::VARIANTS / 账本最快但跑不了的冠军）",
          "why": "旧 brief 会告警「账本最快 X 但当前不可运行」；Blackboard.best 没有 runnable 字段",
-         "p2": "BestKnown 加 runnable:bool 或 evidence 里挂 impl_code 指纹比对"},
-        {"id": "round_best", "what": "「本轮最好」只在 history 窗口内算（旧 brief 有全账本摘要）",
+         "p2": "已加 BestKnown.runnable（True/False/None=无判据）；shadow AST 读 "
+               "_common.py::VARIANTS + 候选 variant/id 映射判定"},
+        {"id": "round_best", "state": "closed",
+         "what": "「本轮最好」只在 history 窗口内算（旧 brief 有全账本摘要）",
          "why": "Blackboard.history 只载最近 N 条，冠军记录可能在窗口外 → 「本轮最好 —」",
-         "p2": "增 round_best 字段（账本内 ACCEPTED 最小值，与 best 同源不同口径）"},
+         "p2": "已加 LedgerSummary.round_best_ms（全账本 ACCEPTED* 最小值，排除 "
+               "ACCEPTED_VS_TASK_BASELINE）；渲染优先用它，对账 ledger.round_best"},
+        {"id": "candidate_level", "state": "closed",
+         "what": "候选缺 level 被整条跳过（moe 9/22、flash 9/13）",
+         "why": "level 是升级预算的键，P1-B 选择「不编」→ 候选数比旧 brief 少、ids diff 解释不完",
+         "p2": "CandidateState.level 默认 LEVEL_UNKNOWN；渲染/对账显式暴露 "
+               "level=unknown 计数，卡侧补 level 后自动收敛"},
     ]
 
 
