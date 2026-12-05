@@ -6,12 +6,13 @@
 from __future__ import annotations
 
 from . import io as _io
+from . import steps_basic as _steps_basic
 from .io import PersistError, record_key
 
 __all__ = ['PersistError', 'record_key']
 
 # 兼容：已搬走的内部符号在包命名空间平铺可见（门面据此转发）。
-_SUBMODULES = (_io,)
+_SUBMODULES = (_io, _steps_basic)
 for _m in _SUBMODULES:
     for _k, _v in vars(_m).items():
         if not _k.startswith("__"):
