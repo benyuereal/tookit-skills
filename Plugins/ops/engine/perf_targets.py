@@ -461,9 +461,32 @@ def evaluate(card) -> dict:
     metrics = []
 
     bw_actual, bw_src, bw_lb, bw_miss = _bw_actual(roof, contract, om, card=card)
+    # ★ 2026-12-05：**带宽只在它真的是瓶颈时才 blocking**。
+    #
+    # `bw_target` 是按 M 分档的经验阈值（M=32 → 85%），它假设「流式访存」。
+    # 但 gather 型算子（稀疏 MLA）的内存地板只占实测的 32% —— 要求 85%
+    # 等于要求「比内存地板还快 2.7 倍」，物理不可能。拿它不许收工，会让
+    # 卡永远停不下来，且 agent 会去追一个不存在的东西（实测 op-flash-mla：
+    # 内存地板 71.8µs、实测 225.3µs，85% 意味着 191.5µs < 地板）。
+    #
+    # 判据：**实测耗时接近内存地板（≤1.5×）** 时，带宽才可能挡路；
+    # 远高于地板说明挡路的是别的东西（依赖链/发射），此时带宽只报告不拦。
+    _mem_us = _f((roof.get("result") or {}).get("mem_us")) or \
+        _f(roof.get("ceiling_us"))
+    _acts_us = None
+    try:
+        _acts_us = _ledger_best_us(card) if card is not None else None
+    except Exception:                                  # noqa: BLE001
+        _acts_us = None
+    _bw_blocks = bool(bw_actual is not None and not bw_lb)
+    if _bw_blocks and _mem_us and _acts_us and _acts_us <= 1.5 * _mem_us:
+        _bw_blocks = True          # 贴着内存地板 ⇒ 带宽确实是约束
+    elif _bw_blocks and _mem_us and _acts_us:
+        _bw_blocks = False         # 远高于地板 ⇒ 不是带宽的锅
     metrics.append(_metric(
         "bw_util", bw_actual, bw_target, "ge",
-        source=bw_src, blocks=(bw_actual is not None and not bw_lb),
+        source=bw_src + ("" if _bw_blocks else "（仅报告：实测远高于内存地板，带宽不是约束）"),
+        blocks=_bw_blocks,
         lower_bound=bw_lb, unknown=bw_miss))
 
     a_tf = _f(roof.get("achieved_tf"))
