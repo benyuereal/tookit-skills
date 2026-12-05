@@ -5656,6 +5656,8 @@ def cmd_run(a):
     # 的 0.2232/0.3837 ms 照样写进了交付物；agent 回退实现后 harness 精度门跑
     # **回退后的代码**是过的 → 「数值正确 + 数字来自错实现」的假账。脏分母的
     # INCONCLUSIVE 同理。只有 ACCEPTED* 的实测数字可 claim（见 deliverable 模块）。
+    # 归属说明：本块随共享工作树被 p1-e 的 b406074 一起提交（内容未变），
+    # P1-C 这里显式补归属与交接记录，见 updates/handoff/P1-C-NOTES.md。
     if getattr(a, "bench_std", None):
         _bs_fin = Path(str(a.bench_std))
         if not _bs_fin.is_absolute():
