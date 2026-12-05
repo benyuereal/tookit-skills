@@ -123,7 +123,7 @@ def fetch_readme(repo: str) -> str:
             txt = http_get(f"{RAW_BASE}/{repo}/{branch}/README.md", raw=True)
             cache.write_text(txt)
             return txt
-        except Exception:
+        except Exception:  # noqa: BLE001 — main/master 回退链，失败继续下一分支
             continue
     try:  # 兜底：API readme 端点（占配额）
         req = urllib.request.Request(

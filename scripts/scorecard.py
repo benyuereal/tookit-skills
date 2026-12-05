@@ -197,7 +197,7 @@ def longest_function():
     for p in list((REPO / "Plugins/ops").rglob("*.py")) + list((REPO / "scripts").glob("*.py")):
         try:
             t = ast.parse(p.read_text(encoding="utf-8"))
-        except Exception:
+        except Exception:  # noqa: BLE001 — 解析不了的文件不算入最长函数
             continue
         for n in ast.walk(t):
             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -212,7 +212,7 @@ def except_exception_count():
     for p in list((REPO / "Plugins/ops").rglob("*.py")) + list((REPO / "scripts").glob("*.py")):
         try:
             n += len(re.findall(r"except\s+Exception", p.read_text(encoding="utf-8")))
-        except Exception:
+        except Exception:  # noqa: BLE001 — 读不了的文件的 except 数跳过
             continue
     return n
 

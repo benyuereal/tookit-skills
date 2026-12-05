@@ -390,7 +390,7 @@ class Checks:
         for p in self.manifests():
             try:
                 man = self._read_manifest(p)
-            except Exception:
+            except Exception:  # noqa: BLE001 — 坏 manifest 跳过，按「没有」处理
                 continue
             if isinstance(man, dict) and str(man.get("op") or "") == op:
                 if best is None or p.stat().st_mtime > best.stat().st_mtime:

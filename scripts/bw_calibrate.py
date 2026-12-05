@@ -123,7 +123,7 @@ def _sweep(kern, mult, grid_bytes, args, torch, blocks=(1024, 2048, 4096, 8192),
             try:
                 fn = lambda: kern[grid](**args, BLOCK=blk, num_warps=w)
                 ms, _ = _bench(fn, torch, rounds=n_iters, warmup=8)
-            except Exception:
+            except Exception:  # noqa: BLE001 — 某个 tile 配置编不过/跑不了就跳过
                 continue
             gbs = mult * grid_bytes / (ms * 1e-3) / 1e9
             if best is None or gbs > best["achievable_gbs"]:

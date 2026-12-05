@@ -122,8 +122,10 @@ def _isa_text_from_tool_out(out: str):
             fp = Path(str(ip)).expanduser()
             if fp.is_file():
                 return fp.read_text(encoding="utf-8", errors="ignore"), str(fp)
-    except Exception:                                    # noqa: BLE001
-        pass
+    except Exception as e:                               # noqa: BLE001
+        print("[warn] _isa_text_from_tool_out: ISA 工具输出解析失败，退回原始文本"
+              "（可能把 JSON 当汇编落盘）：%s: %s" % (type(e).__name__, e),
+              file=sys.stderr)
     return out, None
 
 
@@ -246,8 +248,9 @@ def _land_evidence(cmd, text: str) -> None:
         }
         with open(d / "tool_evidence.jsonl", "a", encoding="utf-8") as fh:
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
-    except Exception:      # noqa: BLE001
-        pass
+    except Exception as e:                      # noqa: BLE001
+        print("[warn] _land_evidence: 工具证据落盘失败，报告证据段会缺失："
+              "%s: %s" % (type(e).__name__, e), file=sys.stderr)
 
 
 def _run(cmd: list[str] | str, *, timeout: int = DEFAULT_TIMEOUT,
@@ -471,8 +474,9 @@ def isa_probe(so_path: str, kernel: str, expect: str = "") -> str:
     try:
         _isa_text, _isa_path = _isa_text_from_tool_out(out)
         _record_isa_evidence(so_path, kernel, _isa_text, _isa_path)
-    except Exception:      # noqa: BLE001
-        pass
+    except Exception as e:                      # noqa: BLE001
+        print("[warn] isa_probe: ISA sidecar 落盘失败，证据门可能看不到本轮 ISA："
+              "%s: %s" % (type(e).__name__, e), file=sys.stderr)
     return out
 
 
