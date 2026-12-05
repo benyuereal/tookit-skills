@@ -6784,6 +6784,26 @@ def _cmd_toolbox(a):
     return 0
 
 
+def _fake_card_dir_problem(card):
+    """`-C` 指向"任务名当卡目录"的自建卡 → 返回问题文案；空 = 正常卡。
+
+    真臂 attempt-50 实测：agent 在 attempt 里自建 skills/op-moe-layer-l1-opt
+    （任务名），并在那里跑 run —— 卡内 candidates/force_language/性能门全绕过。
+    PreToolUse 已拦；这里做**引擎侧兜底**（防直接 python 调用/其它入口绕过 hook）。
+    """
+    try:
+        card = Path(str(card))
+    except (TypeError, ValueError):
+        return ""
+    if card.name.endswith("-opt") and card.parent.name == "skills":
+        canonical = card.parent / card.name[:-4]
+        if canonical.is_dir():
+            return ("卡目录不能用任务名：`%s` 不是卡（自建/复制卡）。正确卡目录是 `%s`；"
+                    "在别处跑会绕过 candidates/force_language/性能门，属无效交付。"
+                    % (card.name, canonical))
+    return ""
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -7037,6 +7057,10 @@ def main():
 
     a = ap.parse_args()
     a.card = Path(a.card).resolve()
+    _fake = _fake_card_dir_problem(a.card)
+    if _fake:
+        print("拒绝跑：" + _fake)
+        return 2
     # claim 的 --tag 在 --json 下可以缺省（输出 NO_RECORD 契约行）；人读路径
     # 仍按原来的必填处理（argparse 式报错、rc=2），默认行为不变。
     if a.cmd == "claim" and a.tag is None and not _want_json(a):
