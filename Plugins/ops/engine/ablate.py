@@ -178,7 +178,10 @@ def normalize_methods(methods) -> list[dict]:
         mid = _method_id(m)
         if not mid:
             continue
-        out.append({"id": mid, "desc": _method_desc(m), "raw": m})
+        entry = {"id": mid, "desc": _method_desc(m), "raw": m}
+        if isinstance(m, dict) and m.get("tag"):      # 显式消融 tag 透传
+            entry["tag"] = str(m["tag"])
+        out.append(entry)
     return out
 
 
@@ -256,11 +259,25 @@ def _claimable_modes() -> tuple:
 
 
 # --------------------------------------------------------------------- prompt
-def ablation_tags(champion_tag: str, methods) -> list[str]:
-    """`<champion>-no-<method>`；顺序与 methods 一致，去重保序。"""
+def ablation_tags(champion_tag: str, methods, cands=None) -> list[str]:
+    """消融件标签。**候选显式声明优先**，否则按 `<champion>-no-<method>`。
+
+    为什么允许显式声明（2026-12-05）：命名约定是隐式的，而真实卡的候选
+    经常按自己的习惯命名（`vec4-no-fusion.single_pass` 而不是
+    `vec4-single-pass-triton-no-fusion.single_pass`）⇒ 消融件明明跑过，
+    ablate 仍报 all_missing。候选里写 `ablates: <method id>` 就能直接对上，
+    不用为了迎合命名去改历史账本。
+    """
+    declared = {}
+    for c in (cands or {}).get("candidates") or []:
+        if not isinstance(c, dict):
+            continue
+        m = str(c.get("ablates") or "").strip()
+        if m and str(c.get("status") or "") != "refuted":
+            declared.setdefault(m, str(c.get("id") or ""))
     out, seen = [], set()
     for m in normalize_methods(methods):
-        tag = "%s-no-%s" % (champion_tag, m["id"])
+        tag = declared.get(m["id"]) or ("%s-no-%s" % (champion_tag, m["id"]))
         if tag not in seen:
             seen.add(tag)
             out.append(tag)
@@ -350,7 +367,9 @@ def build_spec(champion_tag: str, methods, records,
     champ_ms = _num(champion, "cand_ms")
     ablations = []
     for m in ms:
-        tag = "%s-no-%s" % (champion_tag, m["id"])
+        # 显式 `tag` 优先（候选声明 `ablates` 时由 classify 带上来）；
+        # 否则按 `<champion>-no-<method>` 约定。
+        tag = str(m.get("tag") or "").strip() or ("%s-no-%s" % (champion_tag, m["id"]))
         rec = recs.get(tag)
         cand_ms = _num(rec, "cand_ms")
         share = (cand_ms / champ_ms) if (cand_ms is not None and champ_ms) else None
@@ -439,19 +458,46 @@ def pick_changes(methods, changes=None, limit: int = TOP_N) -> tuple:
     return selected, dropped, bad
 
 
-def classify_ablations(champion_tag: str, selected, records) -> tuple:
+def _declared_ablation_tags(card, methods) -> dict:
+    """候选里显式写 `ablates: <method id>` 的映射 {method_id: candidate_id}。
+
+    为什么需要：`<champion>-no-<method>` 是**隐式**命名约定，而真实卡的候选
+    常按自己的习惯命名（`vec4-no-fusion.single_pass` 而不是
+    `vec4-single-pass-triton-no-fusion.single_pass`）⇒ 消融件跑过了、
+    账本里有数，ablate 仍报 all_missing（实测 op-silu-mul）。
+    显式声明比改历史账本干净。
+    """
+    out = {}
+    try:
+        from _loader import sibling
+        cands = sibling("card").load_candidates(card)
+    except Exception:                                  # noqa: BLE001
+        return out
+    wanted = {_method_id(m) for m in (methods or [])}
+    for c in (cands or {}).get("candidates") or []:
+        if not isinstance(c, dict) or str(c.get("status") or "") == "refuted":
+            continue
+        mid = str(c.get("ablates") or "").strip()
+        if mid and mid in wanted:
+            out.setdefault(mid, str(c.get("id") or ""))
+    return out
+
+
+def classify_ablations(champion_tag: str, selected, records, card=None) -> tuple:
     """把选中的改动分成 (可测, 缺件)。
 
-    可测：账本里存在 `<champion>-no-<method>` 且有 cand_ms/mad（数值齐全）。
+    可测：账本里存在消融件记录且有 cand_ms/mad（数值齐全）。
+          消融件标签 = 候选显式 `ablates` 声明的那个，否则 `<champion>-no-<method>`。
     缺件：记录不存在 / 数值不全。缺件 = **unknown，不是 0**，也**不是 spec 写错**。
     """
     recs = _records_map(records)
     champ = recs.get(str(champion_tag)) or {}
     c_ms, c_mad = _num(champ, "cand_ms"), _num(champ, "mad")
+    declared = _declared_ablation_tags(card, selected) if card is not None else {}
     measurable, missing = [], []
     for m in selected:
         mid = _method_id(m)
-        tag = "%s-no-%s" % (champion_tag, mid)
+        tag = declared.get(mid) or ("%s-no-%s" % (champion_tag, mid))
         rec = recs.get(tag)
         why = ""
         if rec is None:
@@ -483,7 +529,8 @@ def build_spec_available(champion_tag: str, measurable, records,
     """
     recs = _records_map(records)
     tags = {m["tag"] for m in measurable}
-    spec = build_spec(champion_tag, [{"id": m["id"]} for m in measurable],
+    spec = build_spec(champion_tag,
+                      [{"id": m["id"], "tag": m.get("tag")} for m in measurable],
                       {k: v for k, v in recs.items()},
                       baseline_tag=baseline)
     spec["ablations"] = [a for a in spec["ablations"] if a["tag"] in tags]
@@ -541,7 +588,7 @@ def attribute_with_none(card, champion_tag: str, changes=None, limit: int = TOP_
                 "reason": "改动名 %s 不在 methods 里（可选：%s）"
                        % (", ".join(bad), ", ".join(m["id"] for m in methods)),
                 "champion": champion_tag, "changes": []}
-    measurable, missing = classify_ablations(champion_tag, selected, recs)
+    measurable, missing = classify_ablations(champion_tag, selected, recs, card=card)
     c_ms = _num(champ, "cand_ms")
     changes_out = []
     script_rep = None

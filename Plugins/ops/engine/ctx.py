@@ -142,8 +142,16 @@ def _n_files(d: Path, pat="*") -> int:
 
 
 def _records(card) -> list:
+    """账本记录。**必须走 paths.db_dir** —— 账本在 `.artifacts` 里，
+    直接拼 `card/runs/loop` 会永远读到空（实测：本函数此前恒返回 []，
+    而消费方据此判「本卡没有记录」）。"""
     out = []
-    d = Path(card) / "runs" / "loop"
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        from _loader import sibling as _sib
+        d = _sib("paths").db_dir(card)
+    except Exception:                                  # noqa: BLE001
+        d = Path(card) / "runs" / "loop"
     try:
         for f in sorted(d.glob("*.jsonl")):
             for ln in f.read_text(encoding="utf-8", errors="replace").splitlines():

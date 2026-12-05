@@ -1907,6 +1907,13 @@ def gate_problems(card, tag: str) -> list:
     cand = _cand_of(doc, tag)
     if not cand:
         return []                      # 不在队列 → 由既有的「不在队列」门处理
+    # ★ 2026-12-05：**消融件不受层/语言门约束**。
+    # `purpose=ablation` 的候选不探索新层 —— 它是给已有冠军做归因的对照组，
+    # 跑它是为了算 attribution，不是「回去做低层」。用层门拦它会导致
+    # 冠军所在层一旦走完，就永远算不出归因（实测 op-silu-mul 的
+    # vec4-granularity-8192 被 P1→P2 跳级门挡）。
+    if str(cand.get("purpose") or "") == "ablation":
+        return []
     probs = []
     # ★ 2026-12-05：最低可做层由**瓶颈路由**给出（`route_level` 单点定义）。
     _routing = _route_level(card, doc=doc)

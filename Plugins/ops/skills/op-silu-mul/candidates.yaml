@@ -32,6 +32,66 @@ directions:
   status: open
   refutes: 1
 candidates:
+- id: vec4-no-fusion.single_pass
+  variant: split-2
+  status: pending
+  priority: 1
+  level: P1
+  direction: fusion-boundary
+  class: memory-path
+  action_class: reduce-bytes
+  purpose: ablation
+  means: 消融件：去掉单趟融合（silu 与乘拆成两个 kernel，多 2 趟中间张量往返）
+  hypothesis: 若融合真有效，去掉它应显著变慢；差值即 fusion.single_pass 的贡献
+  expect: 未实测：消融对照，测的是冠军该项的贡献而不是自身收益
+  expect_confidence: low
+  expect_basis: 消融件：自身不追求更快，产出的是 attribution
+  cost_account:
+    saves: （消融件）不省任何东西，是对照组
+    adds: 多 2 趟中间张量 HBM 读写
+    fits: 无额外资源需求
+    verdict: unknown
+    basis: 消融对照，verdict 取决于冠军归属
+  change_scope: 消融件：把冠军的「单趟融合」拆回 silu + mul 两个 kernel
+  expected_evidence: runs/loop 里 tag=vec4-no-fusion.single_pass 的 cand_ms 高于 vec4
+  precise_target_evidence: runs/loop/*.jsonl 里 vec4-no-fusion.single_pass 与 vec4 的 cand_ms 差值（同口径）
+  fusion_check:
+    saves: 不省：消融件，多 2 趟中间张量 HBM 往返
+    adds: 多 M*H*2B × 2 的读写（写 tmp + 读 tmp）
+    fits: 无额外资源（两个独立简单 kernel）
+    recompute_vs_store: store：中间结果必须落 HBM（这正是被消融掉的成本）
+    concurrency_real: 并发收益为负：kernel 数 1→2，发射翻倍
+  ablates: fusion.single_pass
+- id: vec4-granularity-8192
+  variant: vec0
+  status: pending
+  priority: 1
+  level: P2
+  direction: fusion-boundary
+  class: residency
+  action_class: reduce-bytes
+  purpose: ablation
+  means: 消融件：把每 program 元素数从 2048 改成 8192（vec0 的粒度）
+  hypothesis: granularity 变大应摊薄发射开销，但可能牺牲并行；差值即该项贡献
+  expect: 未实测：消融对照
+  expect_confidence: low
+  expect_basis: 消融件：产出 attribution
+  cost_account:
+    saves: （消融件）不省
+    adds: 无
+    fits: 无
+    verdict: unknown
+    basis: 消融对照
+  change_scope: 消融件：把冠军的「单趟融合」拆回 silu + mul 两个 kernel
+  expected_evidence: runs/loop 里 tag=vec4-no-fusion.single_pass 的 cand_ms 高于 vec4
+  precise_target_evidence: runs/loop/*.jsonl 里 vec4-no-fusion.single_pass 与 vec4 的 cand_ms 差值（同口径）
+  fusion_check:
+    saves: 不省：消融件，粒度变粗只影响发射摊薄
+    adds: 无新增流量
+    fits: 每 program 8192 元素，LDS 需求不变
+    recompute_vs_store: 不涉及
+    concurrency_real: 粒度变粗 ⇒ 并行度下降
+  ablates: compute.program_granularity
 - id: vec0-single-pass
   variant: vec0
   direction: fusion-boundary
@@ -56,6 +116,15 @@ candidates:
   expect_confidence: low
   expect_basis: 2026-12-04 实测 231.5us
   level: P1
+  change_scope: 消融件：把冠军的「单趟融合」拆回 silu + mul 两个 kernel
+  expected_evidence: runs/loop 里 tag=vec4-no-fusion.single_pass 的 cand_ms 高于 vec4
+  precise_target_evidence: runs/loop/*.jsonl 里 vec4-no-fusion.single_pass 与 vec4 的 cand_ms 差值（同口径）
+  fusion_check:
+    saves: 不省：消融件，粒度变粗只影响发射摊薄
+    adds: 无新增流量
+    fits: 每 program 8192 元素，LDS 需求不变
+    recompute_vs_store: 不涉及
+    concurrency_real: 粒度变粗 ⇒ 并行度下降
 - id: baseline-ref
   direction: baseline
   status: pending
