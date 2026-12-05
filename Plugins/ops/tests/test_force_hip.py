@@ -139,3 +139,19 @@ def test_nextstep_real_hip_filter(tmp_path):
         {"id": "real", "variant": "real", "language": "hip"},
     ])
     assert [c["id"] for c in got] == ["real"], got
+
+
+# ── ⑥ HIP 脚手架：构建配方参考 hbird-gemm（业主指定）────────────
+def test_hip_scaffold_uses_hbird_recipe():
+    card = REPO / "Plugins/ops/skills/op-moe-layer-l1"
+    k = card / "kernels"
+    assert (k / "build.sh").is_file()
+    assert (k / "moe_ops.cpp").is_file()
+    assert (k / "README.md").is_file()
+    sh = (k / "build.sh").read_text(encoding="utf-8")
+    assert "/opt/dtk/bin/aicc" in sh, "编译器要按 hbird-gemm 用 aicc"
+    assert "--offload-arch=gfx938" in sh or "ARCH" in sh
+    assert "-support-768-vgprs=true" in sh, "768-VGPR 模式与驻留直接相关"
+    readme = (k / "README.md").read_text(encoding="utf-8")
+    assert "/workspace/hbird-gemm" in readme
+    assert "grouped_fp8.hip" in readme
