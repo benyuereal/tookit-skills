@@ -344,7 +344,15 @@ def _baseline_tag(champion: dict | None, recs: dict[str, dict],
                   override: str | None) -> str:
     if override:
         return str(override)
-    for k in ("base_tag", "baseline_tag"):
+    # `base_variant` 是 `loop.py run` **实际写的**字段（记录里恒有）；
+    # 原实现只查 base_tag/baseline_tag ⇒ 找不到就返回字面 "base"，
+    # 而账本没有叫 base 的记录 ⇒ scripts/ablate.py 报「tag 不存在：base」
+    # （实测 op-flash-mla）。
+    for k in ("base_variant", "base_tag", "baseline_tag"):
+        v = (champion or {}).get(k)
+        if isinstance(v, str) and v.strip() and v.strip() in (recs or {}):
+            return v.strip()
+    for k in ("base_variant", "base_tag", "baseline_tag"):
         v = (champion or {}).get(k)
         if isinstance(v, str) and v.strip():
             return v.strip()
