@@ -15,7 +15,6 @@
     python3 -I scripts/opbench_progress.py --json
 """
 import argparse
-import glob
 import json
 import os
 import sys

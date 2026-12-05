@@ -18,7 +18,6 @@
 新增任何 .py 而不更新地图，测试就红。地图会腐烂，除非有人守。
 """
 import ast
-import io
 from pathlib import Path
 
 REPO = Path("/workspace/tookit-skills")

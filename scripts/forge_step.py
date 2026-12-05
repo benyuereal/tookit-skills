@@ -22,7 +22,6 @@
 而不是产出一个待会会被测出「慢」的假变体 —— 那会污染方向预算。
 """
 import json
-import re
 import subprocess
 import sys
 from pathlib import Path

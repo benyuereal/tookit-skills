@@ -25,7 +25,6 @@
     python3 -I scripts/check_schema_fields.py --selftest
 """
 import argparse
-import re
 import sys
 from pathlib import Path
 

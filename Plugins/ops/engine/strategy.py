@@ -26,7 +26,6 @@
 读取顺序：卡 `defaults.strategy`（auto 或显式）→ 性能等级（roofline）→ baseline 实现链推断。
 
 """
-import ast
 import json
 import re
 from pathlib import Path

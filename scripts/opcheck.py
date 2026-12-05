@@ -28,7 +28,6 @@
 
 import argparse
 import importlib
-import re
 import json
 import os
 import sys

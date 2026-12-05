@@ -24,7 +24,6 @@
 缓存作弊恰恰会让两次输出相同。必须换输入再测。
 """
 import argparse
-import ast
 import hashlib
 import json
 import re

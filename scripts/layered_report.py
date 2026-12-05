@@ -8,8 +8,7 @@
 · 报表按层输出：候选数 / 跑过数 / ACCEPTED 数
 · 五层各一行，数字能从 candidates.yaml + 账本复算
 """
-import io, json, sys
-from collections import defaultdict
+import json, sys
 from pathlib import Path
 
 import yaml

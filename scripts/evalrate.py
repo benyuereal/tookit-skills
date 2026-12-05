@@ -44,7 +44,6 @@ builds on a reliable measurement of the last one."**
 import argparse
 import json
 import os
-import statistics
 import subprocess
 import sys
 import time

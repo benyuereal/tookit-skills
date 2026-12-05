@@ -379,7 +379,6 @@ def main():
 
 def selftest():
     """构造各类敏感样本，断言规则全部命中；不含真实敏感值（用等价样本）。"""
-    import io
     samples = [
         # (输入, 期望含 hit 标签) —— 敏感值一律运行时从 b64 表合成，本文件（含 selftest）不出现明文敏感值
         ("kdocs short link: https://www.kdocs.cn/l/xY9aBc12", "literal"),  # kdocs 先被 FORBIDDEN 规则改为 内部文档

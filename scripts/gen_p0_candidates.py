@@ -18,7 +18,7 @@
 
 产出的候选带 `coverage` 三段布尔 + `binding_note` 说明映射依据。
 """
-import io, json, sys
+import json, sys
 from pathlib import Path
 import yaml
 

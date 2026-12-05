@@ -24,7 +24,6 @@ gaps.md 是**生成物**，不手写。两份内容：
 """
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 

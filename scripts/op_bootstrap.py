@@ -52,7 +52,6 @@
   写错模式会让分母错，而分母错 → 结论方向反（本仓已复现多次）。
 """
 import argparse
-import os
 import importlib.util
 import json
 import re

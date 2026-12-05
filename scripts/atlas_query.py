@@ -47,7 +47,6 @@
     python3 -I scripts/atlas_query.py --selftest
 """
 import argparse
-import fnmatch
 import json
 import sys
 import time
