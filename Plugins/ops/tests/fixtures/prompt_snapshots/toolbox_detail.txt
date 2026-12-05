@@ -1,4 +1,4 @@
-工具清单（17 条；`status` 按状态只露 5 条；命令里的 {card} 渲染时换成真实卡路径）
+工具清单（20 条；`status` 按状态只露 5 条；命令里的 {card} 渲染时换成真实卡路径）
 
 distill_knowledge  从账本蒸馏历史最好成绩
   什么时候用：我要判断这张卡有没有历史成绩，但 status 说「共记录 0 条」
@@ -107,3 +107,21 @@ pmc_counters  本卡可用 PMC 计数器清单
   文件      ：scripts/tools/pmc_counters.py
   底层工具  ：rocprofiler XML（gfx_metrics.xml / metrics.xml）
   命令      ：python3 -I scripts/tools/pmc_counters.py --list --filter SQ
+
+toolbox_list  列出全部工具与用法（不确定有什么工具时先看它）
+  什么时候用：我不知道这轮能用哪些工具
+  适用状态  ：（meta：不参与 stage 强制）
+  文件      ：(engine 内建)
+  命令      ：python3 -I Plugins/ops/engine/loop.py toolbox --all
+
+engine_status  引擎当前状态（进度 / 最优 / 待做 / 可用工具；比 status 更结构化）
+  什么时候用：我想先确认引擎自己看到的状态对不对
+  适用状态  ：（meta：不参与 stage 强制）
+  文件      ：(engine 内建)
+  命令      ：python3 -I Plugins/ops/engine/loop.py -C {card} status --json
+
+derive_hip_plan  从 roofline 推 HIP kernel 参数（tile/residency），产出 runs/hip-plan/
+  什么时候用：我要手写 HIP，但还没把参数算成可验收预算
+  适用状态  ：（卡内脚本；流水线阶段：select / plan）
+  文件      ：{card}/kernels/derive_hip_plan.py
+  命令      ：python3 -I {card}/kernels/derive_hip_plan.py --card {card}

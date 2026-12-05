@@ -2716,38 +2716,47 @@ def _route_eval_hint(card, champ=None, cand=None) -> dict:
     }
 
 
-#: task_type → 该用哪些工具（**按真臂实测的必要性排**）。
-#: 设计依据（2026-12-03 真臂）：agent 36 次调用里 0 次用引擎工具，
-#: 它想「逐 kernel 分解」时自己写了 /tmp/probe.py —— 而我们有 kernel_trace。
-_TOOLS_OF_TASK = {
-    "analyze": [
-        ("pmc_counters", "先看本卡有哪些 PMC 可测（61 条，2 秒）"),
-        ("kernel_trace", "每次 launch 的 grid/耗时/占用 —— **比自己写 probe.py 准**"),
-    ],
-    "direction": [
-        ("explore", "11 条预枚举攻击面，标出已判死的方向"),
-        ("design_space", "设计空间枚举"),
-    ],
-    "implement": [
-        ("method_options", "候选方法清单（含已被否掉的及其原因）"),
-        ("isa_probe", "反汇编：确认你声称的指令真的出现了"),
-    ],
-    "ab_test": [
-        ("measure_mode", "口径核对：event_batched vs event_isolated 不可混比"),
-        ("compare_bench", "多变体对比"),
-    ],
-    "ablate": [
-        ("ablate", "消融：回答「哪个改动真有效」"),
-        ("att_trace", "指令级 trace（= SQTT 等价物）"),
-    ],
-    "isa": [
-        ("isa_probe", "反汇编验证"),
-    ],
-    "claim": [
-        ("check_closed_loop", "闭环检查：结论有没有证据链"),
-        ("check_diagnosis", "诊断完整性"),
-    ],
-}
+#: task_type → 该用哪些工具（**从 `tools/registry.py` 按 stage 生成**，2026-12-06 P0-B）。
+#
+# 历史（2026-12-03 真臂）：agent 36 次调用里 0 次用引擎工具，它想「逐 kernel 分解」
+# 时自己写了 /tmp/probe.py —— 而我们有 kernel_trace。所以提示必须回答
+# 「本步该用什么」，不是「有什么工具」。
+#
+# 以前这里是**手写**的 7 类 task_type × 12 条提示，与 toolbox TOOLS(17)、
+# MCP 注册表(20) 三套名字对不上（attempt-59 的 MCP 调用数就是这么变 0 的）。
+# 现在：历史 7 类的提示顺序保持原样（`registry.TASK_TOOL_OVERRIDES` 钉住），
+# 其余 task_type 按 stage 从 registry 取（`registry.TASK_STAGE` →
+# `registry.tools_for_stage`）—— stage 别名 analyze/profile/route/implement/
+# verify/sediment 都可直接当 task_type 查，渲染同一份数据。
+def _tool_registry():
+    """按路径加载 `Plugins/ops/tools/registry.py`（单一真源；缺了返回 None）。"""
+    try:
+        import importlib.util as _ilu
+        p = Path(__file__).resolve().parents[1] / "tools" / "registry.py"
+        if not p.is_file():
+            return None
+        key = "_ops_tool_registry_ns"
+        m = sys.modules.get(key)
+        if m is None:
+            spec = _ilu.spec_from_file_location(key, str(p))
+            m = _ilu.module_from_spec(spec)
+            sys.modules[key] = m
+            spec.loader.exec_module(m)
+        return m
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
+_REGISTRY = _tool_registry()
+
+#: task_type → [(工具 id, 为什么)]。**只从 registry 取，不许再手写第二份**。
+_TOOLS_OF_TASK = {}
+if _REGISTRY is not None:
+    for _tt in dict.fromkeys(tuple(_REGISTRY.TASK_STAGE)
+                             + tuple(_REGISTRY.TASK_TOOL_OVERRIDES)):
+        _items = _REGISTRY.task_tools(_tt)
+        if _items:
+            _TOOLS_OF_TASK[_tt] = list(_items)
 
 
 def _tools_hint(task_type: str, card=None) -> str:
@@ -2770,9 +2779,10 @@ def _tools_hint(task_type: str, card=None) -> str:
     cmd = _tool_cmd(items[0][0], card) if card is not None else ""
     if cmd:
         hint = "；本条的完整命令：`%s`" % cmd
-    lines.append("  （全部 17 个：`loop.py toolbox --all`；"
+    _n_all = len(_REGISTRY.SPECS) if _REGISTRY is not None else len(_TOOLS_OF_TASK)
+    lines.append("  （全部 %d 个：`loop.py toolbox --all`；"
                  "这条工具的说明：`loop.py toolbox --show %s`%s）"
-                 % (items[0][0], hint))
+                 % (_n_all, items[0][0], hint))
     return "\n".join(lines)
 
 

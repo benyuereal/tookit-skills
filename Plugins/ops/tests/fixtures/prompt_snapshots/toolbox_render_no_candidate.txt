@@ -4,4 +4,4 @@
   · explore           队列空时从通用信号出题        python3 -I <REPO>/scripts/tools/explore.py --card <TMP>/snapshot-card
   · design_space      枚举 tile 配置并预测哪个好    python3 -I <REPO>/scripts/tools/design_space.py --m 8192 --n 8192 --k 8192 --top 5
   · check_means       手工候选先写清算理再开跑      python3 -I <REPO>/scripts/tools/check_means.py <TMP>/snapshot-card
-  另有 12 个工具按状态另显（全部清单 + 何时用：python3 -I <REPO>/Plugins/ops/engine/loop.py -C <卡> toolbox --all）
+  另有 15 个工具按状态另显（全部清单 + 何时用：python3 -I <REPO>/Plugins/ops/engine/loop.py -C <卡> toolbox --all）

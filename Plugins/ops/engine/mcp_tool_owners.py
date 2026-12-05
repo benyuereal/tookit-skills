@@ -1,136 +1,80 @@
 # -*- coding: utf-8 -*-
-"""MCP 工具归属表：每个 MCP 工具都必须有「谁消费它」（2026-12-05 业主要求）。
+"""MCP 工具归属表 —— **只读兼容 shim**（2026-12-06 P0-B 起）。
 
-> 命名刻意避开 `tool_registry`：仓库里已有 `data/ops/tool-registry.yaml` +
-> `scripts/gen_tool_registry.py`（probe 工具注册表，业主 2026-11-24 的两条硬规则），
-> 那是另一回事。这里管的是 **MCP 工具的产物被谁消费**。
+> **真源已迁到 `Plugins/ops/tools/registry.py`**（20 条 ToolSpec）。
+> 本文件不再手写任何工具清单：`TOOLS` 从 registry 按 MCP 注册名生成，
+> 保留 2026-12-05 的查询 API（`owners_of` / `orphans` / `real_tools` /
+> `doc_tools` / `evidence_tools` / `summary_line`），供 status / 测试等老调用方
+> 无痛过渡。新代码请直接 `import registry`（按路径加载，见 engine/toolbox.py）。
 
-## 为什么
+## 历史（为什么曾有这张表，保留作背景）
+
 实测 49-58 十轮，MCP 调用率 1-3%（58 是 2/121）。排查到最后发现三层原因：
   1 简报被行数上限冻结，数据到不了 agent（已修，见 `brief.auto_line_count`）；
   2 曾经有 10 个工具只是 `loop.py toolbox --show` —— 只返回使用说明，名字却叫
     distill_knowledge / card_doctor / check_*（agent 以为做完了）。
-    **2026-12-05 已全部改成真执行**（`_run_tool` 读 TOOLS 表登记的 cmd），
-    缺必需参数的（ablate 的 spec、compare_bench 的两份 json）如实报缺，不假装执行；
-  3 没有任何地方声明「哪个工具的产物被谁消费」—— 于是工具成了孤儿：既没人保证它被用，
-    也没人保证它的产物进了上下文。
+    **2026-12-05 已全部改成真执行**（`_run_tool` 读 TOOLS 表登记的 cmd）；
+  3 没有任何地方声明「哪个工具的产物被谁消费」—— 于是工具成了孤儿。
 
-这张表就是第 3 条的答案。**归属可以多处**（门禁 + 简报 + status 都可能消费同一个工具），
-但不允许一个工具没有归属，也不允许「真执行」的工具只挂在 manual 上却没人负责。
+第 3 条的答案现在是 registry 的 `owners` / `owner_gate` 字段；本 shim 只是
+把 registry 的声明转回旧 dict 形状（`name → {executes, owners, note}`）。
 
-## 怎么用
-- `owners_of(name)` / `orphans()` / `real_tools()`：给 status、简报、测试用
-- `test_tool_registry.py` 会解析 `scripts/mcp_toolbox_server.py` 里 `@mcp.tool()` 注册的
-  工具名，断言与本表**完全一致** —— 以后加了工具忘了登记，测试直接红。
+## 一致性
+
+- MCP 服务端（`scripts/mcp_toolbox_server.py`）的注册集合 == `TOOLS` 的键 ==
+  `registry.mcp_names()`（`tests/test_mcp_tool_owners.py` 断言，逐名相等）。
+- **不许**再往本文件加工具 —— 加工具去 `tools/registry.py`。
 """
 from __future__ import annotations
 
-#: name → {"executes": bool, "owners": (...), "note": str}
-#: owners 的写法：`gate:<门名>` / `brief:<段>` / `status:<用途>` / `manual:<用途>`
-TOOLS = {
-    # ── 真执行（8 个）───────────────────────────────────
-    "toolbox_list": {
-        "executes": True,
-        "owners": ("brief:工具清单", "manual:自查有哪些工具"),
-        "note": "列出工具与用法；agent 不知道有什么工具时先看它",
-    },
-    "pmc_counters": {
-        "executes": True,
-        "owners": ("gate:perf_evidence", "brief:digest.pmc", "brief:digest.pmc_list"),
-        "note": "PMC 计数器；产物 runs/pmc/<ts>.json，带 profiled_source_sha256",
-    },
-    "kernel_trace": {
-        "executes": True,
-        "owners": ("gate:perf_evidence", "brief:digest.trace"),
-        "note": "每个 dispatch 的耗时；产物 runs/kernel-trace/trace.json（dur_ns）",
-    },
-    "isa_probe": {
-        "executes": True,
-        "owners": ("gate:perf_evidence", "brief:digest.isa"),
-        "note": "反汇编；采集时自动落 runs/isa/<kernel>.json sidecar（源码指纹）",
-    },
-    "att_trace": {
-        "executes": True,
-        "owners": ("manual:归因消融（指令级时间线）",),
-        "note": "ATT 时间线；做归因时手动用，暂不进简报（体积大）",
-    },
-    "kernel_stack": {
-        "executes": True,
-        "owners": ("manual:栈/占用排查",),
-        "note": "kernel 栈与占用；排查异常时手动用",
-    },
-    "explore_surfaces": {
-        "executes": True,
-        "owners": ("status:方向枚举", "manual:找还没试过的方向"),
-        "note": "11 条预枚举攻击面 + 已判死方向",
-    },
-    "check_expect": {
-        "executes": True,
-        "owners": ("manual:声明预期前自检", "status:isa_expect 对账"),
-        "note": "2026-12-05 补声明：候选声明的 isa_expect / predicted_effect 是否自洽",
-    },
-    "explore": {
-        "executes": True,
-        "owners": ("manual:列候选方向",),
-        "note": "2026-12-05 补声明：TOOLS 的 explore.py（与 explore_surfaces 的 loop enumerate 不同）",
-    },
-    "engine_status": {
-        "executes": True,
-        "owners": ("status:引擎自检",),
-        "note": "引擎状态自检",
-    },
-    # ── 2026-12-05 起全部真执行（走 TOOLS 表登记的 cmd）────
-    "measure_mode_help": {
-        "executes": True,
-        "owners": ("manual:查计时口径",),
-        "note": "名字带 help，如实反映它只给说明",
-    },
-    "method_options": {
-        "executes": True,
-        "owners": ("manual:查可用方法",),
-        "note": "已改为真执行；真执行要照它给的命令跑",
-    },
-    "design_space": {
-        "executes": True,
-        "owners": ("manual:查设计空间",),
-        "note": "已改为真执行",
-    },
-    "ablate_help": {
-        "executes": True,
-        "owners": ("manual:查消融用法",),
-        "note": "已改为真执行",
-    },
-    "check_means": {
-        "executes": True,
-        "owners": ("manual:查口径",),
-        "note": "已改为真执行；名字像动作，容易误以为做完了",
-    },
-    "check_diagnosis": {
-        "executes": True,
-        "owners": ("manual:查诊断入口",),
-        "note": "已改为真执行",
-    },
-    "check_closed_loop": {
-        "executes": True,
-        "owners": ("manual:查闭环检查入口",),
-        "note": "已改为真执行",
-    },
-    "compare_bench": {
-        "executes": True,
-        "owners": ("manual:查对比入口",),
-        "note": "已改为真执行",
-    },
-    "distill_knowledge": {
-        "executes": True,
-        "owners": ("manual:查沉淀入口",),
-        "note": "已改为真执行。实测 56：调它想沉淀，拿到「命令怎么写」以为做完了",
-    },
-    "card_doctor": {
-        "executes": True,
-        "owners": ("manual:查卡体检入口",),
-        "note": "已改为真执行",
-    },
-}
+import importlib.util
+import sys
+from pathlib import Path
+
+_REG = None
+
+
+def _registry():
+    """按路径加载单一真源 `Plugins/ops/tools/registry.py`。"""
+    global _REG
+    if _REG is not None:
+        return _REG
+    p = Path(__file__).resolve().parents[1] / "tools" / "registry.py"
+    if not p.is_file():
+        raise RuntimeError("工具单一真源缺失：%s（2026-12-06 P0-B 起在 tools/registry.py）" % p)
+    key = "_ops_tool_registry_owners"
+    m = sys.modules.get(key)
+    if m is None:
+        spec = importlib.util.spec_from_file_location(key, str(p))
+        m = importlib.util.module_from_spec(spec)
+        sys.modules[key] = m
+        spec.loader.exec_module(m)
+    _REG = m
+    return _REG
+
+
+def _build():
+    """registry → 旧形状（MCP 注册名作键，含兼容 alias）。"""
+    out = {}
+    for s in _registry().SPECS:
+        if not s.mcp_name:
+            continue                       # 纯脚本工具（derive_hip_plan）没 MCP 名
+        names = (s.mcp_name,) + tuple(s.mcp_aliases)
+        for name in names:
+            out[name] = {
+                # 2026-12-05 业主要求「注册到 MCP 的工具都要能真调用」——registry
+                # 的 validate() 守着这条（所有 MCP 工具都有 cmd 或 handler）。
+                "executes": True,
+                "owner_gate": s.owner_gate,
+                "owners": tuple(s.owners),
+                "note": s.prompt,
+            }
+    return out
+
+
+#: name → {"executes": bool, "owner_gate": str, "owners": (...), "note": str}
+#: （旧字段 executes/owners/note 全保留；新增 owner_gate 供证据门测试用）
+TOOLS = _build()
 
 
 def owners_of(name: str):
@@ -157,7 +101,9 @@ def doc_tools():
 def evidence_tools():
     """产物被**性能证据门**认可的工具（PMC / ISA / trace）。"""
     return sorted(n for n, v in TOOLS.items()
-                  if any(o.startswith("gate:perf_evidence") for o in (v.get("owners") or ())))
+                  if v.get("owner_gate") == "perf_evidence"
+                  or any(o.startswith("gate:perf_evidence")
+                         for o in (v.get("owners") or ())))
 
 
 def summary_line() -> str:

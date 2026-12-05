@@ -94,219 +94,65 @@ STAGE_WHEN = {
 #: 不传 stage（老调用方 / 刚接手）时的缺省：有候选待跑是最常见的场景。
 DEFAULT_STAGE = "has_candidate"
 
-#: 每个 stage 的显示顺序 = 「先用什么 → 再用什么」。id 必须在 TOOLS 里存在，
-#: 且与 TOOLS[*].stages 完全一致（`check()` 会拦住漂移）。
-STAGE_ORDER = {
-    "no_candidate": [
-        "distill_knowledge",   # 0 条记录时先看历史，别把「本轮没账本」当「没历史」
-        "card_doctor",         # 先确认这张卡的数字可复核
-        "explore",             # 队列空 → 出题
-        "design_space",        # 有方向 → 先给 tile/配置先验
-        "check_means",         # 写候选前把算理算清,
-    ],
-    "has_candidate": [
-        "check_means",         # 这条候选要跑，先把成本账写清
-        "check_expect",        # expect 必须是数值，否则无法校准/证伪
-        "isa_probe",           # 实现前先看它会编成什么
-        "kernel_trace",        # 跑一次真 dispatch：grid/耗时/占用（归因第一步）
-        "pmc_counters",        # 要写 pmc.txt 但不知道这卡有哪些计数器
-        "measure_mode",        # 跑之前确认测量口径可 claim
-        "method_options",      # 有候选但不确定方向 → 按瓶颈轴复核该试哪些方法
-        "kernel_stack",        # 想知道「谁调它」→ 调用链
-    ],
-    "has_champion": [
-        "ablate",              # 收益来自哪一步（消融归因）
-        "att_trace",           # 冠军的指令级 trace（= SQTT 等价物）：真实执行流/stall
-        "pmc_counters",        # 归因要用计数器：先确认这卡到底有哪几列
-        "check_diagnosis",     # 诊断四字段：假设 → 判定
-        "check_closed_loop",   # 闭环四查：产出被下一环消费了吗
-        "compare_bench",       # 两份测量是否可比（五元组）
-        "measure_mode",        # claim 之前再确认一次口径
-        "kernel_trace",        # 冠军也要能出 dispatch 级耗时表
-    ],
-}
+# ─────────────────────────────── 单一来源：`Plugins/ops/tools/registry.py`
+#
+# 2026-12-06 P0-B：工具清单从**本文件**搬到了 `Plugins/ops/tools/registry.py`
+# （20 条 ToolSpec 单一真源）。这里只做两件事：
+#   1. 把 registry 的 20 条声明转成历史上 `TOOLS` 的 dict 形状（下面的生成代码）；
+#   2. 按 registry 的 `TOOLBOX_STAGE_ORDER` 生成三个 stage 的显示顺序。
+#
+# **不再在这里手写工具清单**：以前 MCP 注册表（20 条）/ TOOLS（17 条）/
+# nextstep 提示（6 类）三套各写一份，名字都能对不上（attempt-59 的 0 次 MCP
+# 调用就是这么来的）。一致性由 `tests/test_tool_registry.py` 守。
+#
+# 部署裁剪（只有 engine/ 的单文件布局）下 registry 可能不存在：
+# 此时 TOOLS 为空、`check()`/`render()` 明确报错，**不编造清单**。
+_REGISTRY_ERROR = ""
 
-#: 工具清单（唯一真源）。`path` 相对仓库根；`engine` 是同一个能力的引擎层
-#: （消融是 scripts 判据 + engine 编排两层，缺一不可）。
-#: `what` 来自各文件 docstring 的「用途」，不是从文件名猜的。
-TOOLS = [
-    {
-        "id": "distill_knowledge",
-        "path": "scripts/tools/distill_knowledge.py",
-        "what": "从账本蒸馏历史最好成绩",
-        "when": "我要判断这张卡有没有历史成绩，但 status 说「共记录 0 条」",
-        "cmd": "python3 -I scripts/tools/distill_knowledge.py --card {card} --dry-run",
-        "stages": ("no_candidate",),
-    },
-    {
-        "id": "card_doctor",
-        "path": "scripts/tools/card_doctor.py",
-        "what": "体检：这张卡能否产出可信数字",
-        "when": "我刚接手一张卡，但还没确认它产出的数可不可复核",
-        "cmd": "python3 -I scripts/tools/card_doctor.py --card {card}",
-        "stages": ("no_candidate",),
-    },
-    {
-        "id": "explore",
-        "path": "scripts/tools/explore.py",
-        "what": "队列空时从通用信号出题",
-        "when": "候选队列空了，我不知道下一步该改什么",
-        "cmd": "python3 -I scripts/tools/explore.py --card {card}",
-        "stages": ("no_candidate",),
-    },
-    {
-        "id": "design_space",
-        "path": "scripts/tools/design_space.py",
-        "what": "枚举 tile 配置并预测哪个好",
-        "when": "我想改 tile/配置，但还没先验知道哪个可能更好",
-        "cmd": "python3 -I scripts/tools/design_space.py --m 8192 --n 8192 --k 8192 --top 5",
-        "stages": ("no_candidate",),
-    },
-    {
-        "id": "method_options",
-        "path": "scripts/tools/method_options.py",
-        "what": "按瓶颈轴从 31 个方法里挑候选（带触发指标 + 耦合约束 + 已知死路过滤）",
-        "when": "我知道卡在 compute/memory/latency 哪一轴，但不知道该试什么方法",
-        "cmd": "python3 -I scripts/tools/method_options.py --roofline {card}/roofline.json",
-        # 有候选但不确定方向 → 按瓶颈轴复核该试哪些方法
-        # （不放进 no_candidate：那个阶段已有 5 条，且此刻还没瓶颈分析可用）
-        "stages": ("has_candidate",),
-    },
-    {
-        "id": "check_means",
-        "path": "scripts/tools/check_means.py",
-        "what": "手工候选先写清算理再开跑",
-        "when": "我想加一个新候选，但还没算过它划不划算、卡在哪",
-        "cmd": "python3 -I scripts/tools/check_means.py {card}",
-        "stages": ("no_candidate", "has_candidate"),
-    },
-    {
-        "id": "check_expect",
-        "path": "scripts/tools/check_expect.py",
-        "what": "候选的 expect 必须是数值",
-        "when": "我要跑一个候选，但还没确认它的 expect 能被机器校验",
-        "cmd": "python3 -I scripts/tools/check_expect.py --skill {card}",
-        "stages": ("has_candidate",),
-    },
-    {
-        "id": "isa_probe",
-        "path": "scripts/tools/isa_probe.py",
-        "what": "反汇编：看 kernel 编成了什么",
-        "when": "我要写这个候选的实现，但还没看它最终会编成哪些指令",
-        "cmd": "python3 -I scripts/tools/isa_probe.py /opt/dtk/lib/hipblaslt/library/extop_gfx928.co",
-        "stages": ("has_candidate",),
-    },
-    {
-        "id": "measure_mode",
-        "path": "scripts/tools/measure_mode.py",
-        "what": "测量模式真源：结论可否 claim",
-        "when": "我要 claim 一个结论，但还没确认两边 measure_mode 可比",
-        "cmd": "python3 -I scripts/tools/measure_mode.py",
-        "stages": ("has_candidate", "has_champion"),
-    },
-    {
-        "id": "ablate",
-        "path": "scripts/tools/ablate.py",
-        "engine": "Plugins/ops/engine/ablate.py",
-        "what": "消融归因：收益来自哪一步",
-        "when": "我已经有冠军，但还没弄清收益到底是哪一步带来的",
-        "cmd": "python3 -I scripts/tools/ablate.py --card {card} --spec ...",
-        "stages": ("has_champion",),
-    },
-    {
-        "id": "check_diagnosis",
-        "path": "scripts/tools/check_diagnosis.py",
-        "what": "诊断必须带「假设→判定」四字段",
-        "when": "我要下结论/记诊断，但还没写清什么实测能推翻它",
-        "cmd": "python3 -I scripts/tools/check_diagnosis.py",
-        "stages": ("has_champion",),
-    },
-    {
-        "id": "check_closed_loop",
-        "path": "scripts/tools/check_closed_loop.py",
-        "what": "闭环四查：产出被下一环消费",
-        "when": "我要说这一轮闭环成立，但还没查产出有没有被下一环消费",
-        "cmd": "python3 -I scripts/tools/check_closed_loop.py --records {card}/runs/loop",
-        "stages": ("has_champion",),
-    },
-    {
-        "id": "compare_bench",
-        "path": "scripts/tools/compare_bench.py",
-        "what": "两份 bench_std 是否可比",
-        "when": "我要比较两份测量，但还没确认它们是不是同一件事",
-        "cmd": "python3 -I scripts/tools/compare_bench.py A.json B.json",
-        "stages": ("has_champion",),
-    },
-    # ------------------------------------------------------------------ #
-    # profiler 深度能力（2026-12-03 接入；**每条 cmd 都真跑通过**）
-    #
-    # 为什么是这四条：owner 要的 XProf / XCompute / SQTT **本机不存在**
-    # （find /opt /usr/local /workspace 全 0 结果），注册它们就是编造工具。
-    # 注册的是本机真实的等价能力，映射关系写进 `what` / `maps_to`。
-    # ------------------------------------------------------------------ #
-    {
-        "id": "kernel_trace",
-        "path": "scripts/tools/rocprof_trace.py",
-        "what": "每次 launch 的 grid/耗时/占用",
-        "when": "候选跑出来了，但我说不清时间花在哪个 kernel、每次 launch 多大",
-        # 真命令：rocprofv2 --kernel-trace -d <out> <被采集命令>
-        "cmd": "python3 -I scripts/tools/rocprof_trace.py --mode kernel-trace "
-               "--out /tmp/kernel-trace -- python3 -I scripts/pmc_kernel_driver.py "
-               "--card {card} --iters 1 --warmup 1",
-        "template": "kernel_trace",
-        "tool": "rocprofv2 --kernel-trace",
-        "stages": ("has_candidate", "has_champion"),
-    },
-    {
-        "id": "att_trace",
-        "path": "scripts/tools/rocprof_trace.py",
-        "what": "指令级 trace（= SQTT 等价物）",
-        "when": "我要看冠军 kernel 的真实执行流与 stall，但静态 ISA 计数说明不了动态权重",
-        # 真命令：rocprofv2 -i <cfg> --plugin att <ISA> --mode off -d <out> <cmd>
-        # `--mode off` = 只采集不分析（分析阶段的 att.py 缺 matplotlib，见 known_issue）
-        "cmd": "python3 -I scripts/tools/rocprof_trace.py --mode att "
-               "--out /tmp/att-trace -- python3 -I scripts/pmc_kernel_driver.py "
-               "--card {card} --iters 1 --warmup 1",
-        "template": "att_trace",
-        "tool": "rocprofv2 --plugin att",
-        "maps_to": "SQTT",
-        "stages": ("has_champion",),
-        "known_issue": "采集出 .att 原件可核验；逐指令 CSV 需 att.py 后处理，"
-                       "而它缺**两个**依赖：python 的 matplotlib + "
-                       "librocprofv2_att.so（/opt/dtk/rocprofiler/lib/hsa-amd-aqlprofile/"
-                       "librocprofv2_att.so，本机不存在）⇒ 分析阶段 skip。"
-                       "两个都补上后把 --mode off 改 file 即可。",
-    },
-    {
-        "id": "kernel_stack",
-        "path": "scripts/tools/rocprof_trace.py",
-        "what": "kernel 调用链：谁调它",
-        "when": "我要改这个 kernel，但还没确认它是从哪条 Python/HIP 路径调起来的",
-        # 真命令：hipprof -d <out> -o <name> --kernel-stack --hip-trace <cmd>
-        "cmd": "python3 -I scripts/tools/rocprof_trace.py --mode kernel-stack "
-               "--out /tmp/kernel-stack -- python3 -I scripts/pmc_kernel_driver.py "
-               "--card {card} --iters 1 --warmup 1",
-        "template": "kernel_stack",
-        "tool": "hipprof --kernel-stack",
-        "stages": ("has_candidate",),
-    },
-    {
-        "id": "pmc_counters",
-        "path": "scripts/tools/pmc_counters.py",
-        "what": "本卡可用 PMC 计数器清单",
-        "when": "我要写 pmc.txt 采计数器，但不知道这卡到底有哪些列名",
-        "cmd": "python3 -I scripts/tools/pmc_counters.py --list --filter SQ",
-        "template": "pmc_counters",
-        "tool": "rocprofiler XML（gfx_metrics.xml / metrics.xml）",
-        "stages": ("has_candidate", "has_champion"),
-    },
-]
+
+def _registry():
+    """按路径加载 `Plugins/ops/tools/registry.py`（本文件不 import engine 兄弟模块）。
+
+    为什么用 importlib 而不是 `import`：`Plugins/ops` 不是可安装包（脚本用
+    `python3 -I` 跑，`__package__` 不对），全仓库的统一做法就是按路径加载
+    （见 loop.py::_engine / instrument 的注释）。失败返回 None，由调用方报错。
+    """
+    import importlib.util
+    p = Path(__file__).resolve().parents[1] / "tools" / "registry.py"
+    if not p.is_file():
+        return None
+    try:
+        spec = importlib.util.spec_from_file_location("_ops_tool_registry_tb", str(p))
+        m = importlib.util.module_from_spec(spec)
+        sys.modules["_ops_tool_registry_tb"] = m
+        spec.loader.exec_module(m)
+        return m
+    except (OSError, ImportError, SyntaxError, AttributeError):
+        return None
+
+
+_REG = _registry()
+if _REG is None:                                  # pragma: no cover - 部署裁剪
+    _REGISTRY_ERROR = ("toolbox 加载失败：Plugins/ops/tools/registry.py 缺失/不可用"
+                       "（工具清单的唯一真源）")
+    TOOLS = []
+    STAGE_ORDER = {st: [] for st in STAGES}
+else:
+    TOOLS = _REG.toolbox_tools()
+    #: 每个 stage 的显示顺序 = 「先用什么 → 再用什么」。**从 registry 生成**：
+    #: 顺序表只有一份（`registry.TOOLBOX_STAGE_ORDER`），这里只做转形。
+    STAGE_ORDER = {st: list(_REG.toolbox_stage_ids(st)) for st in STAGES}
 
 #: 渲染时 id / what 两列的显示宽度（中文按 2 列算，见 _disp_width）。
 ID_WIDTH = 18
 WHAT_WIDTH = 30
 
-REQUIRED_FIELDS = ("id", "path", "what", "when", "cmd", "stages")
+#: 所有工具都必填的字段（`path` 只对仓库脚本必填，见 `check`：
+#: meta 工具由 MCP 服务端实现，per-card 工具在卡里，两者都没有仓库路径）。
+#: `stages` 不在这里：meta 工具（toolbox_list/engine_status）和卡内脚本
+#: （derive_hip_plan）本就不属于 toolbox 的三个状态，空 tuple 是合法值
+#: （`check()` 用 `meta` / `card_scoped` 区分它们，别用"缺字段"误伤）。
+REQUIRED_FIELDS = ("id", "what", "when", "cmd")
 
 
 def repo_root():
@@ -317,8 +163,15 @@ def repo_root():
 
 
 def tool_paths(tool):
-    """一条工具声明的全部文件路径（`path` + 可选 `engine` 层）。"""
-    paths = [tool["path"]]
+    """一条工具声明的**仓库内**文件路径（`path` + 可选 `engine` 层）。
+
+    meta 工具（`toolbox_list` / `engine_status`，由 MCP 服务端实现）和
+    per-card 脚本（`derive_hip_plan`，脚本在卡里 `<卡>/kernels/`）没有仓库
+    路径 —— 返回空列表，不编一个假路径出来（`check()` 会区分这两类）。
+    """
+    paths = []
+    if tool.get("path"):
+        paths.append(tool["path"])
     eng = tool.get("engine")
     if eng:
         paths.extend(eng if isinstance(eng, (list, tuple)) else [eng])
@@ -346,6 +199,8 @@ def check(root=None):
       · 每个 stage 恰好覆盖「stages 含它」的工具，不多不少；
       · 每个 stage 3–MAX_TOOLS 条（太少失去发现意义，太多 agent 不看）。
     """
+    if _REGISTRY_ERROR:                            # pragma: no cover - 部署裁剪
+        raise AssertionError(_REGISTRY_ERROR)
     assert_paths_exist(root)
     ids = [t["id"] for t in TOOLS]
     if len(ids) != len(set(ids)):
@@ -357,6 +212,14 @@ def check(root=None):
         bad = set(t["stages"]) - set(STAGES)
         if bad:
             raise AssertionError("工具 %r 的 stages 有未知状态 %s" % (t["id"], sorted(bad)))
+        if not isinstance(t.get("stages"), tuple):
+            raise AssertionError("工具 %r 的 stages 必须是 tuple（空 tuple = meta/卡内脚本）"
+                                 % t.get("id"))
+        # 三类工具：仓库脚本（要有 path）/ meta（engine 内建）/ per-card（卡内脚本）
+        if not tool_paths(t) and not t.get("meta") and not t.get("card_scoped"):
+            raise AssertionError(
+                "工具 %r 既没有 path，也没标 meta/card_scoped —— 清单来源不明"
+                % t.get("id"))
     for stage in STAGES:
         expect = {t["id"] for t in TOOLS if stage in t["stages"]}
         got = STAGE_ORDER.get(stage) or []
@@ -384,6 +247,23 @@ def _disp_width(s):
 
 def _pad(s, width):
     return s + " " * max(0, width - _disp_width(s))
+
+
+def _stages_text(tool):
+    """`--all` / `--show` 的「适用状态」列。
+
+    三类工具分开写，别让 agent 把「meta 不参与 stage」误读成「这工具没用」：
+      仓库性能工具 → 三个历史状态；meta → 明确写 meta；
+      卡内脚本（derive_hip_plan）→ 它的流水线阶段（select/plan）。
+    """
+    if tool.get("stages"):
+        return " / ".join(tool["stages"])
+    if tool.get("meta"):
+        return "（meta：不参与 stage 强制）"
+    pipe = tool.get("pipeline_stages") or ()
+    if pipe:
+        return "（卡内脚本；流水线阶段：%s）" % " / ".join(pipe)
+    return "-"
 
 
 def resolve_path(p, root=None):
@@ -528,8 +408,9 @@ def selfcheck(card=None):
     """
     import subprocess
     import sys as _sys
-    out = {"ok": True, "n": len(TOOLS), "bad": []}
-    for t in TOOLS:
+    checked = [t for t in TOOLS if tool_paths(t)]
+    out = {"ok": True, "n": len(checked), "bad": []}
+    for t in checked:
         p = resolve_script(t)
         if not p.is_file():
             out["ok"] = False
@@ -653,8 +534,8 @@ def show_one(tool_id, card):
             "id": t["id"],
             "what": t["what"],
             "when": t["when"],
-            "stages": " / ".join(t["stages"]),
-            "paths": " + ".join(tool_paths(t)),
+            "stages": _stages_text(t),
+            "paths": " + ".join(tool_paths(t)) or t.get("extra_path") or "-",
             "tool": t.get("tool"),
             "maps_to": t.get("maps_to"),
             "known_issue": t.get("known_issue"),
@@ -679,8 +560,8 @@ def detail():
             "id": t["id"],
             "what": t["what"],
             "when": t["when"],
-            "stages": " / ".join(t["stages"]),
-            "paths": " + ".join(tool_paths(t)),
+            "stages": _stages_text(t),
+            "paths": " + ".join(tool_paths(t)) or t.get("extra_path") or "-",
             "tool": t.get("tool"),
             "maps_to": t.get("maps_to"),
             "known_issue": t.get("known_issue"),

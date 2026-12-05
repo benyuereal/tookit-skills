@@ -4,4 +4,4 @@
   · pmc_counters      本卡可用 PMC 计数器清单       python3 -I <REPO>/scripts/tools/pmc_counters.py --list --filter SQ
   · check_diagnosis   诊断必须带「假设→判定」四字段 python3 -I <REPO>/scripts/tools/check_diagnosis.py
   · check_closed_loop 闭环四查：产出被下一环消费    python3 -I <REPO>/scripts/tools/check_closed_loop.py --records <TMP>/snapshot-card/runs/loop
-  另有 12 个工具按状态另显（全部清单 + 何时用：python3 -I <REPO>/Plugins/ops/engine/loop.py -C <卡> toolbox --all）
+  另有 15 个工具按状态另显（全部清单 + 何时用：python3 -I <REPO>/Plugins/ops/engine/loop.py -C <卡> toolbox --all）

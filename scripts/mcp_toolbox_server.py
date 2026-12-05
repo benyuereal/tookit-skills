@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""把 `engine/toolbox.py` 的 17 个工具**注册成真正的 MCP tools**。
+"""把 `Plugins/ops/tools/registry.py` 的工具**注册成真正的 MCP tools**。
+
+> 2026-12-06 P0-B：注册集合/注册名不再在本文件手写，而是**由 registry 单源校验**：
+> 每个 `@_tool()` 装饰的 handler 名字必须能在 registry 里查到（`mcp_name` 或
+> 兼容 alias），模块 import 时断言「已注册集合 == registry.mcp_names()」，
+> 漂一条就起不来（fail-closed）。真源与 5 个消费点的清单见
+> `docs/design/2026-12-06-pipeline-blackboard-design.md` §7。
 
 ## 为什么必须这样做（2026-12-03 真臂实测）
 
@@ -55,6 +61,44 @@ DEFAULT_TIMEOUT = 180
 MAX_BYTES = 8000
 
 mcp = FastMCP("ops-toolbox")
+
+#: 已注册的 MCP 工具名（import 时由 `@_tool()` 收集，末尾与 registry 对账）
+_REGISTERED: list[str] = []
+_REGISTRY = None
+
+
+def _registry():
+    """按路径加载 `Plugins/ops/tools/registry.py`（工具单一真源）。"""
+    global _REGISTRY
+    if _REGISTRY is not None:
+        return _REGISTRY
+    import importlib.util as _ilu
+    p = REPO / "Plugins" / "ops" / "tools" / "registry.py"
+    if not p.is_file():
+        raise RuntimeError("工具单一真源缺失：%s" % p)
+    spec = _ilu.spec_from_file_location("_ops_tool_registry_mcp", str(p))
+    m = _ilu.module_from_spec(spec)
+    sys.modules["_ops_tool_registry_mcp"] = m
+    spec.loader.exec_module(m)
+    _REGISTRY = m
+    return m
+
+
+def _tool():
+    """注册装饰器：**名字必须先登记在 registry 里**，否则 import 即报错。
+
+    为什么不用裸 `@mcp.tool()`：那样注册名与 registry 是两套手写事实，
+    加工具忘登记 / 改名不同步都不会被发现（2026-12-05 的三套清单就是这么漂的）。
+    """
+    def _deco(fn):
+        spec = _registry().by_mcp_name(fn.__name__)
+        if spec is None:
+            raise RuntimeError(
+                "MCP 工具 %r 不在 tools/registry.py（mcp_name/mcp_aliases）—— "
+                "先登记再注册；不许在服务端手写清单" % fn.__name__)
+        _REGISTERED.append(fn.__name__)
+        return mcp.tool()(fn)
+    return _deco
 
 
 # ─────────────────────────────────────────── 基础设施
@@ -254,7 +298,7 @@ def _show_help(card: str, tool_id: str) -> str:
 # ─────────────────────────────────────────── 17 个 tools
 
 
-@mcp.tool()
+@_tool()
 def toolbox_list() -> str:
     """列出引擎全部 17 个工具（id / 什么时候该用 / 命令）。
 
@@ -263,30 +307,26 @@ def toolbox_list() -> str:
     """
     # 2026-12-03：原来调 `tool_probe.py --list`，但那脚本没有 --list 参数
     # （是 Claude 实测时发现的：它拿到 rc=2 后自己去看 usage 报的）。
-    # 正确入口是直接读 toolbox 模块的 TOOLS 表（不需 card）。
+    # 2026-12-06 P0-B：改读 `tools/registry.py`（20 条单一真源，含 meta 工具），
+    # 不再读 toolbox.TOOLS（那是展示层，少了 meta）。
     try:
-        import importlib.util as _ilu
-        p = REPO / "Plugins" / "ops" / "engine" / "toolbox.py"
-        spec = _ilu.spec_from_file_location("_tb_for_mcp", str(p))
-        m = _ilu.module_from_spec(spec)
-        sys.modules["_tb_for_mcp"] = m
-        spec.loader.exec_module(m)
-        tools = getattr(m, "TOOLS", []) or []
-        lines = ["引擎 %d 个工具（stage = 什么时候该用）:\n" % len(tools)]
-        for t in tools:
-            if not isinstance(t, dict):
-                continue
-            lines.append("- **%s**  [%s]" % (t.get("id"), ",".join(t.get("stages") or [])))
-            lines.append("  what: %s" % (t.get("what") or ""))
-            lines.append("  when: %s" % (t.get("when") or ""))
+        reg = _registry()
+        lines = ["引擎 %d 个工具（stage = 什么时候该用）：\n" % len(reg.SPECS)]
+        for s in reg.SPECS:
+            st = ",".join(s.stages) if s.stages else "meta（不参与 stage 强制）"
+            lines.append("- **%s**  [%s]" % (s.id, st))
+            lines.append("  what: %s" % s.prompt)
+            lines.append("  when: %s" % (s.when or "-"))
+            if s.mcp_aliases:
+                lines.append("  兼容名: %s" % "、".join(s.mcp_aliases))
         lines.append("\n调用方式：直接调对应的 MCP tool（如 pmc_counters / kernel_trace / isa_probe）。")
         lines.append("每个 tool 的详细参数见它的 schema。")
         return "\n".join(lines)
     except Exception as e:                            # noqa: BLE001
-        return "✗ 读 toolbox 失败：%s" % e
+        return "✗ 读 registry 失败：%s" % e
 
 
-@mcp.tool()
+@_tool()
 def pmc_counters(filter: str = "", source: str = "xml") -> str:
     """本卡可用 PMC 计数器清单（从 rocprofiler XML 解析，可选与真机核对）。
 
@@ -303,7 +343,7 @@ def pmc_counters(filter: str = "", source: str = "xml") -> str:
     return _scripts("tools/pmc_counters.py", *args)
 
 
-@mcp.tool()
+@_tool()
 def kernel_trace(card: str, kernel_filter: str = "", iters: int = 1) -> str:
     """每次 kernel launch 的 grid / 耗时 / LDS / VGPR 占用（rocprofv2 --kernel-trace）。
 
@@ -329,7 +369,7 @@ def kernel_trace(card: str, kernel_filter: str = "", iters: int = 1) -> str:
                     "--out", str(outdir), "--", *drv, timeout=400)
 
 
-@mcp.tool()
+@_tool()
 def att_trace(card: str, timeout_s: int = 240) -> str:
     """**指令级执行流 trace**（= AMD SQTT 的等价物，rocprofv2 --plugin att）。
 
@@ -348,7 +388,7 @@ def att_trace(card: str, timeout_s: int = 240) -> str:
                     "--", *drv, timeout=timeout_s)
 
 
-@mcp.tool()
+@_tool()
 def kernel_stack(card: str) -> str:
     """kernel 的**调用栈**：谁调的它、调用链有多深（hipprof --kernel-stack）。
 
@@ -362,7 +402,7 @@ def kernel_stack(card: str) -> str:
                     "--out", str(outdir), "--", *drv, timeout=400)
 
 
-@mcp.tool()
+@_tool()
 def measure_mode_help(card: str) -> str:
     """口径核对：`event_batched` vs `event_isolated` 的差别与适用场景。
 
@@ -373,7 +413,7 @@ def measure_mode_help(card: str) -> str:
     return out if out is not None else _show_help(card, "measure_mode")
 
 
-@mcp.tool()
+@_tool()
 def method_options(card: str, intent: str = "") -> str:
     """候选方法清单：**哪些方法已经被证伪、为什么**（读 strategy_memory）。
 
@@ -386,7 +426,7 @@ def method_options(card: str, intent: str = "") -> str:
     return out if out is not None else _show_help(card, "method_options")
 
 
-@mcp.tool()
+@_tool()
 def isa_probe(so_path: str, kernel: str, expect: str = "") -> str:
     """反汇编：看 kernel 编译后**真实用了什么指令**（dccobjdump）。
 
@@ -412,7 +452,7 @@ def isa_probe(so_path: str, kernel: str, expect: str = "") -> str:
     return out
 
 
-@mcp.tool()
+@_tool()
 def explore_surfaces(card: str, scenario: str = "") -> str:
     """列出攻击面（11 条预枚举 + 标出已判死的方向）。
 
@@ -428,7 +468,7 @@ def explore_surfaces(card: str, scenario: str = "") -> str:
     return _loop(card, *args)
 
 
-@mcp.tool()
+@_tool()
 def design_space(card: str, limit: int = 20) -> str:
     """设计空间枚举：把 tile/stage/warps 等可调参数列成组合。
 
@@ -442,7 +482,7 @@ def design_space(card: str, limit: int = 20) -> str:
     return out
 
 
-@mcp.tool()
+@_tool()
 def ablate_help(card: str, spec: str = "") -> str:
     """消融怎么做：回答「我这轮改动里**哪一项**真的有效」。
 
@@ -456,7 +496,7 @@ def ablate_help(card: str, spec: str = "") -> str:
     return out if out is not None else _show_help(card, "ablate")
 
 
-@mcp.tool()
+@_tool()
 def check_means(card: str) -> str:
     """检查候选的 `means` 字段是否可判真假（「我要 X 但还没 Y」的写法）。
 
@@ -466,7 +506,7 @@ def check_means(card: str) -> str:
     return out if out is not None else _show_help(card, "check_means")
 
 
-@mcp.tool()
+@_tool()
 def check_diagnosis(card: str) -> str:
     """诊断完整性检查：结论有没有证据链（不是只报数字）。
 
@@ -476,7 +516,7 @@ def check_diagnosis(card: str) -> str:
     return out if out is not None else _show_help(card, "check_diagnosis")
 
 
-@mcp.tool()
+@_tool()
 def check_closed_loop(card: str) -> str:
     """闭环检查：从问题 → 假设 → 改动 → 实测 → 结论，链条是否完整。
 
@@ -486,7 +526,7 @@ def check_closed_loop(card: str) -> str:
     return out if out is not None else _show_help(card, "check_closed_loop")
 
 
-@mcp.tool()
+@_tool()
 def compare_bench(card: str, tags: str = "", a: str = "", b: str = "") -> str:
     """多变体对比：把几个变体的耗时/口径放在一张表里比。
 
@@ -503,7 +543,7 @@ def compare_bench(card: str, tags: str = "", a: str = "", b: str = "") -> str:
     return out if out is not None else _show_help(card, "compare_bench")
 
 
-@mcp.tool()
+@_tool()
 def distill_knowledge(card: str) -> str:
     """把本轮结论沉淀进 knowledge（负知识：什么试过不行）。
 
@@ -513,7 +553,7 @@ def distill_knowledge(card: str) -> str:
     return out if out is not None else _show_help(card, "distill_knowledge")
 
 
-@mcp.tool()
+@_tool()
 def check_expect(card: str) -> str:
     """候选声明的预期（isa_expect / predicted_effect 等）是否自洽。
 
@@ -526,7 +566,7 @@ def check_expect(card: str) -> str:
     return out if out is not None else _show_help(card, "check_expect")
 
 
-@mcp.tool()
+@_tool()
 def explore(card: str) -> str:
     """列候选方向（TOOLS 登记的 `scripts/tools/explore.py`）。
 
@@ -539,7 +579,7 @@ def explore(card: str) -> str:
     return out if out is not None else _show_help(card, "explore")
 
 
-@mcp.tool()
+@_tool()
 def card_doctor(card: str) -> str:
     """卡体检：9 个必需文件是否齐、字段是否合法、产物链是否断。
 
@@ -549,7 +589,7 @@ def card_doctor(card: str) -> str:
     return out if out is not None else _show_help(card, "card_doctor")
 
 
-@mcp.tool()
+@_tool()
 def engine_status(card: str) -> str:
     """引擎当前状态（进度 / 最优 / 待做 / 可用工具）。
 
@@ -559,6 +599,25 @@ def engine_status(card: str) -> str:
 
 
 # ─────────────────────────────────────────── 入口
+
+
+def _assert_registry_consistent() -> None:
+    """已注册 MCP 工具集合必须 == registry.mcp_names()（漂一条直接崩，不许静默）。
+
+    这是 5 个消费点里 MCP 那一处的**运行时锁**；`tests/test_tool_registry.py`
+    与 `Plugins/ops/tests/test_mcp_tool_owners.py` 是 CI 锁。
+    """
+    want = list(_registry().mcp_names())
+    got = list(_REGISTERED)
+    if set(want) != set(got) or len(want) != len(got):
+        raise RuntimeError(
+            "MCP 注册与 registry 不一致：只在 registry %s / 只在服务端 %s"
+            % (sorted(set(want) - set(got)), sorted(set(got) - set(want))))
+    if len(got) != len(set(got)):
+        raise RuntimeError("MCP 工具有重复注册：%s" % got)
+
+
+_assert_registry_consistent()
 
 
 def main() -> int:
