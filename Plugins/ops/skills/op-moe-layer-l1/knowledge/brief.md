@@ -16,12 +16,30 @@
 
 **实现边界**：只允许**分段替换**冠军链（combine HIP 已有 → gemm1/gemm2）；**禁止整层重写成 dense-8×/rocBLAS 版**（8 倍算力，attempt-46 实测 7.1× 慢），也禁止用默认库 GEMM 顶替现有 Triton 段。
 
-**gemm1 实现要点**（照做，不要整层重写）：
-- 只改 `kernels/moe_ops.cpp` 的 gemm1 段：BM128/BN128/**BK32 双缓冲**（LDS 32KB 保持 2 CTA/CU）、`mfma_16x16x16`、K-major 读 LDS、SwiGLU epilogue 用 fast sigmoid
-- `_common.py` 注册 `VARIANTS["impl-hip-gemm1"]`（ctypes 读 `kernels/libmoe_ops.so` 的 `moe_forward`）
-- **async copy 是硬要求**：global→LDS 用 `buffer_load … lds` / `global_load_lds` 直写 LDS 做双缓冲；**不要 VGPR 暂存**（attempt-52 实测 66 VGPR→1 CTA/CU、gemm1 160µs vs Triton 99µs）
-- 验收：先看 `residency=2 CTA/CU`（≤64 VGPR/32KB LDS）→ gemm1 **≤0.75x**（≈72µs）或整层 **<0.15696 ms** → PMC `SQ_WAIT_INST_LDS/SQ_INSTS_LDS` ≤1.5
-- 参考 `kernels/GEMM1-HIP-PLAN.md` + `kernels/COMPILE-FAQ.md`
+**gemm1 怎么起步（先推导，别照抄）**：
+
+① **先跑推导工具**，它按公式从卡内实测数据（roofline.json / constants.yaml / PMC）算出
+   可行的 tile/warps/VGPR 组合与理论上限：
+   ```
+   python3 -I kernels/derive_hip_plan.py --card . --json
+   ```
+   输出里的 `residency_targets`（每线程 VGPR 上限）与 `tile_candidates`
+   （满足目标 CTA/CU 的组合）是**公式推出来的**，不是谁的实现经验。
+   **不要跳过这步直接写 tile** —— 跳过就等于把上一轮的答案当本轮的输入。
+
+② **ISA 语义要自己测，别假设**。`mfma/mmac` 类指令的操作数布局（A@B 还是 A@Bᵀ、
+   要不要转置、lane 到 row/col 怎么映射）**随指令与布局而变**，
+   写最小 16×16×16 单测确认（约 20 行），比读一百行文档快。
+   踩过的坑记进 `kernels/COMPILE-FAQ.md`，下一轮不用重试。
+
+③ **注册变体**：`_common.py` 里 `VARIANTS["impl-hip-gemm1"]`
+   （ctypes 读 `kernels/libmoe_ops.so`，只替换 gemm1 段，其余段不动）。
+
+④ **验收线由推导给出**，不是拍脑袋：先看 `derive_hip_plan.py` 的 `expected` 字段，
+   再看 PMC `SQ_WAIT_INST_LDS/SQ_INSTS_LDS`。整层目标是打赢
+   `knowledge/best_known.json` 里的当前最强（status 会告诉你）。
+
+参考 `kernels/GEMM1-HIP-PLAN.md`（推导过程与预算拆解）+ `kernels/COMPILE-FAQ.md`（编译坑）
 
 **速查卡**：`kernels/QUICKSTART.md`（三步命令+契约+禁止项，先看这页，再决定要不要读别的）
 

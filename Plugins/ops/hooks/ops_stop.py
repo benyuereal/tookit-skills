@@ -445,6 +445,118 @@ def _agent_scripts(cwd_p: Path):
     return out
 
 
+# ─────────────────────────── ⑤ 机制发现沉淀门（2026-12-05）
+#: 沉淀落点：这些是「下一轮 status / brief 会读」的地方。
+#: `knowledge/` 是引擎读的（brief 自动生成会汇总），`kernels/` 是 agent 读的。
+SINK_DIRS = ("knowledge", "kernels")
+#: **只认文档类**。实测 attempt-52：它写了 `kernels/moe_gemm1.hip`（实现源码）
+#: 和 `libmoe_ops.so`（编译产物）—— 这两个是**交付物**，不是沉淀。
+#: 认了它们等于「写了 kernel 就当沉淀过了」，门形同虚设。
+SINK_SUFFIXES = (".md", ".txt", ".json", ".yaml", ".yml")
+#: 报告里指明沉淀的标记——找这几个词之一就算「说了」。
+SINK_MARKERS = ("沉淀", "教训", "踩坑", "机制结论", "发现", "lesson")
+
+
+def _sink_gate_reason(cwd_p: Path, card) -> str:
+    """本轮跑了实验 ⇒ 必须往 knowledge/ 或 kernels/ 追加机制级沉淀。
+
+    返回非空字符串 = 拦。
+    """
+    try:
+        card_p = Path(str(card))
+    except (TypeError, ValueError):
+        return ""
+    # 只管「真跑了实验」的轮次：runs/loop 里有本轮新写的记录。
+    # 没跑实验（只读代码）不该被逼着写沉淀 —— 那是编造。
+    ran = False
+    for root in (card_p / "runs" / "loop", cwd_p / "skill" / ".artifacts"):
+        try:
+            if not root.exists():
+                continue
+            for f in root.rglob("*.jsonl"):
+                try:
+                    if f.stat().st_mtime >= _attempt_start_mtime(cwd_p):
+                        ran = True
+                        break
+                except OSError:
+                    continue
+            if ran:
+                break
+        except OSError:
+            continue
+    if not ran:
+        return ""
+
+    # 沉淀落点里有没有**本轮新写**的文件
+    wrote = []
+    for d in SINK_DIRS:
+        try:
+            base = card_p / d
+            if not base.is_dir():
+                continue
+            for f in base.rglob("*"):
+                try:
+                    if not f.is_file():
+                        continue
+                    if f.suffix.lower() not in SINK_SUFFIXES:
+                        continue          # .hip/.cpp/.so 是实现与产物，不算沉淀
+                    if f.stat().st_mtime >= _attempt_start_mtime(cwd_p):
+                        wrote.append("%s/%s" % (d, f.name))
+                except OSError:
+                    continue
+        except OSError:
+            continue
+    if wrote:
+        return ""                      # 写了就放行，不管写得好不好
+
+    report = cwd_p / "report.md"
+    try:
+        text = report.read_text(encoding="utf-8", errors="replace") if report.is_file() else ""
+    except OSError:
+        text = ""
+    if any(m in text for m in SINK_MARKERS):
+        # 报告里说了「沉淀了什么」，但没落盘 —— 提示它落盘（不拦死，给一次机会）
+        return (
+            "交付闸（沉淀）：你在 report.md 里写了机制结论，但**没有落到卡里**。\n\n"
+            "report.md 在 attempt 目录里，下一轮 `status` / brief **读不到** —— "
+            "等于这一轮的发现下一轮要重新试一遍。\n\n"
+            "把这轮试出来的**机制级事实**追加到下面任一处（下一轮会读）：\n"
+            "  · `kernels/COMPILE-FAQ.md` —— 编译/ISA 语义的坑（有确定修法的）\n"
+            "  · `knowledge/` 下任一 md —— 资源约束、指令语义、已证伪的假设\n\n"
+            "只写**机制**，不要写实现参数（tile 尺寸/阈值属于「答案」，\n"
+            "该由 `derive_hip_plan.py` 按公式推出来）。\n"
+            "写「本轮无新机制发现」也算过关 —— 但空着不行。"
+        )
+    return (
+        "交付闸（沉淀）：这一轮跑了实验，但**没有把发现沉淀到卡里**。\n\n"
+        "判据：本轮真跑了 `runs/loop` ⇒ 至少往下面任一处追加一条**机制级**结论：\n"
+        "  · `kernels/COMPILE-FAQ.md` —— 编译/ISA 语义的坑\n"
+        "  · `knowledge/` 下任一 md —— 资源约束、指令语义、已证伪的假设\n\n"
+        "为什么必须落盘：report.md 在 attempt 目录里，下一轮 `status` 读不到，\n"
+        "等于这轮的发现下一轮要重新试一遍（attempt-52 的 `C = A @ Bᵀ` 就这么丢了）。\n\n"
+        "**不要写实现参数**（tile 尺寸 / 阈值 / 寄存器数）—— 那些是「答案」，\n"
+        "该由 `derive_hip_plan.py` 按公式从实测数据推出来。\n"
+        "只写机制：指令语义、布局约定、什么路子已经证伪。\n"
+        "确实没有新发现 → 写一行「本轮无新机制发现」也放行。"
+    )
+
+
+def _attempt_start_mtime(cwd_p: Path) -> float:
+    """attempt 起点时间：目录自身的 mtime 不可靠，用最早的任务文件做锚。
+
+    拿不到就退到「1 小时前」——宁可漏拦，不可误拦（沉淀门是加分项不是硬门）。
+    """
+    import time as _t
+    for rel in ("tasks", "CLAUDE.md", ".mcp.json"):
+        try:
+            p = cwd_p / rel
+            if p.exists():
+                return p.stat().st_mtime
+        except OSError:
+            continue
+    return _t.time() - 3600.0
+
+
 def check(cwd: str) -> tuple:
     """返回 (rc, reason)。rc=ALLOW 表示可以收工。"""
     cwd_p = _attempt_dir(cwd)
@@ -530,6 +642,34 @@ def check(cwd: str) -> tuple:
     hip_why = _hip_gate_reason(card)
     if hip_why:
         return BLOCK, hip_why
+
+    # ⑤ 机制发现沉淀门（2026-12-05）
+    #
+    # ## 为什么需要
+    #
+    # 实测 attempt-52：它自己试出「`mmac_f32_16x16x16_bf16` 算的是 `C = A @ Bᵀ`、
+    # B 不需要转置」——这是**ISA 层机制事实**，下一轮做任何 HIP kernel 都要用。
+    # 但它收工时只写进 report.md（attempt 目录，persist 不回写），
+    # `knowledge/` 里 grep 不到（A@Bᵀ=0 / swizzle=0）。
+    # 结果：下一轮从头再试一遍。**这不是模型笨，是没有回流通道。**
+    #
+    # 反面教训（业主 2026-12-05）：**不要靠人手把答案写进 brief** ——
+    # 「把 C = A @ Bᵀ 写进 brief」等于替下一轮做完它该做的发现，
+    # 那是预置答案，不是提升自主迭代能力。要提升的是「发现能自动回流」。
+    #
+    # ## 判据（宽进严出：只要求"有地方写"，不规定写什么）
+    #
+    # 本轮真跑了实验（`runs/loop/*.jsonl` 有新记录）⇒ 必须往
+    # `knowledge/` 或 `kernels/` 追加至少一条**机制级**沉淀
+    # （踩过的坑 / ISA 语义 / 资源约束的实测结论），
+    # 且 report.md 要有一节指明「本轮沉淀了什么」。
+    #
+    # 刻意不检查内容质量：写得好不好由下一轮 `status` 读出来时自己判断，
+    # 门只保证「通道被用过」。空写一行「无发现」也放行 ——
+    # 强求质量会让 agent 编造教训，那比不写更坏。
+    sink_why = _sink_gate_reason(cwd_p, card)
+    if sink_why:
+        return BLOCK, sink_why
 
     return ALLOW, ""
 
