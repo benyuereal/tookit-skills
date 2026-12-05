@@ -1127,6 +1127,22 @@ def _baseline_info(card, rec=None):
     return name, role
 
 
+def _baseline_forbidden(name: str) -> bool:
+    """基线名是否命中 `baseline-policy.yaml::forbidden_impl_patterns`（E27）。"""
+    import fnmatch as _fn
+    import yaml as _yaml
+    patterns = []
+    try:
+        pol = _yaml.safe_load(
+            (ATLAS_CARDS.parent / "baseline-policy.yaml").read_text(encoding="utf-8"))
+        patterns = [str(x) for x in ((pol or {}).get("forbidden_impl_patterns") or [])]
+    except (OSError, ValueError, AttributeError):
+        # 策略文件读不到 → 用最小硬编码集兜底（宁严勿松）
+        patterns = ["ref-heavy", "torch-*", "*fp32*"]
+    n = str(name or "").strip().lower()
+    return any(_fn.fnmatch(n, str(p).strip().lower()) for p in patterns if str(p).strip())
+
+
 def sync_atlas_comparison(card, rec, atlas_dir=None):
     """把一条实测写成 atlas 卡 `last_verdict.comparison` —— depth.py 的 D3 只认这个。
 
@@ -1156,6 +1172,13 @@ def sync_atlas_comparison(card, rec, atlas_dir=None):
         return False, "基线 %r 是 correctness_only 参考实现，不写 comparison" % name
     if role not in _COMPARISON_ROLES:
         return False, "基线 %r 的 role=%r 不在 depth 认得的集合里，不写" % (name, role)
+    # ★ 2026-12-05（真臂 silu-mul 实测）：E27 的 forbidden_impl_patterns
+    #   （torch-* / ref-heavy / *fp32*）在写入口也要拦 —— 打赢未优化参考没有
+    #   工程意义。此前 role=competitor 的 torch-native 被写了 comparison，
+    #   整套 atlas 校验因此 5 条红。
+    if _baseline_forbidden(name):
+        return False, ("基线 %r 命中 E27 forbidden_impl_patterns —— "
+                       "打赢未优化参考不写 comparison" % name)
 
     cid = card.name[3:] if card.name.startswith("op-") else card.name
     adir = Path(atlas_dir) if atlas_dir is not None else ATLAS_CARDS
@@ -1173,6 +1196,16 @@ def sync_atlas_comparison(card, rec, atlas_dir=None):
     # 那是篡改策展数据。这里只补"从来没有 comparison"的卡。
     if d["last_verdict"].get("comparison"):
         return False, "已有 comparison（策展数据），不覆盖"
+    # E27：跨实现比较前必须先对齐访存口径（inputs/outputs）。
+    # 从卡的 semantics 块复制（E36 要求 measured 卡必须有），缺就 fail-closed。
+    _sem = d.get("semantics") if isinstance(d.get("semantics"), dict) else {}
+    _ins = [str(x).strip() for x in (_sem.get("inputs") or []) if str(x).strip()]
+    _outs = [str(x).strip() for x in (_sem.get("outputs") or []) if str(x).strip()]
+    if not _ins or not _outs:
+        return False, ("卡缺 semantics.inputs/outputs —— 跨实现比较没有访存口径，"
+                       "不写 comparison（E27）")
+    d["last_verdict"]["inputs"] = _ins
+    d["last_verdict"]["outputs"] = _outs
     d["last_verdict"]["comparison"] = {
         "baseline": name,
         "baseline_role": role,

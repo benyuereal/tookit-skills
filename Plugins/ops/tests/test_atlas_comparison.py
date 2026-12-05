@@ -42,7 +42,12 @@ def _card(root: Path, variants, bench_args=None, name="op-demo") -> Path:
 def _atlas(root: Path, cid="demo", extra=None) -> Path:
     d = root / "atlas"
     d.mkdir(parents=True, exist_ok=True)
-    doc = {"id": cid, "last_verdict": {"verdict": "adopt"}}
+    doc = {"id": cid,
+           "semantics": {"formula": "y = op(x)",
+                         "inputs": ["x (M,H)"],
+                         "outputs": ["y (M,H)"],
+                         "traffic_passes": {"reads": 1, "writes": 1}},
+           "last_verdict": {"verdict": "adopt"}}
     doc.update(extra or {})
     (d / ("%s.yaml" % cid)).write_text(
         yaml.safe_dump(doc, allow_unicode=True), encoding="utf-8")
