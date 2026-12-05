@@ -53,6 +53,11 @@ def _ms(v: Any) -> str:
         return "—"
 
 
+def _num(x) -> bool:
+    """真数字（排除 bool：`isinstance(True, int)` 是 True，会骗过数值判断）。"""
+    return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+
 def _load_yaml(p: Path) -> Dict[str, Any]:
     try:
         import yaml  # noqa: PLC0415
@@ -142,7 +147,11 @@ def build_fields(
     # 绝不猜一个别的卡的档名。
     best_shape = (str(detail.get("champion_shape") or "")
                   or str(detail.get("shape") or ""))
-    if not best_shape:
+    if not best_shape or best_ms == "—":
+        # 同一个缺陷的另一半：档名和 ms **必须来自同一条记录**。
+        # 原来档名写死、ms 只读 `detail["champion_ms"]`（只有 champion 分支才带），
+        # 于是 ABLATING / has_champion 这些阶段渲染出「— ms」，而 `status` 的
+        # 「已知最好」那行明明有数（它读的是 knowledge）。这里补上 knowledge 回退。
         try:
             import importlib.util as _ilu
             _ns_p = Path(__file__).resolve().parent / "nextstep.py"
@@ -156,9 +165,14 @@ def build_fields(
                     sys.modules[_key] = _m
                     _spec.loader.exec_module(_m)
                 _cb = _m.current_best_card(card)
-            best_shape = str((_cb or {}).get("shape") or "")
+            if isinstance(_cb, dict):
+                best_shape = best_shape or str(_cb.get("shape") or "")
+                if best_ms == "—" and _num(_cb.get("ms")):
+                    best_ms = _ms(float(_cb["ms"]))
+                    if best_tag == "—":
+                        best_tag = str(_cb.get("variant") or "—")
         except Exception:                            # noqa: BLE001
-            best_shape = ""
+            pass
     if not best_shape:
         try:
             _shapes = _load_yaml(card / "shapes.yaml") or {}
