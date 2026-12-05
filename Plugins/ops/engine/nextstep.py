@@ -3758,15 +3758,31 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
             and str(_rep_esc.get("required_language") or "") == "hip"
             and not _hip_delivered(card)):
         _sc = _hip_scaffold(card)
+        # ★ 2026-12-05：已登记分段候选（impl-hip-gemm1/2）时优先分段替换，
+        #   而不是整层 impl-hip-native（attempt-46 整层 dense-8× 实测 7.1x 慢）。
+        _seg_tag = ""
+        try:
+            for _c in (_load_candidates(card) or []):
+                _cid = str(_c.get("id") or _c.get("variant") or "")
+                _cl = str(_c.get("language") or "").strip().lower()
+                if (_cid in ("impl-hip-gemm1", "impl-hip-gemm2")
+                        and str(_c.get("status") or "pending") == "pending"
+                        and _cl == "hip"):
+                    _seg_tag = _cid
+                    break
+        except Exception:                                # noqa: BLE001
+            _seg_tag = ""
+        _tag = _seg_tag or _sc.get("variant") or "impl-hip-native"
         _fl = {
-            "variant": _sc.get("variant") or "impl-hip-native",
+            "variant": _tag,
             "kernel_file": _sc.get("kernel_file") or "(本卡还没有 HIP 脚手架)",
             "build": _sc.get("build") or "(本卡没有 kernels/build.sh)",
-            "run": ("python3 -I %s -C . run %s"
-                    % (ctx_engine_path(), _sc.get("variant") or "impl-hip-native")),
+            "run": ("python3 -I %s -C . run %s" % (ctx_engine_path(), _tag)),
             "note": ("强制 HIP：这轮**不许**用 lightop 换库/基线复测代替；"
                      "先 derive→gen→填 compute→build→run。"
-                     "交付门槛 ≤1.5x base；朴素 per-token 版只算冒烟。以 baselines/kernels.py 现实现为结构参照 1:1 移植后再优化。"),
+                     "交付门槛 ≤1.5x base；朴素/整层 dense-8× 版只算冒烟。"
+                     + ("**优先分段替换：只实现 impl-hip-gemm1（按 kernels/GEMM1-HIP-PLAN.md），"
+                        "不要整层重写**；" if _seg_tag else "")),
         }
         return mk("implement",
                   "**强制 HIP**（硬标准，不是建议：E 条件命中 required_language=hip）。"
@@ -3778,7 +3794,7 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
                             _rel(cid, "kernels/gen_hip_kernel.py")],
                   downstream=[_rel(cid, "kernels/moe_ops.cpp"),
                               _rel(cid, "kernels/libmoe_ops.so")],
-                  tag="impl-hip-native", variant="impl-hip-native",
+                  tag=_tag, variant=_tag,
                   level="P3", language="hip", fast_lane=_fl,
                   manual_steps=_manual(
                       "① 推参数：`python3 -I kernels/derive_hip_plan.py --card .`",
@@ -3790,7 +3806,7 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
                       "目标是 **超过 baseline、冲 133.7 TF 方向**（不是 1:1 照抄）。"
                       "禁止：无依据从零写、每 token 一 block 朴素版（attempt-38 124x 教训）",
                       "③ 编译：`bash kernels/build.sh`；注册/变体已预置",
-                      "④ 跑：`run impl-hip-native`；**交付门槛 ≤1.5x base**"
+                      "④ 跑：`run <fast_lane.variant>`；**交付门槛 ≤1.5x base**"
                       "（当前 0.157/0.261 ms），不达标继续迭代 tile/LDS/MMA",
                       "⑤ 优先「分段替换」而不是重写 GEMM：combine 已被 HIP 验证"
                       "（impl-hip 比 impl-q −7.7%）；先 gate_route → epilogue → 最后 GEMM；"

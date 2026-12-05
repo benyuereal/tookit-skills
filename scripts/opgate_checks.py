@@ -259,6 +259,20 @@ def run_target_problems(cmd, cwd):
             "本轮只允许 `run impl-hip-native` —— 先按 brief 的 fast lane 实现 "
             "kernels/moe_ops.cpp（derive→gen→build），或把候选声明 language: hip 并交付真 HIP 实现"
             % tag)
+    # ①.5 有已登记的分段 HIP 候选 → 优先 run 它，别整层重写 impl-hip-native
+    if force == "hip" and tag == "impl-hip-native":
+        try:
+            _t = (pathlib.Path(card) / "candidates.yaml").read_text(
+                encoding="utf-8", errors="replace")
+            if ("- id: impl-hip-gemm1" in _t or "- id: impl-hip-gemm2" in _t) \
+                    and "status: pending" in _t:
+                probs.append(
+                    "卡里已登记分段候选 impl-hip-gemm1（gemm1 HIP，按 "
+                    "kernels/GEMM1-HIP-PLAN.md）。**不要整层重写 impl-hip-native**"
+                    "（真臂 attempt-46 整层 dense-8× 实测 7.1× 慢）；"
+                    "本轮应实现 impl-hip-gemm1 并 `run impl-hip-gemm1`")
+        except OSError:
+            pass
     # ② champion 重测（换弱 base 也不行）
     champion = None
     try:

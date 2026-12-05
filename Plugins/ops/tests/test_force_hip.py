@@ -175,3 +175,21 @@ def test_hip_fastlane_preregistered():
     assert (c.get("cost_account") or {}).get("verdict") == "net_positive", c
     ns = (REPO / "Plugins/ops/engine/nextstep.py").read_text(encoding="utf-8")
     assert "fast_lane=" in ns and "ctx_engine_path" in ns
+
+
+def test_forced_hip_prefers_segment_candidate():
+    """卡里有 pending 的 impl-hip-gemm1（language hip）时，优先分段替换而不是整层。"""
+    import importlib.util as _ilu
+    import sys as _sys
+    card = REPO / "Plugins" / "ops" / "skills" / "op-moe-layer-l1"
+    spec = _ilu.spec_from_file_location(
+        "_ns_seg_test", str(REPO / "Plugins/ops/engine/nextstep.py"))
+    ns = _ilu.module_from_spec(spec)
+    _sys.modules[spec.name] = ns
+    spec.loader.exec_module(ns)
+    plan = ns.plan_next(card)
+    det = plan.get("detail") or {}
+    if str(det.get("tag")) in ("", None):
+        return                                    # 真实卡状态可能已变，软跳过
+    assert str(det.get("tag")) == "impl-hip-gemm1", (
+        "强制 HIP 应优先分段候选：%r" % (det,))

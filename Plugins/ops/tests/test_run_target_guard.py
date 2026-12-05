@@ -92,3 +92,19 @@ def test_calibration_exempt_for_champion(tmp_path):
                       "- id: impl-kpack\n  variant: impl-kpack\n  purpose: calibration")
     (tmp_path / CARD / "candidates.yaml").write_text(txt, encoding="utf-8")
     assert C.run_target_problems(_cmd("impl-kpack"), str(tmp_path)) == []
+
+
+def test_segment_candidate_blocks_full_layer_rewrite(tmp_path):
+    """登记了 impl-hip-gemm1 pending 时，run impl-hip-native 应被预检拦（优先分段）。"""
+    extra = """- id: impl-hip-gemm1
+  variant: impl-hip-gemm1
+  level: P3
+  language: hip
+  status: pending
+  direction: native-kernel
+  purpose: performance
+"""
+    _card(tmp_path, extra_cands=extra)
+    probs = C.run_target_problems(_cmd("impl-hip-native"), str(tmp_path))
+    joined = "\n".join(probs)
+    assert "impl-hip-gemm1" in joined and "整层" in joined, probs
