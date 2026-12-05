@@ -47,10 +47,6 @@ ENGINE_ARTIFACTS = (
 )
 
 
-class GuardViolation(RuntimeError):
-    """命令试图绕过 loop.py 直接测量（**旧语义，已不再拦；保留类型兼容**）。"""
-
-
 class ArtifactWriteViolation(RuntimeError):
     """agent 试图写引擎产物（伪造账本/交付物/收据）。"""
 

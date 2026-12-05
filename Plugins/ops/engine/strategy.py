@@ -211,11 +211,6 @@ def detect(card) -> dict:
     }
 
 
-def force_hip(card) -> bool:
-    """只有 `hip-rewrite` 策略才强制语言为 hip。"""
-    return detect(card).get("strategy") == "hip-rewrite"
-
-
 def summary(card) -> str:
     d = detect(card)
     return ("策略=%s（baseline 后端 %s：%s）—— %s"

@@ -135,27 +135,6 @@ def _tile_from_baselines(card_dir):
     return None
 
 
-def _pattern_from_contract(card_dir):
-    """contract.yaml 的 `shapes:` 张量形状 → 访存模式（供 floor.py 的 pattern 用）。
-
-    只做**保守**映射：
-      · 有 `gate_w: [E,H]` + `w1: [E,I,H]` → MoE 层（layer，混合读写）
-      · 有 `w1/w3/w2` → 同上
-      · 只有单个输入/输出同形状 → rw_1to1
-    返回 (pattern, reason) 或 (None, why)。
-    """
-    c = card_io.load_contract(card_dir) or {}
-    shp = c.get("shapes") or {}
-    if not isinstance(shp, dict) or not shp:
-        return None, "contract.yaml 没有 shapes 段 —— 推不出访存模式"
-    names = {str(k) for k in shp}
-    if {"w1", "w2"} & names:
-        return "layer", "契约里有 MoE 权重张量（w1/w2/w3）⇒ 层算子"
-    if len(shp) >= 2:
-        return "rw_1to1", "契约里有多张量 ⇒ 按 1:1 读写（**保守**，可用 --actual 校正）"
-    return None, "单张量契约，推不出访问模式"
-
-
 def build(card_dir, shape=None, from_ledger=False):
     """推导 `roofline_inputs.json` 的内容。返回 (doc, notes)。
 

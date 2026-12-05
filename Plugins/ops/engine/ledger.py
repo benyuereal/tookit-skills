@@ -712,27 +712,6 @@ def save_budget(card, spend: BudgetSpend) -> None:
     save_progress(card, state)
 
 
-def track_spend(card, spent_s, total_budget_s=None) -> BudgetSpend:
-    """把**这次会话花掉的秒数**累计进卡上的预算账（读 → 加 → 写）。
-
-    为什么叫 track 不是 record：它维护的是一本**长期账**（跨会话累计），
-    每次调用都是「在已有账上加一笔」，不是产生一条独立记录。
-
-    这是 `BudgetSpend.add_session()` 的**落盘版**：`add_session` 只改内存对象，
-    这个函数负责「从磁盘读出来、加上去、写回去」，避免调用方自己拼顺序
-    （实测踩过：先 `load` 再 `save` 一个旧对象，会把中间别的会话的记录覆盖掉）。
-
-    `total_budget_s` 只在**已知**时传。不传就沿用磁盘上已有的值
-    （第 2 次会话没重新指定总预算，不代表总预算变成了未知）。
-
-    返回累计后的 `BudgetSpend`（已落盘）。
-    """
-    spend = load_budget(card)
-    spend.add_session(spent_s, total_budget_s=total_budget_s)
-    save_budget(card, spend)
-    return spend
-
-
 def save_progress(card, state):
     p = progress_path(card)
     p.parent.mkdir(parents=True, exist_ok=True)
