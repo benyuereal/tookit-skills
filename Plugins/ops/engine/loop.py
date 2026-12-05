@@ -1947,6 +1947,33 @@ def _autosynth_known_variants(card, cands, declared, tags, refuted=()) -> list:
     return added
 
 
+def _champion_remeasure_problem(tags, declared, champion, force=False) -> str:
+    """重测 **champion**（即使换弱 base）不产生新结论 —— 返回问题文案；空 = 放行。
+
+    ## 为什么（定时巡检 attempt-41 实测，2026-12-05）
+
+    attempt-41 里 agent 仍执行 `run impl-kpack --base-impl lightop-1000-128`：
+    champion 对弱基线必然「大幅加速」，但比账本 champion 并不更快 ——
+    这正是题面门槛 bug 的另一种活法。原 `_self_compare_problem` 允许
+    `--base-impl` 显式指定，于是被用来绕开「自己跟自己比」。
+    现在：tag == champion 且候选 purpose != calibration → 拒绝；
+    确需认证（复测冠军）时把候选 purpose 设 calibration，或 `--force`。
+    """
+    if not champion:
+        return ""
+    same = [str(t) for t in (tags or ()) if str(t) == str(champion)]
+    if not same:
+        return ""
+    purposes = {str((declared.get(t) or {}).get("purpose") or "")
+                for t in same}
+    if "calibration" in purposes or force:
+        return ""
+    return ("候选 %s 是当前**冠军**（champion=%s）—— 重测冠军（即使换弱 base）"
+            "不产生新结论，只会把「相对弱基线」误当收益。要做就实现新候选/HIP；"
+            "确需认证复测请把候选 purpose 设为 calibration（或 --force）。"
+            % ("、".join(same), champion))
+
+
 def _self_compare_problem(tags, base, explicit_base=None) -> str:
     """候选 == 当前 base（且没显式指定对照）时的问题文案；空 = 没问题。
 
@@ -4824,6 +4851,14 @@ def cmd_run(a):
     if _selfcmp:
         print(_c("拒绝跑：" + _selfcmp, WARN))
         return 2
+    # ★ champion 重测守卫（换弱 base 也不行）
+    _promoted = _read_promoted_base(card) or {}
+    _champ_tag = str(_promoted.get("base") or "")
+    _champ_prob = _champion_remeasure_problem(
+        a.tags, declared, _champ_tag, force=bool(getattr(a, "force", False)))
+    if _champ_prob:
+        print(_c("拒绝跑：" + _champ_prob, WARN))
+        return 2
     _calib = bool(a.tags) and all(
         (declared.get(t) or {}).get("purpose") == "calibration" for t in a.tags)
     _check_base_role(card, d, calibration=_calib)
@@ -5430,7 +5465,13 @@ def cmd_run(a):
     except Exception as _be:                             # noqa: BLE001
         print("[direction] 回写失败（不影响本轮）：%s" % _be, file=sys.stderr)
     print("\n合计判定：%s" % (worst or "CALIBRATION_ONLY（只有校准记录，没有可声称的收益）"))
-    promote_base(card, _best_tag, _best_ms, _recs_by_tag.get(_best_tag) or {},
+    # `_recs_by_tag` 的值是**列表**（同一变体可能有多条）；`promote_base`
+    # 要的是单条记录 ⇒ 取最后一条。直接传列表会让 `claim_gate` 报
+    # `'list' object has no attribute 'get'`（实测 hip-glm-as-ablation）。
+    _best_recs = _recs_by_tag.get(_best_tag) or []
+    _best_rec = (_best_recs[-1] if isinstance(_best_recs, list) and _best_recs
+                 else (_best_recs if isinstance(_best_recs, dict) else {}))
+    promote_base(card, _best_tag, _best_ms, _best_rec,
                  to_card=bool(getattr(a, "promote_to_card", False)),
                  allow_worse=bool(getattr(a, "allow_promote_worse", False)))
     # ---- 报告（--report）：用最后一条记录 + 地板 + 下一步填成题面六问 ----

@@ -30,9 +30,10 @@ def _load():
 A = _load()
 
 
-def _write_transcript(tmp_path, events):
-    """events: [(type, payload)] -> Claude transcript jsonl。"""
-    p = tmp_path / "t.jsonl"
+def _write_transcript(tmp_path, events, cwd=None):
+    """events: [(type, payload)] -> Claude transcript jsonl（可选指定目录）。"""
+    p = (cwd or tmp_path) / "t.jsonl"
+    p.parent.mkdir(parents=True, exist_ok=True)
     lines = []
     for typ, payload in events:
         if typ == "use":
@@ -74,3 +75,20 @@ def test_read_heavy_and_idle(tmp_path):
     assert "B-read-heavy" in codes or "J-idle" in codes, r["defects"]
     md = A.render_md(r)
     assert "缺陷" in md and "工具调用" in md
+
+
+def test_remeasure_champion_rule(tmp_path):
+    """规则 L：run 指向当前 champion → 标记（换弱 base 重测不算结论）。"""
+    cwd = tmp_path / "attempt"
+    card = cwd / "skill/Plugins/ops/skills/op-moe-layer-l1/baselines"
+    card.mkdir(parents=True)
+    (card / "base.json").write_text('{"base": "impl-kpack"}', encoding="utf-8")
+    ld = cwd / "skill/.artifacts/C/x/runs/loop"
+    ld.mkdir(parents=True)
+    (ld / "x.jsonl").write_text("", encoding="utf-8")
+    events = [("use", ("Bash", {"command":
+              "python3 loop.py -C . run impl-kpack --base-impl impl-a"}))]
+    _write_transcript(tmp_path, events)          # transcript 在根目录
+    r = A.analyze(str(tmp_path))                  # attempt 是子目录（skill/）
+    codes = {d["code"] for d in r["defects"]}
+    assert "L-remeasure-champion" in codes, r["defects"]

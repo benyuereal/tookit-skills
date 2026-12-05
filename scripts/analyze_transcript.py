@@ -90,6 +90,14 @@ def _transcript_files(src: Path):
 def _attempt_dir(src: Path):
     if src.is_dir() and (src / "skill").is_dir():
         return src
+    # src 是包含 transcript 的目录时，从子目录里找 attempt（skill/ 布局）
+    if src.is_dir():
+        for child in sorted(src.iterdir()):
+            try:
+                if child.is_dir() and (child / "skill").is_dir():
+                    return child
+            except OSError:
+                continue
     att = _attempt_from_path(src)
     base = Path("/workspace/claude-session/runs/arm-C/moe-layer-l1-opt")
     cand = base / att
@@ -214,6 +222,21 @@ def analyze(src: str) -> dict:
         add("I-no-code", "有实测记录但本轮**没有改任何代码**（只重测）")
     if out["writes"] == 0 and recs == 0:
         add("J-idle", "无代码改动且无账本记录（空转）")
+    # 规则 L：重测 champion（用弱 base 也不行）
+    champ_tag = None
+    if att_dir:
+        try:
+            champ_tag = json.loads(
+                (att_dir / "skill/Plugins/ops/skills/op-moe-layer-l1"
+                 "/baselines/base.json").read_text()).get("base")
+        except (OSError, ValueError):
+            champ_tag = None
+    if champ_tag:
+        wr = [c for c in runs if re.search(r"run\s+%s(\s|$)" % re.escape(str(champ_tag)), c)]
+        if wr:
+            add("L-remeasure-champion",
+                "有 %d 条 run 指向当前 champion `%s`（换弱 base 重测不产生新结论）"
+                % (len(wr), champ_tag))
     rejected = out["error_hits"].get("拒绝跑", 0)
     if rejected >= 3 and recs == 0:
         add("K-gate-friction", "被门拒绝 %d 次且无记录：候选纪律字段/语言门反复不通过"
