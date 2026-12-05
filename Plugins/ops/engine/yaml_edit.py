@@ -291,8 +291,14 @@ def adopted_text(text, tag):
         seg = seg.rstrip("\n") + "\n%sadopted_on: %s\n" % (pad, time.strftime("%Y-%m-%d"))
         return text[:blk[0]] + seg + text[blk[1]:]
     m = re.search(r"^candidates:[ \t]*$\n?", text, re.M)
-    entry = ("  - id: %s\n    status: adopted\n    adopted_on: %s\n"
-             % (scalar(tag), time.strftime("%Y-%m-%d")))
+    # 缩进按该段现有条目的实际写法推 —— 写死两格在顶格卡上会生成坏 YAML
+    # （flash-mla / silu-mul 的 candidates 是顶格 `- id:`）。
+    # 这是「缩进 bug 族」的最后一处：`_to_refuted` / `_to_stalled` / `_add_direction`
+    # / `adopted_text` 的改写分支都已按实际缩进推，只剩这里的新建分支漏了。
+    _ai = section_item_indent(text, "candidates")
+    entry = ("%s- id: %s\n%sstatus: adopted\n%sadopted_on: %s\n"
+             % (" " * _ai, scalar(tag), " " * (_ai + 2), " " * (_ai + 2),
+                time.strftime("%Y-%m-%d")))
     if not m:
         return text.rstrip("\n") + "\ncandidates:\n" + entry
     return text[:m.end()] + entry + text[m.end():]

@@ -6063,8 +6063,10 @@ def cmd_probe(a):
     # （2026-12-05 实测 flash-mla：每次都说"用 --iters 50 重跑"，但 run 根本没有
     #  --iters 这个参数 —— 提示与接口自相矛盾）。
     _cal = raw.get("caliber") or {}
-    iters = int(_cal.get("iters_per_round")
-                or _cal.get("iters")
+    # 与 `deliverable.py` / 本文件 cmd_run 的取值顺序**保持一致**：
+    # `iters` 优先，再 `iters_per_round`。原先这里反着写，同一条记录两处
+    # 能算出不同的 iters（交付物与账本不一致的隐患）。
+    iters = int(_cal.get("iters") or _cal.get("iters_per_round")
                 or _cal.get("rounds") or a.rounds or 3)
     measure_mode = (raw.get("measure_mode")
                     or ("event_isolated" if "event_isolated" in bench_args
