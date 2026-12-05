@@ -2329,8 +2329,23 @@ def _should_downgrade(decision, base_meta, cand_ms) -> bool:
         return False
     known = (base_meta or {}).get("base_known_best") or {}
     kms = known.get("ms")
+    # ── P1（2026-12-05）：例外口子收紧 ──
+    #
+    # 原实现是「`kms is not None and cand_ms < kms` ⇒ 不降级」，也就是
+    # **knowledge 缺该 shape 的 known best 时 kms=None，例外不成立 → 降级**。
+    # 这个语义本来是对的，但审计实测 66 条 ACCEPTED 里 27 条（41%）
+    # `base_is_best=False`，说明降级在大面积失效。
+    #
+    # 收紧两点：
+    #   ① 例外必须**同时**满足「known 存在」且「cand 真的打赢 known」——
+    #      任何一项不成立都降级，绝不因为「比 base 快」就放行；
+    #   ② known 缺失（kms is None）时**显式**降级并留痕，不再靠隐式 fallthrough，
+    #      让 why 里能看出「是因为没有参照才降级」，而不是「看起来像打赢」。
+    if kms is None:
+        # 没有可比的最强参照 ⇒ 无法证明「打赢当前最强」⇒ 必须降级。
+        return True
     try:
-        if kms is not None and cand_ms is not None and float(cand_ms) < float(kms):
+        if cand_ms is not None and float(cand_ms) < float(kms):
             return False
     except (TypeError, ValueError):
         pass
@@ -5342,6 +5357,29 @@ def cmd_run(a):
             _as = (_as.get("_name") or _as.get("shape")) if isinstance(_as, dict) else _as
             _run_shape = str(_rs or _as or "")
             _base_meta = _base_record_fields(_base_res, _run_shape)
+            # ── P0（2026-12-05）：脏分母硬阻断 ──
+            #
+            # 背景：`_base_health()` 早就算出「本次重测分母比历史最好慢 >3%」并写进
+            # 账本，但**全仓没有任何一处读它做阻断**（审计实测：174 条账本里 4 条
+            # `base_health.ok=False` 仍判 ACCEPTED，分母偏离 5%~207%）。
+            # 后果是 Δ 里混着分母漂移：「-5.7% 加速」实际是分母慢了 5% 造成的。
+            #
+            # 铁律：分母不可信 ⇒ 本轮**不产出任何可声称的结论**。判定强制
+            # INCONCLUSIVE（比 REJECTED 弱——方向没被证伪，只是这一轮测不准），
+            # 且 why 里带明偏离量，让 agent 知道该重测而不是换方向。
+            #
+            # 刻意放在**降级之前**：降级只在「已判 ACCEPTED」时有意义；脏分母下
+            # 连 ACCEPTED 都不该出现。校准轮（_cal）不受影响——它本来就不声称收益。
+            _bh = _base_health(card, _run_shape, run["base_ms"])
+            if not _cal and (_bh or {}).get("ok") is False:
+                _dec0 = decision
+                decision = "INCONCLUSIVE"
+                why = ("脏分母熔断：本次 base %.5f ms 比历史最好 %s ms 慢 %s%% —— "
+                       "Δ=%.1f%% 不可信，本轮不出结论（原判定 %s）。"
+                       "请重测 base（窗口空闲时重跑），不要据此换方向。"
+                       % (run["base_ms"], _bh.get("history_ms"),
+                          _bh.get("deviation_pct"), v.get("delta_pct") or 0.0, _dec0))
+                print(_c("  [脏分母熔断] %s：%s" % (v["tag"], _bh.get("reason")), WARN))
             _dec0 = decision
             if not _cal and _should_downgrade(_dec0, _base_meta, v.get("ms")):
                 _known = _base_meta["base_known_best"]
