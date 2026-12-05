@@ -4446,9 +4446,9 @@ def _remeasure_actions(card, recs) -> list:
             continue
         iters = r.get("iters")
         try:
-            rounds = int(iters) * 2 if iters else None
+            rounds = int(iters) * 2 if iters else 100
         except (TypeError, ValueError):
-            rounds = None
+            rounds = 100
         out.append({"kind": "remeasure", "tag": tag, "rounds": rounds,
                     "why": ("实测 Δ%+.2f%%（|Δ|≥1%%）但判 INCONCLUSIVE："
                             "噪声内可疑收益，必须加采样重测后再下结论"
@@ -4522,12 +4522,25 @@ def _attach_required_actions(card, plan: dict) -> dict:
         _ach = ev.get("achieved_tf")
         if (isinstance(_ceil, (int, float)) and isinstance(_ach, (int, float))
                 and _ceil > 0 and _ach >= 0.95 * _ceil):
+            # PMC 当前实测：roofline.ceiling.upgrade_path 是 derive 时写死的文本，
+            # 可能落后于后来的 PMC 复测（2026-12-05：residency_by_vgpr 1→4），
+            # 所以把当前 PMC 值附在方向里，避免 agent 照 stale 文本做。
+            _pmc = ev.get("pmc") or {}
+            _pmc_txt = ""
+            if _pmc.get("residency_by_vgpr") is not None:
+                _pmc_txt = ("（PMC 当前实测：arch_vgpr=%s、residency_by_vgpr=%s、"
+                            "likely_limiter=%s —— 以 PMC 为准；roofline 文本可能 stale）"
+                            % (_pmc.get("arch_vgpr"), _pmc.get("residency_by_vgpr"),
+                               _pmc.get("likely_limiter") or "?"))
             acts.append({
                 "kind": "structure",
                 "why": ("当前实现已达**当前结构上限**（achieved %.1f / ceiling %.1f TF）。"
-                        "再调参与换参数档位无效 —— 要再升必须**换结构**：%s"
-                        % (_ach, _ceil, ev.get("upgrade_path") or "抬 grid/驻留（提高 CTA/CU），或换实现语言")),
+                        "再调参与换参数档位无效 —— 要再升必须**换结构**：%s%s"
+                        % (_ach, _ceil,
+                           ev.get("upgrade_path") or "抬 grid/驻留（提高 CTA/CU 驻留），或换实现语言",
+                           _pmc_txt)),
                 "upgrade_path": str(ev.get("upgrade_path") or ""),
+                "pmc": _pmc,
             })
         try:
             _recs = read_records(Path(str(card)))

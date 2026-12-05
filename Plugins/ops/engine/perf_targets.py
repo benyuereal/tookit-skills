@@ -115,6 +115,92 @@ def _read_yaml(p) -> dict:
     return d if isinstance(d, dict) else {}
 
 
+def _leb_bw_from_ledger(card: Path, roof: dict) -> tuple:
+    """从账本最新**可 claim** 记录算实测带宽。返回 `(bw_gbs|None, source)`。
+
+    为什么要这一步：`derive.py` 是静态模型，它写的 `achieved_gbs` 等于
+    `bytes_total / predicted_us` —— 拿它当达成率的分子是循环论证
+    （分子的分母都是模型自己猜的）。真正的实测在 `runs/loop/*.jsonl`
+    的 `cand_ms` 里。
+
+    口径**只认 event_isolated / event_batched / end_to_end**（与
+    `scripts/measure_mode.py::claimable` 同源），back-to-back 不算 ——
+    那口径的 kernel 会重叠，比值系统性偏乐观。
+
+    字节数取 roofline 的 `bytes_denominator_mb`（模型算的**分母**，
+    同一形状同一个数，与谁跑得快无关，所以不构成循环论证）。
+    """
+    # 字节分母：顶层 `bytes_denominator_mb` 优先；老 roofline 只把
+    # `bytes_total`（单位 B）放在 `result` 里 —— 两种都认。
+    mb = _f(roof.get("bytes_denominator_mb"))
+    if not mb:
+        _bt = _f((roof.get("result") or {}).get("bytes_total"))
+        if _bt:
+            mb = _bt / 1e6
+    if not mb:
+        _bt = _f(roof.get("bytes"))          # reduce-lastdim 等模型用裸名
+        if _bt:
+            mb = _bt / 1e6
+    if not mb:
+        _kv = _f((roof.get("result") or {}).get("kv_mb"))   # sparse-mla 用 kv_mb
+        if _kv:
+            mb = _kv
+    if not mb:
+        return None, ""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import measure_mode as _mm                     # 口径判定唯一真源
+    except Exception:                                  # noqa: BLE001
+        _mm = None
+    # 账本路径：优先 .artifacts（当前布局），退回卡内 runs/loop（旧布局）
+    cands = []
+    try:
+        import loop as _loop                           # 复用 db_dir 的单点定义
+        cands.append(Path(str(_loop.db_dir(card))))
+    except Exception:                                  # noqa: BLE001
+        pass
+    cands.append(card / "runs" / "loop")
+    best = None
+    for d in cands:
+        if not d.is_dir():
+            continue
+        for f in sorted(d.glob("*.jsonl")):
+            try:
+                for line in f.read_text(encoding="utf-8", errors="replace").splitlines():
+                    line = line.strip()
+                    if not line:
+                        continue
+                    try:
+                        r = json.loads(line)
+                    except ValueError:
+                        continue
+                    if not isinstance(r, dict) or r.get("cand_ms") is None:
+                        continue
+                    if not r.get("acc_ok") or not r.get("significant"):
+                        continue                    # 没验过精度的数不能当实测
+                    if _mm is not None and not _mm.claimable(
+                            str(r.get("measure_mode") or "")):
+                        continue
+                    ms = float(r["cand_ms"])
+                    if ms > 0 and (best is None or ms < best):
+                        best = ms
+            except OSError:
+                continue
+        if best is not None:
+            break
+    if best is None:
+        # 账本没有可 claim 记录时，退到 roofline 自己记的**实测墙钟**
+        # （`t_actual_us`，由 pmc_tools / derive --actual 写入，是量出来的不是算的）。
+        _ta = _f(roof.get("t_actual_us"))
+        if _ta and _ta > 0:
+            return (float(mb) / (float(_ta) / 1000.0)), \
+                   "roofline.t_actual_us（PB 实测墙钟）"
+        return None, ""
+    # bytes_denominator_mb 是 MB；GB/s = MB / ms × 1e-3 的倒数关系：
+    #   ms → s: /1000；MB → GB: /1000 ⇒ GB/s = mb / ms
+    return (float(mb) / float(best)), "账本实测（bytes_denominator_mb / cand_ms）"
+
+
 #: 硬件卡目录（per-host 数据，**不入库**；由 `op-roofline/tools/hw_card.py` 生成）。
 HW_DIR = (Path(__file__).resolve().parents[1] / "skills" / "op-roofline"
           / "hardware")
@@ -195,7 +281,7 @@ def _pick_shape(shapes: dict, roof: dict) -> tuple:
 # ══════════════════════════════════════════════════════════════════
 # 每个目标的 actual
 # ══════════════════════════════════════════════════════════════════
-def _bw_actual(roof: dict, contract: dict, om) -> tuple:
+def _bw_actual(roof: dict, contract: dict, om, card=None) -> tuple:
     """`(actual, source, is_lower_bound, missing)`。
 
     取数优先级（越靠前越硬）：
@@ -221,6 +307,15 @@ def _bw_actual(roof: dict, contract: dict, om) -> tuple:
     bw = _f(roof.get("bw_gbs"))
     if bw is None:
         bw = _f(roof.get("achieved_bw_gbs"))
+    # ★ 2026-12-05：roofline 没写实测时，**从账本最新可 claim 记录算**。
+    # 原因：derive.py 是**静态模型**，它的 achieved_gbs 是预测值
+    # （bytes/predicted_us），拿它当分子是循环论证。真正的实测在
+    # runs/loop/*.jsonl 的 cand_ms 里，而此前没人去取 ⇒ 四张卡的
+    # perf gate 全部 status=unknown ⇒ 一律放行收工
+    # （实测 op-silu-mul 只到 R2W1 的 52.6% 就被判"可以收工"）。
+    _src_bw = ""
+    if bw is None and card is not None:
+        bw, _src_bw = _leb_bw_from_ledger(Path(str(card)), roof)
     floor = contract.get("floor") if isinstance(contract, dict) else {}
     floor = floor if isinstance(floor, dict) else {}
     peak = _f(floor.get("peak"))
@@ -230,8 +325,8 @@ def _bw_actual(roof: dict, contract: dict, om) -> tuple:
             return (None, "", False,
                     "contract.floor.peak 单位不是 GB/s（%r）" % floor.get("unit"))
         return (bw / peak,
-                "roofline.bw_gbs/contract.floor.peak（%s）" % (floor.get("peak_source")
-                                                              or "contract"),
+                (_src_bw or "roofline.bw_gbs") + "/contract.floor.peak（%s）"
+                % (floor.get("peak_source") or "contract"),
                 False, "")
 
     ge = roof.get("gap_evidence") or {}
@@ -316,7 +411,7 @@ def evaluate(card) -> dict:
     # ---- 逐项 actual ----------------------------------------------
     metrics = []
 
-    bw_actual, bw_src, bw_lb, bw_miss = _bw_actual(roof, contract, om)
+    bw_actual, bw_src, bw_lb, bw_miss = _bw_actual(roof, contract, om, card=card)
     metrics.append(_metric(
         "bw_util", bw_actual, bw_target, "ge",
         source=bw_src, blocks=(bw_actual is not None and not bw_lb),
@@ -429,6 +524,12 @@ def evaluate(card) -> dict:
         "upgrade_path": upgrade, "ceiling_note": cnote,
         "ceiling": {"hit": bool(hit), "why": why},
         "hardware": hardware_context(),
+        "pmc": {
+            "arch_vgpr": ((roof.get("pmc_crosscheck") or {}).get("arch_vgpr_pmc")),
+            "residency_by_vgpr": ((roof.get("pmc_crosscheck") or {}).get("residency_by_vgpr")),
+            "residency_by_lds": ((roof.get("pmc_crosscheck") or {}).get("residency_by_lds")),
+            "likely_limiter": ((roof.get("pmc_crosscheck") or {}).get("likely_limiter")),
+        },
         "verdict": verdict,
         "unknown": unknown,
         "note": _note(verdict, metrics, unknown),
