@@ -201,6 +201,80 @@ def _resolve_card(cmd, cwd):
     return None
 
 
+def _candidate_segment(card, tag):
+    """按 `- id: <tag>` / `variant: <tag>` 取候选段文本（无 yaml 依赖，hook 毫秒级）。"""
+    p = pathlib.Path(card) / "candidates.yaml"
+    try:
+        text = p.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    lines = text.splitlines()
+    start = None
+    for i, ln in enumerate(lines):
+        st = ln.strip()
+        if st in ("- id: %s" % tag, "variant: %s" % tag,
+                  "- id: \"%s\"" % tag, "variant: \"%s\"" % tag) or \
+                st.startswith("- id: %s" % tag) or st.startswith("variant: %s" % tag):
+            start = i
+            break
+    if start is None:
+        return ""
+    seg = [lines[start]]
+    for ln in lines[start + 1:]:
+        if ln.strip().startswith("- id:"):
+            break
+        seg.append(ln)
+    return "\n".join(seg)
+
+
+def run_target_problems(cmd, cwd):
+    """PreToolUse 预检 `loop.py … run <tag>`：**跑之前**拦掉注定被拒/无意义的动作。
+
+    真臂 attempt-41/42 实测：引擎的语言门/champion 守卫生效了，但 agent
+    反复构造 `run impl-kpack`/`run impl-wide` → 被拒 9 次、0 记录、20 分钟空转。
+    把判定前移到 PreToolUse：直接告诉它「只允许 run impl-hip-native」。
+    """
+    tag = _loop_run_tag(cmd)
+    if not tag:
+        return []
+    card = _resolve_card(cmd, cwd)
+    if card is None:
+        return []
+    probs = []
+    # ① 卡声明了强制语言（force_language: hip）→ 只允许 hip 载体
+    force = None
+    try:
+        txt = (pathlib.Path(card) / "candidates.yaml").read_text(
+            encoding="utf-8", errors="replace")
+        m = re.search(r"^\s*force_language:\s*([A-Za-z0-9_\-]+)", txt, re.M)
+        if m:
+            force = m.group(1).strip().lower()
+    except OSError:
+        force = None
+    declared = _candidate_segment(card, tag).lower()
+    lang = "hip" if "language: hip" in declared else ""
+    if force == "hip" and tag != "impl-hip-native" and lang != "hip":
+        probs.append(
+            "强制 HIP 通道未完成：`run %s` 会被语言门拒（卡声明 force_language=hip）。"
+            "本轮只允许 `run impl-hip-native` —— 先按 brief 的 fast lane 实现 "
+            "kernels/moe_ops.cpp（derive→gen→build），或把候选声明 language: hip 并交付真 HIP 实现"
+            % tag)
+    # ② champion 重测（换弱 base 也不行）
+    champion = None
+    try:
+        champion = json.loads(
+            (pathlib.Path(card) / "baselines" / "base.json").read_text(
+                encoding="utf-8")).get("base")
+    except (OSError, ValueError):
+        champion = None
+    if champion and str(tag) == str(champion) and "purpose: calibration" not in declared:
+        probs.append(
+            "重测 champion `%s` 不产生新结论（换弱 base 也不行）—— "
+            "要么实现新候选/HIP，要么把候选 purpose 设为 calibration 做认证复测"
+            % champion)
+    return probs
+
+
 def _candidate_direction(card, tag):
     """读 candidates.yaml，返回该 tag 的 direction（找不到返回 None）。
 

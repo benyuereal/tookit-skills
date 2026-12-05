@@ -63,6 +63,8 @@ HELP = {
          "（target / evidence[] / approved_by），evidence 要能回到现场",
     "G": "测量只能走引擎 → python3 -I <plugin>/engine/loop.py -C <卡> run <tag>；"
          "只想量个临时数就用 loop.py 的 probe 子命令，别手搓 bench",
+    "N": "run 目标预检不过 → 按消息里的指定目标跑（强制 HIP 时只允许 impl-hip-native；"
+         "champion 不要重测，除非 purpose: calibration）",
     "H": "先做 roofline 分析再跑优化实验 → python3 -I <plugin>/skills/op-roofline/derive.py "
          "<模型> -C <卡> --shape <形状>，它会写出 roofline.json（binding + layer）；"
          "layer 必须是 implementation/interface_split/necessary_work/compute/memory/latency/mixed 之一。"
@@ -695,6 +697,13 @@ class Gate:
             probs += self.check_contracts(card_list)
             ip, seen, notes = self.check_identity(card_list)
             probs += ip
+            # ★ 预检 run 目标：强制 HIP / champion 重测（attempt-41/42 的 9 次空转）
+            try:
+                _rt = self._mod("opgate_checks").run_target_problems(
+                    cmd, payload.get("cwd"))
+                probs += [("N", m) for m in _rt]
+            except Exception:                            # noqa: BLE001
+                pass                                  # 预检坏了不锁死 agent
         else:  # git_commit
             probs += self.check_contracts(card_list)
             ip, seen, notes = self.check_identity(card_list)
