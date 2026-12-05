@@ -182,3 +182,60 @@ class TestNoOverwrite(unittest.TestCase):
             "last_verdict"]["comparison"]
         self.assertEqual(comp["baseline_impl"], "curated_impl")
         self.assertEqual(comp["ratio"], 0.894)
+
+
+# ── E27 写入口：forbidden 基线 / 访存口径（2026-12-05 silu-mul 实测）──
+def test_forbidden_torch_baseline_refused():
+    """role=competitor 的 torch-* 基线也要拒（打赢未优化参考没有工程意义）。"""
+    import tempfile
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        card = _card(tmp, [{"name": "torch-native", "role": "competitor"}],
+                     bench_args=["--base", "torch-native"])
+        adir = _atlas(tmp)
+        ok, why = TestAtlasComparison.m.sync_atlas_comparison(
+            card, dict(REC), atlas_dir=adir)
+        assert not ok, why
+        assert "forbidden" in why.lower() or "E27" in why, why
+        doc = yaml.safe_load((adir / "demo.yaml").read_text(encoding="utf-8"))
+        assert "comparison" not in (doc.get("last_verdict") or {}), doc
+    finally:
+        __import__("shutil").rmtree(tmp, ignore_errors=True)
+
+
+def test_comparison_includes_inputs_outputs():
+    """写 comparison 时必须带访存口径 inputs/outputs（E27）。"""
+    import tempfile
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        card = _card(tmp, [{"name": "lightop-x", "role": "competitor"}])
+        adir = _atlas(tmp)
+        ok, why = TestAtlasComparison.m.sync_atlas_comparison(
+            card, dict(REC), atlas_dir=adir)
+        assert ok, why
+        lv = (yaml.safe_load((adir / "demo.yaml").read_text(encoding="utf-8"))
+              .get("last_verdict") or {})
+        assert lv.get("inputs") == ["x (M,H)"], lv
+        assert lv.get("outputs") == ["y (M,H)"], lv
+        assert lv.get("comparison", {}).get("baseline") == "lightop-x", lv
+    finally:
+        __import__("shutil").rmtree(tmp, ignore_errors=True)
+
+
+def test_comparison_refused_without_semantics():
+    """卡没有 semantics（跨实现比较没访存口径）→ fail-closed 不写。"""
+    import tempfile
+    tmp = Path(tempfile.mkdtemp())
+    try:
+        card = _card(tmp, [{"name": "lightop-x", "role": "competitor"}])
+        adir = tmp / "atlas"
+        adir.mkdir()
+        (adir / "demo.yaml").write_text(
+            yaml.safe_dump({"id": "demo", "last_verdict": {"verdict": "adopt"}}),
+            encoding="utf-8")
+        ok, why = TestAtlasComparison.m.sync_atlas_comparison(
+            card, dict(REC), atlas_dir=adir)
+        assert not ok, why
+        assert "semantics" in why, why
+    finally:
+        __import__("shutil").rmtree(tmp, ignore_errors=True)
