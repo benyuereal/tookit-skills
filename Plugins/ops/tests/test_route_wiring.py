@@ -206,10 +206,15 @@ def test_mixed_bound_prefers_routed_level(tmp_path):
 
     tag = str(det.get("tag") or "")
     assert tag, det
-    cand = esc._cand_of(esc._load_candidates(card), tag)
-    assert esc.level_of(cand) == route["level"], (
-        "首选候选 %r 的层 %r != 路由层 %r"
-        % (tag, esc.level_of(cand), route["level"]))
+    if det.get("fast_lane"):
+        # 强制 HIP 快速公路：策略要求先交付 HIP 载体（impl-hip-native），
+        # 它不受当前路由层约束 —— 这是手段约束，不是层调度。
+        assert tag == "impl-hip-native", det
+    else:
+        cand = esc._cand_of(esc._load_candidates(card), tag)
+        assert esc.level_of(cand) == route["level"], (
+            "首选候选 %r 的层 %r != 路由层 %r"
+            % (tag, esc.level_of(cand), route["level"]))
 
 
 # =====================================================================

@@ -161,15 +161,27 @@ def test_required_level_empty_when_all_exhausted(tmp_path):
 
 # ------------------------------------------------------------------ 强制门
 
-def test_gate_refuses_lower_level_after_escalation(tmp_path):
+def test_p0_swap_is_exempt_from_level_gate(tmp_path):
+    """P0 换库（换实现栈）不受 P 层晋升门约束（业主：也接受其它路线）。"""
     cands = [_cand("p0-a", "P0", direction="swap-library", library="x",
                    coverage={"binding_hit": True}),
              _cand("p2-b", "P2")]
-    recs = [_rec("P0", "REJECTED_NO_GAIN", tag="p0-a"), _rec("P0", "REJECTED_NO_GAIN", tag="p0-a")]
+    recs = [_rec("P0", "REJECTED_NO_GAIN", tag="p0-a"),
+            _rec("P0", "REJECTED_NO_GAIN", tag="p0-a")]
     card = _card(tmp_path, cands, recs=recs)
-    probs = esc.gate_problems(card, "p0-a")
-    assert probs and "晋升" in probs[0], probs
+    assert esc.gate_problems(card, "p0-a") == [], "P0 换库应豁免 P 轴"
     assert esc.gate_problems(card, "p2-b") == [], "P2 ≥ 最低可做层，放行"
+
+
+def test_gate_refuses_lower_level_after_escalation(tmp_path):
+    """非 P0 换库的候选，低于最低可做层仍要被拒。"""
+    cands = [_cand("p1-a", "P1", direction="residency"),
+             _cand("p3-b", "P3")]
+    recs = [_rec("P1", "REJECTED_NO_GAIN", tag="p1-a"),
+            _rec("P1", "REJECTED_NO_GAIN", tag="p1-a")]
+    card = _card(tmp_path, cands, recs=recs)
+    probs = esc.gate_problems(card, "p1-a")
+    assert probs and any("晋升" in p or "P 轴" in p for p in probs), probs
 
 
 def test_gate_refuses_wrong_language(tmp_path):

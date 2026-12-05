@@ -882,11 +882,6 @@ def _below_route(cand, req: str) -> bool:
     """
     if not req or req not in LEVEL_ORDER:
         return False
-    # P0 换库是换实现栈，不按层阶梯走（与 run 的 gate_problems 同判据）
-    if (str(cand.get("level") or "").upper() == "P0"
-            and (str(cand.get("direction") or "") == "swap-library"
-                 or str(cand.get("library") or "").strip())):
-        return False
     lv = _level_of(cand)
     return bool(lv) and LEVEL_ORDER.index(lv) < LEVEL_ORDER.index(req)
 
@@ -2264,6 +2259,42 @@ def _candidate_of(cands, tag):
     return None
 
 
+def _methods_trace_hint(card, methods) -> str:
+    """给 ablate 的 implement 提示：方法名在源码里找不到痕迹时提一句。
+
+    **只是提示，不改变动作**。词形匹配不可靠 —— 实测 op-silu-mul 的
+    `fusion.single_pass` 是真的（消融测出贡献 58.4%），但 `fusion`/`single`/
+    `pass` 这几个词在源码里一个也搜不到。所以它只能提醒 agent
+    「先核对 methods 是不是模板占位」，不能据此判死。
+    """
+    import re as _re
+    card = Path(str(card))
+    try:
+        blob = "\n".join(
+            p.read_text(encoding="utf-8", errors="replace")
+            for pat in ("*.py", "kernels/*", "dev/*", "baselines/*")
+            for p in card.glob(pat) if p.is_file()
+        ).lower()
+    except OSError:
+        return ""
+    if not blob:
+        return ""
+    miss = []
+    for m in methods or []:
+        mid = str((m or {}).get("id") or "").strip()
+        if not mid:
+            continue
+        words = [w for w in _re.split(r"[._\-]+", mid.lower()) if len(w) >= 4]
+        if words and not all(w in blob for w in words):
+            miss.append(mid)
+    if not miss:
+        return ""
+    return ("⚠ 注意：%s 在卡内源码里找不到词形痕迹 —— 若它们其实是模板占位"
+            "（不是冠军的真实改动），就造不出「删掉它」的消融件；"
+            "先核对 `methods:` 段再动手。"
+            % "、".join("`%s`" % x for x in miss))
+
+
 def ablate_state(card, tag) -> dict:
     """ablate 的下游：`<卡>/runs/ablate/*.jsonl` 里有没有**该冠军**的归因记录。"""
     recs = _jsonl_records(card, "ablate")
@@ -2809,8 +2840,27 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
 
     # 卡里（待做 + 拟做）**低于路由层**的候选：`run` 的强制晋升门一定拒。
     # 记下来给两处用：① todo/runnable 过滤；② ④' 路由层断粮时的明确出口。
+    # ★ 策略感知的「低于路由层」判定：只有 vendor/port 策略（baseline 是库/CUDA）
+    #   才允许 P0 换库候选绕过层门；hip-rewrite / native-tune 仍按层纪律。
+    _allow_p0_below = False
+    try:
+        import importlib.util as _ilu_b
+        _sp = _ilu_b.spec_from_file_location(
+            "_ns_strategy_b", str(Path(__file__).resolve().parent / "strategy.py"))
+        _stb = _ilu_b.module_from_spec(_sp)
+        _sp.loader.exec_module(_stb)
+        _strat_b = str((_stb.detect(card) or {}).get("strategy") or "")
+        _allow_p0_below = _strat_b in ("vendor-tune", "port-then-optimize")
+    except Exception:                                    # noqa: BLE001
+        _allow_p0_below = False
+
+    def _below2(cand, req):
+        if _allow_p0_below and _is_p0_swap_cand(cand):
+            return False
+        return _below_route(cand, req)
+
     _routed_low = [c for c in (pending + proposed)
-                   if _below_route(c, _gate_req)]
+                   if _below2(c, _gate_req)]
 
     # 「拦住整条链」的理由容器（mk() 读它并并入 why/detail）。必须在冠军判定
     # **之前**定义：C3 在下面就可能往里写 champ_blocked_by。
@@ -3728,14 +3778,14 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
     #
     # 「全卡只有低层候选」仍要能推进，但**不是**派一条必拒的指令：
     # ④' 的「路由层断粮」分支会明确要求「先造 req 层候选」。
-    _todo_low = [x for x in todo if _below_route(x, _gate_req)]
+    _todo_low = [x for x in todo if _below2(x, _gate_req)]
     if _todo_low:
         if len(_todo_low) < len(todo):
             print("[route] 跳过低于路由层 %s 的待实现候选：%s（run 的强制门会拒）"
                   % (_gate_req,
                      ", ".join(str(x.get("id")) for x in _todo_low[:MAX_LISTED])),
                   file=sys.stderr)
-        todo = [x for x in todo if not _below_route(x, _gate_req)]
+        todo = [x for x in todo if not _below2(x, _gate_req)]
     _alt = [x for x in todo
             if _is_p0_swap_cand(x)
             or not (_level_of(x) and _route_done(_level_of(x)))]
@@ -3754,7 +3804,7 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
         _elsewhere = [x for x in (pending + proposed)
                       if x not in todo and _level_of(x)
                       and (_is_p0_swap_cand(x) or not _route_done(_level_of(x)))
-                      and not _below_route(x, _gate_req)]
+                      and not _below2(x, _gate_req)]
         if _elsewhere:
             print("[level] 待实现的都在已走完的层；别处有 %d 条更高层候选 → 先跑它们"
                   % len(_elsewhere), file=sys.stderr)
@@ -3770,12 +3820,8 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
         for _x in pending:
             if _x.get("variant") in variants and \
                     str(_x.get("variant")) not in done_variants and \
-                    not _below_route(_x, _gate_req) and \
-                    (_level_rank(_x) < _level_rank(todo[0])
-                     # P0 换库：同层已有可跑的库变体 → 先跑它（换库候选之间
-                     # 实现成本低，跑了才知道；否则永远在实现下一个库）
-                     or (_is_p0_swap_cand(_x)
-                         and _level_rank(_x) <= _level_rank(todo[0]))):
+                    not _below2(_x, _gate_req) and \
+                    _level_rank(_x) < _level_rank(todo[0]):
                 _low.append(_x)
         if _low:
             todo = []        # 让 ⑤ ab_test 先跑更低/路由层
@@ -3864,9 +3910,9 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
     # 前提账照记（stop 判据要用），只是不把它们当成可选动作。
     # 「全卡只有低层可跑候选」不在这里兜底：④' 的「路由层断粮」分支会
     # 明确要求「跑 routed 层 / 造 routed 层候选」，而不是派一条必拒的指令。
-    _runnable_low = [x for x in runnable if _below_route(x, _gate_req)]
+    _runnable_low = [x for x in runnable if _below2(x, _gate_req)]
     if _runnable_low:
-        runnable = [x for x in runnable if not _below_route(x, _gate_req)]
+        runnable = [x for x in runnable if not _below2(x, _gate_req)]
     # 同理：走完的层不再跑（新判据；有替代时才过滤，保证只有该层时仍能推进）
     _ralt = [x for x in runnable
              if _is_p0_swap_cand(x)
@@ -3971,7 +4017,7 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
     _champ_cand = (_candidate_of(cands, str(champ.get("tag") or ""))
                    if champ is not None else None)
     if (_route_active and _routed_low
-            and (champ is None or _below_route(_champ_cand, _gate_req))):
+            and (champ is None or _below2(_champ_cand, _gate_req))):
         _low_levels = sorted({_level_of(x) or "?" for x in _routed_low},
                              key=LEVEL_ORDER.index)
         return mk("implement",
@@ -4161,13 +4207,20 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
                                 and int(ab.get("measurable_n") or 0) == 0)
                 if _ran_no_data:
                     _ms = [str(m.get("id")) for m in methods if isinstance(m, dict)][:3]
+                    # ★ 2026-12-05：**先查这些方法在冠军实现里有没有痕迹**。
+                    # 模板生成的 methods（「合并各段的首尾访存」这类泛化描述）
+                    # 在源码里搜不到 ⇒ 那个改动根本不存在 ⇒ 造不出「删掉它」的
+                    # 消融件。这时候派 implement 是死任务（agent 会去编一个
+                    # 不存在的改动）。改为明说「归因对象不成立」。
+                    _hint = _methods_trace_hint(card, methods)
                     return mk("implement",
                               _head + "，`ablate` 已跑过但**没有任何一项测到**"
                               "（all_missing：账本里没有 `<冠军>-no-<方法>` 的记录）。"
                               "再跑一次 ablate 只会重复同一结论 —— 先造消融件："
                               "把 %s 各实现一个「删掉该改动」的变体并登记进 "
                               "_common.VARIANTS，跑完再 ablate 才有对照数据"
-                              % "、".join("`%s-no-%s`" % (tag, m) for m in _ms),
+                              % "、".join("`%s-no-%s`" % (tag, m) for m in _ms)
+                              + (("\n" + _hint) if _hint else ""),
                               "",
                               upstream=[_rel(cid, "runs/ablate/*.jsonl")],
                               downstream=[_rel(cid, "_common.py")],

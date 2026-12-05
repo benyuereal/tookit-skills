@@ -521,15 +521,15 @@ def check(cwd: str) -> tuple:
             "  loop.py -C <卡> run <tag> --deliver results/bench_std.json --report report.md"
         )
 
-    # ③.5 强制 HIP 门：要求 hip 的轮次必须有真 HIP 产物（骨架不算）
-    hip_why = _hip_gate_reason(card)
-    if hip_why:
-        return BLOCK, hip_why
-
-    # ④ 性能目标门：`short` 不许收工（真臂 attempt-11 实证）
+    # ④ 性能目标门：`short` 不许收工（真臂 attempt-11 实证）—— 先判交付
     perf_why = _perf_gate_reason(card)
     if perf_why:
         return BLOCK, perf_why
+
+    # ④.5 强制 HIP 门（手段约束）：性能已达标也要真有 HIP 产物才放行
+    hip_why = _hip_gate_reason(card)
+    if hip_why:
+        return BLOCK, hip_why
 
     return ALLOW, ""
 

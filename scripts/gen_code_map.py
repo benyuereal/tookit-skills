@@ -31,6 +31,14 @@ GROUPS = [
          "推导/补齐 roofline_inputs.json —— 结构性字段从卡内登记算，"
          "实测类写 null 并给测法；--from-ledger 取账本可 claim 的最小实测"),
         ("Plugins/ops/engine/loop.py", "队列 → 单实验 → 机器判定 → 落盘记账。**六道门都在这里**，也是唯一会跑 bench 的地方"),
+        ("Plugins/ops/engine/strategy.py",
+         "优化策略分情况：baseline 后端（triton/cuda/hip/vendor）+ 性能等级（util）"
+         "→ hip-rewrite / port-then-optimize / native-tune / vendor-tune"),
+        ("Plugins/ops/engine/deliverable.py", "交付物校验（bench_std/口径/引擎指纹）"),
+        ("Plugins/ops/engine/paths.py", "仓库/卡/产物路径解析"),
+        ("Plugins/ops/engine/yaml_edit.py", "YAML 文本级编辑（保注释）"),
+        ("scripts/analyze_transcript.py",
+         "attempt transcript 缺陷分析器（A–J 规则，定时巡检用）"),
         ("scripts/advance.py", "多轮编排：plan → gate → run → judge → record → replan，一轮没人值守也能走完"),
         ("scripts/acceptance_gate.py", "开 C 臂前的「模块化真卡验收闸」：M1 PMC / M2 流水线文档 / M3 ISA / M4 判定链，每模块 1 正 1 反，FAIL 或 SKIP 都不许开 C"),
         ("scripts/explore.py", "没有候选时从通用信号出题（**拟做**，不是待做）。CLI，实现在 engine/propose.py"),

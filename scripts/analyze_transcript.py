@@ -106,10 +106,8 @@ def analyze(src: str) -> dict:
     tool_counts = Counter(e["name"] for _ts, e in uses)
     bash = [(_ts, e["input"]) for _ts, e in uses if e["name"] == "Bash"]
     cmds = [str((inp or {}).get("command") or "") for _ts, inp in bash]
-    file_mods = [(i, ts, inp) for i, (_ts, inp) in enumerate(
-        [(ts, e["input"]) for ts, e in uses
-         if e["name"] in ("Write", "Edit", "NotebookEdit")])]
-    writes = [(ts, inp) for _i, ts, inp in file_mods]
+    writes = [(ts, e["input"]) for ts, e in uses
+              if e["name"] in ("Write", "Edit", "NotebookEdit")]
     engine_cmds = [c for c in cmds if "loop.py" in c]
     runs = [c for c in engine_cmds if re.search(r"\brun\b", c)]
     recs = 0
