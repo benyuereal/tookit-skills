@@ -648,6 +648,45 @@ def _write_path_gate(payload):
                    "最多提示 3 次）" % (raw, correct))
 
 
+def _library_swap_gate(payload):
+    """整层换库守卫：写 kernel 却一个 `__global__` 都没有、只调 rocblas_gemm* —— 拦。
+
+    attempt-46 实测：arm 把整层 MoE 换成 rocBLAS 调用（无自研 kernel），
+    dense-8x 1.118ms（7.1x）、稀疏 gather 0.610ms（2.3x），两版都结构性必输。
+    判据客观：没有 `__global__` ⇒ 没有任何自研 kernel，这是换库不是 HIP 重写。
+    只提示一次（`.claude/ops_libswap_blocks`），避免噪声。
+    """
+    if (payload.get("tool_name") or "") not in ("Write", "Edit", "MultiEdit"):
+        return ALLOW, ""
+    ti = payload.get("tool_input") or {}
+    path = str(ti.get("file_path") or "").replace("\\", "/")
+    if "/kernels/" not in path or not re.search(r"\.(cpp|hip|cu)$", path):
+        return ALLOW, ""
+    body = "\n".join(str(ti.get(k) or "") for k in
+                     ("content", "new_string", "new_str", "edits"))
+    if not body:
+        return ALLOW, ""
+    low = body.lower()
+    if "rocblas_gemm" not in low or "__global__" in low:
+        return ALLOW, ""
+    cwd = str(payload.get("cwd") or "")
+    marker = pathlib.Path(cwd) / ".claude" / "ops_libswap_blocks"
+    try:
+        if marker.is_file() and int(marker.read_text().strip() or "0") >= 1:
+            return ALLOW, ""
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("1", encoding="utf-8")
+    except (OSError, ValueError):
+        return ALLOW, ""
+    return BLOCK, ("这次写的是**整层换库**，不是 HIP kernel：文件里有 rocblas_gemm* "
+                   "却没有任何 `__global__` 实现。\n"
+                   "attempt-46 实测这条路 dense-8x 1.118ms(7.1x)、稀疏 0.610ms(2.3x)，"
+                   "两次都 REJECTED_NO_GAIN —— 157µs 的预算扛不住 gather+D2H+多次 launch。\n"
+                   "正确做法：按 `kernels/GEMM1-HIP-PLAN.md` 只做 gemm1 分段替换，"
+                   "写 `__global__` 双缓冲算子。\n"
+                   "（只提示一次；确需换库请先在 candidates.yaml 声明 P0 并给出预算表。）")
+
+
 def _repeat_run_gate(payload):
     """同一 `loop.py run <tag>` 被重复执行 ≥3 次 → 拦一次（每次 attempt）。
 
@@ -1159,6 +1198,11 @@ def main():
     if _wprc == BLOCK:
         print(_wpwhy, file=sys.stderr)
         _emit_decision(_wpwhy)
+        return BLOCK
+    _lsg, _lsg_why = _library_swap_gate(payload)
+    if _lsg == BLOCK:
+        print(_lsg_why, file=sys.stderr)
+        _emit_decision(_lsg_why)
         return BLOCK
     _rrc, _rwhy = _read_loop_gate(payload)
     if _rrc == BLOCK:
