@@ -2247,6 +2247,25 @@ def _downgrade_decision(decision, is_best):
     return DECISION_VS_TASK_BASELINE
 
 
+def _is_suspect_inconclusive(decision, delta_pct) -> bool:
+    """INCONCLUSIVE 但相对变化 ≥1% → **可疑收益**，必须加采样重测。
+
+    ## 为什么（真臂 attempt-21/24/26 实测，2026-12-05）
+
+    `impl-fastmath` 多次被测：cand 0.1588~0.1595 vs base 0.1628~0.1645
+    （−2~−3%，方向一致且不慢），但噪声门判 `INCONCLUSIVE` → 记录被当
+    「没测准」放着、不进晋升、下一轮再试一次又 INCONCLUSIVE。
+    真收益在噪声里被丢掉了。判据：`INCONCLUSIVE` 且 |Δ| ≥ 1% 就该**加采样**
+    （rounds/重复），而不是记一笔了事。
+    """
+    if str(decision or "") != "INCONCLUSIVE":
+        return False
+    try:
+        return abs(float(delta_pct)) >= 1.0
+    except (TypeError, ValueError):
+        return False
+
+
 def _should_downgrade(decision, base_meta, cand_ms) -> bool:
     """base 不是当前最强时是否要降级判定。
 
@@ -6296,6 +6315,14 @@ def cmd_run(a):
                     print("[record] 五元组仍缺：%s" % ", ".join(_ft_miss), file=sys.stderr)
             except Exception as _fe:                  # noqa: BLE001
                 print("[record] 五元组合并失败：%s" % _fe, file=sys.stderr)
+            # ★ 可疑 INCONCLUSIVE：标 needs_remeasure，next 会生成重测动作；
+            #   记录里留痕（不伪造结论，只是把"必须加采样"写成机器可读）。
+            if _is_suspect_inconclusive(decision, _rec.get("delta_pct")):
+                _rec["needs_remeasure"] = True
+                print(_c("噪声内可疑收益：%s Δ%+.2f%% → INCONCLUSIVE 不算结论，"
+                         "需加采样重测（next 会给 remeasure 动作）"
+                         % (v["tag"], float(_rec.get("delta_pct") or 0)), WARN),
+                      flush=True)
             append_record(card, _rec)
             _recs_by_tag.setdefault(v["tag"], []).append(_rec)
     # ★ 2026-12-05（①）：方向证伪回写 —— 把本轮 REJECTED_* 的候选方向

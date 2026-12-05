@@ -520,6 +520,19 @@ def notes(ev: dict) -> list:
                        "→ 只按达成率计数，不重复算一项")
         elif m["key"] == "latency_tail" and m["target"] is not None:
             out.append("尾部开销来自 roofline.gaps（卡片自述 advisory）→ 只显示，不判收工")
+    # roofline 文本与 PMC 实测不一致（sticky 注释）→ 提示以 PMC 为准、需重 derive
+    try:
+        _roof = _read_json(Path(str(ev.get("card") or "")) / "roofline.json") \
+            if ev.get("card") else {}
+        _pmc = (_roof or {}).get("pmc_crosscheck") or {}
+        _up = str(((_roof or {}).get("ceiling") or {}).get("upgrade_path") or "")
+        _res = _pmc.get("residency_by_vgpr")
+        if isinstance(_res, int) and _res != 1 and "residency_by_vgpr=1" in _up:
+            out.append("⚠ roofline 文本与 PMC 不一致：`upgrade_path` 写 residency_by_vgpr=1，"
+                       "但 pmc_crosscheck 实测=%d → 结构方向以 PMC 为准，"
+                       "该 roofline 需重新 derive" % _res)
+    except Exception:                                    # noqa: BLE001
+        pass
     _hw = ev.get("hardware") or {}
     if _hw.get("nominal_tf"):
         _line = ("硬件上下文：BF16 matrix nominal %s TF@%s GHz"

@@ -4382,6 +4382,43 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
               need=_dir["need"] + (need_current_best(card) if _champ_blocked else []))
 
 
+def _remeasure_actions(card, recs) -> list:
+    """账本里**可疑 INCONCLUSIVE** → `{"kind":"remeasure"...}` 动作（最多 3 条）。
+
+    只看每个 tag 的**最后一条**记录：最后一条仍是 `INCONCLUSIVE` 且 |Δ|≥1% →
+    说明它还没被重测干净；若之后已有 ACCEPTED/REJECTED 结论，就不再要求。
+    """
+    last = {}
+    for r in recs or []:
+        if not isinstance(r, dict):
+            continue
+        tag = str(r.get("tag") or "").strip()
+        if not tag:
+            continue
+        last[tag] = r
+    out = []
+    for tag, r in last.items():
+        if str(r.get("decision") or "") != "INCONCLUSIVE":
+            continue
+        try:
+            delta = float(r.get("delta_pct"))
+        except (TypeError, ValueError):
+            continue
+        if abs(delta) < 1.0:
+            continue
+        iters = r.get("iters")
+        try:
+            rounds = int(iters) * 2 if iters else None
+        except (TypeError, ValueError):
+            rounds = None
+        out.append({"kind": "remeasure", "tag": tag, "rounds": rounds,
+                    "why": ("实测 Δ%+.2f%%（|Δ|≥1%%）但判 INCONCLUSIVE："
+                            "噪声内可疑收益，必须加采样重测后再下结论"
+                            % delta)})
+    out.sort(key=lambda a: 0)
+    return out[:3]
+
+
 def _attach_required_actions(card, plan: dict) -> dict:
     """给 plan 的 `detail` 补 `required_actions` —— **本轮必做的动作清单**。
 
@@ -4398,7 +4435,7 @@ def _attach_required_actions(card, plan: dict) -> dict:
       · implement —— 路由层已选定的候选，先实现/测掉；
       · language  —— 语言门要求换实现语言（Triton 在该层已到结构性天花板）；
       · evidence  —— 瓶颈归因证据缺失（PMC / kernel_trace 没采过）；
-      · perf      —— 性能目标的缺口说明（永远最后一条，给 Stop 钩子写 reason）。
+      · remeasure —— 可疑 INCONCLUSIVE（|Δ|≥1%）：加采样重测，不许当结论；\n      · perf      —— 性能目标的缺口说明（永远最后一条，给 Stop 钩子写 reason）。
     """
     plan = dict(plan)
     det = dict(plan.get("detail") or {})
@@ -4454,6 +4491,11 @@ def _attach_required_actions(card, plan: dict) -> dict:
                         % (_ach, _ceil, ev.get("upgrade_path") or "抬 grid/驻留（提高 CTA/CU），或换实现语言")),
                 "upgrade_path": str(ev.get("upgrade_path") or ""),
             })
+        try:
+            _recs = read_records(Path(str(card)))
+        except Exception:                                # noqa: BLE001
+            _recs = []
+        acts.extend(_remeasure_actions(card, _recs))
         acts.append({"kind": "perf", "why": str(ev.get("note") or "")})
         det["perf_target"] = {k: ev.get(k) for k in
                               ("verdict", "short", "unknown", "note")}
