@@ -1575,9 +1575,11 @@ def _render_faststart(ctx: dict) -> str:
                      _d.get("why") or "")]
     except Exception:                                    # noqa: BLE001
         pass
+    lines += ["", "**速查卡**：`kernels/QUICKSTART.md`（三步命令+契约+禁止项，"
+              "先看这页，再决定要不要读别的）"]
     lines += ["", "**不许**：① 重跑已测过的基线（账本里有）；② 用 lightop 换库/基线复测"
               "代替 HIP；③ 通读 docs/judgment / 引擎源码（本简报已汇总）；"
-              "④ 自己写 /tmp 脚本代替引擎工具。"]
+              "④ 自己写 /tmp 脚本代替引擎工具；⑤ 用 `2>/dev/null` 吞错误。"]
     return "\n".join(lines).rstrip() + "\n"
 
 

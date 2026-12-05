@@ -528,6 +528,38 @@ def _budget_gate(payload):
         % (st["used_ratio"] * 100, max(0.0, st["remain_s"]), LONG_CMD_S))
 
 
+def _masked_stderr_gate(payload):
+    """一次性提示：`ls/cat/find… 2>/dev/null` 会把权限/不存在错误一起吞掉。
+
+    attempt-39/40 实测：agent 因此误判「参考工程不存在」而放弃唯一 HIP 路线；
+    attempt-43 仍有 9 条。只拦第一次（写 `.claude/ops_masked_warn`），之后放行，
+    避免变成刷屏磨擦。
+    """
+    if (payload.get("tool_name") or "") != "Bash":
+        return ALLOW, ""
+    ti = payload.get("tool_input") or {}
+    cmd = str(ti.get("command") or "")
+    if "2>/dev/null" not in cmd:
+        return ALLOW, ""
+    if not re.search(r"\b(ls|cat|stat|head|tail|find|grep|du|test|python3?)\b[^|;&]*2>/dev/null", cmd):
+        return ALLOW, ""
+    cwd = payload.get("cwd") or ""
+    if not cwd:
+        return ALLOW, ""
+    marker = pathlib.Path(cwd) / ".claude" / "ops_masked_warn"
+    try:
+        if marker.is_file():
+            return ALLOW, ""
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("1", encoding="utf-8")
+    except OSError:
+        return ALLOW, ""
+    why = ("看到你在用 `2>/dev/null`（这次只提醒一次）：它会把「路径不存在 / 权限不足」"
+           "一起吞掉 —— 真臂实测因此误判参考工程不存在。先看真实错误再判断；"
+           "确认是环境问题就写进报告，不要静默跳过。")
+    return BLOCK, why
+
+
 def _worth_checking(payload):
     """快速路径：这次动作值不值得进判定。只做字符串/后缀判断，毫秒级。"""
     tool, ti = payload.get("tool_name") or "", payload.get("tool_input") or {}
@@ -947,6 +979,11 @@ def main():
     if _wrc == BLOCK:
         print(_wwhy, file=sys.stderr)
         _emit_decision(_wwhy)
+        return BLOCK
+    _mrc, _mwhy = _masked_stderr_gate(payload)
+    if _mrc == BLOCK:
+        print(_mwhy, file=sys.stderr)
+        _emit_decision(_mwhy)
         return BLOCK
     if not _worth_checking(payload):
         return ALLOW

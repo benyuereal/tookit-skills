@@ -16,7 +16,9 @@
 
 **优化策略**：hip-rewrite（baseline 后端=triton，util=0.419）—— Triton 实现有结构性天花板：分段替换/重写为 HIP（先小段后 GEMM），并按 ISA/PMC 迭代
 
-**不许**：① 重跑已测过的基线（账本里有）；② 用 lightop 换库/基线复测代替 HIP；③ 通读 docs/judgment / 引擎源码（本简报已汇总）；④ 自己写 /tmp 脚本代替引擎工具。
+**速查卡**：`kernels/QUICKSTART.md`（三步命令+契约+禁止项，先看这页，再决定要不要读别的）
+
+**不许**：① 重跑已测过的基线（账本里有）；② 用 lightop 换库/基线复测代替 HIP；③ 通读 docs/judgment / 引擎源码（本简报已汇总）；④ 自己写 /tmp 脚本代替引擎工具；⑤ 用 `2>/dev/null` 吞错误。
 <!-- auto:end faststart -->
 <!-- auto:begin summary -->
 - **当前最强（event_batched 口径）**：pub-2048 **0.1574 ms**（`impl-kpack`，比 base 快 3.7%）— runs/loop/20261204.jsonl:65
