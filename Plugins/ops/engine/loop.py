@@ -1,4 +1,3 @@
-#!/usr/bin/env python3
 """算子优化循环的驱动器：队列 → 单实验 → 机器判定 → 落盘记账。
 
 这不是一个「自动调优器」。候选假设仍然要人/模型来想；本脚本负责的是
@@ -60,8 +59,6 @@ ADAPTER_ACC = """bench/acc_probe.py --json 必须输出：
                                              {"tag": "maxn32", "max_abs": 1.1e-3, "nonfinite": 0}]}}}
 """
 
-OK, WARN = "\033[32m", "\033[33m"
-
 # 两个上限是**常量不是开关**：能拿参数绕过去的规则等于没规则。
 # 精度主口径的 ULP 门。默认 2：bf16 完美舍入是 1 ULP，2 留给「eps 位置不同」
 # 这类合法实现差异。厂商 lightop 实测正好 2.00 ULP —— 门限贴着物理极限。
@@ -88,31 +85,6 @@ VERIFY_TAIL_LINES = 20      # 失败时只回显输出尾部 20 行，别把整�
 # memory/ledger.jsonl 里灌临时卡记录（实测一次灌了 147 条 tmpXXXX）。
 # 这个坑很隐蔽：流水看起来"有数据"，但全是测试假数据，检索会被污染。
 MEMORY_WRITE = True
-
-REPO_ROOT = next((p for p in Path(__file__).resolve().parents if (p / ".git").exists()),
-                 Path(__file__).resolve().parents[3])
-
-
-def _agent_cmd(rel_script, args=""):
-    """**给 agent 的命令**：脚本路径绝对化。这是唯一入口。
-
-    ## 为什么必须唯一（2026-12-03 真臂实测）
-
-    臂里 cwd = `attempt-1/`，它的 `scripts/` 是 **agent 自己的**（impl_b.py / kernels.py），
-    仓库脚本在 `attempt-1/skill/scripts/`。裸相对路径 `scripts/x.py` 必失败。
-
-    实测：`toolbox.render` 修好后，agent 仍试了 `python3 -I scripts/advance.py`
-    → 失败 → 放弃 → 注册表工具使用数仍为 0。
-    原因是 status 里还有别处打印裸相对路径（「多轮编排」那段）。
-
-    **规则：凡打印给 agent 的命令都必须走这里。**
-    """
-    try:
-        p = (REPO_ROOT / str(rel_script)).resolve()
-    except (OSError, ValueError):
-        p = REPO_ROOT / str(rel_script)
-    a = str(args or "").strip()
-    return ("python3 -I %s %s" % (p, a)).strip()
 
 # engine/ 下的兄弟模块（card / floor / probe / propose / ledger）。
 _ENGINE_DIR = Path(__file__).resolve().parent
@@ -152,189 +124,51 @@ def _engine(name):
     return mod
 
 
-class _FallbackCard:
-    """`engine/card.py` 缺失时的最小读卡器 —— **只用于单文件部署**。
+# ══════════════════════════════════════════════════════════════════════════
+# P3.3：模块装配（loop.py 只是 CLI 门面；实现在 engine/loop_*.py）
+# ══════════════════════════════════════════════════════════════════════════
+# 分层/迁移顺序见 docs/design/P3-SPLIT-PLAN.md §3。每层都是**纯搬运**：函数体逐字
+# 未改；输出不变由容器 char 快照（25 条）+ 本地 CLI 快照（/tmp/p3-guard/snap.py）守卫。
 
-    为什么需要它（这不是"再写一份读卡实现"的借口，是一个真实的部署约束）：
-    仓库里存在只安装 `engine/loop.py` 的布局 —— `scripts/opgate_checks.py` 的
-    方向预算门就是 `python3 -I <装好的>/engine/loop.py -C <卡> queue`，而
-    `tests/test_ops_gate.py` 的夹具按这个布局**只拷 loop.py**（它模拟的是
-    插件安装后的树）。这两处都不在本轮允许改动的范围内，而让门禁崩掉等于
-    让所有 commit 被拦。
+_OUT = _engine("loop_output")
+if _OUT is None:
+    # 单文件部署（只装 engine/loop.py）：--help 仍可用；子命令明确报缺模块。
+    _DEGRADED = True
+    _MODS = {}
 
-    所以 loop.py 必须能单文件跑。口径上它**不是第二套判据**：读的文件、
-    归一化规则（裸 list → dict、五段缺省）、报错文案都与 card.py 一致，
-    少的只有 `runs/advance/overlay.yaml` 合并 —— 单文件部署里没有 advance，
-    也就不存在 overlay。
+    def _want_json(a):
+        return bool(getattr(a, "json_out", False) or getattr(a, "json", False))
 
-    它不会悄悄生效：构造时往 stderr 打一行告警。缺少这一行，两个实现哪天
-    分叉了没有任何人会发现。
-    """
+    def _json_line(obj):
+        print(obj)
 
-    #: `config` 段缺失时的空容器表（与 card.py::_SECTIONS 同值）
-    SECTIONS = (("defaults", dict), ("directions", list), ("candidates", list),
-                ("refuted", list), ("stalled", list))
+    def _missing_module(a):
+        print("ERROR: engine/loop_output.py 不存在 —— 本命令需要 P3.3 拆分后的模块",
+              file=sys.stderr)
+        return 2
+else:
+    _DEGRADED = False
+    _MODS = {"output": _OUT}
 
-    def __init__(self):
-        print("[engine] 警告：engine/card.py 不存在，读卡降级为 loop.py 内置实现"
-              "（单文件部署；overlay 不参与合并）", file=sys.stderr)
+    # 方向预算常量真源留在门面（test_loop_uniqueness 要求只在这里定义），
+    # 由门面注入到使用它们的模块（调用时读取，注入发生在任何调用之前）。
+    # 公共 re-export：旧入口（测试 / scripts / hooks / 其它插件按路径加载 loop.py）
+    # 直接点名这些名字；搬家后它们仍是 loop.<name>。
+    _REEXPORTS = {
+        'output': ['REPO_ROOT', '_YAML_EDIT', '_DELIV', '_agent_cmd', '_c', '_rel_to_card', '_FallbackCard', '_CARD', '_PATHS', '_load_measure_mode', 'measure_mode', '_load_caliber', 'caliber', 'load_candidates', '_want_json', '_json_line', '_json_child_stdio', '_load_floor', '_nextstep', 'OK', 'WARN', 'artifact_dir', 'db_dir', '_yaml_scalar', '_scalar', '_render_field', '_field_span', '_section_span', '_section_item_indent', '_entry_indent', '_item_block', '_cand_block', '_write_candidates', '_drop_refuted', '_set_field', '_to_refuted', '_to_stalled', '_drop_item', '_add_direction', 'adopted_text', 'BENCH_STD_NOTE', 'ImplContractError', '_IMPL_RE', '_BACKEND_RULES', '_bench_std_note', '_shape_name_of', '_impl_rel_ok', '_same_file_sha_in_card', '_agent_impl_candidates', '_impl_from_variant_runner', '_ledger_impl_text', '_impl_locatable', '_impl_file_for', '_resolve_impl_file', '_ast_entry_ok', '_split_impl_str', '_verify_impl_contract', 'write_bench_std', 'finalize_bench_std', 'is_claimable_decision', '_keep_better', '_cand_level', '_ceiling_action_problems', '_variant_backend', '_base_us', 'OK', 'WARN', 'artifact_dir', 'db_dir'],
+    }
+    for _key, _names in _REEXPORTS.items():
+        _mod = _MODS[_key]
+        for _n in _names:
+            globals()[_n] = getattr(_mod, _n)
+    # 门面自身的便捷别名（旧 loop.py 里就是这些名字，测试/脚本直接引用）
+    measure_mode = _OUT.measure_mode
+    caliber = _OUT.caliber
+    load_candidates = _OUT.load_candidates
+    # deliverable 的 cid 回调：lambda 在调用时从门面全局取 _cid_of
+    # （base 层剥出前后都成立：剥出前它是门面函数，剥出后是 re-export）。
+    _DELIV.set_cid_of(lambda v: _cid_of(v))
 
-    def read_yaml(self, path, default=None):
-        try:
-            import yaml
-            d = yaml.safe_load(Path(str(path)).read_text(encoding="utf-8"))
-        except (OSError, ValueError, ImportError):
-            return {} if default is None else default
-        if d is None:
-            return {} if default is None else default
-        return d
-
-    def load_candidates(self, card):
-        p = Path(str(card)) / "candidates.yaml"
-        d = self.read_yaml(p, {}) if p.exists() else {}
-        if isinstance(d, list):
-            d = {"candidates": d}
-        if not isinstance(d, dict):
-            raise SystemExit(
-                "candidates.yaml 必须是 dict 或 list，实际是 %s：%s"
-                % (type(d).__name__, p))
-        for key, ctor in self.SECTIONS:
-            d.setdefault(key, ctor())
-        return d
-
-    def load_contract_tol(self, card, default=2e-3):
-        p = Path(str(card)) / "contract.yaml"
-        if not p.exists():
-            return default
-        c = self.read_yaml(p, {})
-        for path in (("tolerance", "vs_fp32_ref", "max_abs"), ("tolerance", "max_abs")):
-            node = c
-            for k in path:
-                node = node.get(k) if isinstance(node, dict) else None
-                if node is None:
-                    break
-            if isinstance(node, (int, float)):
-                return float(node)
-        return default
-
-    def load_roofline(self, card):
-        p = Path(str(card)) / "roofline.json"
-        try:
-            d = json.loads(p.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            return {}
-        return d if isinstance(d, dict) else {}
-
-    def load_variants(self, card):
-        d = self.read_yaml(Path(str(card)) / "variants.yaml", {})
-        vs = d.get("variants") if isinstance(d, dict) else d
-        return [v for v in (vs or []) if isinstance(v, dict)]
-
-    def load_directions(self, card):
-        return [d for d in (self.load_candidates(card).get("directions") or [])
-                if isinstance(d, dict)]
-
-
-# 读卡的唯一实现搬到了 engine/card.py：`candidates.yaml` 的两种顶层格式
-# （dict / 裸 list）与 runs/advance/overlay.yaml 合并都在那里。这里 re-export
-# 是**对外契约**——测试、shim、别的插件都直接点名 `loop.load_candidates`。
-# 别名用 `_CARD` 而不是 `card`：本文件里 `card` 是一个用了上百次的**参数名**
-# （卡片目录），同名会把这个模块对象整个遮住，而这类错只在被调用到的那条分支炸。
-_CARD = _engine("card")
-if _CARD is None:                       # 单文件部署（见 _FallbackCard）
-    _CARD = _FallbackCard()
-
-
-def _load_measure_mode():
-    """加载 scripts/tools/measure_mode.py —— measure_mode 的**唯一真源**。
-
-    用 importlib 按路径加载，而不是 `import measure_mode`：loop.py 平时以
-    `python3 -I .../loop.py` 运行，-I 会把脚本目录（不是仓库根）放进 sys.path，
-    直接 import 会落空。加载失败时（例如被人单独拷走）返回 None，
-    调用方把「没有真源」判成不可主张，而不是放行。
-    """
-    import importlib.util
-    p = REPO_ROOT / "scripts" / "tools/measure_mode.py"
-    try:
-        spec = importlib.util.spec_from_file_location("_op_measure_mode", str(p))
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules["_op_measure_mode"] = mod
-        spec.loader.exec_module(mod)
-        return mod
-    except (OSError, AttributeError, ImportError):
-        return None
-
-
-measure_mode = _load_measure_mode()
-
-
-def _load_caliber():
-    """加载 `engine/caliber.py`（五元组）。与 `_load_measure_mode` 同一套路。"""
-    import importlib.util as _ilu
-    p = Path(__file__).resolve().parent / "caliber.py"
-    try:
-        spec = _ilu.spec_from_file_location("_op_caliber", str(p))
-        mod = _ilu.module_from_spec(spec)
-        sys.modules["_op_caliber"] = mod
-        spec.loader.exec_module(mod)
-        return mod
-    except (OSError, AttributeError, ImportError):
-        return None
-
-
-caliber = _load_caliber()
-
-
-def _c(s, color):
-    return s if not sys.stdout.isatty() else color + s + "\033[0m"
-
-
-# ---------------------------------------------------------------- --json 契约
-# 约定：带 `--json` 时 **stdout 只放机器可读的 JSON**，人读日志一律走 stderr。
-# 这样 `... --json | python3 -m json.tool` 永远能直接吃（L3「输出默认机器可读」）。
-#
-# 实现：main() 在 json 模式下把 sys.stdout 临时指向 stderr，并在这里记下真正的
-# stdout；命令里所有 `print(...)` 因此自动变成日志（stderr），只有显式走
-# `_json_line(...)` 的那一行会回到 stdout。默认（不带 --json）行为完全不变。
-_REAL_STDOUT = None
-_JSON_EMITTED = False
-_JSON_MODE = False
-
-
-def _want_json(a):
-    """命令行是 dest=json_out，少数老调用方/测试用 json= —— 两者都认。"""
-    return bool(getattr(a, "json_out", False) or getattr(a, "json", False))
-
-
-def _json_line(obj):
-    """把一段已序列化的 JSON 写到真正的 stdout，并标记「本命令已给过契约行」。"""
-    global _JSON_EMITTED
-    print(obj, file=(_REAL_STDOUT if _REAL_STDOUT is not None else sys.stdout))
-    _JSON_EMITTED = True
-
-
-def _json_child_stdio():
-    """--json 模式下把**子进程**的 stdout 也挪到 stderr。
-
-    `run` 的 bench / acc 子进程是直接继承 fd 1 的，不会经过上面的 sys.stdout
-    重定向；不处理的话它们的日志会混进 stdout，破坏「stdout 只有 JSON」。
-    测量本身不受影响：子进程的输出本来就是日志，结果写的是文件。
-    """
-    if not _JSON_MODE:
-        return {}
-    try:
-        sys.stderr.fileno()
-        err = sys.stderr
-    except (AttributeError, OSError, ValueError):
-        err = 2                              # 测试里的 StringIO：退回进程 fd 2
-    return {"stdout": err, "stderr": err}
-
-
-# ---------------------------------------------------------------- 卡片读取
-
-# `load_candidates` 的实现在 engine/card.py（裸 list 卡片的兼容、overlay 合并
-# 都在那里，见该模块说明）。这里只保留名字：正文、shim、测试都直接 import 它。
-load_candidates = _CARD.load_candidates
 
 
 def direction_table(cands):
@@ -725,29 +559,6 @@ def load_contract_tol(card, default=2e-3):
     `cmd_run` 与测试都直接点名它。签名与缺省值必须与旧实现完全一致。
     """
     return _CARD.load_contract_tol(card, default)
-
-
-
-
-
-
-# ---- 运行时路径：实现在 engine/paths.py ----
-_PATHS = _engine("paths")
-if _PATHS is not None:
-    artifact_dir = _PATHS.artifact_dir
-    db_dir = _PATHS.db_dir
-else:
-    # 单文件部署（只装了 loop.py）：兄弟模块不在，必须自带最小实现，
-    # 否则 `read_records` 在 import 期就 NameError（实测 ops-gate 的
-    # 临时副本场景）。与 paths.py 的行为保持一致。
-    def artifact_dir(card):
-        card = Path(str(card))
-        if os.environ.get("OPS_ARTIFACTS_LEGACY") == "1":
-            return card
-        return REPO_ROOT / ".artifacts" / "local" / (card.name + "_local")
-
-    def db_dir(card):
-        return artifact_dir(card) / "runs" / "loop"
 
 
 def read_records(card, include_noise=False):
@@ -1276,14 +1087,6 @@ def append_record(card, rec):
         except OSError:
             pass        # memory 是索引不是权威：写不进去不该让实验失败
     return f
-
-
-def _rel_to_card(path, card):
-    """机器读输出里的相对路径：能相对卡目录就相对，退不回则原样给绝对路径。"""
-    try:
-        return os.path.relpath(str(path), str(card))
-    except (OSError, ValueError):
-        return str(path)
 
 
 # ---------------------------------------------------------------- 主张门（薄约束的核心）
@@ -2960,32 +2763,6 @@ def next_step_hint(cands, runnable, card_name=""):
             "    %s\n"
             "  只看不写：去掉 --apply。生成的是**拟做**不是待做：变体实现出来之前\n"
             "  run 仍然会拒，这是设计如此，不是故障。" % cmd), True
-
-
-def _load_floor():
-    """延迟加载 engine/floor.py（拿 Floor 对象给报告用）。"""
-    import importlib.util
-    key = "_engine_floor"
-    if key in sys.modules:
-        return sys.modules[key]
-    spec = importlib.util.spec_from_file_location(key, str(Path(__file__).parent / "floor.py"))
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[key] = mod
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def _nextstep():
-    """延迟加载 engine/nextstep.py（本仓没有 packaging，按路径加载）。"""
-    import importlib.util
-    key = "_engine_nextstep"
-    if key in sys.modules:
-        return sys.modules[key]
-    spec = importlib.util.spec_from_file_location(key, str(Path(__file__).parent / "nextstep.py"))
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[key] = mod
-    spec.loader.exec_module(mod)
-    return mod
 
 
 def _budget_line():
@@ -5832,66 +5609,6 @@ def _five_tuple(card, doc, ab):
     return mod.FiveTuple.of(card, doc, ab)
 
 
-# ---- candidates.yaml 文本改写：实现在 engine/yaml_edit.py ----
-#
-# 保留原名（不带下划线的也暴露）是因为 `test_loop.py` / `test_stalled.py`
-# 直接点名 `loop._item_block` 等 9 个符号，外部 `persist`/`iterate` 也按
-# 路径加载 loop 后取用。这些名字是对外契约，不能因为搬家就消失。
-_YAML_EDIT = _engine("yaml_edit")
-if _YAML_EDIT is not None:
-    _yaml_scalar = _YAML_EDIT.yaml_scalar
-    _scalar = _YAML_EDIT.scalar
-    _render_field = _YAML_EDIT.render_field
-    _field_span = _YAML_EDIT.field_span
-    _section_span = _YAML_EDIT.section_span
-    _section_item_indent = _YAML_EDIT.section_item_indent
-    _entry_indent = _YAML_EDIT.entry_indent
-    _item_block = _YAML_EDIT.item_block
-    _cand_block = _YAML_EDIT.cand_block
-    _write_candidates = _YAML_EDIT.write_candidates
-    _drop_refuted = _YAML_EDIT.drop_refuted
-    _set_field = _YAML_EDIT.set_field
-    _to_refuted = _YAML_EDIT.to_refuted
-    _to_stalled = _YAML_EDIT.to_stalled
-    _drop_item = _YAML_EDIT.drop_item
-    _add_direction = _YAML_EDIT.add_direction
-    adopted_text = _YAML_EDIT.adopted_text
-
-
-# ---- 交付物 + impl 契约：实现在 engine/deliverable.py ----
-#
-# 保留原名是对外契约：`test_workflow_chain.py` 直接调 `loop.write_bench_std`，
-# `iterate.py` 经 importlib 取 `loop.write_bench_std` / `loop._keep_better`。
-_DELIV = _engine("deliverable")
-if _DELIV is not None:
-    BENCH_STD_NOTE = _DELIV.BENCH_STD_NOTE
-    ImplContractError = _DELIV.ImplContractError
-    _IMPL_RE = _DELIV._IMPL_RE
-    _BACKEND_RULES = _DELIV._BACKEND_RULES
-    _bench_std_note = _DELIV._bench_std_note
-    _shape_name_of = _DELIV._shape_name_of
-    _impl_rel_ok = _DELIV._impl_rel_ok
-    _same_file_sha_in_card = _DELIV._same_file_sha_in_card
-    _agent_impl_candidates = _DELIV._agent_impl_candidates
-    _impl_from_variant_runner = _DELIV._impl_from_variant_runner
-    _ledger_impl_text = _DELIV._ledger_impl_text
-    _impl_locatable = _DELIV._impl_locatable
-    _impl_file_for = _DELIV._impl_file_for
-    _resolve_impl_file = _DELIV._resolve_impl_file
-    _ast_entry_ok = _DELIV._ast_entry_ok
-    _split_impl_str = _DELIV._split_impl_str
-    _verify_impl_contract = _DELIV._verify_impl_contract
-    write_bench_std = _DELIV.write_bench_std
-    finalize_bench_std = _DELIV.finalize_bench_std
-    is_claimable_decision = _DELIV.is_claimable_decision
-    _keep_better = _DELIV._keep_better
-    _cand_level = _DELIV._cand_level
-    _ceiling_action_problems = _DELIV._ceiling_action_problems
-    _variant_backend = _DELIV._variant_backend
-    _base_us = _DELIV._base_us
-    _DELIV.set_cid_of(lambda v: _cid_of(v))
-
-
 def _env_fingerprint():
     """环境指纹：复现的前提。取不到就写 unknown，不编。"""
     import json as _json
@@ -7207,6 +6924,8 @@ def main():
     if _fake:
         print("拒绝跑：" + _fake)
         return 2
+    if _DEGRADED:
+        return _missing_module(a)
     # claim 的 --tag 在 --json 下可以缺省（输出 NO_RECORD 契约行）；人读路径
     # 仍按原来的必填处理（argparse 式报错、rc=2），默认行为不变。
     if a.cmd == "claim" and a.tag is None and not _want_json(a):
@@ -7232,8 +6951,7 @@ def main():
         return handler(a) or 0
     # --json 契约：日志走 stderr，stdout 只留契约行。命令自己没给契约行时，
     # 兜底给一条 `{ok,action,tag,why}`（写命令的失败路径就是这么来的）。
-    global _REAL_STDOUT, _JSON_EMITTED, _JSON_MODE
-    real, _REAL_STDOUT, _JSON_EMITTED, _JSON_MODE = sys.stdout, sys.stdout, False, True
+    real = _OUT.begin_json()
     sys.stdout = sys.stderr
     rc, why = 0, ""
     try:
@@ -7243,13 +6961,12 @@ def main():
         traceback.print_exc(file=sys.stderr)
         rc, why = 1, "%s: %s" % (type(exc).__name__, exc)
     finally:
-        if not _JSON_EMITTED:
+        if not _OUT.json_emitted():
             _json_line(json.dumps({"ok": rc == 0, "action": a.cmd,
                                    "tag": getattr(a, "tag", None), "reason": why},
                                   ensure_ascii=False))
         sys.stdout = real
-        _REAL_STDOUT = None
-        _JSON_MODE = False
+        _OUT.end_json()
     return rc
 
 

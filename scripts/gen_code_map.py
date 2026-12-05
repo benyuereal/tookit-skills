@@ -30,6 +30,7 @@ GROUPS = [
          "推导/补齐 roofline_inputs.json —— 结构性字段从卡内登记算，"
          "实测类写 null 并给测法；--from-ledger 取账本可 claim 的最小实测"),
         ("Plugins/ops/engine/loop.py", "队列 → 单实验 → 机器判定 → 落盘记账。**六道门都在这里**，也是唯一会跑 bench 的地方"),
+        ("Plugins/ops/engine/loop_output.py", "loop 的输出契约 + 公共设施：`--json` 单行契约、给 agent 的命令串格式化、路径/卡读取、measure_mode/caliber/floor/nextstep 加载（P3.3 的 L1 层）"),
         ("Plugins/ops/engine/strategy.py",
          "优化策略分情况：baseline 后端（triton/cuda/hip/vendor）+ 性能等级（util）"
          "→ hip-rewrite / port-then-optimize / native-tune / vendor-tune"),

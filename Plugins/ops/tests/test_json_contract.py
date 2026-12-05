@@ -228,14 +228,15 @@ class TestJsonContract(unittest.TestCase):
             "json.dump({'runs': []}, open(sys.argv[1], 'w'))\n",
             encoding="utf-8")
         out, err = io.StringIO(), io.StringIO()
-        loop._JSON_MODE = True
+        # P3.3：--json 状态的真源在 engine/loop_output.py（loop.py 只是门面）
+        loop._MODS["output"]._JSON_MODE = True
         try:
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 doc = loop.repeat_measure(
                     [sys.executable, str(script), str(ab)], ab, card, 1,
                     dict(**__import__("os").environ))
         finally:
-            loop._JSON_MODE = False
+            loop._MODS["output"]._JSON_MODE = False
         self.assertEqual(doc, {"runs": []})
         self.assertNotIn("RUN-CHILD-NOISE", out.getvalue())
 
