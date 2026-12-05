@@ -612,6 +612,59 @@ def render(card, stage=None):
     )
 
 
+def by_id(tool_id):
+    """按 id 取一条工具；没有返回 None。**不猜、不做模糊匹配**。"""
+    tid = str(tool_id or "").strip()
+    for t in TOOLS:
+        if t.get("id") == tid:
+            return t
+    return None
+
+
+def show_one(tool_id, card):
+    """只打印**一条**工具的明细（含可直接复制的绝对路径命令）。
+
+    ## 为什么需要（2026-12-05 实测）
+
+    `scripts/mcp_toolbox_server.py` 里有 10 个 MCP tool 调的是
+    `loop.py toolbox --show <id>`，而 `loop.py toolbox` 的 argparse **根本没有
+    `--show`**（只有 --stage/--all/--check/--selfcheck）。于是这 10 条全部
+    死掉：`rc=2, unrecognized arguments: --show method_options`。
+
+    实测代价（真臂 attempt-36/37/38）：MCP 调用次数 1 / 0 / 0 —— agent 拿着
+    CLAUDE.md 的「18 个专用工具」表去调，第 5 条起全撞墙，最后自己写脚本。
+
+    输出形状与 `detail()` 一致（同一份 `toolbox/detail` 模板），只是 `tools`
+    只放一条 —— 这样 agent 看到的字段名与 `--all` 相同，不会两套读法。
+
+    找不到 id 时**返回报错文本而不是空串**：空串会让调用方以为「工具存在但
+    没有输出」，与「id 拼错」分不开。
+    """
+    t = by_id(tool_id)
+    if t is None:
+        return ("✗ 没有这个工具：%r\n可用 id：%s"
+                % (tool_id, " / ".join(x["id"] for x in TOOLS)))
+    root = repo_root()
+    return _tpl_render(
+        "toolbox/detail",
+        count=1,
+        max_tools=MAX_TOOLS,
+        tools=[{
+            "id": t["id"],
+            "what": t["what"],
+            "when": t["when"],
+            "stages": " / ".join(t["stages"]),
+            "paths": " + ".join(tool_paths(t)),
+            "tool": t.get("tool"),
+            "maps_to": t.get("maps_to"),
+            "known_issue": t.get("known_issue"),
+            # ★ 这里给的是**可复制执行**的命令（绝对路径），不是模板里的
+            #   `python3 -I scripts/xxx.py` —— MCP tool 的用途就是「直接去跑」。
+            "cmd": render_command(t, card, root),
+        } for t in [t]],
+    )
+
+
 def detail():
     """全部工具的明细（含 when）—— 给人看「什么时候该用哪条」。
 

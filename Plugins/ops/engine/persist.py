@@ -1561,6 +1561,27 @@ def _render_faststart(ctx: dict) -> str:
                 ("要求语言 `%s`" % lang) if lang else "")]
     except Exception:                                    # noqa: BLE001
         pass
+    # 已证伪方向（别重试）：把 candidates.refuted 的最近几条印在顶部
+    try:
+        _ref = []
+        _cdoc = None
+        try:
+            import yaml as _yaml
+            _cdoc = _yaml.safe_load(
+                (Path(ctx["card_dir"]) / "candidates.yaml").read_text(
+                    encoding="utf-8"))
+        except Exception:                                # noqa: BLE001
+            _cdoc = None
+        for x in ((_cdoc or {}).get("refuted") or [])[-6:]:
+            if isinstance(x, dict):
+                _t = str(x.get("tag") or x.get("id") or "")[:40]
+                _w = str(x.get("why") or x.get("reason") or "")[:60]
+                if _t:
+                    _ref.append("%s（%s）" % (_t, _w) if _w else _t)
+        if _ref:
+            lines += ["", "**已证伪·别重试**：" + "；".join(_ref)]
+    except Exception:                                    # noqa: BLE001
+        pass
     # 优化策略（按 baseline 分情况：CUDA/hipBLAS/native 不强制换语言）
     try:
         import importlib.util as _ilu_s

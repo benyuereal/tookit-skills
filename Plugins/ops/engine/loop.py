@@ -6657,6 +6657,12 @@ def _cmd_toolbox(a):
             return 1
         print("[ok] TOOLS %d 条，path 全部存在" % len(tb.TOOLS))
         return 0
+    if getattr(a, "show", None):
+        # 单条工具：给 MCP tool 调的（见 argparse 处的说明）。
+        # 找不到 id 时 show_one 返回报错文本 → 退非 0，让调用方看得见「拼错了」。
+        txt = tb.show_one(a.show, getattr(a, "card", None))
+        print(txt)
+        return 0 if tb.by_id(a.show) is not None else 2
     if getattr(a, "all", False):
         print(tb.detail())
         return 0
@@ -6891,6 +6897,12 @@ def main():
     tb.add_argument("--stage", default=None,
                     help="按状态渲染（no_candidate / has_candidate / has_champion）")
     tb.add_argument("--all", action="store_true", help="全部工具明细（含 when）")
+    # ★ 2026-12-05 修：`--show <id>` 曾不存在，导致 `scripts/mcp_toolbox_server.py`
+    #   里 10 个 MCP tool 全部 rc=2（unrecognized arguments）。它们在 agent 的
+    #   CLAUDE.md 工具表上排第 5–11 位，真臂实测因此 0–1 次 MCP 调用。
+    #   这里补回，并用 `toolbox.by_id` 做**精确匹配**（不模糊猜 id）。
+    tb.add_argument("--show", default=None, metavar="TOOL_ID",
+                    help="只打印一条工具的明细与可复制命令（MCP tool 的入口）")
     tb.add_argument("--check", action="store_true",
                     help="自检：TOOLS 的 path 全存在 + STAGE_ORDER 与 TOOLS 一致")
     tb.add_argument("--selfcheck", action="store_true", dest="selfcheck",

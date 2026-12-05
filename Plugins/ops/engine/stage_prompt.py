@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -129,6 +130,43 @@ def build_fields(
     binding = route.get("binding") or bn.get("bound") or "未判定"
     limiter = route.get("limiter") or "—"
     criterion = bn.get("derive_evidence") or "缺 derive"
+    # ★ 2026-12-05 修：`shape` 曾写死成 `"pub-2048"`（那是 op-moe-layer-l1 的档名）。
+    #   换到 flash-mla 就渲染出 `已知最好：hip-glm-maxn32 — ms（pub-2048 档）`——
+    #   档名是**别的卡的**、ms 还是空的。档名必须从卡自己的数据里取。
+    #
+    # 取值顺序（第一个有的用）：
+    #   ① `detail["champion_shape"]`（plan_next 的冠军分支会带）
+    #   ② `champion_ms` 所在档（`detail["shape"]`）
+    #   ③ 卡内 knowledge 的最强档（`best_known.json` 里带数值的最小档）
+    #   ④ 卡的**第一个档位名**（shapes.yaml），都没有就写「—」
+    # 绝不猜一个别的卡的档名。
+    best_shape = (str(detail.get("champion_shape") or "")
+                  or str(detail.get("shape") or ""))
+    if not best_shape:
+        try:
+            import importlib.util as _ilu
+            _ns_p = Path(__file__).resolve().parent / "nextstep.py"
+            _cb = None
+            if _ns_p.is_file():
+                _key = "_ops_ns_for_shape"
+                _m = sys.modules.get(_key)
+                if _m is None:
+                    _spec = _ilu.spec_from_file_location(_key, str(_ns_p))
+                    _m = _ilu.module_from_spec(_spec)
+                    sys.modules[_key] = _m
+                    _spec.loader.exec_module(_m)
+                _cb = _m.current_best_card(card)
+            best_shape = str((_cb or {}).get("shape") or "")
+        except Exception:                            # noqa: BLE001
+            best_shape = ""
+    if not best_shape:
+        try:
+            _shapes = _load_yaml(card / "shapes.yaml") or {}
+            _names = [k for k in _shapes if not str(k).startswith("_")]
+            best_shape = str(_names[0]) if _names else ""
+        except Exception:                            # noqa: BLE001
+            best_shape = ""
+    best_shape = best_shape or "—"
 
     args_json = json.dumps(tool_args or {}, ensure_ascii=False)
 
@@ -140,7 +178,7 @@ def build_fields(
         "n_refuted": _dash(plan.get("n_refuted"), "{}"),
         "best_tag": best_tag,
         "best_ms": best_ms,
-        "shape": "pub-2048",
+        "shape": best_shape,
         "gap": _dash(route.get("gap"), "{}"),
         "achieve_ratio": _dash(route.get("ratio"), "{}"),
         "bottleneck": "%s（limiter=%s）" % (binding, limiter),

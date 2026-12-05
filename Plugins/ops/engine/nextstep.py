@@ -2750,18 +2750,56 @@ _TOOLS_OF_TASK = {
 }
 
 
-def _tools_hint(task_type: str) -> str:
-    """渲染「本步该用的工具」。空字符串 = 本步没有对应工具。"""
+def _tools_hint(task_type: str, card=None) -> str:
+    """渲染「本步该用的工具」。空字符串 = 本步没有对应工具。
+
+    `card` 给了就连「这条工具现在该怎么跑」一起印出来 —— 见 `_tool_cmd`。
+    """
     items = _TOOLS_OF_TASK.get(str(task_type or ""))
     if not items:
         return ""
     lines = ["", "可用工具（**这一步该用，别自己写脚本**）："]
     for tid, why in items:
         lines.append("  · %-18s %s" % (tid, why))
+    # ★ 2026-12-05 修：原来只印「用法：`loop.py toolbox --show <id>`」，而
+    #   **那条命令当时跑不通**（loop.py toolbox 没有 --show，rc=2）。CLAUDE.md
+    #   第 3 条规矩是「命令逐字抄 status 给的」—— 抄了就必挂。现在 --show 已补，
+    #   但只给「去哪看」不如直接给**能跑的完整命令**：agent 的下一步是执行，
+    #   不是再查一次文档。
+    hint = ""
+    cmd = _tool_cmd(items[0][0], card) if card is not None else ""
+    if cmd:
+        hint = "；本条的完整命令：`%s`" % cmd
     lines.append("  （全部 17 个：`loop.py toolbox --all`；"
-                 "这个工具的用法：`loop.py toolbox --show %s`）"
-                 % items[0][0])
+                 "这条工具的说明：`loop.py toolbox --show %s`%s）"
+                 % (items[0][0], hint))
     return "\n".join(lines)
+
+
+def _tool_cmd(tool_id: str, card) -> str:
+    """按 `toolbox.TOOLS` 渲染一条工具的**可复制命令**（绝对路径、{card} 已换）。
+
+    取不到（toolbox 模块不在 / id 不存在 / 渲染失败）就返回 ""——
+    宁可不给命令，也不给一条一跑就 FileNotFound 的假命令。
+    """
+    try:
+        import importlib.util as _ilu
+        p = Path(__file__).resolve().parent / "toolbox.py"
+        if not p.is_file():
+            return ""
+        key = "_ops_toolbox_for_hint"
+        m = sys.modules.get(key)
+        if m is None:
+            spec = _ilu.spec_from_file_location(key, str(p))
+            m = _ilu.module_from_spec(spec)
+            sys.modules[key] = m
+            spec.loader.exec_module(m)
+        t = m.by_id(tool_id)
+        if t is None:
+            return ""
+        return str(m.render_command(t, card, m.repo_root()) or "")
+    except Exception:                                    # noqa: BLE001
+        return ""
 
 
 def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
@@ -4969,7 +5007,9 @@ def render(plan: dict) -> str:
         # ★ 2026-12-03：本步该用的工具。真臂实测 agent 36 次工具调用里 0 次用引擎工具
         #（它想逐 kernel 分解时自己写了 /tmp/probe.py），而我们有 kernel_trace。
         # 根因：`next` 是主要决策入口，但那里完全不提 toolbox。
-        tools_hint=_tools_hint(plan.get("task_type")),
+        # `plan["card"]` 是 plan_next 从参数据实的卡路径（base dict 里有）——
+        # 用它把「工具怎么跑」渲染成绝对路径的完整命令。
+        tools_hint=_tools_hint(plan.get("task_type"), plan.get("card")),
         self_checks=_block(frags, "self_checks", "check_item",
                            d.get("self_checks")),
         problems=_block(frags, "problems", "problem_item", d.get("problems")),

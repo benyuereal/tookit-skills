@@ -553,8 +553,16 @@ def _read_loop_gate(payload):
                                       "g++", "hipcc", "aicc")):
                 (touched.parent.mkdir(parents=True, exist_ok=True) or touched).write_text(
                     "1", encoding="utf-8")
-            return ALLOW, ""
-        if tool not in ("Read", "Grep", "Glob"):
+                return ALLOW, ""
+            # Bash 只读命令也算「读」：attempt-45 前 46 次调用里大半是 cat/sed/head
+            _readish = any((" %s " % k) in (" " + cmd + " ")
+                           for k in ("cat", "sed", "head", "tail", "grep",
+                                     "ls", "find", "wc", "stat"))
+            _mutation = any(k in cmd for k in ("loop.py", "git ", ">", "rm ",
+                                               "mkdir", "cp ", "mv "))
+            if not (_readish and not _mutation):
+                return ALLOW, ""
+        if tool not in ("Read", "Grep", "Glob", "Bash"):
             return ALLOW, ""
         if touched.is_file():
             return ALLOW, ""

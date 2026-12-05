@@ -49,3 +49,19 @@ def test_non_read_tools_allowed(tmp_path):
     g = _load()
     for _ in range(40):
         assert g._read_loop_gate(_p(tmp_path, "Bash", command="ls"))[0] == g.ALLOW
+
+
+def test_bash_readonly_counts_as_read(tmp_path):
+    """Bash 只读命令也计入读取（attempt-45 前 46 次调用大半是 cat/sed/head）。"""
+    g = _load()
+    for i in range(24):
+        assert g._read_loop_gate(_p(tmp_path, "Bash", command="cat x%d" % i))[0] == g.ALLOW
+    rc, why = g._read_loop_gate(_p(tmp_path, "Bash", command="cat x"))
+    assert rc == g.BLOCK and "QUICKSTART" in why, (rc, why)
+
+
+def test_bash_engine_command_not_counted(tmp_path):
+    g = _load()
+    for _ in range(30):
+        c = "python3 loop.py -C . next"
+        g._read_loop_gate(_p(tmp_path, "Bash", command=c))
