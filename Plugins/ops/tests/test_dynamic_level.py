@@ -142,24 +142,38 @@ def test_gate_allows_p0_blocks_p2_jump(tmp_path):
 
 
 # ── ⑦ 已注册变体的复测不受语言轴约束 ─────────────────────────────
-def test_registered_variant_exempt_from_language_axis(tmp_path):
-    """`impl-kpack` 这类**已注册**的 Triton 变体，复测不该被「要求 hip」拦住。
+def test_only_champion_or_calibration_exempt_from_language_axis(tmp_path):
+    """强制 HIP（2026-12-05 业主指示）：语言轴只豁免「冠军复测 / calibration」。
 
-    真臂 attempt-23 实测：恢复过来的 impl-kpack（-4.1%）`run` 被语言门拒
-    「语言是 triton，最低要求 hip」—— 语言门的目的逼**新实现**用 HIP，
-    复测已存在变体不新增 Triton 依赖，也不写新 kernel。
+    旧实现「变体注册过就豁免」→ agent 可新写 Triton 变体、注册进 VARIANTS 绕过强制 hip。
+    新判据：新 Triton 变体一律拒；冠军（baselines/base.json::base）与
+    purpose=calibration 仍可复测。
     """
     recs = [_rec("auto-p2-occupancy", "REJECTED_NO_GAIN", "p2-occupancy")]
     card = _card(tmp_path, CANDS, recs)
     (card / "_common.py").write_text(
-        'VARIANTS = ("impl-kpack",)\n', encoding="utf-8")
+        'VARIANTS = ("impl-kpack", "impl-new-triton")\n', encoding="utf-8")
     doc = yaml.safe_load((card / "candidates.yaml").read_text())
-    doc["candidates"].append({
-        "id": "impl-kpack", "level": "P1", "direction": "layout-pack",
-        "status": "pending", "variant": "impl-kpack", "language": "triton",
-    })
+    doc["candidates"] += [
+        {"id": "impl-kpack", "level": "P1", "direction": "layout-pack",
+         "status": "pending", "variant": "impl-kpack", "language": "triton"},
+        {"id": "impl-new-triton", "level": "P1", "direction": "layout-pack",
+         "status": "pending", "variant": "impl-new-triton", "language": "triton"},
+    ]
     (card / "candidates.yaml").write_text(
         yaml.safe_dump(doc, allow_unicode=True), encoding="utf-8")
-    probs = esc.gate_problems(card, "impl-kpack")
-    lang = [p for p in probs if "语言轴" in str(p)]
-    assert lang == [], probs
+    # 冠军 = impl-kpack → 复测豁免
+    (card / "baselines").mkdir(exist_ok=True)
+    (card / "baselines" / "base.json").write_text(
+        '{"base": "impl-kpack", "ms": 0.1574}', encoding="utf-8")
+    # 把 required_language 钉成 hip（本用例只验语言门，不构造 E 条件）
+    _orig = esc.required_language
+    esc.required_language = lambda *a, **k: ("hip", "测试：强制 hip")
+    try:
+        probs_champ = esc.gate_problems(card, "impl-kpack")
+        assert [x for x in probs_champ if "语言轴" in str(x)] == [], probs_champ
+        # 新 Triton 变体（注册了但非冠军）→ 必须被语言轴拒
+        probs_new = esc.gate_problems(card, "impl-new-triton")
+        assert any("语言轴" in str(x) for x in probs_new), probs_new
+    finally:
+        esc.required_language = _orig

@@ -3482,7 +3482,8 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED) -> dict:
                           manual_steps=_manual(
                               "① 读 `Plugins/ops/skills/op-hip-compile/references/"
                               "build-recipes.md`（HIP/CUDA 编译配方 + hbird-gemm 高端 flag）",
-                              "② 写 .hip 实现：把该层的结构性改动落到 native kernel"
+                              "② 写 .hip 实现：先读 `<卡>/kernels/README.md`（HIP 脚手架已就绪："
+                              "契约 + 编译通过的骨架 moe_ops.cpp + build.sh），把该层的结构性改动落到 native kernel"
                               "（Triton 做不到的部分：barrier/流水深度、LDS swizzle、"
                               "寄存器分配、指令选择）",
                               "③ 编译：`bash kernels/build.sh`（默认 "

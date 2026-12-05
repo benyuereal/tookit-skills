@@ -1802,28 +1802,77 @@ def lang_rank(lang: str) -> int:
 
 # ------------------------------------------------------------------ 强制门
 
-def _is_registered_variant(card, cand) -> bool:
-    """候选对应的变体是否**已经注册在卡里**（`_common.py::VARIANTS` 有字面量）。
+def _language_exempt(card, cand) -> bool:
+    """语言轴豁免：**只给「当前冠军复测」与「calibration 认证」**。
 
-    ## 为什么（真臂 attempt-23 实测，2026-12-05 06:48）
+    ## 为什么要收窄（业主指示 2026-12-05：「必须强制 hip」）
 
-    恢复进仓库的 `impl-kpack`（attempt-22 的 -4.1% 实现）是 **Triton JIT + ROCm
-    后端 flag（kpack）** 实现，已注册在 `_common.py::VARIANTS`。复测它时语言门
-    （E3 要求 hip）拒绝：「候选语言是 triton，最低要求 hip」。
+    原实现：变体名只要在 `_common.py::VARIANTS` 里出现过就豁免语言轴
+    （为复测 attempt-22 的 impl-kpack 加的口子）。结果 agent 可以：
+    新写一个 Triton 变体 → 注册进 VARIANTS → 自动绕过「强制 hip」门。
+    语言门等于不存在。
 
-    语言门的目的是**逼新实现用 HIP**（Triton 表达不了结构改动）；复测一个
-    已存在的变体并不新增 Triton 依赖，也不写新 kernel —— 不该被这道门拦。
-    判据只认机器事实：`_common.py` 里出现该变体名的字面量。
+    现在只豁免两种**不产生新 Triton 依赖**的复测：
+      · `purpose: calibration` 的候选（认证用途，不声称优化）；
+      · 仓库当前冠军基线（`baselines/base.json::base` 的复测/复核）。
+    其余一律按语言轴判 —— 新实现必须是 hip（或更高档）。
     """
+    purpose = str((cand or {}).get("purpose") or "").strip()
+    if purpose == "calibration":
+        return True
     name = str((cand or {}).get("variant") or (cand or {}).get("id") or "").strip()
     if not name:
         return False
-    p = Path(str(card)) / "_common.py"
     try:
-        text = p.read_text(encoding="utf-8", errors="replace")
-    except OSError:
+        base = json.loads((Path(str(card)) / "baselines" / "base.json")
+                          .read_text(encoding="utf-8")).get("base")
+    except (OSError, ValueError):
+        base = None
+    return bool(base) and name == str(base)
+
+
+_HIP_IMPL_MARKERS = ("hipcc", "#include <hip", "hip/hip_runtime",
+                     "hip_runtime.h", "hipmodulelaunchkernel", " hip_",
+                     "amdgpu")
+
+
+def _declared_language_mismatch(card, cand) -> bool:
+    """候选声明 hip/asm，但实现体明显还是 Triton → True（骗门要拦）。
+
+    判据：读 `baselines/<变体>.py`（或 `variants/<变体>.json` 的 impl_path）；
+    出现 `triton`（import/装饰器/后端）且找不到任何 HIP 标记。
+    """
+    cur = normalize_language((cand or {}).get("language"))
+    if lang_rank(cur) < lang_rank("hip"):
         return False
-    return ('"%s"' % name) in text or ("'%s'" % name) in text
+    name = str((cand or {}).get("variant") or (cand or {}).get("id") or "").strip()
+    if not name:
+        return False
+    card = Path(str(card))
+    texts = []
+    for p in (card / "baselines" / ("%s.py" % name),
+              card / "baselines" / ("%s.py" % name.replace("-", "_"))):
+        try:
+            if p.is_file():
+                texts.append(p.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            pass
+    try:
+        vj = json.loads((card / "variants" / ("%s.json" % name))
+                        .read_text(encoding="utf-8"))
+        ip = str(vj.get("impl_path") or "").strip()
+        if ip:
+            p2 = card / ip
+            if p2.is_file():
+                texts.append(p2.read_text(encoding="utf-8", errors="replace"))
+    except (OSError, ValueError):
+        pass
+    if not texts:
+        return False                 # 判不出不拦（不猜）
+    text = "\n".join(texts).lower()
+    if "triton" not in text:
+        return False
+    return not any(m in text for m in _HIP_IMPL_MARKERS)
 
 
 def gate_problems(card, tag: str) -> list:
@@ -1892,16 +1941,22 @@ def gate_problems(card, tag: str) -> list:
 
     lang, why = required_language(card, req or lv)
     cur = normalize_language(cand.get("language"))
-    # 已注册变体的复测/认证不受语言轴约束（语言门管「新写实现」）
-    if _is_registered_variant(card, cand):
-        return probs
+    # ★ 2026-12-05（业主：必须强制 hip）：只豁免「当前冠军复测 / calibration」。
+    _exempt = _language_exempt(card, cand)
     if lang_rank(lang) > lang_rank(cur):
+        if not _exempt:
+            probs.append(
+                "【语言轴】强制换语言：候选 %s 的语言是 %r，最低要求 %r（%s）。"
+                "在候选里声明 `language: %s`（或更高档 %s）并交付对应实现 —— "
+                "**可以直接跳档，不要求逐级**"
+                % (tag, cur or "triton(默认)", lang, why, lang,
+                   "/".join(LANG_ORDER[LANG_ORDER.index(lang) + 1:]) or lang))
+    elif not _exempt and _declared_language_mismatch(card, cand):
         probs.append(
-            "【语言轴】强制换语言：候选 %s 的语言是 %r，最低要求 %r（%s）。"
-            "在候选里声明 `language: %s`（或更高档 %s）并交付对应实现 —— "
-            "**可以直接跳档，不要求逐级**"
-            % (tag, cur or "triton(默认)", lang, why, lang,
-               "/".join(LANG_ORDER[LANG_ORDER.index(lang) + 1:]) or lang))
+            "【语言轴·声明与实现不符】候选 %s 声明了 language=%r，但实现体仍是 "
+            "Triton（没有 hipcc/hip_runtime 等标记）—— 骗语言门不算换语言；"
+            "要么交付真 HIP 实现，要么把声明改回 triton（会被语言轴拒）"
+            % (tag, cur))
     return probs
 
 

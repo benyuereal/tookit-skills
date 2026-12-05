@@ -1,0 +1,117 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""强制 HIP（业主 2026-12-05 指示）：语言门不允许被「注册一下」绕过。
+
+| # | 判据 |
+|---|---|
+| ① | 只豁免当前冠军（base.json::base）与 purpose=calibration |
+| ② | 新 Triton 变体（哪怕已注册进 VARIANTS）→ 语言轴拒 |
+| ③ | 候选声明 language: hip 但实现体仍是 Triton → 「声明与实现不符」拒 |
+| ④ | 声明 hip 且实现含 hipcc/hip_runtime 标记 → 放行 |
+"""
+import importlib.util
+import json
+import sys
+import unittest
+from pathlib import Path
+
+import yaml
+
+REPO = Path(__file__).resolve().parents[3]
+ESC = REPO / "Plugins/ops/engine/escalation.py"
+
+
+def _load():
+    spec = importlib.util.spec_from_file_location("_esc_force_hip", str(ESC))
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+esc = _load()
+
+CANDS = [
+    {"id": "impl-a", "level": "P0", "direction": "baseline", "status": "pending",
+     "language": "triton"},
+]
+
+
+def _card(tmp_path, cand_extra=None, base_tag=None, files=None):
+    card = tmp_path / "op-x"
+    (card / "baselines").mkdir(parents=True)
+    (card / "variants").mkdir(parents=True)
+    cands = list(CANDS) + ([cand_extra] if cand_extra else [])
+    (card / "candidates.yaml").write_text(yaml.safe_dump({
+        "directions": [{"id": "baseline", "status": "open", "refutes": 0}],
+        "bottleneck": {"bound": "mixed"},
+        "candidates": cands, "refuted": []}, allow_unicode=True), encoding="utf-8")
+    (card / "_common.py").write_text(
+        'VARIANTS = ("impl-a", "impl-kpack-v2", "impl-new")\n', encoding="utf-8")
+    if base_tag:
+        (card / "baselines" / "base.json").write_text(
+            json.dumps({"base": base_tag, "ms": 0.157}), encoding="utf-8")
+    for name, text in (files or {}).items():
+        (card / "baselines" / name).write_text(text, encoding="utf-8")
+    return card
+
+
+def _lang_probs(card, tag):
+    # 直接打语言门：把 required_language 钉成 hip（避免依赖 E 条件构造）
+    orig = esc.required_language
+    esc.required_language = lambda card_, lv: ("hip", "测试：强制 hip")
+    try:
+        probs = esc.gate_problems(card, tag)
+    finally:
+        esc.required_language = orig
+    return [p for p in probs if "语言轴" in str(p)]
+
+
+def test_champion_exempt(tmp_path):
+    card = _card(tmp_path, {"id": "impl-kpack-v2", "level": "P1",
+                            "direction": "baseline", "status": "pending",
+                            "variant": "impl-kpack-v2", "language": "triton"},
+                 base_tag="impl-kpack-v2")
+    assert _lang_probs(card, "impl-kpack-v2") == []
+
+
+def test_calibration_exempt(tmp_path):
+    card = _card(tmp_path, {"id": "impl-new", "level": "P1",
+                            "direction": "baseline", "status": "pending",
+                            "variant": "impl-new", "language": "triton",
+                            "purpose": "calibration"})
+    assert _lang_probs(card, "impl-new") == []
+
+
+def test_new_triton_variant_blocked_even_if_registered(tmp_path):
+    card = _card(tmp_path, {"id": "impl-new", "level": "P1",
+                            "direction": "baseline", "status": "pending",
+                            "variant": "impl-new", "language": "triton"})
+    probs = _lang_probs(card, "impl-new")
+    assert probs, "注册过也不能豁免"
+    assert "强制换语言" in probs[0], probs
+
+
+def test_declared_hip_but_triton_impl_blocked(tmp_path):
+    card = _card(tmp_path, {"id": "impl-new", "level": "P1",
+                            "direction": "baseline", "status": "pending",
+                            "variant": "impl-new", "language": "hip"},
+                 files={"impl-new.py": '"""triton impl"""\nimport triton\n'
+                                       'import triton.language as tl\n'})
+    probs = _lang_probs(card, "impl-new")
+    assert probs, probs
+    assert "声明与实现不符" in probs[0], probs
+
+
+def test_declared_hip_with_real_hip_markers_passes(tmp_path):
+    card = _card(tmp_path, {"id": "impl-new", "level": "P1",
+                            "direction": "baseline", "status": "pending",
+                            "variant": "impl-new", "language": "hip"},
+                 files={"impl-new.py": '"""hip impl via hipcc"""\n'
+                                       '// #include <hip/hip_runtime.h>\n'
+                                       'HIP_SRC = "hipcc -O3"\n'})
+    assert _lang_probs(card, "impl-new") == []
+
+
+if __name__ == "__main__":
+    unittest.main()
