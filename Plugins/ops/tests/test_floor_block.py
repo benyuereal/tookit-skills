@@ -12,6 +12,8 @@ import importlib.util
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 
 
@@ -45,30 +47,30 @@ class TestFloorBlock(unittest.TestCase):
                                   lambda code, where, msg: errs.append((code, msg)))
         return errs
 
-    def test_good_block_passes(self):
+    def _case_test_good_block_passes(self):
         self.assertEqual(self.run_check(dict(GOOD)), [],
                          "合法的 floor 块不应报错")
 
-    def test_missing_basis_is_an_error(self):
+    def _case_test_missing_basis_is_an_error(self):
         bad = dict(GOOD)
         bad.pop("basis")
         errs = self.run_check(bad)
         self.assertTrue(any("basis" in m for _, m in errs),
                         "缺 basis 必须报错（这正是「填个数字糊弄」的入口）")
 
-    def test_missing_t_floor_is_an_error(self):
+    def _case_test_missing_t_floor_is_an_error(self):
         bad = dict(GOOD)
         bad.pop("t_floor_us")
         self.assertTrue(self.run_check(bad), "缺 t_floor_us 必须报错")
 
-    def test_remaining_must_match_times(self):
+    def _case_test_remaining_must_match_times(self):
         bad = dict(GOOD)
         bad["remaining"] = 0.05          # 与 242.2/202.3-1=0.198 不符
         errs = self.run_check(bad)
         self.assertTrue(any("不符" in m for _, m in errs),
                         "remaining 与 t_actual/t_floor 不一致必须报错（改了耗时没重算）")
 
-    def test_verdict_must_match_remaining(self):
+    def _case_test_verdict_must_match_remaining(self):
         bad = dict(GOOD)
         bad["remaining"] = 3.97           # +397%，却写 at_floor
         bad["verdict"] = "at_floor"
@@ -76,20 +78,23 @@ class TestFloorBlock(unittest.TestCase):
         self.assertTrue(any("verdict" in m for _, m in errs),
                         "verdict 与 remaining 区间不符必须报错")
 
-    def test_below_floor_must_say_below_floor(self):
+    def _case_test_below_floor_must_say_below_floor(self):
         blk = dict(GOOD, t_floor_us=43.3, t_actual_us=34.2,
                    remaining=-0.21, verdict="below_floor")
         self.assertEqual(self.run_check(blk), [])
 
-    def test_no_floor_block_is_fine(self):
+    def _case_test_no_floor_block_is_fine(self):
         errs = []
         self.v._check_floor_block({}, "test.yaml",
                                   lambda c, w, m: errs.append((c, m)))
         self.assertEqual(errs, [], "没写 floor 的卡不该被 E39 罚款（是 C3 覆盖率的事）")
 
-    def test_unknown_field_rejected(self):
+    def _case_test_unknown_field_rejected(self):
         bad = dict(GOOD, magic=1)
         self.assertTrue(self.run_check(bad), "floor 未知字段必须报错")
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestCeilingOverrun(unittest.TestCase):
@@ -118,21 +123,21 @@ class TestCeilingOverrun(unittest.TestCase):
     BASE = {"remaining": 0.05, "t_floor_us": 100.0, "t_actual_us": 105.0,
             "basis": "x", "verdict": "at_floor", "binding": "memory"}
 
-    def test_nominal_is_not_a_cap(self):
+    def _case_test_nominal_is_not_a_cap(self):
         """1100 标称绝不能被当成 achievable 上限。"""
         peaks = self.peaks()
         self.assertNotIn(1100.0, peaks["bw"],
                          "bw-ladder 的 1_nominal(1100) 不许进 achievable 集合")
 
-    def test_bandwidth_within_cap_passes(self):
+    def _case_test_bandwidth_within_cap_passes(self):
         self.assertEqual(
             self.run_check(dict(self.BASE, achieved_gbs=1600.0)), [])
 
-    def test_bandwidth_over_cap_is_error(self):
+    def _case_test_bandwidth_over_cap_is_error(self):
         self.assertEqual(
             self.run_check(dict(self.BASE, achieved_gbs=2100.0)), ["E40"])
 
-    def test_bandwidth_inside_tolerance_passes(self):
+    def _case_test_bandwidth_inside_tolerance_passes(self):
         """1870×1.02=1907，落在容差内不算错（sclk 档位波动是 2%）。
 
         2026-11-27：纯读档 1965 → 1870（与 constants.yaml 同步），
@@ -141,20 +146,23 @@ class TestCeilingOverrun(unittest.TestCase):
         self.assertEqual(
             self.run_check(dict(self.BASE, achieved_gbs=1900.0)), [])
 
-    def test_bf16_compute_over_cap_is_error(self):
+    def _case_test_bf16_compute_over_cap_is_error(self):
         self.assertEqual(
             self.run_check(dict(self.BASE, achieved_tf=400.0, precision="bf16")),
             ["E40"], "bf16 400 TF 超过 279 的 102%，必须报错")
 
-    def test_fp8_is_not_judged_by_bf16_cap(self):
+    def _case_test_fp8_is_not_judged_by_bf16_cap(self):
         """498.5 TF 是 fp8 的正常值，不许被 bf16 的 279 卡住。"""
         self.assertEqual(
             self.run_check(dict(self.BASE, achieved_tf=498.5, precision="fp8")), [])
 
-    def test_fp8_over_cap_is_error(self):
+    def _case_test_fp8_over_cap_is_error(self):
         self.assertEqual(
             self.run_check(dict(self.BASE, achieved_tf=700.0, precision="fp8")),
             ["E40"], "fp8 700 TF 超过 579.7 的 102%，必须报错")
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

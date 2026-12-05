@@ -21,6 +21,8 @@ import json
 import sys
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 OPS = REPO / "Plugins" / "ops"
 TOOLS = OPS / "skills" / "op-roofline" / "tools"
@@ -87,7 +89,7 @@ def test_card_has_required_sections(monkeypatch):
 
 
 # ── ② 时钟换算是核心：nominal@峰值档 → current@DPM ─────────────────
-def test_clock_scaling():
+def _case_test_clock_scaling():
     c = _build_plain()
     nom = c["compute_tiers"]["nominal_matrix_peak"]
     cur = c["compute_tiers"]["at_current_clock"]
@@ -109,7 +111,7 @@ def _build_plain():
 
 
 # ── ③ 冲突并列：三个数自洽（业主 300+ / 实测 279@1.35 / nominal 330@1.6）──
-def test_conflicts_resolved_by_clock():
+def _case_test_conflicts_resolved_by_clock():
     c = _build_plain()
     ids = {x["id"]: x for x in c["conflicts"]}
     assert ids["owner-claim-vs-probe"]["status"] == "resolved"
@@ -118,7 +120,7 @@ def test_conflicts_resolved_by_clock():
     assert "0.1" in ids["constants-vs-probe"]["why"]
 
 
-def test_product_name_conflict_is_recorded_not_guessed():
+def _case_test_product_name_conflict_is_recorded_not_guessed():
     c = _build_plain()
     pn = [x for x in c["conflicts"] if x["id"] == "product-name"]
     assert pn and pn[0]["status"] == "open"
@@ -126,7 +128,7 @@ def test_product_name_conflict_is_recorded_not_guessed():
 
 
 # ── ④ 上下文接入：derive 的纯函数 + perf_targets 读卡 ────────────────
-def test_derive_hardware_context_is_record_only():
+def _case_test_derive_hardware_context_is_record_only():
     ctx = derive._hardware_context({"kind": "hardware_card", "_file": "x.json",
                                     "device": {"arch": "gfx938"},
                                     "clock": {}, "compute_tiers": {}})
@@ -161,3 +163,12 @@ def test_hardware_context_does_not_change_verdict(tmp_path):
     finally:
         pt.HW_DIR = old
     assert before == after
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_clock_scaling", _case_test_clock_scaling),
+        ("test_conflicts_resolved_by_clock", _case_test_conflicts_resolved_by_clock),
+        ("test_product_name_conflict_is_recorded_not_guessed", _case_test_product_name_conflict_is_recorded_not_guessed),
+        ("test_derive_hardware_context_is_record_only", _case_test_derive_hardware_context_is_record_only),
+    ])

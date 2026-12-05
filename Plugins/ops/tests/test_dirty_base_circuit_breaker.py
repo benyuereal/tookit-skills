@@ -16,37 +16,39 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 import loop as L  # noqa: E402
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 
 # ── P1：known 缺失必须降级（显式，不靠隐式 fallthrough）────────────
-def test_missing_known_best_forces_downgrade():
+def _case_test_missing_known_best_forces_downgrade():
     meta = {"base_is_best": False, "base_known_best": None}
     assert L._should_downgrade("ACCEPTED_NUMERICS_PENDING_E2E", meta, 0.10) is True
 
 
-def test_missing_known_best_forces_downgrade_even_if_very_fast():
+def _case_test_missing_known_best_forces_downgrade_even_if_very_fast():
     """cand 再快也不能证明打赢最强 —— 没有参照物。"""
     meta = {"base_is_best": False, "base_known_best": {}}
     assert L._should_downgrade("ACCEPTED_NUMERICS_PENDING_E2E", meta, 0.001) is True
 
 
-def test_known_present_and_cand_wins_keeps_accepted():
+def _case_test_known_present_and_cand_wins_keeps_accepted():
     """例外口子仍然保留：真的打赢 known 就不降级。"""
     meta = {"base_is_best": False, "base_known_best": {"ms": 0.18, "variant": "impl-a"}}
     assert L._should_downgrade("ACCEPTED_NUMERICS_PENDING_E2E", meta, 0.157) is False
 
 
-def test_known_present_but_cand_slower_downgrades():
+def _case_test_known_present_but_cand_slower_downgrades():
     meta = {"base_is_best": False, "base_known_best": {"ms": 0.18, "variant": "impl-a"}}
     assert L._should_downgrade("ACCEPTED_NUMERICS_PENDING_E2E", meta, 0.19) is True
 
 
-def test_base_is_best_never_downgrades():
+def _case_test_base_is_best_never_downgrades():
     """base 就是最强时，任何降级都是错的。"""
     meta = {"base_is_best": True, "base_known_best": {"ms": 0.18}}
     assert L._should_downgrade("ACCEPTED_NUMERICS_PENDING_E2E", meta, 0.30) is False
 
 
-def test_non_accepted_never_downgraded():
+def _case_test_non_accepted_never_downgraded():
     meta = {"base_is_best": False, "base_known_best": None}
     assert L._should_downgrade("REJECTED_NO_GAIN", meta, 0.19) is False
 
@@ -85,3 +87,14 @@ def test_base_health_no_history_is_ok(tmp_path):
     (card / "runs" / "loop").mkdir(parents=True)
     bh = L._base_health(str(card), "pub-2048", 0.5)
     assert bh["ok"] is True, bh
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_missing_known_best_forces_downgrade", _case_test_missing_known_best_forces_downgrade),
+        ("test_missing_known_best_forces_downgrade_even_if_very_fast", _case_test_missing_known_best_forces_downgrade_even_if_very_fast),
+        ("test_known_present_and_cand_wins_keeps_accepted", _case_test_known_present_and_cand_wins_keeps_accepted),
+        ("test_known_present_but_cand_slower_downgrades", _case_test_known_present_but_cand_slower_downgrades),
+        ("test_base_is_best_never_downgrades", _case_test_base_is_best_never_downgrades),
+        ("test_non_accepted_never_downgraded", _case_test_non_accepted_never_downgraded),
+    ])

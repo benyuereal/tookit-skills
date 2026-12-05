@@ -24,6 +24,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 LOOP = REPO / "Plugins" / "ops" / "engine" / "loop.py"
 
@@ -43,12 +45,12 @@ BASE_META = {"base_is_best": False, "base_known_best": KNOWN,
 
 
 # ── ① 真赢不降级 ────────────────────────────────────────────────
-def test_genuine_win_not_downgraded():
+def _case_test_genuine_win_not_downgraded():
     assert L._should_downgrade("ACCEPTED_NUMERICS_PENDING_E2E",
                                BASE_META, 0.15712) is False
 
 
-def test_slower_than_known_still_downgraded():
+def _case_test_slower_than_known_still_downgraded():
     assert L._should_downgrade("ACCEPTED_NUMERICS_PENDING_E2E",
                                BASE_META, 0.19) is True
 
@@ -62,35 +64,48 @@ def _res(**kw):
     return r
 
 
-def test_promoted_base_supersedes_stale_knowledge():
+def _case_test_promoted_base_supersedes_stale_knowledge():
     meta = L._base_record_fields(_res(), "pub-2048")
     assert meta["base_is_best"] is True, meta
     assert meta["base_known_best"]["variant"] == "impl-a", "审计用的旧值仍保留"
 
 
-def test_promoted_base_worse_than_known_is_not_best():
+def _case_test_promoted_base_worse_than_known_is_not_best():
     meta = L._base_record_fields(_res(ms=0.19), "pub-2048")
     assert meta["base_is_best"] is False
 
 
-def test_non_promoted_base_does_not_supersede():
+def _case_test_non_promoted_base_does_not_supersede():
     r = _res(provenance="agent-override")
     meta = L._base_record_fields(r, "pub-2048")
     assert meta["base_is_best"] is False
 
 
 # ── ④ 既有语义不变 ──────────────────────────────────────────────
-def test_base_is_best_never_downgrades():
+def _case_test_base_is_best_never_downgrades():
     assert L._should_downgrade("ACCEPTED_NUMERICS_PENDING_E2E",
                                {"base_is_best": True,
                                 "base_known_best": KNOWN}, 0.19) is False
 
 
-def test_non_accepted_never_downgraded():
+def _case_test_non_accepted_never_downgraded():
     assert L._should_downgrade("REJECTED_NO_GAIN", BASE_META, 0.19) is False
 
 
-def test_no_known_best_still_downgrades():
+def _case_test_no_known_best_still_downgrades():
     assert L._should_downgrade("ACCEPTED_NUMERICS_PENDING_E2E",
                                {"base_is_best": False,
                                 "base_known_best": None}, 0.157) is True
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_genuine_win_not_downgraded", _case_test_genuine_win_not_downgraded),
+        ("test_slower_than_known_still_downgraded", _case_test_slower_than_known_still_downgraded),
+        ("test_promoted_base_supersedes_stale_knowledge", _case_test_promoted_base_supersedes_stale_knowledge),
+        ("test_promoted_base_worse_than_known_is_not_best", _case_test_promoted_base_worse_than_known_is_not_best),
+        ("test_non_promoted_base_does_not_supersede", _case_test_non_promoted_base_does_not_supersede),
+        ("test_base_is_best_never_downgrades", _case_test_base_is_best_never_downgrades),
+        ("test_non_accepted_never_downgraded", _case_test_non_accepted_never_downgraded),
+        ("test_no_known_best_still_downgrades", _case_test_no_known_best_still_downgrades),
+    ])

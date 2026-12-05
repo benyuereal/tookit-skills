@@ -18,6 +18,8 @@ import caliber as CAL  # noqa: E402
 from tools import compare_bench as CB  # noqa: E402
 import caliber_stamp as CS  # noqa: E402
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 
 def _doc(**over):
     """一份最小的、齐全的五元组文档。"""
@@ -45,7 +47,7 @@ def _doc(**over):
 
 # ---------------------------------------------------------------- V3 变异验证
 
-def test_iters_change_changes_fingerprint_and_is_rejected():
+def _case_test_iters_change_changes_fingerprint_and_is_rejected():
     a = _doc()
     b = _doc(caliber={"iters": 5})
     assert a["caliber"]["sha256"] != b["caliber"]["sha256"], \
@@ -54,7 +56,7 @@ def test_iters_change_changes_fingerprint_and_is_rejected():
     assert not ok and "口径指纹不同" in why, why
 
 
-def test_each_fingerprint_field_matters():
+def _case_test_each_fingerprint_field_matters():
     base = _doc()
     for field, val in (("mode", "event_isolated"), ("warmup", 5),
                        ("flush", "inside"), ("sync", "per_call"),
@@ -64,7 +66,7 @@ def test_each_fingerprint_field_matters():
             "改 %s 指纹没变" % field
 
 
-def test_sclk_and_window_are_not_in_fingerprint():
+def _case_test_sclk_and_window_are_not_in_fingerprint():
     """指纹只覆盖口径 —— sclk/窗口是 env/window 的判定，不该混进 sha。"""
     a = _doc()
     b = _doc(env={"sclk_mhz": 1350}, window={"duration_s": 999})
@@ -73,24 +75,24 @@ def test_sclk_and_window_are_not_in_fingerprint():
 
 # ---------------------------------------------------------------- 比较器拒收
 
-def test_same_doc_comparable():
+def _case_test_same_doc_comparable():
     ok, why = CB.comparable(_doc(), _doc())
     assert ok, why
 
 
-def test_reject_missing_stamp():
+def _case_test_reject_missing_stamp():
     d = _doc()
     del d["caliber"]
     ok, why = CB.comparable(d, _doc())
     assert not ok and "缺五元组" in why
 
 
-def test_reject_code_md5():
+def _case_test_reject_code_md5():
     ok, why = CB.comparable(_doc(), _doc(code={"impl_sha256": "c" * 64}))
     assert not ok and "md5" in why
 
 
-def test_reject_sclk_over_5pct():
+def _case_test_reject_sclk_over_5pct():
     ok, why = CB.comparable(_doc(), _doc(env={"sclk_mhz": 1350}))
     assert not ok and "sclk" in why
     # 5% 以内仍可比（1200 -> 1230 是 2.5%）
@@ -98,17 +100,17 @@ def test_reject_sclk_over_5pct():
     assert ok2
 
 
-def test_reject_dirty_window():
+def _case_test_reject_dirty_window():
     ok, why = CB.comparable(_doc(window={"contention": "dirty"}), _doc())
     assert not ok and "不干净" in why
 
 
-def test_reject_different_denominator():
+def _case_test_reject_different_denominator():
     ok, why = CB.comparable(_doc(), _doc(denominator={"variant": "aiter"}))
     assert not ok and "分母" in why
 
 
-def test_strict_requires_short_window():
+def _case_test_strict_requires_short_window():
     ok, why = CB.comparable(_doc(window={"duration_s": 3600}),
                             _doc(window={"duration_s": 3600}), strict=True)
     assert not ok and "--strict" in why
@@ -125,7 +127,7 @@ def test_cli_exit_codes(tmp_path):
 
 # ---------------------------------------------------------------- 写入侧
 
-def test_make_stamp_fields():
+def _case_test_make_stamp_fields():
     stamp = CAL.make_stamp(mode="event_batched", iters=50, warmup=10,
                            impl_sha256="d" * 64, variant="skillhub-gating",
                            base_value_us=25.8, hcu_samples=[0, 1, 0])
@@ -135,12 +137,12 @@ def test_make_stamp_fields():
     assert stamp["window"]["contention"] == "clean"
 
 
-def test_make_stamp_flags_dirty_window():
+def _case_test_make_stamp_flags_dirty_window():
     stamp = CAL.make_stamp(mode="event_batched", iters=50, hcu_samples=[0, 35])
     assert stamp["window"]["contention"] == "dirty"
 
 
-def test_stamp_problems_reports_missing_pieces():
+def _case_test_stamp_problems_reports_missing_pieces():
     d = _doc()
     assert CAL.stamp_problems(d) == []
     d2 = _doc()
@@ -168,3 +170,21 @@ def test_backfill_never_touches_stamped_file(tmp_path):
     before = p.read_text()
     assert CS.mark(p) == "skipped"
     assert p.read_text() == before
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_iters_change_changes_fingerprint_and_is_rejected", _case_test_iters_change_changes_fingerprint_and_is_rejected),
+        ("test_each_fingerprint_field_matters", _case_test_each_fingerprint_field_matters),
+        ("test_sclk_and_window_are_not_in_fingerprint", _case_test_sclk_and_window_are_not_in_fingerprint),
+        ("test_same_doc_comparable", _case_test_same_doc_comparable),
+        ("test_reject_missing_stamp", _case_test_reject_missing_stamp),
+        ("test_reject_code_md5", _case_test_reject_code_md5),
+        ("test_reject_sclk_over_5pct", _case_test_reject_sclk_over_5pct),
+        ("test_reject_dirty_window", _case_test_reject_dirty_window),
+        ("test_reject_different_denominator", _case_test_reject_different_denominator),
+        ("test_strict_requires_short_window", _case_test_strict_requires_short_window),
+        ("test_make_stamp_fields", _case_test_make_stamp_fields),
+        ("test_make_stamp_flags_dirty_window", _case_test_make_stamp_flags_dirty_window),
+        ("test_stamp_problems_reports_missing_pieces", _case_test_stamp_problems_reports_missing_pieces),
+    ])

@@ -45,17 +45,20 @@ def cands(**kw):
 
 
 # ------------------------------------------------------------ next_step_hint
+@pytest.mark.slow
 def test_hint_silent_when_something_is_runnable(loop):
     c = cands(candidates=[{"id": "a", "status": "pending", "direction": "occupancy"}])
     assert loop.next_step_hint(c, [{"id": "a"}], "card")[0] == ""
 
 
+@pytest.mark.slow
 def test_hint_explains_budget_block_when_pending_but_blocked(loop):
     c = cands(candidates=[{"id": "a", "status": "pending", "direction": "occupancy"}])
     h, needs = loop.next_step_hint(c, [], "card")
     assert "方向预算" in h and needs is False
 
 
+@pytest.mark.slow
 def test_hint_lists_proposed_candidates(loop):
     c = cands(candidates=[
         {"id": "auto-occupancy-1", "status": "proposed", "priority": 1,
@@ -69,6 +72,7 @@ def test_hint_lists_proposed_candidates(loop):
     assert needs is False
 
 
+@pytest.mark.slow
 def test_hint_points_at_explore_when_totally_empty(loop):
     h, needs = loop.next_step_hint(cands(), [], "Plugins/ops/skills/op-x")
     assert needs is True
@@ -112,6 +116,7 @@ def _explore_json(card, shape=None):
     return json.loads(p.stdout)
 
 
+@pytest.mark.slow
 def test_explore_derives_roofline_without_roofline_json(flash_mla):
     """不要求先有 roofline.json —— 地板本来就该从模型推，不是人写的。"""
     assert not (flash_mla / "roofline.json").is_file()
@@ -122,6 +127,7 @@ def test_explore_derives_roofline_without_roofline_json(flash_mla):
     assert roof["floors_us"]["memory"] > 0
 
 
+@pytest.mark.slow
 def test_explore_proposals_are_proposed_not_pending(flash_mla):
     r = _explore_json(flash_mla, "prefill-8k")
     assert r["proposals"], r["skipped"]
@@ -130,6 +136,7 @@ def test_explore_proposals_are_proposed_not_pending(flash_mla):
         assert not p.get("variant"), "变体都还没有，不该写 variant"
 
 
+@pytest.mark.slow
 def test_explore_direction_comes_from_surfaces(flash_mla):
     """方向不许发明：必须能在 surfaces.yaml 里找到。"""
     import yaml
@@ -145,6 +152,7 @@ def test_explore_direction_comes_from_surfaces(flash_mla):
             assert prop["direction"] in surfs, prop["direction"]
 
 
+@pytest.mark.slow
 def test_explore_never_invents_a_gain(flash_mla):
     """生成的候选不许编百分比：expect 一律 0%，理由另写。"""
     r = _explore_json(flash_mla, "prefill-8k")
@@ -153,6 +161,7 @@ def test_explore_never_invents_a_gain(flash_mla):
         assert p["expect_basis"], "必须写清是哪个信号推的"
 
 
+@pytest.mark.slow
 def test_explore_first_proposal_is_calibration_when_unmeasured(flash_mla):
     """没有实测时必须先出「量基线」这条，否则空白卡永远自锁。"""
     r = _explore_json(flash_mla, "decode-m32")
@@ -161,6 +170,7 @@ def test_explore_first_proposal_is_calibration_when_unmeasured(flash_mla):
     assert first.get("purpose") == "calibration", r["proposals"]
 
 
+@pytest.mark.slow
 def test_explore_geometry_drives_different_shape_choices(flash_mla):
     """不同档位的几何不同 ⇒ 出的题也该不同，不能一套模板套所有档位。"""
     a = _explore_json(flash_mla, "prefill-8k")

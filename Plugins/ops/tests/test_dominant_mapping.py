@@ -16,6 +16,8 @@ vgpr-spill / issue-stall）在 auto-iteration/ 和 scripts/ 全目录 grep **零
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 REF = REPO / "Plugins/ops/skills/auto-iteration/references"
 
@@ -46,18 +48,18 @@ class TestDominantMapping(unittest.TestCase):
             cls.ids |= {str(x.get("id")) for x in (d.get("surfaces") or [])
                         if isinstance(x, dict)}
 
-    def test_all_five_dominants_mapped(self):
+    def _case_test_all_five_dominants_mapped(self):
         """五个 dominant 一个都不能漏。"""
         missing = DOMINANTS - set(self.map)
         self.assertEqual(missing, set(),
                          "以下 dominant 没有映射到任何 surface：%s" % sorted(missing))
 
-    def test_every_dominant_maps_to_at_least_one(self):
+    def _case_test_every_dominant_maps_to_at_least_one(self):
         """映射不能是空列表——空列表等于「这个诊断结论没法落到动作」。"""
         empty = [k for k, v in self.map.items() if not v]
         self.assertEqual(empty, [], "以下 dominant 的映射是空的：%s" % empty)
 
-    def test_mapped_surfaces_exist(self):
+    def _case_test_mapped_surfaces_exist(self):
         """映射引用的 surface id 必须真实存在。
 
         这条会**在新增 surface 之前失败**——那是正确的：它逼着
@@ -70,7 +72,7 @@ class TestDominantMapping(unittest.TestCase):
                     bad.append((k, sid))
         self.assertEqual(bad, [], "映射引用了不存在的 surface：%s" % bad)
 
-    def test_unknown_has_three_states(self):
+    def _case_test_unknown_has_three_states(self):
         """unknown 必须拆三态：csv_missing / counter_incomplete / counter_suspect。
 
         单态 unknown 会让 agent 的第一动作永远是"再去采一次"，
@@ -81,13 +83,13 @@ class TestDominantMapping(unittest.TestCase):
         self.assertEqual(st, {"csv_missing", "counter_incomplete", "counter_suspect"},
                          "unknown 三态不完整：%s" % sorted(st))
 
-    def test_suspect_state_has_alternate_path(self):
+    def _case_test_suspect_state_has_alternate_path(self):
         """counter_suspect 必须给出替代证据路径，不能只说"放弃"。"""
         node = (self.m.get("unknown_states") or {}).get("counter_suspect") or {}
         self.assertIn("ISA", str(node.get("action") or ""),
                       "counter_suspect 必须指向替代证据路径（ISA/消融），否则等于无解")
 
-    def test_reverse_unknown_dominant_is_rejected(self):
+    def _case_test_reverse_unknown_dominant_is_rejected(self):
         """反向：一个不在五个 dominant 里的键，不该被映射表接受。
 
         这里用「构造一个假表」的方式验证判据本身有效，
@@ -98,6 +100,9 @@ class TestDominantMapping(unittest.TestCase):
         extra = set(fake) - DOMINANTS
         self.assertEqual(extra, {"made-up-dominant"},
                          "判据必须能识别出表外键")
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

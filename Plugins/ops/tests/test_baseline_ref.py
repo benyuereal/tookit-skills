@@ -28,6 +28,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 CARDS = REPO / "Plugins/ops/op-atlas/cards"
 VALIDATE = REPO / "Plugins/ops/op-atlas/validate.py"
@@ -53,7 +55,7 @@ class TestBaselineRef(unittest.TestCase):
         except ImportError:                                    # pragma: no cover
             raise unittest.SkipTest("PyYAML 未安装")
 
-    def test_every_impl_has_valid_role(self):
+    def _case_test_every_impl_has_valid_role(self):
         bad, n = [], 0
         for cid, d in _cards():
             for i in d.get("variants") or []:
@@ -65,7 +67,7 @@ class TestBaselineRef(unittest.TestCase):
         # 总数不写死：新增卡片会让它变。用下限防「卡片被误删」而不是精确值。
         self.assertGreaterEqual(n, 105, "variant 总数不应少于 105（有卡片被误删？）")
 
-    def test_primary_is_never_template_or_correctness_only(self):
+    def _case_test_primary_is_never_template_or_correctness_only(self):
         bad = []
         for cid, d in _cards():
             for i in d.get("variants") or []:
@@ -75,11 +77,11 @@ class TestBaselineRef(unittest.TestCase):
                     bad.append("%s: %s (%s)" % (cid, i.get("import_path"), i.get("role")))
         self.assertEqual(bad, [], "DSL 入口/参考实现不能当 primary：\n" + "\n".join(bad))
 
-    def test_every_card_has_baseline_ref(self):
+    def _case_test_every_card_has_baseline_ref(self):
         missing = [cid for cid, d in _cards() if not d.get("baseline_ref")]
         self.assertEqual(missing, [], "以下卡缺 baseline_ref：%s" % missing)
 
-    def test_baseline_ref_points_to_allowed_role(self):
+    def _case_test_baseline_ref_points_to_allowed_role(self):
         bad = []
         for cid, d in _cards():
             br = d.get("baseline_ref") or {}
@@ -90,7 +92,7 @@ class TestBaselineRef(unittest.TestCase):
                 bad.append("%s: baseline_ref.role=%r" % (cid, role))
         self.assertEqual(bad, [], "\n".join(bad))
 
-    def test_baseline_ref_has_traffic_passes(self):
+    def _case_test_baseline_ref_has_traffic_passes(self):
         bad = []
         for cid, d in _cards():
             br = d.get("baseline_ref") or {}
@@ -102,7 +104,7 @@ class TestBaselineRef(unittest.TestCase):
         self.assertEqual(bad, [],
                          "以下卡 baseline_ref 缺 traffic_passes（会把 201MB/268MB 混算）：%s" % bad)
 
-    def test_gemm_bf16_torch_is_competitor_now(self):
+    def _case_test_gemm_bf16_torch_is_competitor_now(self):
         """2026-11-23 更正：torch.mm 实测 214 TF（bf16 峰的 77%），是优化过的实现。
 
         此前标 correctness_only 是错的——它走了成熟的 hipBLASLt/rocBLAS kernel。
@@ -115,7 +117,7 @@ class TestBaselineRef(unittest.TestCase):
             self.assertEqual(i.get("role"), "competitor",
                              "torch.mm 实测 214 TF，够格当 competitor")
 
-    def test_gemm_bf16_has_real_competitor(self):
+    def _case_test_gemm_bf16_has_real_competitor(self):
         """gemm-bf16 必须有真正的 bf16 competitor，且不能是 fp8 实现。"""
         d = dict(_cards())["gemm-bf16"]
         comp = [i for i in d["variants"] if i.get("role") == "competitor"]
@@ -125,12 +127,15 @@ class TestBaselineRef(unittest.TestCase):
             self.assertNotIn("fp8", ip.lower(),
                              "fp8 实现不能当 bf16 GEMM 的基准：%s" % ip)
 
-    def test_validate_clean(self):
+    def _case_test_validate_clean(self):
         r = subprocess.run([sys.executable, "-I", str(VALIDATE),
                             "--atlas", str(CARDS.parent), "--repo", str(REPO)],
                            capture_output=True, text=True)
         # E28 的 warning（regime 未测定等）是正常的；只断言无 error
         self.assertRegex(r.stdout, r"结果：0 错误")
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

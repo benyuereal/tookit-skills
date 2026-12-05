@@ -20,6 +20,8 @@ from contextlib import redirect_stdout
 from pathlib import Path
 from types import SimpleNamespace
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 LOOP = REPO / "Plugins/ops/engine/loop.py"
 
@@ -64,7 +66,7 @@ class TestAllowedActions(unittest.TestCase):
                 primary_qscale=None, stress_mult=None, no_acc=False, force=False))
         return rc, buf.getvalue()
 
-    def test_memory_ceiling_rejects_compute_action(self):
+    def _case_test_memory_ceiling_rejects_compute_action(self):
         self._cands("raise-issue-rate")
         (self.card / "roofline.json").write_text('{"bound":"memory"}', encoding="utf-8")
         rc, out = self._run()
@@ -72,26 +74,26 @@ class TestAllowedActions(unittest.TestCase):
         self.assertIn("不在允许集合", out)
         self.assertIn("memory", out)
 
-    def test_memory_ceiling_allows_reduce_bytes(self):
+    def _case_test_memory_ceiling_allows_reduce_bytes(self):
         self._cands("reduce-bytes")
         (self.card / "roofline.json").write_text('{"bound":"memory"}', encoding="utf-8")
         rc, out = self._run()
         self.assertNotIn("不在允许集合", out)
 
-    def test_compute_ceiling_rejects_reduce_bytes(self):
+    def _case_test_compute_ceiling_rejects_reduce_bytes(self):
         self._cands("reduce-bytes")
         (self.card / "roofline.json").write_text('{"bound":"compute"}', encoding="utf-8")
         rc, out = self._run()
         self.assertEqual(rc, 2)
         self.assertIn("compute", out)
 
-    def test_no_roofline_json_means_no_enforcement(self):
+    def _case_test_no_roofline_json_means_no_enforcement(self):
         """没做过 roofline 分析的卡不该被拦。"""
         self._cands("raise-issue-rate")
         rc, out = self._run()
         self.assertNotIn("不在允许集合", out)
 
-    def test_undeclared_action_class_blocks(self):
+    def _case_test_undeclared_action_class_blocks(self):
         (self.card / "candidates.yaml").write_text(
             "directions:\n"
             "  - {id: occupancy, statement: t, status: open, refutes: 0}\n"
@@ -105,11 +107,14 @@ class TestAllowedActions(unittest.TestCase):
         self.assertEqual(rc, 2, out)
         self.assertIn("未声明 action_class", out)
 
-    def test_latency_ceiling_maps_to_pipeline_actions(self):
+    def _case_test_latency_ceiling_maps_to_pipeline_actions(self):
         self._cands("persistent-dispatch")
         (self.card / "roofline.json").write_text('{"bound":"latency"}', encoding="utf-8")
         rc, out = self._run()
         self.assertNotIn("不在允许集合", out)
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

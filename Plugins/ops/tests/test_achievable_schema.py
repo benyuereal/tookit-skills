@@ -27,6 +27,8 @@ import json
 import sys
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 ENGINE = REPO / "Plugins" / "ops" / "engine"
 
@@ -68,31 +70,31 @@ def _card(tmp_path, roof, name="op-moe-layer-l1"):
 
 
 # ── ① 分母选择 ──────────────────────────────────────────────────
-def test_reference_prefers_dense_reference():
+def _case_test_reference_prefers_dense_reference():
     r = om.achievable_reference(NEW_ROOF)
     assert r["tf"] == 213.9 and r["basis"] == "achievable_tf_dense_reference"
     assert r["structure_ceiling_tf"] == 90.0
 
 
-def test_reference_old_schema_falls_back():
+def _case_test_reference_old_schema_falls_back():
     r = om.achievable_reference(OLD_ROOF)
     assert r["tf"] == 213.9 and r["basis"] == "achievable_tf"
     assert r["structure_ceiling_tf"] is None
 
 
-def test_reference_missing_is_none():
+def _case_test_reference_missing_is_none():
     r = om.achievable_reference({"achieved_tf": 89.67})
     assert r["tf"] is None
 
 
 # ── ② 新 schema 下 util / 触顶 / 目标 都正常 ─────────────────────
-def test_utilizations_use_dense_reference():
+def _case_test_utilizations_use_dense_reference():
     u = om.utilizations(NEW_ROOF)
     assert abs(u["compute_util"] - 89.67 / 213.9) < 1e-6, u
     assert any("dense_reference" in s for s in u["source"]), u["source"]
 
 
-def test_new_schema_is_not_physical_ceiling():
+def _case_test_new_schema_is_not_physical_ceiling():
     blocked, why = om.at_physical_ceiling(NEW_ROOF)
     assert blocked is False, why
 
@@ -123,7 +125,7 @@ def test_route_eval_hint_still_needed(tmp_path):
 
 
 # ── ④ 旧 schema 行为不变 ─────────────────────────────────────────
-def test_old_schema_utilization_unchanged():
+def _case_test_old_schema_utilization_unchanged():
     u = om.utilizations(OLD_ROOF)
     assert abs(u["compute_util"] - 89.67 / 213.9) < 1e-6
     assert any(s.endswith("achievable_tf") for s in u["source"])
@@ -178,3 +180,14 @@ def test_diag_denominator_without_inputs_cannot_conclude_met(tmp_path):
     # 其它维度缺数据时 verdict 本来就会 unknown；关键是**不许 met**、
     # 且分母质量必须标成 lower_bound（可审计）。
     assert ev["verdict"] != "met", ev.get("verdict")
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_reference_prefers_dense_reference", _case_test_reference_prefers_dense_reference),
+        ("test_reference_old_schema_falls_back", _case_test_reference_old_schema_falls_back),
+        ("test_reference_missing_is_none", _case_test_reference_missing_is_none),
+        ("test_utilizations_use_dense_reference", _case_test_utilizations_use_dense_reference),
+        ("test_new_schema_is_not_physical_ceiling", _case_test_new_schema_is_not_physical_ceiling),
+        ("test_old_schema_utilization_unchanged", _case_test_old_schema_utilization_unchanged),
+    ])

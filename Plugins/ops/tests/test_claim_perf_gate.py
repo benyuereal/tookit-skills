@@ -39,6 +39,8 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 LOOP = REPO / "Plugins/ops/engine/loop.py"
 REAL_CARD = REPO / "Plugins/ops/skills/op-moe-layer-l1"
@@ -110,7 +112,7 @@ class TestClaimPerfGate(unittest.TestCase):
         return rc, out
 
     # ── ① short → FAIL ────────────────────────────────────────────────
-    def test_short_perf_fails_claim_on_real_card_clone(self):
+    def _case_test_short_perf_fails_claim_on_real_card_clone(self):
         """真卡克隆（达成率 41.9%）+ 五项齐全的记录 → 仍须 FAIL。"""
         tmp = Path(tempfile.mkdtemp(prefix="claimperf-"))
         try:
@@ -142,7 +144,7 @@ class TestClaimPerfGate(unittest.TestCase):
         self.assertEqual({c["key"] for c in out["checks"]} - {"stamp"}, CHECK_KEYS)
 
     # ── ② 没有例外通道：旧参数传进来也必须 FAIL ─────────────────────
-    def test_short_cannot_be_bypassed_by_legacy_allow_attrs(self):
+    def _case_test_short_cannot_be_bypassed_by_legacy_allow_attrs(self):
         """旧调用方若还传 allow_short/short_reason，**必须**照样 FAIL。
 
         真臂 attempt-11 实测：agent 读 `loop.py` 源码翻出 `--allow-short`，
@@ -164,7 +166,7 @@ class TestClaimPerfGate(unittest.TestCase):
             "不许再出现 perf_short_accepted / perf_short_requires_reason")
 
     # ── ③ CLI 层面也必须没有这两个参数 ──────────────────────────────
-    def test_claim_cli_rejects_allow_short(self):
+    def _case_test_claim_cli_rejects_allow_short(self):
         """`claim --allow-short` 必须 argparse 直接拒绝（rc=2）。"""
         p = subprocess.run(
             [sys.executable, "-I", str(LOOP), "-C", "/tmp",
@@ -174,7 +176,7 @@ class TestClaimPerfGate(unittest.TestCase):
         self.assertIn("unrecognized arguments", p.stderr + p.stdout)
 
     # ── ④ met / unknown / 模块不可用 → 不阻断 ────────────────────────
-    def test_met_perf_passes_without_perf_reason(self):
+    def _case_test_met_perf_passes_without_perf_reason(self):
         tmp = Path(tempfile.mkdtemp(prefix="claimperf-"))
         try:
             card = _card(tmp, MET_ROOF)
@@ -187,7 +189,7 @@ class TestClaimPerfGate(unittest.TestCase):
         self.assertEqual(out["verdict"], "PASS", out)
         self.assertEqual([r for r in out["reasons"] if "perf" in str(r)], [])
 
-    def test_unknown_perf_passes_not_blocked(self):
+    def _case_test_unknown_perf_passes_not_blocked(self):
         """缺数据 ≠ 未达标：不许把缺 roofline 实测的卡永久锁死。"""
         tmp = Path(tempfile.mkdtemp(prefix="claimperf-"))
         try:
@@ -200,7 +202,7 @@ class TestClaimPerfGate(unittest.TestCase):
         self.assertEqual(out["verdict"], "PASS", out)
         self.assertEqual([r for r in out["reasons"] if "perf" in str(r)], [])
 
-    def test_missing_perf_targets_module_does_not_block(self):
+    def _case_test_missing_perf_targets_module_does_not_block(self):
         """模块不可用 → 保持原行为（不阻断、也不抛）。"""
         tmp = Path(tempfile.mkdtemp(prefix="claimperf-"))
         try:
@@ -211,6 +213,9 @@ class TestClaimPerfGate(unittest.TestCase):
             shutil.rmtree(tmp, ignore_errors=True)
         self.assertEqual(out["verdict"], "PASS", out)
         self.assertEqual([r for r in out["reasons"] if "perf" in str(r)], [])
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

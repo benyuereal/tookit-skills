@@ -15,6 +15,8 @@ import inspect
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 MODEL = REPO / "Plugins/ops/skills/op-roofline/models/attention_decode.py"
 TEMPLATES = REPO / "Plugins/ops/skills/op-roofline/templates.py"
@@ -55,22 +57,22 @@ class TestAnchors(unittest.TestCase):
     def setUpClass(cls):
         cls.m = _load(MODEL, "_ad")
 
-    def test_batch1_mla(self):
+    def _case_test_batch1_mla(self):
         """B=1 → 0.073（±0.05）。"""
         r = self.m.analyze(8192, 1, 32, 576)
         self.assertAlmostEqual(r["predicted_util"], 0.073, delta=0.05)
 
-    def test_batch32_mla(self):
+    def _case_test_batch32_mla(self):
         """B=32 → 0.353（±0.10）。"""
         r = self.m.analyze(8192, 32, 32, 576)
         self.assertAlmostEqual(r["predicted_util"], 0.353, delta=0.10)
 
-    def test_batch8_mla(self):
+    def _case_test_batch8_mla(self):
         """B=8 → 0.259（±0.05）。"""
         r = self.m.analyze(8192, 8, 32, 576)
         self.assertAlmostEqual(r["predicted_util"], 0.259, delta=0.05)
 
-    def test_kv_sweep_mla(self):
+    def _case_test_kv_sweep_mla(self):
         """KV 扫（B=8, D=576）四个点全部 ±0.05。"""
         for kv, meas in ((2048, 0.128), (8192, 0.259),
                          (16384, 0.312), (32768, 0.345)):
@@ -79,7 +81,7 @@ class TestAnchors(unittest.TestCase):
                                    msg="KV=%d 预测 %.3f 偏离实测 %.3f"
                                        % (kv, r["predicted_util"], meas))
 
-    def test_paged_low_ceiling(self):
+    def _case_test_paged_low_ceiling(self):
         """paged D=128 四个点全部 ±0.01 —— 这是 0.03 档的关键。"""
         for b, meas in ((1, 0.006), (8, 0.021), (32, 0.027), (64, 0.029)):
             r = self.m.analyze(8192, b, 32, 128)
@@ -91,6 +93,9 @@ class TestAnchors(unittest.TestCase):
         mla = self.m.analyze(8192, 32, 32, 576)["predicted_util"]
         self.assertLess(paged * 5, mla, "D=128 与 D=576 的达成率必须差一个量级")
 
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
+
 
 class TestParallelismLaws(unittest.TestCase):
     """**反向**：规律错了模型就没在算。"""
@@ -99,24 +104,27 @@ class TestParallelismLaws(unittest.TestCase):
     def setUpClass(cls):
         cls.m = _load(MODEL, "_ad")
 
-    def test_b1_less_than_b32(self):
+    def _case_test_b1_less_than_b32(self):
         """**反向**：B=1 必须严格小于 B=32（并行度规律）。"""
         lo = self.m.analyze(8192, 1, 32, 576)["predicted_util"]
         hi = self.m.analyze(8192, 32, 32, 576)["predicted_util"]
         self.assertLess(lo, hi, "B=1 预测 %.3f 不小于 B=32 %.3f" % (lo, hi))
 
-    def test_split_raises_util(self):
+    def _case_test_split_raises_util(self):
         """**反向**：num_split 3→1 预测下降（split 增加并行度）。"""
         s3 = self.m.analyze(8192, 8, 32, 576, num_split=3)["predicted_util"]
         s1 = self.m.analyze(8192, 8, 32, 576, num_split=1)["predicted_util"]
         self.assertLess(s1, s3,
                         "num_split 从 3 降到 1 时预测必须下降（%f vs %f）" % (s1, s3))
 
-    def test_prediction_not_constant(self):
+    def _case_test_prediction_not_constant(self):
         """**反向**：不同配置必须给不同预测 —— 否则模型没在算。"""
         vals = {self.m.analyze(8192, b, 32, d)["predicted_util"]
                 for b, d in ((1, 576), (8, 576), (32, 576), (32, 128))}
         self.assertGreater(len(vals), 1, "预测值是常数，模型没起作用：%s" % vals)
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestCrossCheck(unittest.TestCase):
@@ -146,26 +154,29 @@ class TestLegality(unittest.TestCase):
     def setUpClass(cls):
         cls.m = _load(MODEL, "_ad")
 
-    def test_block_size_zero_rejected(self):
+    def _case_test_block_size_zero_rejected(self):
         r = self.m.analyze(8192, 8, 32, 576, block_size=0)
         self.assertTrue(r.get("illegal"), r)
         self.assertTrue(any("block_size" in e for e in r["reject_reason"]))
 
-    def test_kv_smaller_than_block_rejected(self):
+    def _case_test_kv_smaller_than_block_rejected(self):
         r = self.m.analyze(32, 8, 32, 576, block_size=64)
         self.assertTrue(r.get("illegal"), r)
         self.assertTrue(any("kv_len" in e for e in r["reject_reason"]))
 
-    def test_head_dim_not_multiple_of_8_rejected(self):
+    def _case_test_head_dim_not_multiple_of_8_rejected(self):
         r = self.m.analyze(8192, 8, 32, 100)
         self.assertTrue(r.get("illegal"), r)
         self.assertTrue(any("head_dim" in e for e in r["reject_reason"]))
 
-    def test_illegal_has_no_prediction(self):
+    def _case_test_illegal_has_no_prediction(self):
         """illegal 配置不许硬给 predicted_util。"""
         r = self.m.analyze(8192, 8, 32, 576, block_size=0)
         self.assertNotIn("predicted_util", r)
         self.assertEqual(r["confidence"], "none")
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestOutput(unittest.TestCase):
@@ -173,7 +184,7 @@ class TestOutput(unittest.TestCase):
     def setUpClass(cls):
         cls.m = _load(MODEL, "_ad")
 
-    def test_model_limit_and_confidence(self):
+    def _case_test_model_limit_and_confidence(self):
         """每个预测必须带 model_limit + confidence，且写明反推来源。"""
         r = self.m.analyze(8192, 8, 32, 576)
         self.assertIn("model_limit", r)
@@ -183,7 +194,7 @@ class TestOutput(unittest.TestCase):
         self.assertIn("anchors", r["calibration"])
         self.assertGreaterEqual(len(r["calibration"]["anchors"]), 2)
 
-    def test_low_parallelism_hint(self):
+    def _case_test_low_parallelism_hint(self):
         """grid < 64 时输出里含 low_parallelism 提示。
 
         heads=1, batch=1, kv=64, block=64 ⇒ grid=1 < 64。
@@ -193,10 +204,13 @@ class TestOutput(unittest.TestCase):
         self.assertIn("low_parallelism", r)
         self.assertIn("并行", r["low_parallelism_note"])
 
-    def test_high_parallelism_no_hint(self):
+    def _case_test_high_parallelism_no_hint(self):
         """grid 足够大时不应误报 low_parallelism。"""
         r = self.m.analyze(8192, 32, 32, 576)
         self.assertFalse(r["low_parallelism"])
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

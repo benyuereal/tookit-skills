@@ -17,6 +17,8 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "engine"))
 import selfdev as S  # noqa: E402
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 
 def _cand(**kw):
     base = {"id": "impl-hip-gemm1", "purpose": "improve",
@@ -25,7 +27,7 @@ def _cand(**kw):
     return {"candidates": [base]}
 
 
-def test_change_scope_missing_gives_copyable_yaml():
+def _case_test_change_scope_missing_gives_copyable_yaml():
     probs = S.change_scope_problems(_cand(), ["impl-hip-gemm1"])
     assert probs, "缺 change_scope 必须被拒"
     msg = probs[0]
@@ -33,7 +35,7 @@ def test_change_scope_missing_gives_copyable_yaml():
     assert "kernels/" in msg, "样例要带具体路径，否则等于没给"
 
 
-def test_change_scope_multi_gives_split_example():
+def _case_test_change_scope_multi_gives_split_example():
     probs = S.change_scope_problems(
         _cand(change_scope="kernels/a.hip：gemm1；baselines/b.py：接入"),
         ["impl-hip-gemm1"])
@@ -42,7 +44,7 @@ def test_change_scope_multi_gives_split_example():
     assert "拆成" in msg and "-a" in msg, "必须告诉它怎么拆成多个候选"
 
 
-def test_expected_evidence_explains_not_a_prediction():
+def _case_test_expected_evidence_explains_not_a_prediction():
     probs = S.field_problems(
         _cand(change_scope="kernels/a.hip：gemm1"), ["impl-hip-gemm1"])
     msg = "\n".join(probs)
@@ -51,7 +53,7 @@ def test_expected_evidence_explains_not_a_prediction():
     assert "快 20%" in msg or "不是现象" in msg
 
 
-def test_precise_target_evidence_explains_coordinates():
+def _case_test_precise_target_evidence_explains_coordinates():
     probs = S.field_problems(
         _cand(change_scope="kernels/a.hip：gemm1"), ["impl-hip-gemm1"])
     msg = "\n".join(probs)
@@ -59,10 +61,20 @@ def test_precise_target_evidence_explains_coordinates():
     assert "runs/loop" in msg, "样例要指向可核对的坐标"
 
 
-def test_all_four_fields_have_examples():
+def _case_test_all_four_fields_have_examples():
     """四字段一起缺时，四条信息都要有可照抄样例。"""
     probs = S.field_problems(_cand(change_scope="kernels/a.hip：gemm1"),
                              ["impl-hip-gemm1"])
     assert len(probs) >= 2
     for p in probs:
         assert ":" in p, "每条都要有 YAML 字段行：%s" % p[:80]
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_change_scope_missing_gives_copyable_yaml", _case_test_change_scope_missing_gives_copyable_yaml),
+        ("test_change_scope_multi_gives_split_example", _case_test_change_scope_multi_gives_split_example),
+        ("test_expected_evidence_explains_not_a_prediction", _case_test_expected_evidence_explains_not_a_prediction),
+        ("test_precise_target_evidence_explains_coordinates", _case_test_precise_target_evidence_explains_coordinates),
+        ("test_all_four_fields_have_examples", _case_test_all_four_fields_have_examples),
+    ])

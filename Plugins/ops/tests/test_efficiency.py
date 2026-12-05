@@ -21,6 +21,8 @@ from pathlib import Path
 
 import pytest
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 SCRIPT = REPO / "scripts" / "efficiency.py"
 CONSTANTS = REPO / "Plugins/ops/skills/op-roofline/constants.yaml"
@@ -69,7 +71,7 @@ def _write(tmp_path, name, text):
 
 # ---------------------------------------------------------------- 正向：用真实常数验算
 
-def test_mfu_bf16_real_constant():
+def _case_test_mfu_bf16_real_constant():
     """260.5 TF / 279 = 0.934（用仓库里真实的 bf16 achievable 峰值）。"""
     r = eff.compute_mfu(260.5, "bf16")
     assert "error" not in r, r
@@ -86,7 +88,7 @@ def test_mfu_bf16_real_constant():
     assert r["numerator"]["achieved_flops_tflops"] == 260.5
 
 
-def test_mfu_fp8_uses_579_7_not_279():
+def _case_test_mfu_fp8_uses_579_7_not_279():
     """fp8 的分母是 579.7，不是 bf16 的 279（两个数，不可共用）。"""
     r = eff.compute_mfu(498.5, "fp8")
     assert "error" not in r, r
@@ -112,7 +114,7 @@ def test_mbu_four_ladder_tiers(pattern, peak):
     assert r["denominator"]["date"] == "2026-11-23"
 
 
-def test_record_happy_path_reports_mbu():
+def _case_test_record_happy_path_reports_mbu():
     r = eff.efficiency_from_record(_record())
     assert "error" not in r, r
     assert r["mbu"] == pytest.approx(1108.0 / 1680.0, abs=2e-6)
@@ -171,7 +173,7 @@ def test_denominator_impl_measured_caliber_rejected(tmp_path):
     assert "achievable" in r["error"]
 
 
-def test_nominal_bandwidth_1100_rejected():
+def _case_test_nominal_bandwidth_1100_rejected():
     """1_nominal 的 1100 是产品标称，显式拒绝（不是「未知模式」）。"""
     r = eff.compute_mbu(1108, "1_nominal")
     assert "error" in r, r
@@ -183,7 +185,7 @@ def test_nominal_bandwidth_1100_rejected():
 
 # ---------------------------------------------------------------- 反向：精度不匹配
 
-def test_bf16_denominator_on_fp8_rejected():
+def _case_test_bf16_denominator_on_fp8_rejected():
     """用 bf16 的 279 算 fp8（真实 498.5 TF）→ 1.79 > 1，必须报分母错。
 
     这正是「不静默给出 178%」的用例：结果里只有 error，没有 mfu 键。
@@ -195,14 +197,14 @@ def test_bf16_denominator_on_fp8_rejected():
     assert "1.78" in r["error"] or "1.79" in r["error"]
 
 
-def test_unknown_precision_rejected():
+def _case_test_unknown_precision_rejected():
     """未知精度不落到任何默认分母。"""
     r = eff.compute_mfu(100.0, "fp4")
     assert "error" in r, r
     assert "mfu" not in r
 
 
-def test_mbu_over_one_rejected():
+def _case_test_mbu_over_one_rejected():
     """MBU > 1.0（用了错档）→ 报分母错，不当正常值。"""
     r = eff.compute_mbu(2000.0, "rw_1to1")   # 2000 > 1680
     assert "error" in r, r
@@ -212,7 +214,7 @@ def test_mbu_over_one_rejected():
 
 # ---------------------------------------------------------------- 反向：placement
 
-def test_record_missing_vgpr_rejected():
+def _case_test_record_missing_vgpr_rejected():
     """placement 缺 vgpr 键 → 拒绝计算（不是补默认值）。"""
     rec = _record()
     del rec["placement"]["vgpr"]
@@ -221,7 +223,7 @@ def test_record_missing_vgpr_rejected():
     assert "vgpr" in r["error"]
 
 
-def test_record_vgpr_zero_rejected():
+def _case_test_record_vgpr_zero_rejected():
     """vgpr=0 是错误值，不是「没填」→ 拒绝。"""
     rec = _record()
     rec["placement"]["vgpr"] = 0
@@ -240,7 +242,7 @@ def test_record_missing_any_placement_field_rejected(field):
     assert field in r["error"]
 
 
-def test_record_null_placement_rejected():
+def _case_test_record_null_placement_rejected():
     """placement 逐字段写 null（未知，带原因）→ 仍拒绝计算。"""
     rec = _record()
     rec["placement"]["vgpr"] = None
@@ -251,7 +253,7 @@ def test_record_null_placement_rejected():
     assert "拒绝" in r["error"]
 
 
-def test_record_without_placement_block_rejected():
+def _case_test_record_without_placement_block_rejected():
     rec = _record()
     del rec["placement"]
     r = eff.efficiency_from_record(rec)
@@ -259,7 +261,7 @@ def test_record_without_placement_block_rejected():
     assert "placement" in r["error"]
 
 
-def test_record_missing_precision_rejected():
+def _case_test_record_missing_precision_rejected():
     """有算力但没 precision → 不知道用 279 还是 579.7，拒绝。"""
     rec = _record(pattern=None)
     rec.pop("pattern")
@@ -269,7 +271,7 @@ def test_record_missing_precision_rejected():
     assert "precision" in r["error"]
 
 
-def test_record_missing_pattern_rejected():
+def _case_test_record_missing_pattern_rejected():
     """有带宽但没 pattern → 不知道用哪一档，拒绝。"""
     rec = _record()
     del rec["pattern"]
@@ -278,7 +280,7 @@ def test_record_missing_pattern_rejected():
     assert "pattern" in r["error"]
 
 
-def test_record_median_and_bytes_computes_rate():
+def _case_test_record_median_and_bytes_computes_rate():
     """median_us + bytes → 现算 GB/s，再除以档位。"""
     rec = _record()
     rec.pop("achieved_bw")
@@ -293,7 +295,7 @@ def test_record_median_and_bytes_computes_rate():
 
 # ---------------------------------------------------------------- 来源三件套完整性
 
-def test_all_denominators_have_iso_dates():
+def _case_test_all_denominators_have_iso_dates():
     """每个可用的分母都必须带 id/value/date，且 date 是合法 ISO 日期。"""
     import datetime
     for prec in ("bf16", "fp8"):
@@ -307,7 +309,7 @@ def test_all_denominators_have_iso_dates():
         assert d["caliber"] == "achievable"
 
 
-def test_bf16_and_fp8_denominators_differ():
+def _case_test_bf16_and_fp8_denominators_differ():
     """两个精度分母是两个不同的数，278/579 不可合并。"""
     bf = eff.resolve_peak_denominator("bf16")
     fp = eff.resolve_peak_denominator("fp8")
@@ -318,7 +320,7 @@ def test_bf16_and_fp8_denominators_differ():
 
 # ---------------------------------------------------------------- CLI
 
-def test_cli_flops():
+def _case_test_cli_flops():
     proc = subprocess.run(
         [sys.executable, "-I", str(SCRIPT), "--flops", "260.5",
          "--precision", "bf16"],
@@ -329,7 +331,7 @@ def test_cli_flops():
     assert out["denominator"]["date"] == "2026-11-23"
 
 
-def test_cli_nominal_bandwidth_exits_nonzero():
+def _case_test_cli_nominal_bandwidth_exits_nonzero():
     proc = subprocess.run(
         [sys.executable, "-I", str(SCRIPT), "--bw", "1108",
          "--pattern", "1_nominal"],
@@ -363,9 +365,33 @@ def test_cli_record_missing_vgpr_exits_nonzero(tmp_path):
     assert "vgpr" in json.loads(proc.stdout)["error"]
 
 
-def test_selftest_passes():
+def _case_test_selftest_passes():
     proc = subprocess.run(
         [sys.executable, "-I", str(SCRIPT), "--selftest"],
         capture_output=True, text=True)
     assert proc.returncode == 0, proc.stdout + proc.stderr
     assert "selftest PASS" in proc.stdout
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_mfu_bf16_real_constant", _case_test_mfu_bf16_real_constant),
+        ("test_mfu_fp8_uses_579_7_not_279", _case_test_mfu_fp8_uses_579_7_not_279),
+        ("test_record_happy_path_reports_mbu", _case_test_record_happy_path_reports_mbu),
+        ("test_nominal_bandwidth_1100_rejected", _case_test_nominal_bandwidth_1100_rejected),
+        ("test_bf16_denominator_on_fp8_rejected", _case_test_bf16_denominator_on_fp8_rejected),
+        ("test_unknown_precision_rejected", _case_test_unknown_precision_rejected),
+        ("test_mbu_over_one_rejected", _case_test_mbu_over_one_rejected),
+        ("test_record_missing_vgpr_rejected", _case_test_record_missing_vgpr_rejected),
+        ("test_record_vgpr_zero_rejected", _case_test_record_vgpr_zero_rejected),
+        ("test_record_null_placement_rejected", _case_test_record_null_placement_rejected),
+        ("test_record_without_placement_block_rejected", _case_test_record_without_placement_block_rejected),
+        ("test_record_missing_precision_rejected", _case_test_record_missing_precision_rejected),
+        ("test_record_missing_pattern_rejected", _case_test_record_missing_pattern_rejected),
+        ("test_record_median_and_bytes_computes_rate", _case_test_record_median_and_bytes_computes_rate),
+        ("test_all_denominators_have_iso_dates", _case_test_all_denominators_have_iso_dates),
+        ("test_bf16_and_fp8_denominators_differ", _case_test_bf16_and_fp8_denominators_differ),
+        ("test_cli_flops", _case_test_cli_flops),
+        ("test_cli_nominal_bandwidth_exits_nonzero", _case_test_cli_nominal_bandwidth_exits_nonzero),
+        ("test_selftest_passes", _case_test_selftest_passes),
+    ])

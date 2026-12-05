@@ -27,6 +27,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 VALIDATE = REPO / "Plugins/ops/op-atlas/validate.py"
 CARDS = REPO / "Plugins/ops/op-atlas/cards"
@@ -59,7 +61,7 @@ class TestEvidence(unittest.TestCase):
         if not RESULTS.is_file():
             raise unittest.SkipTest("测试前提：paged-decode.json 应存在")
 
-    def test_hash_mismatch_is_error(self):
+    def _case_test_hash_mismatch_is_error(self):
         """卡片的 sha256 与实际文件不符 → 必须 error。
 
         在临时 atlas 上做：只改卡片里记录的 sha256，不动任何真文件。
@@ -87,12 +89,12 @@ class TestEvidence(unittest.TestCase):
         finally:
             shutil.rmtree(d, ignore_errors=True)
 
-    def test_restore_clears_error(self):
+    def _case_test_restore_clears_error(self):
         out = _validate()
         m = __import__("re").search(r"结果：(\d+) 错误", out)
         self.assertEqual(int(m.group(1)), 0, out[-800:])
 
-    def test_missing_evidence_is_warning_not_error(self):
+    def _case_test_missing_evidence_is_warning_not_error(self):
         """缺 evidence 只警告，不阻断（业主裁决）。"""
         out = _validate()
         self.assertIn("missing_evidence", out)
@@ -102,7 +104,7 @@ class TestEvidence(unittest.TestCase):
         self.assertEqual(int(m.group(1)), 0,
                          "缺 evidence 不许报 error——那会逼人造假 results")
 
-    def test_gaps_lists_every_missing_card(self):
+    def _case_test_gaps_lists_every_missing_card(self):
         """裁决要求：缺证据必须机读列进 gaps.md，不许只打一行 stderr。"""
         txt = GAPS.read_text(encoding="utf-8")
         self.assertIn("证据缺口", txt)
@@ -115,7 +117,7 @@ class TestEvidence(unittest.TestCase):
         for n in listed:
             self.assertIn("`%s`" % n, txt, "gaps.md 里没列 %s" % n)
 
-    def test_aggregate_excludes_missing_evidence(self):
+    def _case_test_aggregate_excludes_missing_evidence(self):
         sys.path.insert(0, str(REPO / "scripts"))
         import importlib.util
         spec = importlib.util.spec_from_file_location("_agg2", str(REPO / "scripts/aggregate.py"))
@@ -128,10 +130,13 @@ class TestEvidence(unittest.TestCase):
         for c in strict:
             self.assertTrue(c["id"], c)
 
-    def test_gaps_is_generated_and_in_sync(self):
+    def _case_test_gaps_is_generated_and_in_sync(self):
         r = subprocess.run([sys.executable, "-I", str(REPO / "scripts/gen_gaps.py"), "--check"],
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

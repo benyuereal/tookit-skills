@@ -19,6 +19,8 @@ from pathlib import Path
 
 import pytest
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 SCRIPT = REPO / "scripts" / "check_curriculum.py"
 
@@ -34,11 +36,11 @@ def _load():
 C = _load()
 
 
-def test_selftest_passes():
+def _case_test_selftest_passes():
     assert C.selftest() == 0
 
 
-def test_real_repo_is_consistent():
+def _case_test_real_repo_is_consistent():
     """真实仓库：17 条 surface 与 curriculum 必须一致（回归守卫）。"""
     surfaces = C._load_yaml(C.SURFACES)
     cur = C._load_yaml(C.CURRICULUM)
@@ -46,7 +48,7 @@ def test_real_repo_is_consistent():
     assert probs == [], "课程与 surface 不一致：\n" + "\n".join(probs)
 
 
-def test_real_repo_covers_all_17_surfaces():
+def _case_test_real_repo_covers_all_17_surfaces():
     """17 条一条都不能漏 —— 漏了那条 agent 就永远不知道什么时候做它。"""
     surfaces = C._load_yaml(C.SURFACES)
     cur = C._load_yaml(C.CURRICULUM)
@@ -55,7 +57,7 @@ def test_real_repo_covers_all_17_surfaces():
     assert sum(s5["layers"].values()) == 17, s5
 
 
-def test_m0_has_gate():
+def _case_test_m0_has_gate():
     """**核心**：M0 必须有 gate。
 
     没有验收判据的架构层等于没有冻结 —— agent 会在结构没验证的情况下
@@ -69,7 +71,7 @@ def test_m0_has_gate():
     assert "地板" in gate or "floor" in gate.lower(), gate
 
 
-def test_each_surface_in_exactly_one_layer():
+def _case_test_each_surface_in_exactly_one_layer():
     surfaces = C._load_yaml(C.SURFACES)
     cur = C._load_yaml(C.CURRICULUM)
     cmap, _ = C.curriculum_map(cur)
@@ -79,7 +81,7 @@ def test_each_surface_in_exactly_one_layer():
 
 # ---------------------------------------------------------------- 反向用例
 
-def test_detects_unlayered_surface():
+def _case_test_detects_unlayered_surface():
     """**反向**：新加的 surface 忘了分层，必须被报出来。"""
     surfaces = [{"id": "a"}, {"id": "b"}, {"id": "new"}]
     cur = {"layers": {
@@ -92,7 +94,7 @@ def test_detects_unlayered_surface():
     assert any("'new' 没有分层" in p for p in probs), probs
 
 
-def test_detects_duplicate_layer():
+def _case_test_detects_duplicate_layer():
     """**反向**：同一条 surface 分到两层 —— 顺序就不唯一了。"""
     surfaces = [{"id": "a"}]
     cur = {"layers": {
@@ -105,7 +107,7 @@ def test_detects_duplicate_layer():
     assert any("多个层" in p for p in probs), probs
 
 
-def test_detects_phantom_surface():
+def _case_test_detects_phantom_surface():
     """**反向**：curriculum 里写了 surfaces.yaml 没有的 id。"""
     surfaces = [{"id": "a"}]
     cur = {"layers": {
@@ -116,3 +118,16 @@ def test_detects_phantom_surface():
     }}
     probs = C.check(surfaces, cur)
     assert any("'ghost' 在 surfaces.yaml 里不存在" in p for p in probs), probs
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_selftest_passes", _case_test_selftest_passes),
+        ("test_real_repo_is_consistent", _case_test_real_repo_is_consistent),
+        ("test_real_repo_covers_all_17_surfaces", _case_test_real_repo_covers_all_17_surfaces),
+        ("test_m0_has_gate", _case_test_m0_has_gate),
+        ("test_each_surface_in_exactly_one_layer", _case_test_each_surface_in_exactly_one_layer),
+        ("test_detects_unlayered_surface", _case_test_detects_unlayered_surface),
+        ("test_detects_duplicate_layer", _case_test_detects_duplicate_layer),
+        ("test_detects_phantom_surface", _case_test_detects_phantom_surface),
+    ])

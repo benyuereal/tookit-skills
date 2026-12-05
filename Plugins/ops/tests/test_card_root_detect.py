@@ -27,6 +27,8 @@ A/B 失败、0 条记录、25 分钟 / $4 归零，报错完全看不出「你�
 """
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 OPS = REPO / "Plugins" / "ops"
 
@@ -44,7 +46,7 @@ def _code_lines(path):
     return path.read_text(encoding="utf-8").splitlines()
 
 
-def test_no_pathlib_is_file_on_repo_root_probe():
+def _case_test_no_pathlib_is_file_on_repo_root_probe():
     bad = []
     for p in TARGETS:
         if not p.is_file():
@@ -60,7 +62,7 @@ def test_no_pathlib_is_file_on_repo_root_probe():
         "os.path.isfile(os.path.join(...))。\n  " + "\n  ".join(bad))
 
 
-def test_root_probe_uses_os_path_isfile():
+def _case_test_root_probe_uses_os_path_isfile():
     """正面要求：这些地方必须真的用 `os.path.isfile(`。"""
     missing = []
     for p in TARGETS:
@@ -74,7 +76,7 @@ def test_root_probe_uses_os_path_isfile():
     assert missing == [], "根探测没有走 os.path.isfile：%r" % missing
 
 
-def test_templates_and_generator_are_covered():
+def _case_test_templates_and_generator_are_covered():
     """别把模板/生成器漏在守护之外（它们决定**新卡**是否会带 bug）。"""
     pairs = [OPS / "engine" / "templates" / "ab_generic.py",
              OPS / "engine" / "templates" / "acc_probe_generic.py",
@@ -84,3 +86,11 @@ def test_templates_and_generator_are_covered():
         txt = p.read_text(encoding="utf-8")
         assert "opverify.py" in txt
         assert "os.path.isfile(" in txt, ("生成路径必须带修好的写法：%s" % p)
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_no_pathlib_is_file_on_repo_root_probe", _case_test_no_pathlib_is_file_on_repo_root_probe),
+        ("test_root_probe_uses_os_path_isfile", _case_test_root_probe_uses_os_path_isfile),
+        ("test_templates_and_generator_are_covered", _case_test_templates_and_generator_are_covered),
+    ])

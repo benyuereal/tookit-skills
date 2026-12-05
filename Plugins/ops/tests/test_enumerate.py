@@ -16,6 +16,8 @@ import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 LOOP = REPO / "Plugins/ops/engine/loop.py"
 
@@ -54,14 +56,14 @@ class TestEnumerate(unittest.TestCase):
             self.loop.cmd_enumerate(a)
         return buf.getvalue()
 
-    def test_all_surfaces_listed(self):
+    def _case_test_all_surfaces_listed(self):
         with tempfile.TemporaryDirectory() as tmp:
             card = _card(tmp, "directions: []\ncandidates: []\nrefuted: []\n")
             out = self._run(card)
         for s in self.loop.load_surfaces():
             self.assertIn(s["id"], out, "surface %s 未出现在输出里" % s["id"])
 
-    def test_sealed_direction_marked_and_excluded(self):
+    def _case_test_sealed_direction_marked_and_excluded(self):
         with tempfile.TemporaryDirectory() as tmp:
             card = _card(tmp, (
                 "directions:\n"
@@ -77,7 +79,7 @@ class TestEnumerate(unittest.TestCase):
         self.assertIn("split-k", sealed_line[0])
         self.assertIn("已封 1 条", out)
 
-    def test_open_direction_stays_open(self):
+    def _case_test_open_direction_stays_open(self):
         with tempfile.TemporaryDirectory() as tmp:
             card = _card(tmp, "directions: []\ncandidates: []\nrefuted: []\n")
             out = self._run(card)
@@ -88,7 +90,7 @@ class TestEnumerate(unittest.TestCase):
         self.assertIsNotNone(m, out[-300:])
         self.assertGreater(int(m.group(1)), 0)
 
-    def test_new_mode_emits_pasteable_snippet(self):
+    def _case_test_new_mode_emits_pasteable_snippet(self):
         with tempfile.TemporaryDirectory() as tmp:
             card = _card(tmp, "directions: []\ncandidates: []\nrefuted: []\n")
             out = self._run(card, new=True)
@@ -96,6 +98,9 @@ class TestEnumerate(unittest.TestCase):
         self.assertIn("direction: occupancy", out)
         self.assertIn("status: pending", out)
         self.assertNotIn("SEALED", out, "--new 不该输出已封方向")
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

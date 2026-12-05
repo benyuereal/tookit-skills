@@ -13,6 +13,8 @@ import importlib.util
 import sys
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 LOOP = REPO / "Plugins/ops/engine/loop.py"
 
@@ -29,26 +31,36 @@ L = _load()
 CH = "impl-kpack"
 
 
-def test_champion_rerun_blocked():
+def _case_test_champion_rerun_blocked():
     why = L._champion_remeasure_problem(
         [CH], {CH: {"purpose": "performance"}}, CH)
     assert why and "冠军" in why, why
 
 
-def test_calibration_allowed():
+def _case_test_calibration_allowed():
     assert L._champion_remeasure_problem(
         [CH], {CH: {"purpose": "calibration"}}, CH) == ""
 
 
-def test_force_allowed():
+def _case_test_force_allowed():
     assert L._champion_remeasure_problem(
         [CH], {CH: {"purpose": "performance"}}, CH, force=True) == ""
 
 
-def test_non_champion_allowed():
+def _case_test_non_champion_allowed():
     assert L._champion_remeasure_problem(
         ["impl-new"], {"impl-new": {"purpose": "performance"}}, CH) == ""
 
 
-def test_no_champion_no_problem():
+def _case_test_no_champion_no_problem():
     assert L._champion_remeasure_problem([CH], {}, "") == ""
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_champion_rerun_blocked", _case_test_champion_rerun_blocked),
+        ("test_calibration_allowed", _case_test_calibration_allowed),
+        ("test_force_allowed", _case_test_force_allowed),
+        ("test_non_champion_allowed", _case_test_non_champion_allowed),
+        ("test_no_champion_no_problem", _case_test_no_champion_no_problem),
+    ])

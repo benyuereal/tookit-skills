@@ -13,6 +13,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 
 
@@ -30,7 +32,7 @@ class TestFloorCaliber(unittest.TestCase):
     def setUpClass(cls):
         cls.f = _load_floor()
 
-    def test_table_cases(self):
+    def _case_test_table_cases(self):
         """数据表里的 7 条单跑用例：一行一个场景。"""
         for c in self.f.caliber_cases():
             with self.subTest(case=c.name):
@@ -43,19 +45,22 @@ class TestFloorCaliber(unittest.TestCase):
                     else:
                         self.assertEqual(r[key], want, (c.name, r))
 
-    def test_launch_is_additive(self):
+    def _case_test_launch_is_additive(self):
         self.f._check_launch_additive(self.f._fake_ladder_with_reduction())
 
-    def test_below_launch_floor_reported_honestly(self):
+    def _case_test_below_launch_floor_reported_honestly(self):
         self.f._check_below_launch(self.f._fake_ladder_with_reduction())
 
-    def test_reduction_discount_widens_floor(self):
+    def _case_test_reduction_discount_widens_floor(self):
         self.f._check_reduction_discount(self.f._fake_ladder_with_reduction())
 
-    def test_optimized_mode_refuses_to_fake_pass(self):
+    def _case_test_optimized_mode_refuses_to_fake_pass(self):
         """`python -O` 会剥掉 assert —— selftest 必须拒绝运行，而不是静默 PASS。"""
         p = subprocess.run(
             [sys.executable, "-O", "-I", str(REPO / "scripts/floor.py"), "--selftest"],
             capture_output=True, text=True)
         self.assertNotEqual(p.returncode, 0, p.stdout + p.stderr)
         self.assertIn("python -O", p.stdout + p.stderr)
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)

@@ -16,6 +16,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 CHECK = REPO / "scripts/ingest_check.py"
 SCHEMA = REPO / "Plugins/ops/ingest/schema.yaml"
@@ -41,13 +43,13 @@ class TestSchemaContract(unittest.TestCase):
         import yaml
         cls.doc = yaml.safe_load(SCHEMA.read_text(encoding="utf-8"))
 
-    def test_every_field_has_four_keys(self):
+    def _case_test_every_field_has_four_keys(self):
         for f in self.doc["fields"]:
             for k in ("name", "type", "required", "extract", "from", "if_missing"):
                 self.assertIn(k, f, "%s 缺 %s" % (f.get("name"), k))
             self.assertIn(f["extract"], ("machine", "human"))
 
-    def test_human_fields_declared_with_reason(self):
+    def _case_test_human_fields_declared_with_reason(self):
         """业主反复强调：人的判断不许伪装成机器产出。"""
         human = [f for f in self.doc["fields"] if f["extract"] == "human"]
         names = {f["name"] for f in human}
@@ -56,35 +58,41 @@ class TestSchemaContract(unittest.TestCase):
         for f in human:
             self.assertIn("why_human", f, "%s 必须解释为何不能机器化" % f["name"])
 
-    def test_mapping_files_exist(self):
+    def _case_test_mapping_files_exist(self):
         for k in ("loop_jsonl", "card_yaml"):
             self.assertTrue((REPO / self.doc["field_mapping"][k]["file"]).is_file())
 
-    def test_schema_and_checker_agree_on_human(self):
+    def _case_test_schema_and_checker_agree_on_human(self):
         names = {f["name"] for f in self.doc["fields"] if f["extract"] == "human"}
         self.assertEqual(names, set(chk.HUMAN),
                          "schema 的 human 字段与校验器的 HUMAN 集合不一致")
 
-    def test_schema_and_checker_agree_on_kinds(self):
+    def _case_test_schema_and_checker_agree_on_kinds(self):
         self.assertEqual(set(self.doc["record_contract"]["required_by_kind"]),
                          set(chk.KIND_REQUIRED))
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestOldFormat(unittest.TestCase):
     """旧 verification.json 的 7 条自检原样保留。"""
 
-    def test_selftest_passes(self):
+    def _case_test_selftest_passes(self):
         self.assertEqual(chk.selftest(), 0)
 
-    def test_old_json_still_valid(self):
+    def _case_test_old_json_still_valid(self):
         doc = json.loads(OLD_JSON.read_text(encoding="utf-8"))
         self.assertEqual(chk.check_verification(doc), [])
 
-    def test_old_bad_verdict_rejected(self):
+    def _case_test_old_bad_verdict_rejected(self):
         doc = json.loads(OLD_JSON.read_text(encoding="utf-8"))
         doc["records"][0]["claim_verdict"] = "大概对"
         self.assertTrue(any("不在允许集合" in p
                             for p in chk.check_verification(doc)))
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestNewFormat(unittest.TestCase):
@@ -111,91 +119,94 @@ class TestNewFormat(unittest.TestCase):
         fn(r)
         return chk.check_records([self.man, r])
 
-    def test_good_passes_and_lists_pending(self):
+    def _case_test_good_passes_and_lists_pending(self):
         probs, pend = self._mut(lambda r: None)
         self.assertEqual(probs, [])
         self.assertIn("a:architecture_applicable", pend)
 
-    def test_human_pending_is_not_an_error(self):
+    def _case_test_human_pending_is_not_an_error(self):
         probs, pend = self._mut(lambda r: None)
         self.assertEqual(pend, ["a:%s" % h for h in self.rec["human_pending"]])
         self.assertEqual(probs, [])
 
     # ── 防编造：核心判据 ──────────────────────────────────────────────────
-    def test_fabricated_quote_rejected(self):
+    def _case_test_fabricated_quote_rejected(self):
         ps, _ = self._mut(lambda r: r["provenance"].update(quote="文档没这句 9.9x"))
         self.assertTrue(any("grep 不到" in p for p in ps), ps)
 
-    def test_line_drift_rejected(self):
+    def _case_test_line_drift_rejected(self):
         ps, _ = self._mut(lambda r: r["provenance"].update(line=1))
         self.assertTrue(any("行号漂移" in p for p in ps), ps)
 
-    def test_unreadable_file_rejected(self):
+    def _case_test_unreadable_file_rejected(self):
         ps, _ = self._mut(lambda r: r["provenance"].update(file="no.md"))
         self.assertTrue(any("不存在或不可读" in p for p in ps), ps)
 
-    def test_path_escape_rejected(self):
+    def _case_test_path_escape_rejected(self):
         ps, _ = self._mut(lambda r: r["provenance"].update(file="../../etc/passwd"))
         self.assertTrue(any("不得含 '..'" in p for p in ps), ps)
 
-    def test_stub_quote_rejected(self):
+    def _case_test_stub_quote_rejected(self):
         ps, _ = self._mut(lambda r: r["provenance"].update(quote="x"))
         self.assertTrue(any("太短" in p for p in ps), ps)
 
     # ── 人类判断与等级 ────────────────────────────────────────────────────
-    def test_conforms_without_our_run_rejected(self):
+    def _case_test_conforms_without_our_run_rejected(self):
         ps, _ = self._mut(lambda r: r.update(claim_verdict="conforms"))
         self.assertTrue(any("our_measured_value" in p for p in ps), ps)
 
-    def test_missing_required_human_rejected(self):
+    def _case_test_missing_required_human_rejected(self):
         ps, _ = self._mut(lambda r: r["human_pending"].remove("absorb"))
         self.assertTrue(any("未列 human_pending" in p for p in ps), ps)
 
-    def test_absorb_true_without_target_rejected(self):
+    def _case_test_absorb_true_without_target_rejected(self):
         ps, _ = self._mut(lambda r: r.update(absorb=True))
         self.assertTrue(any("absorb_target" in p for p in ps), ps)
 
-    def test_human_in_missing_rejected(self):
+    def _case_test_human_in_missing_rejected(self):
         ps, _ = self._mut(lambda r: r.update(missing={"absorb": "不判"}))
         self.assertTrue(any("人没判不能算机器缺失" in p for p in ps), ps)
 
-    def test_unknown_pending_rejected(self):
+    def _case_test_unknown_pending_rejected(self):
         ps, _ = self._mut(lambda r: r["human_pending"].append("vibes"))
         self.assertTrue(any("未知字段" in p for p in ps), ps)
 
-    def test_bandwidth_without_denominator_rejected(self):
+    def _case_test_bandwidth_without_denominator_rejected(self):
         ps, _ = self._mut(lambda r: r.update(metric="bandwidth_gbs"))
         self.assertTrue(any("denominator_gbs" in p for p in ps), ps)
 
-    def test_significance_inconsistent_rejected(self):
+    def _case_test_significance_inconsistent_rejected(self):
         ps, _ = self._mut(lambda r: r.update(significance="none"))
         self.assertTrue(any("significance" in p for p in ps), ps)
 
-    def test_duplicate_id_rejected(self):
+    def _case_test_duplicate_id_rejected(self):
         ps, _ = chk.check_records([self.man, self.rec, dict(self.rec)])
         self.assertTrue(any("id 重复" in p for p in ps))
 
-    def test_manifest_count_mismatch_rejected(self):
+    def _case_test_manifest_count_mismatch_rejected(self):
         ps, _ = chk.check_records([dict(self.man, counts={"claim": 9}), self.rec])
         self.assertTrue(any("counts" in p for p in ps))
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestRepoRecords(unittest.TestCase):
     """仓库里的 records.jsonl 必须干净且可被 CLI 接受。"""
 
-    def test_records_clean(self):
+    def _case_test_records_clean(self):
         recs = [json.loads(x) for x in
                 RECORDS.read_text(encoding="utf-8").splitlines() if x.strip()]
         probs, pend = chk.check_records(recs, RECORDS.parent)
         self.assertEqual(probs, [])
         self.assertTrue(pend)
 
-    def test_cli_exit_zero(self):
+    def _case_test_cli_exit_zero(self):
         r = subprocess.run([sys.executable, "-I", str(CHECK), str(RECORDS)],
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
 
-    def test_cli_rejects_tampered_quote(self):
+    def _case_test_cli_rejects_tampered_quote(self):
         """改一个字，CLI 必须非 0 —— 防「校验器对真数据放水」。
 
         2026-12-01 改法说明：仓库里的 81 条记录全部标了 `stale`（源树
@@ -237,6 +248,9 @@ class TestRepoRecords(unittest.TestCase):
         self.assertEqual(r.returncode, 1, r.stdout)
         self.assertIn("grep 不到", r.stdout)
 
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
+
 
 if __name__ == "__main__":
     unittest.main()
@@ -253,7 +267,7 @@ def _base_doc():
     }
 
 
-def test_absorption_true_requires_target_and_action():
+def _case_test_absorption_true_requires_target_and_action():
     """**反向**：absorb=true 必须说清吸收到哪、怎么吸收。
 
     实测背景：mqa_opt 的 absorption 原先用 where/action，与 schema 约定的
@@ -267,7 +281,7 @@ def test_absorption_true_requires_target_and_action():
     assert any("缺 absorb_action" in p for p in probs), probs
 
 
-def test_absorption_false_requires_reason():
+def _case_test_absorption_false_requires_reason():
     """**反向**：absorb=false 必须写 why —— 不吸收的理由也要留痕。"""
     doc = _base_doc()
     doc["absorption"] = [{"item": "某结论", "absorb": False}]
@@ -275,7 +289,7 @@ def test_absorption_false_requires_reason():
     assert any("没说 reason" in p for p in probs), probs
 
 
-def test_absorption_missing_flag_rejected():
+def _case_test_absorption_missing_flag_rejected():
     """**反向**：不带 absorb 字段不许默认吸收。"""
     doc = _base_doc()
     doc["absorption"] = [{"item": "某结论", "reason": "看起来不错"}]
@@ -283,7 +297,7 @@ def test_absorption_missing_flag_rejected():
     assert any("缺 absorb" in p for p in probs), probs
 
 
-def test_absorption_complete_passes():
+def _case_test_absorption_complete_passes():
     """正向：字段齐全时不该报（否则上面三条是假绿）。"""
     doc = _base_doc()
     doc["absorption"] = [
@@ -293,3 +307,12 @@ def test_absorption_complete_passes():
     ]
     probs = chk.check_verification(doc)
     assert probs == [], probs
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_absorption_true_requires_target_and_action", _case_test_absorption_true_requires_target_and_action),
+        ("test_absorption_false_requires_reason", _case_test_absorption_false_requires_reason),
+        ("test_absorption_missing_flag_rejected", _case_test_absorption_missing_flag_rejected),
+        ("test_absorption_complete_passes", _case_test_absorption_complete_passes),
+    ])

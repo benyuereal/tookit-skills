@@ -18,6 +18,8 @@ from pathlib import Path
 
 import pytest
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 SCRIPT = REPO / "scripts" / "advance.py"
 
@@ -130,7 +132,7 @@ def _run(card, rounds=1, runner=None, dry_run=False, **kw):
 
 # ---------------------------------------------------------------- selftest
 
-def test_selftest_passes():
+def _case_test_selftest_passes():
     assert adv.selftest() == 0
 
 
@@ -204,12 +206,12 @@ def test_commands_never_contain_ab_py(tmp_path, surfaces_file):
     assert any("Plugins/ops/engine/loop.py" in c for c in r.commands)
 
 
-def test_guard_rejects_bench_command():
+def _case_test_guard_rejects_bench_command():
     with pytest.raises(SystemExit):
         adv._guard_no_bench("python3 bench/ab.py --json x")
 
 
-def test_loop_run_cmd_targets_engine_loop():
+def _case_test_loop_run_cmd_targets_engine_loop():
     cmd = adv.loop_run_cmd(Path("/tmp/card"), "c1")
     s = " ".join(cmd)
     assert "Plugins/ops/engine/loop.py" in s
@@ -342,30 +344,30 @@ def test_plan_ignores_non_pending(tmp_path, surfaces_file):
 
 # ---------------------------------------------------------------- replan 各分支
 
-def test_replan_no_new_direction_stops():
+def _case_test_replan_no_new_direction_stops():
     r = adv.replan(adv.Top([adv.Cand("a", "a", 0.8)]), adv.Top([]))
     assert r["action"] == "STOP" and "无可挖" in r["reason"]
 
 
-def test_replan_ev_collapse_stops():
+def _case_test_replan_ev_collapse_stops():
     r = adv.replan(adv.Top([adv.Cand("a", "a", 0.8)]),
                    adv.Top([adv.Cand("b", "b", 0.29)]))
     assert r["action"] == "STOP" and "0.3" in r["reason"]
 
 
-def test_replan_ev_halved_stops():
+def _case_test_replan_ev_halved_stops():
     r = adv.replan(adv.Top([adv.Cand("a", "a", 0.8)]),
                    adv.Top([adv.Cand("b", "b", 0.39)]))
     assert r["action"] == "STOP" and "一半" in r["reason"]
 
 
-def test_replan_same_top_continues():
+def _case_test_replan_same_top_continues():
     r = adv.replan(adv.Top([adv.Cand("a", "a", 0.5)]),
                    adv.Top([adv.Cand("a", "a", 0.5)]))
     assert r["action"] == "CONTINUE_SAME"
 
 
-def test_replan_not_leading_1_5x_is_stalled():
+def _case_test_replan_not_leading_1_5x_is_stalled():
     """新 top1 没领先 top2 1.5× → STALLED（不是 CONTINUE）。"""
     r = adv.replan(adv.Top([adv.Cand("a", "a", 0.5)]),
                    adv.Top([adv.Cand("b", "b", 0.50), adv.Cand("c", "c", 0.40)]))
@@ -373,7 +375,7 @@ def test_replan_not_leading_1_5x_is_stalled():
     assert "抖动" in r["reason"]
 
 
-def test_replan_switch_with_citation():
+def _case_test_replan_switch_with_citation():
     prev = adv.Top([adv.Cand("a", "a", 0.5)])
     ledger = [{"card": "x", "ts": "2026-01-01T00:00:00", "tag": "a",
                "decision": "REJECTED_NO_GAIN"}]
@@ -383,7 +385,7 @@ def test_replan_switch_with_citation():
     assert r["cited"] and r["cited"]["tag"] == "a"
 
 
-def test_replan_citation_from_rejected_cites():
+def _case_test_replan_citation_from_rejected_cites():
     """citation 也可来自新 top 之外的候选显式 cites 上一轮 verdict。"""
     prev = adv.Top([adv.Cand("a", "a", 0.5)])
     rejected = adv.RejectedList([adv.Cand("z", "z", 0.1,
@@ -397,7 +399,7 @@ def test_replan_citation_from_rejected_cites():
 
 # ---------------------------------------------------------------- 状态推进
 
-def test_stage_is_monotonic_and_terminal_sticks():
+def _case_test_stage_is_monotonic_and_terminal_sticks():
     st = {"stage": "idle"}
     assert adv._advance_stage(st, "gated") and st["stage"] == "gated"
     assert not adv._advance_stage(st, "planned")   # 不许回退
@@ -825,3 +827,19 @@ def test_route_is_recorded_in_report(tmp_path, surfaces_file):
                           emit=lambda *a, **k: None)
     assert rep.get("route"), "报告里没有 route 字段"
     assert rep["route"]["rule"] == "memory-bound-large-gap", rep["route"]
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_selftest_passes", _case_test_selftest_passes),
+        ("test_guard_rejects_bench_command", _case_test_guard_rejects_bench_command),
+        ("test_loop_run_cmd_targets_engine_loop", _case_test_loop_run_cmd_targets_engine_loop),
+        ("test_replan_no_new_direction_stops", _case_test_replan_no_new_direction_stops),
+        ("test_replan_ev_collapse_stops", _case_test_replan_ev_collapse_stops),
+        ("test_replan_ev_halved_stops", _case_test_replan_ev_halved_stops),
+        ("test_replan_same_top_continues", _case_test_replan_same_top_continues),
+        ("test_replan_not_leading_1_5x_is_stalled", _case_test_replan_not_leading_1_5x_is_stalled),
+        ("test_replan_switch_with_citation", _case_test_replan_switch_with_citation),
+        ("test_replan_citation_from_rejected_cites", _case_test_replan_citation_from_rejected_cites),
+        ("test_stage_is_monotonic_and_terminal_sticks", _case_test_stage_is_monotonic_and_terminal_sticks),
+    ])

@@ -17,6 +17,8 @@ import re
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 ISA_SURF = REPO / "data/ops/isa-surfaces.yaml"
 CENSUS = REPO / "Plugins/ops/skills/op-hip-compile/references/isa-census.md"
@@ -33,19 +35,19 @@ class TestIsaSurfaces(unittest.TestCase):
         cls.d = yaml.safe_load(ISA_SURF.read_text(encoding="utf-8")) or {}
         cls.surfs = cls.d.get("surfaces") or []
 
-    def test_four_required_surfaces_exist(self):
+    def _case_test_four_required_surfaces_exist(self):
         got = {s.get("id") for s in self.surfs}
         self.assertEqual(got, REQUIRED_IDS,
                          "ISA surface 缺失：%s" % (REQUIRED_IDS - got))
 
-    def test_class_and_stage_legal(self):
+    def _case_test_class_and_stage_legal(self):
         for s in self.surfs:
             self.assertIn(s.get("class"), ("isa-policy", "pipeline"),
                           "%s 的 class 非法" % s.get("id"))
             self.assertIn(s.get("stage"), ("S3", "S4", "S5"),
                           "%s 的 stage 非法" % s.get("id"))
 
-    def test_precondition_check_is_executable_ish(self):
+    def _case_test_precondition_check_is_executable_ish(self):
         """每种 check 必须含一个真实工具名。
 
         「永久失败」和「默认通过」是同一类错误，只是方向相反 —— 这条守前者。
@@ -58,7 +60,7 @@ class TestIsaSurfaces(unittest.TestCase):
                             "%s 的 precondition_check 里没有可执行工具：%r"
                             % (s.get("id"), c))
 
-    def test_every_evidence_marks_static_limits(self):
+    def _case_test_every_evidence_marks_static_limits(self):
         """每条 evidence 必须写明静态证据 / 动态占比未知。
 
         这是 v5.1 第四轮评审的第 4 条缺口：静态计数 ≠ 动态权重。
@@ -70,14 +72,14 @@ class TestIsaSurfaces(unittest.TestCase):
                           "%s 的 evidence 没标「静态证据」——会被当成动态权重"
                           % s.get("id"))
 
-    def test_expected_gain_is_bounded_not_promised(self):
+    def _case_test_expected_gain_is_bounded_not_promised(self):
         """expected_gain 必须是上界表述（含「上界」或「需 PMC 定级」）。"""
         for s in self.surfs:
             g = str(s.get("expected_gain") or "")
             self.assertTrue("上界" in g or "需 PMC" in g,
                             "%s 的 expected_gain 没标上界：%r" % (s.get("id"), g))
 
-    def test_census_does_not_cite_nonexistent_path(self):
+    def _case_test_census_does_not_cite_nonexistent_path(self):
         """反向：census 里 `library_gfx938` 只能出现在「它不存在」的说明里。
 
         原文档把 `library_gfx938` 当真实路径引用，而该目录不存在
@@ -92,12 +94,15 @@ class TestIsaSurfaces(unittest.TestCase):
                 self.assertTrue(ok,
                                 "census 把不存在的路径当真实引用：%r" % line.strip())
 
-    def test_discipline_section_present(self):
+    def _case_test_discipline_section_present(self):
         """文件级纪律段必须存在——它是四条 surface 的共同免责。"""
         disc = str(self.d.get("discipline") or "")
         self.assertIn("静态", disc)
         self.assertIn("PMC", disc)
         print("\n纪律段：%s" % disc[:80])
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

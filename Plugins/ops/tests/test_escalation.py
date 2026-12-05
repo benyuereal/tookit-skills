@@ -33,6 +33,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 ENGINE = REPO / "Plugins" / "ops" / "engine"
 
@@ -94,26 +96,26 @@ def _cand(cid, level, **kw):
 
 # ------------------------------------------------------------------ 基础判据
 
-def test_level_of_never_guesses():
+def _case_test_level_of_never_guesses():
     assert esc.level_of({"level": "P0"}) == "P0"
     assert esc.level_of({"level": "p3"}) == "P3"
     assert esc.level_of({}) == "", "没标层绝不猜"
     assert esc.level_of({"level": "P9"}) == ""
 
 
-def test_nogain_streak_only_counts_rejected_no_gain():
+def _case_test_nogain_streak_only_counts_rejected_no_gain():
     recs = [_rec("P0", "REJECTED_NO_GAIN"), _rec("P0", "REJECTED_NO_GAIN")]
     assert esc.nogain_streak(recs, "P0") == 2
     assert esc.level_exhausted(recs, "P0") is True
 
 
-def test_inconclusive_is_not_no_gain():
+def _case_test_inconclusive_is_not_no_gain():
     """INCONCLUSIVE 是「没测准」不是「试过没用」—— 不能判死整层。"""
     recs = [_rec("P0", "REJECTED_NO_GAIN"), _rec("P0", "INCONCLUSIVE")]
     assert esc.level_exhausted(recs, "P0") is False
 
 
-def test_form_exhausted_needs_three_variants_and_no_progress():
+def _case_test_form_exhausted_needs_three_variants_and_no_progress():
     three = [_rec("P2", "ACCEPTED", tag="a", delta=-0.2),
              _rec("P2", "ACCEPTED", tag="b", delta=-0.3),
              _rec("P2", "ACCEPTED", tag="c", delta=-0.1)]
@@ -301,7 +303,7 @@ def test_e6_silent_when_direction_matches(tmp_path):
 
 # ------------------------------------------------------------------ 单点定义
 
-def test_nextstep_delegates_level_helpers_to_escalation():
+def _case_test_nextstep_delegates_level_helpers_to_escalation():
     """level 判定只许有一个实现（两份的下场见 class_members 漂移事故）。"""
     assert ns._level_of({"level": "P3"}) == esc.level_of({"level": "P3"}) == "P3"
     assert ns._level_rank({"level": "P0"}) == esc.level_rank({"level": "P0"}) == 0
@@ -371,7 +373,7 @@ def test_gate_skip_allowed_after_low_level_exhausted(tmp_path):
 
 # ------------------------------------------------------------------ HIP 是终点语言
 
-def test_lang_order_is_four_rungs():
+def _case_test_lang_order_is_four_rungs():
     """阶梯：`triton → tilelang → cuda/hip → asm（仅必要时）`。
 
     业主 2026-12-04：「triton - tilelang - cuda/hip - asm（仅在必要的时候）」。
@@ -382,7 +384,7 @@ def test_lang_order_is_four_rungs():
     assert "cuda" not in esc.LANG_ORDER
 
 
-def test_cuda_normalizes_to_hip():
+def _case_test_cuda_normalizes_to_hip():
     """写 cuda/rocm 等价于 hip：既不该被要求再换一次，也不该受罚。"""
     for alias in ("cuda", "rocm", "hipcc", "HIP", "hip"):
         assert esc.normalize_language(alias) == "hip", alias
@@ -411,14 +413,14 @@ def test_required_language_never_returns_cuda(tmp_path):
 
 # ------------------------------------------------------------------ asm 仅在必要时
 
-def test_lang_ladder_is_triton_tilelang_hip_asm():
+def _case_test_lang_ladder_is_triton_tilelang_hip_asm():
     """`triton → tilelang → hip → asm`；CUDA 归一成 hip（同一档）。"""
     assert esc.LANG_ORDER == ("triton", "tilelang", "hip", "asm")
     assert esc.TERMINAL_LANGUAGE == "hip"
     assert "cuda" not in esc.LANG_ORDER
 
 
-def test_sass_normalizes_to_asm():
+def _case_test_sass_normalizes_to_asm():
     for alias in ("asm", "sass", "isa", "assembly", "ASM"):
         assert esc.normalize_language(alias) == "asm", alias
 
@@ -622,3 +624,17 @@ def test_moe_with_gemm_escalates_to_hip_after_pipeline_nogain(tmp_path):
         esc._load_records(card), esc._load_candidates(card), "")
     lang, why = esc.required_language(card)
     assert lang == "hip", (lang, why)
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_level_of_never_guesses", _case_test_level_of_never_guesses),
+        ("test_nogain_streak_only_counts_rejected_no_gain", _case_test_nogain_streak_only_counts_rejected_no_gain),
+        ("test_inconclusive_is_not_no_gain", _case_test_inconclusive_is_not_no_gain),
+        ("test_form_exhausted_needs_three_variants_and_no_progress", _case_test_form_exhausted_needs_three_variants_and_no_progress),
+        ("test_nextstep_delegates_level_helpers_to_escalation", _case_test_nextstep_delegates_level_helpers_to_escalation),
+        ("test_lang_order_is_four_rungs", _case_test_lang_order_is_four_rungs),
+        ("test_cuda_normalizes_to_hip", _case_test_cuda_normalizes_to_hip),
+        ("test_lang_ladder_is_triton_tilelang_hip_asm", _case_test_lang_ladder_is_triton_tilelang_hip_asm),
+        ("test_sass_normalizes_to_asm", _case_test_sass_normalizes_to_asm),
+    ])

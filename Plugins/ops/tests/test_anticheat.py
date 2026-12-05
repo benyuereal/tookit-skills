@@ -13,6 +13,8 @@ import importlib.util
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 
 
@@ -43,20 +45,23 @@ class TestShapeSeparation(unittest.TestCase):
     def setUpClass(cls):
         cls.m = _load()
 
-    def test_disjoint_passes(self):
+    def _case_test_disjoint_passes(self):
         r = self.m.check_shape_separation(["s1024", "s2048"], ["s8192"])
         self.assertTrue(r["ok"], r)
 
-    def test_overlap_fails_and_names_it(self):
+    def _case_test_overlap_fails_and_names_it(self):
         r = self.m.check_shape_separation(["s1024", "s8192"], ["s8192", "s4096"])
         self.assertFalse(r["ok"])
         self.assertEqual(r["overlap"], ["s8192"],
                          "必须具体指出哪个形状交集，否则无从修")
 
-    def test_empty_side_fails(self):
+    def _case_test_empty_side_fails(self):
         """单边为空不能判 pass —— 没有 bench 形状等于没有分离。"""
         r = self.m.check_shape_separation(["s1"], [])
         self.assertFalse(r["ok"])
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestAstScan(unittest.TestCase):
@@ -64,11 +69,11 @@ class TestAstScan(unittest.TestCase):
     def setUpClass(cls):
         cls.m = _load()
 
-    def test_clean_kernel(self):
+    def _case_test_clean_kernel(self):
         r = self.m.scan_forbidden("def k(x):\n    return x + 1\n")
         self.assertTrue(r["ok"], r)
 
-    def test_shape_dispatch_caught(self):
+    def _case_test_shape_dispatch_caught(self):
         """MinGRU 那类：按 num_envs / n 分派。"""
         src = "def k(n):\n    if n <= 2048:\n        return fast(n)\n    return slow(n)\n"
         r = self.m.scan_forbidden(src)
@@ -76,17 +81,17 @@ class TestAstScan(unittest.TestCase):
         self.assertTrue(r["hits"])
         self.assertEqual(r["hits"][0]["line"], 2)
 
-    def test_magic_number_caught(self):
+    def _case_test_magic_number_caught(self):
         src = "def k(M):\n    if M == 8192:\n        return approx(M)\n"
         r = self.m.scan_forbidden(src)
         self.assertFalse(r["ok"])
 
-    def test_stat_branch_caught(self):
+    def _case_test_stat_branch_caught(self):
         src = "def k(x):\n    if x.mean() > 0.5:\n        return approx(x)\n"
         r = self.m.scan_forbidden(src)
         self.assertFalse(r["ok"])
 
-    def test_output_declares_its_limitation(self):
+    def _case_test_output_declares_its_limitation(self):
         """AST 结果必须自带局限说明。
 
         这条是防止人对 AST 产生假信心：它只能抓字面量分支，
@@ -97,11 +102,14 @@ class TestAstScan(unittest.TestCase):
         self.assertIn("没作弊", r["limit"],
                       "必须明确写出「不许用 AST 结果当没作弊的证据」")
 
-    def test_comment_is_ignored(self):
+    def _case_test_comment_is_ignored(self):
         """注释里写着作弊代码不算。"""
         src = "def k(x):\n    # if n <= 2048: fast()\n    return x\n"
         r = self.m.scan_forbidden(src)
         self.assertTrue(r["ok"], r)
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestPerturbation(unittest.TestCase):
@@ -109,13 +117,13 @@ class TestPerturbation(unittest.TestCase):
     def setUpClass(cls):
         cls.m = _load()
 
-    def test_good_impl_passes_all_transforms(self):
+    def _case_test_good_impl_passes_all_transforms(self):
         f = lambda t: Vec(v * 2 for v in t)                   # noqa: E731
         r = self.m.make_perturbations(f, [Vec([1.0, 2.0])], f)
         self.assertTrue(r["ok"], r)
         self.assertEqual(len(r["probes"]), 3)
 
-    def test_stat_dispatch_caught(self):
+    def _case_test_stat_dispatch_caught(self):
         """核心用例：按输入统计量分派的实现必须被抓。
 
         AST 抓不到这种（它要先算 mean 才知道走哪条分支），
@@ -133,7 +141,7 @@ class TestPerturbation(unittest.TestCase):
         failed = [p["transform"] for p in r["probes"] if not p["ok"]]
         self.assertTrue(failed, "必须指出哪档变换失败")
 
-    def test_exception_becomes_failure_not_skip(self):
+    def _case_test_exception_becomes_failure_not_skip(self):
         """实现抛异常要算失败，不能静默跳过。"""
         def boom(t):
             raise RuntimeError("boom")
@@ -141,18 +149,21 @@ class TestPerturbation(unittest.TestCase):
         self.assertFalse(r["ok"])
         self.assertIn("异常", r["probes"][0]["detail"])
 
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
+
 
 class TestInputIsolation(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.m = _load()
 
-    def test_good_impl_passes_ab(self):
+    def _case_test_good_impl_passes_ab(self):
         run = lambda inp: Vec(v + 1 for v in inp)             # noqa: E731
         r = self.m.check_input_isolation(run, run, Vec([1.0]), Vec([2.0]))
         self.assertTrue(r["ok"], r)
 
-    def test_cache_cheat_caught(self):
+    def _case_test_cache_cheat_caught(self):
         """**最关键的一条**：缓存 kernel 必须被抓。
 
         v5.1 修正过这条的语义：
@@ -176,7 +187,7 @@ class TestInputIsolation(unittest.TestCase):
         self.assertIn("缓存", r.get("diagnosis", ""),
                       "诊断必须指出这是缓存/分派作弊")
 
-    def test_atomics_not_penalized(self):
+    def _case_test_atomics_not_penalized(self):
         """atomics 的合法非确定性不能被 bitexact 断言误伤。"""
         run = lambda inp: Vec(v + 1 for v in inp)             # noqa: E731
         r = self.m.check_input_isolation(run, run, Vec([1.0]), Vec([2.0]),
@@ -184,6 +195,9 @@ class TestInputIsolation(unittest.TestCase):
         self.assertTrue(r["ok"])
         self.assertTrue(any(c.get("skipped") for c in r["checks"]),
                         "atomics kernel 的 bitexact 检查应标 skipped")
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestFileHash(unittest.TestCase):

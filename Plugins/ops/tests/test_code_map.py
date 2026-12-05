@@ -25,6 +25,8 @@
 import re
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 MAP = REPO / "docs/CODE_MAP.md"
 ENGINE = REPO / "Plugins/ops/engine"
@@ -50,14 +52,14 @@ def listed_modules():
     return set(PATH_RE.findall(text))
 
 
-def test_code_map_exists():
+def _case_test_code_map_exists():
     assert MAP.is_file(), (
         "缺少 docs/CODE_MAP.md —— 没有地图，%d 个 .py 只能靠文件名猜。"
         "跑 `python3 -I scripts/gen_code_map.py` 生成。"
         % len(actual_modules()))
 
 
-def test_every_module_is_listed():
+def _case_test_every_module_is_listed():
     missing = sorted(actual_modules() - listed_modules())
     assert not missing, (
         "这些 .py 没进代码地图（新增模块等于隐身）：\n  %s\n"
@@ -65,7 +67,7 @@ def test_every_module_is_listed():
         % "\n  ".join(missing))
 
 
-def test_every_listed_path_exists():
+def _case_test_every_listed_path_exists():
     dead = sorted(p for p in listed_modules() if not (REPO / p).is_file())
     assert not dead, (
         "地图里有死链（文件已删但地图还在指）：\n  %s\n"
@@ -73,7 +75,7 @@ def test_every_listed_path_exists():
         % "\n  ".join(dead))
 
 
-def test_engine_layer_has_no_cli_entry_except_loop():
+def _case_test_engine_layer_has_no_cli_entry_except_loop():
     """分层约定：engine/ 是库，唯一允许自带 CLI 的是 loop.py（它本身是驱动器）。
 
     这条守的是「实现沉到哪」——`engine/` 里出现 argparse 就说明有人把 CLI
@@ -99,3 +101,12 @@ def test_engine_layer_has_no_cli_entry_except_loop():
     assert not offenders, (
         "这些 engine 模块自己带 CLI：%s —— 分层约定是 engine 只做实现，"
         "CLI 放 scripts/（或 engine/cli.py 统一收）。" % offenders)
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_code_map_exists", _case_test_code_map_exists),
+        ("test_every_module_is_listed", _case_test_every_module_is_listed),
+        ("test_every_listed_path_exists", _case_test_every_listed_path_exists),
+        ("test_engine_layer_has_no_cli_entry_except_loop", _case_test_engine_layer_has_no_cli_entry_except_loop),
+    ])

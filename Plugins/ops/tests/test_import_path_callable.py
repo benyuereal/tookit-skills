@@ -1,3 +1,4 @@
+import pytest
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """L1 映射粒度守卫：import_path 必须指向**可调用对象**。
@@ -68,6 +69,8 @@ class TestImportPathCallable(unittest.TestCase):
         self.assertEqual(
             unresolvable, [],
             "以下 import_path 无法解析（库未装或拼写错）：\n" + "\n".join(unresolvable))
+
+    pytestmark = pytest.mark.slow
 
 
 if __name__ == "__main__":

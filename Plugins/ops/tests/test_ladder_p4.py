@@ -31,6 +31,8 @@ from pathlib import Path
 import pytest
 import yaml
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 ENGINE = REPO / "Plugins" / "ops" / "engine"
 REFS = REPO / "Plugins" / "ops" / "skills" / "auto-iteration" / "references"
@@ -116,13 +118,13 @@ def test_class_of_reads_surfaces_all_levels(sid, expect):
         "%r 的 class 解析错了 —— surfaces.yaml 里明明是 %r" % (sid, expect))
 
 
-def test_class_of_unknown_returns_none():
+def _case_test_class_of_unknown_returns_none():
     assert loop._class_of("never-heard-of-this") is None
 
 
 # ---------------------------------------------------------------- ③ 两份映射不许漂移
 
-def test_class_members_matches_surfaces():
+def _case_test_class_members_matches_surfaces():
     """`class_members` 是派生视图：必须与 surfaces.yaml 的 class 完全一致。"""
     sd = yaml.safe_load((REFS / "surfaces.yaml").read_text(encoding="utf-8"))
     items = sd if isinstance(sd, list) else (sd.get("surfaces") or [])
@@ -209,7 +211,7 @@ def test_routed_level_defers_lower_runnable(tmp_path):
 gen = _load("_gen_level", REPO / "scripts" / "gen_level_candidates.py")
 
 
-def test_generator_covers_all_four_levels():
+def _case_test_generator_covers_all_four_levels():
     """surfaces.yaml 的 P1/P2/P3/P4 每条都要能变成候选（带 level）。"""
     items = gen._load_surfaces()
     for lv in ("P1", "P2", "P3", "P4"):
@@ -223,7 +225,7 @@ def test_generator_covers_all_four_levels():
             assert c["variant"] in (None, ""), "生成的候选不该自带 variant（要 agent 实现）"
 
 
-def test_generator_expect_is_parseable():
+def _case_test_generator_expect_is_parseable():
     """`check_expect` 只认 `-?\\d+(\\.\\d+)?%`，归一化必须过。"""
     import re
     for s in gen._load_surfaces():
@@ -231,7 +233,7 @@ def test_generator_expect_is_parseable():
         assert re.fullmatch(r"-?\d+(\.\d+)?%", c["expect"]), (s.get("id"), c["expect"])
 
 
-def test_p4_precision_drop_keeps_legality():
+def _case_test_p4_precision_drop_keeps_legality():
     """P4 会改数值 → 必须把 surface 的 legality 原样带进候选，跑失败才能说卡在哪。"""
     p4 = [s for s in gen._load_surfaces() if str(s.get("level")).upper() == "P4"]
     assert p4, "surfaces.yaml 缺 P4"
@@ -239,3 +241,13 @@ def test_p4_precision_drop_keeps_legality():
     assert c["level"] == "P4"
     assert c["legality"], "P4 候选必须带 legality（max_abs / nonfinite 约束）"
     assert any("max_abs" in str(x) or "finite" in str(x) for x in c["legality"]), c["legality"]
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_class_of_unknown_returns_none", _case_test_class_of_unknown_returns_none),
+        ("test_class_members_matches_surfaces", _case_test_class_members_matches_surfaces),
+        ("test_generator_covers_all_four_levels", _case_test_generator_covers_all_four_levels),
+        ("test_generator_expect_is_parseable", _case_test_generator_expect_is_parseable),
+        ("test_p4_precision_drop_keeps_legality", _case_test_p4_precision_drop_keeps_legality),
+    ])

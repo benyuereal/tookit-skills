@@ -6,6 +6,8 @@ import sys
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 
 
@@ -23,26 +25,29 @@ class TestCommandTemplate(unittest.TestCase):
     def setUpClass(cls):
         cls.m = _load()
 
-    def test_status_quotes_paths_with_spaces(self):
+    def _case_test_status_quotes_paths_with_spaces(self):
         got = self.m.command("status", loop="/a b/loop.py", card="/c")
         self.assertEqual(got, "python3 -I '/a b/loop.py' -C /c status")
 
-    def test_run_appends_raw_extra(self):
+    def _case_test_run_appends_raw_extra(self):
         got = self.m.command("run", loop="/l.py", card="/c", tag="t",
                              extra=" --bench-std /x/y.json")
         self.assertEqual(got, "python3 -I /l.py -C /c run t --bench-std /x/y.json")
 
-    def test_explore(self):
+    def _case_test_explore(self):
         got = self.m.command("explore", repo="/r", card="/c")
         self.assertEqual(got, "python3 -I /r/scripts/tools/explore.py --card /c --apply")
 
-    def test_missing_key_is_loud(self):
+    def _case_test_missing_key_is_loud(self):
         with self.assertRaises(KeyError):
             self.m.command("run", loop="/l.py", card="/c", tag="t")
 
-    def test_unknown_template_is_loud(self):
+    def _case_test_unknown_template_is_loud(self):
         with self.assertRaises(KeyError):
             self.m.command("no-such-command")
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestRenderTemplates(unittest.TestCase):
@@ -52,7 +57,7 @@ class TestRenderTemplates(unittest.TestCase):
     def setUpClass(cls):
         cls.m = _load()
 
-    def test_suffix_template_is_read_as_is(self):
+    def _case_test_suffix_template_is_read_as_is(self):
         # judge 的生成物源码：`{}` 是 Python 字面量，不能吞掉
         text = self.m.render("judge_runner.py", card="/c", repo="/r",
                              engine="/e", evidence="vendor_library")
@@ -60,11 +65,11 @@ class TestRenderTemplates(unittest.TestCase):
         self.assertIn("or {}", text)
         self.assertNotIn("{{", text)
 
-    def test_missing_key_renders_empty(self):
+    def _case_test_missing_key_renders_empty(self):
         out = self.m.render("explore")          # 不传任何上下文
         self.assertNotIn("{{", out, "缺键必须渲染成空串，不能把占位符留在文本里")
 
-    def test_every_evidence_kind_has_a_note_template(self):
+    def _case_test_every_evidence_kind_has_a_note_template(self):
         """judge 的结论句模板按证据种类选；文件名里的 `-` 要换掉。
 
         2026-11-28 实测：`self-consistent-only` 少换一次就成了不存在的文件名，
@@ -75,3 +80,6 @@ class TestRenderTemplates(unittest.TestCase):
             f = prompts / ("calibration_note_%s.md" % kind.replace("-", "_"))
             self.assertTrue(f.is_file(), "缺结论句模板：%s" % f)
             self.m.render("calibration_note_" + kind.replace("-", "_"))
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)

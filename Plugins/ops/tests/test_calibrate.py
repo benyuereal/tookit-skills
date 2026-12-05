@@ -22,6 +22,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 TOOL = REPO / "scripts/calibrate.py"
 
@@ -65,34 +67,37 @@ class TestParse(unittest.TestCase):
     def setUpClass(cls):
         cls.m = _load()
 
-    def test_percent_negative(self):
+    def _case_test_percent_negative(self):
         kind, val = self.m.parse_expected("-11%")
         self.assertEqual(kind, "pct")
         self.assertAlmostEqual(val, -0.11, places=12)
         # 改善比例：快 11%
         self.assertAlmostEqual(self.m.expected_improvement(kind, val), 0.11, places=12)
 
-    def test_multiplier(self):
+    def _case_test_multiplier(self):
         kind, val = self.m.parse_expected("1.15x")
         self.assertEqual(kind, "x")
         self.assertAlmostEqual(val, 1.15, places=12)
         # 1.15x 速度 → 改善 +15%，不是 +1.15
         self.assertAlmostEqual(self.m.expected_improvement(kind, val), 0.15, places=12)
 
-    def test_unicode_minus_and_fullwidth(self):
+    def _case_test_unicode_minus_and_fullwidth(self):
         self.assertEqual(self.m.parse_expected("−17.5%")[1] * 100, -17.5)
         self.assertEqual(self.m.parse_expected("1.2×")[1], 1.2)
 
-    def test_prose_is_unparsable(self):
+    def _case_test_prose_is_unparsable(self):
         # 反向：纯文字 → 不猜数
         self.assertEqual(self.m.parse_expected("triton 融合 vs lightop 融合（同语义 2读2写）"),
                          (None, None))
         self.assertEqual(self.m.parse_expected("约 10%"), (None, None))
         self.assertEqual(self.m.parse_expected("−11.7~−11.9%"), (None, None))
 
-    def test_nonpositive_multiplier_is_bad(self):
+    def _case_test_nonpositive_multiplier_is_bad(self):
         self.assertEqual(self.m.parse_expected("0x"), (None, None))
         self.assertEqual(self.m.parse_expected("-1.2x"), (None, None))
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestCalibrate(unittest.TestCase):
@@ -104,19 +109,19 @@ class TestCalibrate(unittest.TestCase):
         return self.m.calibrate_records([x for x in lines], **kw)
 
     # ---- A 空数据
-    def test_empty_has_no_rows(self):
+    def _case_test_empty_has_no_rows(self):
         out = self.cal()
         self.assertEqual(out["rows"], [])
         self.assertEqual(out["records"], 0)
 
-    def test_empty_skill_dir_exit_zero_says_no_records(self):
+    def _case_test_empty_skill_dir_exit_zero_says_no_records(self):
         d = Path(tempfile.mkdtemp())  # 没有 runs/loop
         r = run("--skill", str(d))
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("无记录", r.stdout)
 
     # ---- E ratio / n
-    def test_ratio_three_records(self):
+    def _case_test_ratio_three_records(self):
         # 预测 10%，实际 5% → ratio 0.5
         out = self.cal(rec(), rec(tag="v2"), rec(tag="v3"))
         row = out["rows"][0]
@@ -126,7 +131,7 @@ class TestCalibrate(unittest.TestCase):
         self.assertAlmostEqual(row["ratio"], 0.5, places=12)
         self.assertEqual(out["counted"], 3)
 
-    def test_n_counted_per_surface(self):
+    def _case_test_n_counted_per_surface(self):
         out = self.cal(rec(), rec(tag="v2"),
                        rec(direction="occupancy", tag="o1"),
                        rec(direction="occupancy", tag="o2"))
@@ -134,20 +139,20 @@ class TestCalibrate(unittest.TestCase):
         self.assertEqual(got, {"fusion-boundary": 2, "occupancy": 2})
         self.assertEqual(out["counted"], 4)
 
-    def test_single_sample_insufficient_no_ratio(self):
+    def _case_test_single_sample_insufficient_no_ratio(self):
         out = self.cal(rec())
         row = out["rows"][0]
         self.assertTrue(row["insufficient"])
         self.assertIsNone(row["ratio"])
         self.assertEqual(row["n"], 1)
 
-    def test_realized_uses_cand_over_base(self):
+    def _case_test_realized_uses_cand_over_base(self):
         # cand > base → 变慢，realized 为负
         out = self.cal(rec(cand_ms=1.1), rec(tag="v2", cand_ms=1.1))
         self.assertAlmostEqual(out["rows"][0]["realized_med"], -0.1, places=12)
 
     # ---- B 倍数口径参与聚合
-    def test_multiplier_aggregated_as_improvement(self):
+    def _case_test_multiplier_aggregated_as_improvement(self):
         out = self.cal(rec(expected_effect="1.15x", cand_ms=0.85),
                        rec(tag="v2", expected_effect="1.15x", cand_ms=0.85))
         row = out["rows"][0]
@@ -156,14 +161,14 @@ class TestCalibrate(unittest.TestCase):
         self.assertAlmostEqual(row["ratio"], 1.0, places=12)
 
     # ---- C 不可信记录
-    def test_noise_excluded(self):
+    def _case_test_noise_excluded(self):
         # 反向：verdict=noise 不计入
         out = self.cal(rec(verdict="noise"))
         self.assertEqual(out["counted"], 0)
         self.assertEqual(out["rows"], [])
         self.assertTrue(any(s["reason"] == "verdict_noise" for s in out["skipped"]))
 
-    def test_decision_noise_excluded(self):
+    def _case_test_decision_noise_excluded(self):
         # loop.py 实际写的是 decision，不是 verdict
         out = self.cal({"direction": "fusion-boundary", "expected_effect": "-10%",
                         "base_ms": 1.0, "cand_ms": 0.95,
@@ -171,7 +176,7 @@ class TestCalibrate(unittest.TestCase):
         self.assertEqual(out["counted"], 0)
         self.assertTrue(any(s["reason"] == "falsified_null" for s in out["skipped"]))
 
-    def test_falsified_null_excluded(self):
+    def _case_test_falsified_null_excluded(self):
         # 反向：falsified=null 不计入
         out = self.cal(rec(), rec(tag="ok"), rec(tag="f", falsified=None))
         self.assertEqual(out["counted"], 2)
@@ -179,7 +184,7 @@ class TestCalibrate(unittest.TestCase):
         self.assertTrue(any(s["reason"] == "falsified_null" for s in out["skipped"]))
 
     # ---- D 散文 → unparsable，不进中位数
-    def test_prose_goes_unparsable_not_median(self):
+    def _case_test_prose_goes_unparsable_not_median(self):
         # 反向：一条可解析 + 一条散文 → n 只数可解析那条；散文单列
         out = self.cal(rec(), rec(tag="p", expected_effect="triton 融合 vs lightop 融合"),
                        rec(tag="v2"))
@@ -189,30 +194,33 @@ class TestCalibrate(unittest.TestCase):
         self.assertEqual(out["unparsable"][0]["tag"], "p")
         self.assertIn("triton", out["unparsable"][0]["expected_effect"])
 
-    def test_all_prose_yields_no_rows_but_reports(self):
+    def _case_test_all_prose_yields_no_rows_but_reports(self):
         out = self.cal(rec(expected_effect="纯文字描述"))
         self.assertEqual(out["rows"], [])
         self.assertEqual(out["counted"], 0)
         self.assertEqual(len(out["unparsable"]), 1)
 
     # ---- 缺 metrics → 跳过并 warning
-    def test_missing_metrics_skipped_with_warning(self):
+    def _case_test_missing_metrics_skipped_with_warning(self):
         out = self.cal(rec(cand_ms=None))
         self.assertEqual(out["counted"], 0)
         self.assertTrue(out["warnings"])
         self.assertTrue(any(s["reason"] == "metrics_missing" for s in out["skipped"]))
 
-    def test_zero_base_skipped(self):
+    def _case_test_zero_base_skipped(self):
         out = self.cal(rec(base_ms=0))
         self.assertEqual(out["counted"], 0)
         self.assertTrue(any(s["reason"] == "metrics_missing" for s in out["skipped"]))
 
-    def test_direction_falls_back_to_trigger_pattern(self):
+    def _case_test_direction_falls_back_to_trigger_pattern(self):
         out = self.cal(rec(direction=None,
                            trigger_pattern={"direction": "vmem-vector-width"}),
                        rec(tag="v2", direction=None,
                            trigger_pattern={"direction": "vmem-vector-width"}))
         self.assertEqual(out["rows"][0]["surface"], "vmem-vector-width")
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestCLI(unittest.TestCase):
@@ -220,7 +228,7 @@ class TestCLI(unittest.TestCase):
     def setUpClass(cls):
         cls.m = _load()
 
-    def test_json_output_shape(self):
+    def _case_test_json_output_shape(self):
         d = write_loop([rec(), rec(tag="v2"), rec(tag="v3")])
         r = run("--skill", str(d), "--json")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -231,7 +239,7 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(row["surface"], "fusion-boundary")
         self.assertAlmostEqual(row["ratio"], 0.5, places=12)
 
-    def test_bad_json_line_skipped_with_warning(self):
+    def _case_test_bad_json_line_skipped_with_warning(self):
         d = write_loop([rec(), rec(tag="v2"), "{not json"])
         r = run("--skill", str(d), "--json")
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -239,7 +247,7 @@ class TestCLI(unittest.TestCase):
         self.assertEqual(payload["totals"]["counted"], 2)
         self.assertTrue(payload["warnings"])
 
-    def test_human_table_has_columns(self):
+    def _case_test_human_table_has_columns(self):
         d = write_loop([rec(), rec(tag="v2")])
         r = run("--skill", str(d))
         self.assertEqual(r.returncode, 0, r.stderr)
@@ -247,9 +255,12 @@ class TestCLI(unittest.TestCase):
             self.assertIn(col, r.stdout)
         self.assertIn("fusion-boundary", r.stdout)
 
-    def test_requires_target(self):
+    def _case_test_requires_target(self):
         r = run()
         self.assertNotEqual(r.returncode, 0)
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

@@ -31,6 +31,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 VALIDATE = REPO / "Plugins/ops/op-atlas/validate.py"
 ATLAS = REPO / "Plugins/ops/op-atlas"
@@ -59,12 +61,12 @@ class TestDepthRules(unittest.TestCase):
         except ImportError:                                    # pragma: no cover
             raise unittest.SkipTest("PyYAML 未安装")
 
-    def test_current_repo_has_no_e28_errors(self):
+    def _case_test_current_repo_has_no_e28_errors(self):
         out = _validate()
         # E28 的 warning 是正常的（如 regime 未测定）；只断言无 error
         self.assertRegex(out, r"结果：0 错误", out[-900:])
 
-    def test_surface_none_without_falsifier_is_error(self):
+    def _case_test_surface_none_without_falsifier_is_error(self):
         import yaml
         dst = _clone()
         p = dst / "cards/gemm-bf16.yaml"
@@ -76,7 +78,7 @@ class TestDepthRules(unittest.TestCase):
         self.assertIn("[E28]", out)
         self.assertIn("无声放弃", out)
 
-    def test_at_floor_requires_kind(self):
+    def _case_test_at_floor_requires_kind(self):
         import yaml
         dst = _clone()
         p = dst / "cards/rmsnorm-fused.yaml"
@@ -88,7 +90,7 @@ class TestDepthRules(unittest.TestCase):
         self.assertIn("[E28]", out)
         self.assertIn("at_floor.kind", out)
 
-    def test_at_floor_requires_falsifier(self):
+    def _case_test_at_floor_requires_falsifier(self):
         import yaml
         dst = _clone()
         p = dst / "cards/rmsnorm-fused.yaml"
@@ -100,7 +102,7 @@ class TestDepthRules(unittest.TestCase):
         self.assertIn("[E28]", out)
         self.assertIn("缺 falsifier", out)
 
-    def test_every_surface_none_card_has_falsifier(self):
+    def _case_test_every_surface_none_card_has_falsifier(self):
         """全仓扫描：surface=none 的卡必须有 falsifier 字段。"""
         import yaml
         bad = []
@@ -111,13 +113,16 @@ class TestDepthRules(unittest.TestCase):
                 bad.append(p.stem)
         self.assertEqual(bad, [], "以下卡 surface=none 却没有 falsifier：%s" % bad)
 
-    def test_at_floor_kind_is_one_of_two(self):
+    def _case_test_at_floor_kind_is_one_of_two(self):
         import yaml
         p = CARDS / "rmsnorm-fused.yaml"
         d = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
         af = d.get("at_floor") or {}
         if af:
             self.assertIn(af.get("kind"), ("hardware_floor", "impl_ceiling"))
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

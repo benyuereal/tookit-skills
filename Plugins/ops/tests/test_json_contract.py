@@ -23,6 +23,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 LOOP = REPO / "Plugins" / "ops" / "engine" / "loop.py"
 
@@ -84,7 +86,7 @@ class TestJsonContract(unittest.TestCase):
         return d
 
     # ---------------------------------------------------------------- 只读命令
-    def test_next_json_is_last_line_and_pure(self):
+    def _case_test_next_json_is_last_line_and_pure(self):
         rc, out, _err = self._main("next", "--json")
         self.assertIn(rc, (0, 1))
         # 纯净性：首行就是 JSON，不能有中文日志前缀。
@@ -94,7 +96,7 @@ class TestJsonContract(unittest.TestCase):
         self.assertEqual(doc["card"], self.card.name)
         self.assertIn("action", doc)
 
-    def test_status_json_is_last_line_and_pure(self):
+    def _case_test_status_json_is_last_line_and_pure(self):
         rc, out, _err = self._main("status", "--json")
         self.assertEqual(rc, 0)
         self.assertTrue(out.splitlines()[0].startswith("{"))
@@ -102,7 +104,7 @@ class TestJsonContract(unittest.TestCase):
         self.assertEqual(doc["card"], self.card.name)
         self.assertIn("candidates", doc)
 
-    def test_enumerate_json_shape(self):
+    def _case_test_enumerate_json_shape(self):
         rc, out, _err = self._main("enumerate", "--json")
         self.assertEqual(rc, 0)
         self.assertTrue(out.splitlines()[0].startswith("{"))
@@ -122,7 +124,7 @@ class TestJsonContract(unittest.TestCase):
         dead = [s for s in doc["surfaces"] if s["id"] == "prefetch-depth-isa"]
         self.assertTrue(dead and dead[0]["dead_end"] is True)
 
-    def test_enumerate_json_marks_sealed_direction(self):
+    def _case_test_enumerate_json_marks_sealed_direction(self):
         card = self._fresh_card()
         (card / "candidates.yaml").write_text(
             "directions:\n"
@@ -136,7 +138,7 @@ class TestJsonContract(unittest.TestCase):
         self.assertTrue(sealed and sealed[0]["sealed"] is True)
         self.assertEqual(sealed[0]["status"], "SEALED")
 
-    def test_claim_json_without_tag_still_emits_line(self):
+    def _case_test_claim_json_without_tag_still_emits_line(self):
         # 验收命令就是 `claim --json`（不带 --tag）：stdout 仍须有契约行。
         rc, out, _err = self._main("claim", "--json")
         self.assertNotEqual(rc, 0)
@@ -145,7 +147,7 @@ class TestJsonContract(unittest.TestCase):
         self.assertEqual(doc["verdict"], "NO_RECORD")
 
     # ---------------------------------------------------------------- record
-    def test_record_json_path_exists(self):
+    def _case_test_record_json_path_exists(self):
         with mock.patch.object(loop, "_env_fingerprint",
                                return_value={"torch": "stub", "device": "cpu"}):
             rc, out, _err = self._main(
@@ -161,7 +163,7 @@ class TestJsonContract(unittest.TestCase):
         self.assertTrue((self.card / p).is_file(),
                         "record --json 的 path 指向的文件必须真的存在：%s" % p)
 
-    def test_record_json_reports_refusal(self):
+    def _case_test_record_json_reports_refusal(self):
         # 空 --command 会被硬拒（rc=2），失败也要给 {ok:false, why}。
         rc, out, _err = self._main(
             "record", "--tag", "c1", "--impl", "bench/ab.py:f",
@@ -172,7 +174,7 @@ class TestJsonContract(unittest.TestCase):
         self.assertIn("command", doc["reason"])
 
     # ---------------------------------------------------------------- 写命令
-    def test_write_commands_emit_structured_last_line(self):
+    def _case_test_write_commands_emit_structured_last_line(self):
         cases = [
             (("impl-broken", "c1", "--reason", "算错"), "impl-broken", True),
             (("stalled", "c1", "--reason", "慢", "--what-changed", "换了 tile"),
@@ -194,7 +196,7 @@ class TestJsonContract(unittest.TestCase):
                 # 纯净性：日志在 stderr，stdout 只有一行契约。
                 self.assertTrue(out.splitlines()[0].startswith("{"))
 
-    def test_verify_success_json(self):
+    def _case_test_verify_success_json(self):
         """done_when 返回 0 时，末行必须是 {ok:true, action:'verify', tag}。"""
         card = self._fresh_card()
         (card / "candidates.yaml").write_text(
@@ -215,7 +217,7 @@ class TestJsonContract(unittest.TestCase):
         self.assertEqual(doc["action"], "verify")
         self.assertEqual(doc["tag"], "c1")
 
-    def test_run_child_output_does_not_reach_stdout(self):
+    def _case_test_run_child_output_does_not_reach_stdout(self):
         """`run --json` 的 bench 子进程是继承 fd 的；它的日志也必须走 stderr。"""
         card = self._fresh_card()
         ab = card / "_ab.json"
@@ -237,7 +239,7 @@ class TestJsonContract(unittest.TestCase):
         self.assertEqual(doc, {"runs": []})
         self.assertNotIn("RUN-CHILD-NOISE", out.getvalue())
 
-    def test_direction_refuted_emits_structured_last_line(self):
+    def _case_test_direction_refuted_emits_structured_last_line(self):
         card = self._fresh_card()
         rc, out, _err = self._main(
             "direction-refuted", "c1", "--reason", "不行", "--json",
@@ -247,6 +249,9 @@ class TestJsonContract(unittest.TestCase):
         doc = self._last(out)
         self.assertEqual(doc["action"], "direction-refuted")
         self.assertTrue(doc["ok"])
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

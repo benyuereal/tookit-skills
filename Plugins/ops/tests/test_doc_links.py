@@ -40,6 +40,8 @@ REGISTRY = REPO / "data" / "ops" / "registry.json"
 sys.path.insert(0, str(REPO / "scripts"))
 from opverify import parse_yaml  # noqa: E402
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 CODE_SPAN = re.compile(r"`([^`\n]+)`")
 FENCE = re.compile(r"```[^\n]*\n(.*?)```", re.S)
 PATHISH = re.compile(r"^[\w./<>~$-]+\.(?:py|ya?ml|md|hip|sh|json)$")
@@ -221,7 +223,7 @@ class TestContractGates(unittest.TestCase):
 
 
 class TestRegistry(unittest.TestCase):
-    def test_registry_paths_and_names_agree(self):
+    def _case_test_registry_paths_and_names_agree(self):
         reg = json.loads(REGISTRY.read_text(encoding="utf-8"))
         bad = []
         for op in reg.get("ops") or []:
@@ -241,12 +243,12 @@ class TestRegistry(unittest.TestCase):
                            (card.name, got, op["name"]))
         self.assertEqual(bad, [], "\n".join(bad))
 
-    def test_every_card_is_registered(self):
+    def _case_test_every_card_is_registered(self):
         registered = {op["name"] for op in json.loads(REGISTRY.read_text(encoding="utf-8"))["ops"]}
         missing = [c.name for c in _card_dirs() if c.name[3:] not in registered]
         self.assertEqual(missing, [], "卡未在 registry.json 登记: %s" % missing)
 
-    def test_entry_index_lists_every_skill(self):
+    def _case_test_entry_index_lists_every_skill(self):
         text = OPS_ENTRY.read_text(encoding="utf-8")
         # 2026-12-05：auto-iteration 从 Plugins/ops/ 搬进 skills/（否则 Claude Code
         # 扫不到它 —— 实测 attempt-55 报 `Unknown skill: ops:auto-iteration`，
@@ -257,7 +259,7 @@ class TestRegistry(unittest.TestCase):
         self.assertEqual(indexed - actual, set(), "ops/SKILL.md 索引里有不存在的 skill")
         self.assertEqual(actual - indexed, set(), "ops/SKILL.md 索引漏登记 skill")
 
-    def test_entry_index_status_matches_registry(self):
+    def _case_test_entry_index_status_matches_registry(self):
         """索引里的状态列必须等于 registry 的 status——两处各写一遍必然漂。"""
         text = OPS_ENTRY.read_text(encoding="utf-8")
         shown = {name: cell.strip().strip("`")
@@ -271,6 +273,9 @@ class TestRegistry(unittest.TestCase):
                 bad.append("%s: ops/SKILL.md 状态=%r，registry.json=%r"
                            % (op["name"], got, op["status"]))
         self.assertEqual(bad, [], "\n".join(bad))
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 def _card_dirs():

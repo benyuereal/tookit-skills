@@ -21,6 +21,8 @@ import importlib.util
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 LOOP = REPO / "Plugins/ops/engine/loop.py"
 
@@ -45,18 +47,18 @@ class TestBottleneckGate(unittest.TestCase):
     def setUpClass(cls):
         cls.loop = _loop()
 
-    def test_missing_bottleneck_blocks_run(self):
+    def _case_test_missing_bottleneck_blocks_run(self):
         probs = self.loop.bottleneck_problems(_cands())
         self.assertTrue(probs, "缺 bottleneck 必须拒跑")
         self.assertIn("缺 bottleneck", probs[0])
 
-    def test_bottleneck_without_evidence_blocks_run(self):
+    def _case_test_bottleneck_without_evidence_blocks_run(self):
         probs = self.loop.bottleneck_problems(
             _cands({"bound": "memory", "derive_evidence": ""}))
         self.assertTrue(probs)
         self.assertTrue(any("derive_evidence" in p for p in probs), probs)
 
-    def test_direction_class_mismatch_blocks_run(self):
+    def _case_test_direction_class_mismatch_blocks_run(self):
         # bound=memory 只允许 residency/layout/memory-path；
         # precision-drop 属 precision class，必须被拒
         probs = self.loop.bottleneck_problems(
@@ -66,32 +68,32 @@ class TestBottleneckGate(unittest.TestCase):
         self.assertTrue(probs)
         self.assertTrue(any("不匹配" in p for p in probs), probs)
 
-    def test_matching_direction_passes(self):
+    def _case_test_matching_direction_passes(self):
         probs = self.loop.bottleneck_problems(
             _cands({"bound": "memory",
                     "derive_evidence": "derive.py: memory bound"},
                    direction="layout-pack"))
         self.assertEqual(probs, [], "layout-pack 属 layout class，memory bound 允许它")
 
-    def test_compute_bound_allows_precision(self):
+    def _case_test_compute_bound_allows_precision(self):
         probs = self.loop.bottleneck_problems(
             _cands({"bound": "compute",
                     "derive_evidence": "derive.py: mma 145us < mem 311us"},
                    direction="precision-drop"))
         self.assertEqual(probs, [])
 
-    def test_unknown_bound_is_rejected(self):
+    def _case_test_unknown_bound_is_rejected(self):
         probs = self.loop.bottleneck_problems(
             _cands({"bound": "不知道", "derive_evidence": "x"}))
         self.assertTrue(any("没有映射" in p for p in probs), probs)
 
-    def test_unknown_direction_is_rejected(self):
+    def _case_test_unknown_direction_is_rejected(self):
         probs = self.loop.bottleneck_problems(
             _cands({"bound": "memory", "derive_evidence": "x"},
                    direction="我瞎编的方向"))
         self.assertTrue(any("不在 surfaces.yaml" in p for p in probs), probs)
 
-    def test_bound_map_covers_all_six_classes(self):
+    def _case_test_bound_map_covers_all_six_classes(self):
         """bound-to-class.yaml 必须覆盖 surfaces.yaml 里的全部 6 个 class。"""
         import yaml
         b2c = yaml.safe_load((REPO / "Plugins/ops/skills/auto-iteration/references"
@@ -108,6 +110,9 @@ class TestBottleneckGate(unittest.TestCase):
             extra = set(node.get("classes") or []) - real
             self.assertEqual(extra, set(), "bound=%s 引用了不存在的 class %s"
                              % (bound, extra))
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

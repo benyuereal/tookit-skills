@@ -23,6 +23,8 @@ import json
 import sys
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 ENGINE = REPO / "Plugins" / "ops" / "engine"
 
@@ -55,14 +57,14 @@ def _ledger(**kw):
 # ① 归因表可加：加总对账
 # ══════════════════════════════════════════════════════════════════
 
-def test_reconcile_ok_within_tolerance():
+def _case_test_reconcile_ok_within_tolerance():
     rec = _ledger().reconcile()
     assert rec["ok"] is True, rec
     assert rec["deviation_pct"] == 0.0
     assert rec["residual_us"] == 0.0
 
 
-def test_reconcile_flags_sum_off_beyond_tolerance():
+def _case_test_reconcile_flags_sum_off_beyond_tolerance():
     """对不上 5% 就判「实验被污染」，不许拿去算占比。"""
     att = _ledger(measured_us=100.0)
     att.add_part("kloop", 10.0)          # 加总 110 vs 实测 100 → 10%
@@ -73,7 +75,7 @@ def test_reconcile_flags_sum_off_beyond_tolerance():
     assert rec["tolerance_pct"] == A.RECONCILE_TOL_PCT
 
 
-def test_reconcile_missing_measured_is_not_zero():
+def _case_test_reconcile_missing_measured_is_not_zero():
     """没有实测值 ≠ 实测 0：必须给 missing_measured，不能算出「偏差 100%」。"""
     att = A.Attribution(card="c", family="gemm")
     att.add_part("kloop", 70.0)
@@ -82,7 +84,7 @@ def test_reconcile_missing_measured_is_not_zero():
     assert rec["reason"] == "missing_measured"
 
 
-def test_reconcile_rejects_bad_measured():
+def _case_test_reconcile_rejects_bad_measured():
     att = _ledger(measured_us=0.0)
     assert att.reconcile()["reason"] == "bad_measured"
 
@@ -91,13 +93,13 @@ def test_reconcile_rejects_bad_measured():
 # ② check()：这张账本能不能当结论
 # ══════════════════════════════════════════════════════════════════
 
-def test_clean_ledger_passes():
+def _case_test_clean_ledger_passes():
     res = _ledger().check()
     assert res["ok"] is True, res["problems"]
     assert res["problems"] == []
 
 
-def test_no_parts_is_a_problem():
+def _case_test_no_parts_is_a_problem():
     """只有消融表不能称「归因」—— 归因是「拆总耗时」，不是「列边际」。"""
     att = A.Attribution(card="c", family="gemm", measured_us=100.0,
                         caliber="x", missing=["probe-skipped"])
@@ -108,7 +110,7 @@ def test_no_parts_is_a_problem():
     assert any("没有归因表" in p for p in res["problems"]), res["problems"]
 
 
-def test_sum_off_blocks_conclusion():
+def _case_test_sum_off_blocks_conclusion():
     att = _ledger()
     att.add_part("kloop", 40.0)          # 加总 140 vs 100
     res = att.check()
@@ -116,7 +118,7 @@ def test_sum_off_blocks_conclusion():
     assert any("加总对不上" in p for p in res["problems"]), res["problems"]
 
 
-def test_ablation_without_caliber_is_untrustworthy():
+def _case_test_ablation_without_caliber_is_untrustworthy():
     """跨窗口（sclk/模式不同）的数不能相减 → 缺口径指纹就不许当结论。"""
     att = _ledger(caliber="")
     att.add_ablation("stage-depth", "3", "2", delta_us=5.0, ci_us=1.0,
@@ -126,7 +128,7 @@ def test_ablation_without_caliber_is_untrustworthy():
     assert any("口径指纹" in p for p in res["problems"]), res["problems"]
 
 
-def test_missing_data_must_be_recorded_explicitly():
+def _case_test_missing_data_must_be_recorded_explicitly():
     """既没有 measured 也没记 missing → 读的人不知道漏了什么。"""
     att = A.Attribution(card="c", family="gemm")
     att.add_part("kloop", 70.0)
@@ -139,7 +141,7 @@ def test_missing_data_must_be_recorded_explicitly():
 # ③ 消融行自身的矛盾必须显式红
 # ══════════════════════════════════════════════════════════════════
 
-def test_measured_without_delta_is_contradiction():
+def _case_test_measured_without_delta_is_contradiction():
     att = _ledger()
     att.add_ablation("split-k", "6", "8", delta_us=None, verdict="measured",
                      numerics="ok")
@@ -147,7 +149,7 @@ def test_measured_without_delta_is_contradiction():
     assert any("没有 delta" in p for p in res["problems"]), res["problems"]
 
 
-def test_measured_without_numerics_is_contradiction():
+def _case_test_measured_without_numerics_is_contradiction():
     """性能数据没有数值校验 = 数字无效（图快但是错的）。"""
     att = _ledger()
     att.add_ablation("split-k", "6", "8", delta_us=3.0, ci_us=1.0,
@@ -156,7 +158,7 @@ def test_measured_without_numerics_is_contradiction():
     assert any("数值校验" in p for p in res["problems"]), res["problems"]
 
 
-def test_inconclusive_keeps_numbers_for_audit():
+def _case_test_inconclusive_keeps_numbers_for_audit():
     """★ 业主口径 2026-12-05：**不显著也要留数以便审计**。
 
     落在 CI 内是「噪声内」，不是「不存在」。抹掉数字只剩一句「无显著差异」，
@@ -173,7 +175,7 @@ def test_inconclusive_keeps_numbers_for_audit():
     assert att.conclusive() == [], "不显著的不许当结论"
 
 
-def test_inconclusive_without_numbers_is_a_problem():
+def _case_test_inconclusive_without_numbers_is_a_problem():
     """不显著**不是**丢数字的理由：没记 Δ/CI 就没法复核「为什么算不显著」。"""
     att = _ledger()
     att.add_ablation("b-cache-hint", "default", "slc", delta_us=None,
@@ -182,7 +184,7 @@ def test_inconclusive_without_numbers_is_a_problem():
     assert any("不显著也要留数" in p for p in res["problems"]), res["problems"]
 
 
-def test_measured_but_not_significant_is_contradiction():
+def _case_test_measured_but_not_significant_is_contradiction():
     """标 measured 就必须真的显著；噪声内标 measured 比 inconclusive 更糟。"""
     att = _ledger()
     att.add_ablation("split-k", "6", "8", delta_us=0.2, ci_us=1.0,
@@ -195,7 +197,7 @@ def test_measured_but_not_significant_is_contradiction():
 # ④ 显著性：|Δ| 必须真的超过 CI
 # ══════════════════════════════════════════════════════════════════
 
-def test_significant_requires_exceeding_ci():
+def _case_test_significant_requires_exceeding_ci():
     a = A.Ablation(axis="x", from_level="3", to_level="2",
                    delta_us=1.0, ci_us=1.0, verdict="measured")
     assert a.significant() is False, "|Δ| == CI 是边界，不算显著"
@@ -204,7 +206,7 @@ def test_significant_requires_exceeding_ci():
     assert b.significant() is True
 
 
-def test_no_ci_means_only_measured_counts():
+def _case_test_no_ci_means_only_measured_counts():
     """没给 CI 时，只有 verdict=measured 才算显著 —— 不能默认显著。"""
     a = A.Ablation(axis="x", from_level="3", to_level="2", delta_us=9.0)
     assert a.significant() is False
@@ -213,7 +215,7 @@ def test_no_ci_means_only_measured_counts():
     assert b.significant() is True
 
 
-def test_conclusive_excludes_planned_and_failed():
+def _case_test_conclusive_excludes_planned_and_failed():
     att = _ledger()
     att.add_ablation("a", "1", "0", delta_us=5.0, ci_us=1.0, verdict="measured",
                      numerics="ok")
@@ -227,7 +229,7 @@ def test_conclusive_excludes_planned_and_failed():
 # ⑤ 占比与序列化
 # ══════════════════════════════════════════════════════════════════
 
-def test_shares_and_top_stages_use_part_sum_as_denominator():
+def _case_test_shares_and_top_stages_use_part_sum_as_denominator():
     att = _ledger()
     shares = att.shares()
     assert abs(sum(shares.values()) - 1.0) < 1e-9
@@ -252,14 +254,14 @@ def test_roundtrip_preserves_parts_and_ablations(tmp_path):
 # ⑥ 族注册表的自洽性（分段/轴不能指向不存在的阶段）
 # ══════════════════════════════════════════════════════════════════
 
-def test_every_axis_points_to_an_existing_stage():
+def _case_test_every_axis_points_to_an_existing_stage():
     for name, fam in A.FAMILIES.items():
         stage_ids = {s.id for s in fam.stages}
         for ax in fam.axes:
             assert ax.stage in stage_ids, (name, ax.id, ax.stage, stage_ids)
 
 
-def test_stage_and_axis_ids_unique_within_family():
+def _case_test_stage_and_axis_ids_unique_within_family():
     for name, fam in A.FAMILIES.items():
         sids = [s.id for s in fam.stages]
         assert len(sids) == len(set(sids)), (name, sids)
@@ -267,7 +269,7 @@ def test_stage_and_axis_ids_unique_within_family():
         assert len(aids) == len(set(aids)), (name, aids)
 
 
-def test_family_aliases_resolve_to_real_families():
+def _case_test_family_aliases_resolve_to_real_families():
     """op-atlas 的族名要能查进来；查不到返回 None（**不编造分段**）。"""
     for alias, target in A._ALIAS.items():
         assert A.family(alias) is not None, alias
@@ -275,7 +277,7 @@ def test_family_aliases_resolve_to_real_families():
     assert A.family("no-such-family") is None
 
 
-def test_coverage_reports_missing_explicitly():
+def _case_test_coverage_reports_missing_explicitly():
     cov = A.coverage(["gemm", "attention", "no-such-family"])
     assert "no-such-family" in cov["missing"]
     assert set(cov["covered"]) == {"gemm", "attention"}
@@ -286,7 +288,7 @@ def test_coverage_reports_missing_explicitly():
 # ⑦ 菜单裁剪（`select_axes`）：代码筛菜单，agent 做菜，代码验菜
 # ══════════════════════════════════════════════════════════════════
 
-def test_select_axes_respects_round_limit():
+def _case_test_select_axes_respects_round_limit():
     """一轮最多派 N 条轴 —— 同时改多处会让 Δ 无法归属。"""
     fam = A.family("gemm")
     picked = A.select_axes(fam, limit=2)
@@ -296,13 +298,13 @@ def test_select_axes_respects_round_limit():
     assert total == len(fam.axes), (total, len(fam.axes))
 
 
-def test_select_axes_puts_compute_stage_first_on_compute_bound():
+def _case_test_select_axes_puts_compute_stage_first_on_compute_bound():
     fam = A.family("gemm")
     picked = A.select_axes(fam, bound="compute")
     assert picked["keep"][0]["stage"] == "kloop", picked["keep"][0]
 
 
-def test_select_axes_demotes_known_traps_when_ceiling_hit():
+def _case_test_select_axes_demotes_known_traps_when_ceiling_hit():
     """已到顶/已证伪的同类轴要降权，别把 agent 推回死路。"""
     fam = A.family("gemm")
     picked = A.select_axes(fam, bound="compute", ceiling_hit=True)
@@ -311,7 +313,7 @@ def test_select_axes_demotes_known_traps_when_ceiling_hit():
         "ceiling 命中时这两个轴应被降权/砍掉，实得 drop=%r" % demoted)
 
 
-def test_unwired_reports_axes_pointing_at_unknown_methods():
+def _case_test_unwired_reports_axes_pointing_at_unknown_methods():
     """轴挂在不存在的方法上 = 派出去也落不了地。传全量 id 时必须干净。"""
     all_wired = {ax.wired for fam in A.FAMILIES.values() for ax in fam.axes
                  if ax.wired}
@@ -323,7 +325,7 @@ def test_unwired_reports_axes_pointing_at_unknown_methods():
     assert len(A.unwired([], [])) == n_axes_with_wired
 
 
-def test_prompt_from_signals_renders_and_refuses_unknown_family():
+def _case_test_prompt_from_signals_renders_and_refuses_unknown_family():
     got = A.prompt_from_signals("/tmp/op-gemm-bf16", "gemm", bound="compute")
     assert got["ok"] is True
     assert "gemm" in got["prompt"] and "kloop" in got["prompt"], got["prompt"][:400]
@@ -332,9 +334,42 @@ def test_prompt_from_signals_renders_and_refuses_unknown_family():
     assert "gemm" in miss["known"]
 
 
-def test_attribution_prompt_mentions_menu_and_card():
+def _case_test_attribution_prompt_mentions_menu_and_card():
     fam = A.family("moe")
     picked = A.select_axes(fam, bound="mixed")
     txt = A.attribution_prompt("/x/op-moe-layer-l1", fam, picked)
     assert "op-moe-layer-l1" in txt, txt[:300]
     assert "本轮该试的轴" in txt
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_reconcile_ok_within_tolerance", _case_test_reconcile_ok_within_tolerance),
+        ("test_reconcile_flags_sum_off_beyond_tolerance", _case_test_reconcile_flags_sum_off_beyond_tolerance),
+        ("test_reconcile_missing_measured_is_not_zero", _case_test_reconcile_missing_measured_is_not_zero),
+        ("test_reconcile_rejects_bad_measured", _case_test_reconcile_rejects_bad_measured),
+        ("test_clean_ledger_passes", _case_test_clean_ledger_passes),
+        ("test_no_parts_is_a_problem", _case_test_no_parts_is_a_problem),
+        ("test_sum_off_blocks_conclusion", _case_test_sum_off_blocks_conclusion),
+        ("test_ablation_without_caliber_is_untrustworthy", _case_test_ablation_without_caliber_is_untrustworthy),
+        ("test_missing_data_must_be_recorded_explicitly", _case_test_missing_data_must_be_recorded_explicitly),
+        ("test_measured_without_delta_is_contradiction", _case_test_measured_without_delta_is_contradiction),
+        ("test_measured_without_numerics_is_contradiction", _case_test_measured_without_numerics_is_contradiction),
+        ("test_inconclusive_keeps_numbers_for_audit", _case_test_inconclusive_keeps_numbers_for_audit),
+        ("test_inconclusive_without_numbers_is_a_problem", _case_test_inconclusive_without_numbers_is_a_problem),
+        ("test_measured_but_not_significant_is_contradiction", _case_test_measured_but_not_significant_is_contradiction),
+        ("test_significant_requires_exceeding_ci", _case_test_significant_requires_exceeding_ci),
+        ("test_no_ci_means_only_measured_counts", _case_test_no_ci_means_only_measured_counts),
+        ("test_conclusive_excludes_planned_and_failed", _case_test_conclusive_excludes_planned_and_failed),
+        ("test_shares_and_top_stages_use_part_sum_as_denominator", _case_test_shares_and_top_stages_use_part_sum_as_denominator),
+        ("test_every_axis_points_to_an_existing_stage", _case_test_every_axis_points_to_an_existing_stage),
+        ("test_stage_and_axis_ids_unique_within_family", _case_test_stage_and_axis_ids_unique_within_family),
+        ("test_family_aliases_resolve_to_real_families", _case_test_family_aliases_resolve_to_real_families),
+        ("test_coverage_reports_missing_explicitly", _case_test_coverage_reports_missing_explicitly),
+        ("test_select_axes_respects_round_limit", _case_test_select_axes_respects_round_limit),
+        ("test_select_axes_puts_compute_stage_first_on_compute_bound", _case_test_select_axes_puts_compute_stage_first_on_compute_bound),
+        ("test_select_axes_demotes_known_traps_when_ceiling_hit", _case_test_select_axes_demotes_known_traps_when_ceiling_hit),
+        ("test_unwired_reports_axes_pointing_at_unknown_methods", _case_test_unwired_reports_axes_pointing_at_unknown_methods),
+        ("test_prompt_from_signals_renders_and_refuses_unknown_family", _case_test_prompt_from_signals_renders_and_refuses_unknown_family),
+        ("test_attribution_prompt_mentions_menu_and_card", _case_test_attribution_prompt_mentions_menu_and_card),
+    ])

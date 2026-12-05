@@ -15,6 +15,8 @@ from pathlib import Path
 
 import yaml
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 
 
@@ -70,7 +72,7 @@ class TestAtlasComparison(unittest.TestCase):
         self.addCleanup(lambda: __import__("shutil").rmtree(self.tmp, ignore_errors=True))
 
     # ---- 正向
-    def test_writes_role_from_variants_not_hardcoded(self):
+    def _case_test_writes_role_from_variants_not_hardcoded(self):
         card = _card(self.tmp, [{"name": "lightop-x", "role": "competitor"}])
         adir = _atlas(self.tmp)
         ok, why = self.m.sync_atlas_comparison(card, dict(REC), atlas_dir=adir)
@@ -82,7 +84,7 @@ class TestAtlasComparison(unittest.TestCase):
         self.assertEqual(comp["cand_us"], 121.0)
         self.assertEqual(comp["base_us"], 203.0)
 
-    def test_role_follows_variants_when_not_competitor(self):
+    def _case_test_role_follows_variants_when_not_competitor(self):
         card = _card(self.tmp, [{"name": "lightop-x", "role": "same_family"}])
         adir = _atlas(self.tmp)
         ok, why = self.m.sync_atlas_comparison(card, dict(REC), atlas_dir=adir)
@@ -91,7 +93,7 @@ class TestAtlasComparison(unittest.TestCase):
             "last_verdict"]["comparison"]
         self.assertEqual(comp["baseline_role"], "same_family")
 
-    def test_baseline_name_from_bench_args(self):
+    def _case_test_baseline_name_from_bench_args(self):
         card = _card(self.tmp, [{"name": "aiter-norm", "role": "primary"}],
                      bench_args=["--shape", "s0", "--base", "aiter-norm"])
         adir = _atlas(self.tmp)
@@ -103,7 +105,7 @@ class TestAtlasComparison(unittest.TestCase):
         self.assertEqual(comp["baseline_role"], "primary")
 
     # ---- 反向（fail-closed）
-    def test_skips_non_event_isolated(self):
+    def _case_test_skips_non_event_isolated(self):
         card = _card(self.tmp, [{"name": "lightop-x", "role": "competitor"}])
         adir = _atlas(self.tmp)
         rec = dict(REC, measure_mode="back_to_back")
@@ -114,21 +116,21 @@ class TestAtlasComparison(unittest.TestCase):
                          yaml.safe_load((adir / "demo.yaml").read_text(encoding="utf-8"))
                          ["last_verdict"])
 
-    def test_skips_correctness_only_baseline(self):
+    def _case_test_skips_correctness_only_baseline(self):
         card = _card(self.tmp, [{"name": "lightop-x", "role": "correctness_only"}])
         adir = _atlas(self.tmp)
         ok, why = self.m.sync_atlas_comparison(card, dict(REC), atlas_dir=adir)
         self.assertFalse(ok)
         self.assertIn("correctness_only", why)
 
-    def test_skips_unknown_role_instead_of_guessing(self):
+    def _case_test_skips_unknown_role_instead_of_guessing(self):
         card = _card(self.tmp, [{"name": "someone-else", "role": "competitor"}])
         adir = _atlas(self.tmp)
         ok, why = self.m.sync_atlas_comparison(card, dict(REC), atlas_dir=adir)
         self.assertFalse(ok)
         self.assertIn("role", why)
 
-    def test_skips_without_numbers(self):
+    def _case_test_skips_without_numbers(self):
         card = _card(self.tmp, [{"name": "lightop-x", "role": "competitor"}])
         adir = _atlas(self.tmp)
         ok, why = self.m.sync_atlas_comparison(
@@ -136,7 +138,7 @@ class TestAtlasComparison(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("base_ms/cand_ms", why)
 
-    def test_skips_without_atlas_card(self):
+    def _case_test_skips_without_atlas_card(self):
         card = _card(self.tmp, [{"name": "lightop-x", "role": "competitor"}])
         empty = self.tmp / "atlas-empty"
         empty.mkdir()
@@ -144,11 +146,14 @@ class TestAtlasComparison(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("没有 atlas 卡", why)
 
-    def test_atomic_write_leaves_no_tmp(self):
+    def _case_test_atomic_write_leaves_no_tmp(self):
         card = _card(self.tmp, [{"name": "lightop-x", "role": "competitor"}])
         adir = _atlas(self.tmp)
         self.m.sync_atlas_comparison(card, dict(REC), atlas_dir=adir)
         self.assertEqual(list(adir.glob("*.tmp")), [])
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":
@@ -185,7 +190,7 @@ class TestNoOverwrite(unittest.TestCase):
 
 
 # ── E27 写入口：forbidden 基线 / 访存口径（2026-12-05 silu-mul 实测）──
-def test_forbidden_torch_baseline_refused():
+def _case_test_forbidden_torch_baseline_refused():
     """role=competitor 的 torch-* 基线也要拒（打赢未优化参考没有工程意义）。"""
     import tempfile
     tmp = Path(tempfile.mkdtemp())
@@ -203,7 +208,7 @@ def test_forbidden_torch_baseline_refused():
         __import__("shutil").rmtree(tmp, ignore_errors=True)
 
 
-def test_comparison_includes_inputs_outputs():
+def _case_test_comparison_includes_inputs_outputs():
     """写 comparison 时必须带访存口径 inputs/outputs（E27）。"""
     import tempfile
     tmp = Path(tempfile.mkdtemp())
@@ -222,7 +227,7 @@ def test_comparison_includes_inputs_outputs():
         __import__("shutil").rmtree(tmp, ignore_errors=True)
 
 
-def test_comparison_refused_without_semantics():
+def _case_test_comparison_refused_without_semantics():
     """卡没有 semantics（跨实现比较没访存口径）→ fail-closed 不写。"""
     import tempfile
     tmp = Path(tempfile.mkdtemp())
@@ -239,3 +244,11 @@ def test_comparison_refused_without_semantics():
         assert "semantics" in why, why
     finally:
         __import__("shutil").rmtree(tmp, ignore_errors=True)
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_forbidden_torch_baseline_refused", _case_test_forbidden_torch_baseline_refused),
+        ("test_comparison_includes_inputs_outputs", _case_test_comparison_includes_inputs_outputs),
+        ("test_comparison_refused_without_semantics", _case_test_comparison_refused_without_semantics),
+    ])

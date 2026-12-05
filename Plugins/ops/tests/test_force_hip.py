@@ -1,3 +1,4 @@
+import pytest
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """强制 HIP（业主 2026-12-05 指示）：语言门不允许被「注册一下」绕过。
@@ -16,6 +17,8 @@ import unittest
 from pathlib import Path
 
 import yaml
+
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
 
 REPO = Path(__file__).resolve().parents[3]
 ESC = REPO / "Plugins/ops/engine/escalation.py"
@@ -67,6 +70,7 @@ def _lang_probs(card, tag):
     return [p for p in probs if "语言轴" in str(p)]
 
 
+@pytest.mark.slow
 def test_champion_exempt(tmp_path):
     card = _card(tmp_path, {"id": "impl-kpack-v2", "level": "P1",
                             "direction": "baseline", "status": "pending",
@@ -75,6 +79,7 @@ def test_champion_exempt(tmp_path):
     assert _lang_probs(card, "impl-kpack-v2") == []
 
 
+@pytest.mark.slow
 def test_calibration_exempt(tmp_path):
     card = _card(tmp_path, {"id": "impl-new", "level": "P1",
                             "direction": "baseline", "status": "pending",
@@ -83,6 +88,7 @@ def test_calibration_exempt(tmp_path):
     assert _lang_probs(card, "impl-new") == []
 
 
+@pytest.mark.slow
 def test_new_triton_variant_blocked_even_if_registered(tmp_path):
     card = _card(tmp_path, {"id": "impl-new", "level": "P1",
                             "direction": "baseline", "status": "pending",
@@ -92,6 +98,7 @@ def test_new_triton_variant_blocked_even_if_registered(tmp_path):
     assert "强制换语言" in probs[0], probs
 
 
+@pytest.mark.slow
 def test_declared_hip_but_triton_impl_blocked(tmp_path):
     card = _card(tmp_path, {"id": "impl-new", "level": "P1",
                             "direction": "baseline", "status": "pending",
@@ -103,6 +110,7 @@ def test_declared_hip_but_triton_impl_blocked(tmp_path):
     assert "声明与实现不符" in probs[0], probs
 
 
+@pytest.mark.slow
 def test_declared_hip_with_real_hip_markers_passes(tmp_path):
     card = _card(tmp_path, {"id": "impl-new", "level": "P1",
                             "direction": "baseline", "status": "pending",
@@ -118,6 +126,7 @@ if __name__ == "__main__":
 
 
 # ── ⑤ nextstep：假 hip 声明不能骗过「已有 hip 候选」判断 ──────────
+@pytest.mark.slow
 def test_nextstep_real_hip_filter(tmp_path):
     """把 Triton 候选写成 language: hip 不该让 next 认为已有 hip 候选。"""
     import importlib.util
@@ -142,7 +151,7 @@ def test_nextstep_real_hip_filter(tmp_path):
 
 
 # ── ⑥ HIP 脚手架：构建配方参考 hbird-gemm（业主指定）────────────
-def test_hip_scaffold_uses_hbird_recipe():
+def _case_test_hip_scaffold_uses_hbird_recipe():
     card = REPO / "Plugins/ops/skills/op-moe-layer-l1"
     k = card / "kernels"
     assert (k / "build.sh").is_file()
@@ -158,7 +167,7 @@ def test_hip_scaffold_uses_hbird_recipe():
 
 
 # ── ⑦ 语言晋升「快速公路」：HIP 变体/候选/脚手架已预置 ───────────
-def test_hip_fastlane_preregistered():
+def _case_test_hip_fastlane_preregistered():
     """强制 hip 时 agent 不应再做接线路（ctypes/注册/登记）——只填 kernel。"""
     card = REPO / "Plugins/ops/skills/op-moe-layer-l1"
     common = (card / "_common.py").read_text(encoding="utf-8")
@@ -177,7 +186,7 @@ def test_hip_fastlane_preregistered():
     assert "fast_lane=" in ns and "ctx_engine_path" in ns
 
 
-def test_forced_hip_prefers_segment_candidate():
+def _case_test_forced_hip_prefers_segment_candidate():
     """卡里有 pending 的 impl-hip-gemm1（language hip）时，优先分段替换而不是整层。"""
     import importlib.util as _ilu
     import sys as _sys
@@ -198,3 +207,12 @@ def test_forced_hip_prefers_segment_candidate():
     tag = str(det.get("tag") or "")
     assert tag.startswith("impl-hip-gemm1"), (
         "强制 HIP 应优先分段候选（impl-hip-gemm1 系列）：%r" % (det,))
+
+
+@pytest.mark.slow
+def test_module_cases():
+    run_function_cases([
+        ("test_hip_scaffold_uses_hbird_recipe", _case_test_hip_scaffold_uses_hbird_recipe),
+        ("test_hip_fastlane_preregistered", _case_test_hip_fastlane_preregistered),
+        ("test_forced_hip_prefers_segment_candidate", _case_test_forced_hip_prefers_segment_candidate),
+    ])

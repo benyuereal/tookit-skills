@@ -23,12 +23,14 @@ import sys
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 TOOL = REPO / "scripts/atlas_query.py"
 
 
 class TestAtlasQuerySelftest(unittest.TestCase):
-    def test_five_counterexamples_pass(self):
+    def _case_test_five_counterexamples_pass(self):
         r = subprocess.run([sys.executable, "-I", str(TOOL), "--selftest"],
                            capture_output=True, text=True)
         self.assertIn("selftest PASS", r.stdout, r.stdout + r.stderr)
@@ -37,13 +39,13 @@ class TestAtlasQuerySelftest(unittest.TestCase):
             self.assertIn("[ok] 反例%d" % i, r.stdout,
                           "反例 %d 没有跑或没通过" % i)
 
-    def test_where_lists_real_entries(self):
+    def _case_test_where_lists_real_entries(self):
         r = subprocess.run([sys.executable, "-I", str(TOOL), "where", "rmsnorm"],
                            capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("共", r.stdout)
 
-    def test_select_without_data_refuses_to_rank(self):
+    def _case_test_select_without_data_refuses_to_rank(self):
         """真仓里 perf/ 还是空的 ⇒ select 必须拒绝排名并给 measure_cmd。"""
         r = subprocess.run([sys.executable, "-I", str(TOOL), "select", "rmsnorm",
                             "--shape", "prefill-8k", "--json"],
@@ -56,6 +58,9 @@ class TestAtlasQuerySelftest(unittest.TestCase):
             self.assertIn(d.get("confidence"), ("none", "low"))
             self.assertTrue(d.get("measure_cmd"),
                             "无数据时必须给 measure_cmd，而不是编一个推荐")
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestSelectLogicInline(unittest.TestCase):
@@ -83,7 +88,7 @@ class TestSelectLogicInline(unittest.TestCase):
                 "shape": {"M": 8192, "dtype": "bfloat16", "name": "prefill-8k"},
                 "traffic_passes": tp}
 
-    def test_traffic_mismatch_refused(self):
+    def _case_test_traffic_mismatch_refused(self):
         cards = [self._card("x", [("a.x", "competitor", "exact"),
                                   ("b.y", "competitor", "exact")])]
         perfs = [self._perf("a.x", 200.0, tp={"reads": 2, "writes": 1}),
@@ -92,7 +97,7 @@ class TestSelectLogicInline(unittest.TestCase):
         self.assertIsNone(d["chosen"])
         self.assertIn("不可比", d["note"])
 
-    def test_tie_detected(self):
+    def _case_test_tie_detected(self):
         cards = [self._card("x", [("c.p", "competitor", "exact"),
                                   ("d.q", "competitor", "exact")])]
         perfs = [self._perf("c.p", 100.0, mad=1.0), self._perf("d.q", 101.0, mad=1.0)]
@@ -100,21 +105,21 @@ class TestSelectLogicInline(unittest.TestCase):
         self.assertTrue(d["tie"])
         self.assertIn("并列", d["note"])
 
-    def test_correctness_only_never_selected(self):
+    def _case_test_correctness_only_never_selected(self):
         cards = [self._card("x", [("fast.torch", "correctness_only", "exact"),
                                   ("slow.comp", "competitor", "exact")])]
         perfs = [self._perf("fast.torch", 10.0), self._perf("slow.comp", 100.0)]
         d = self.aq.select("x", "prefill-8k", "bfloat16", cards=cards, perfs=perfs)
         self.assertEqual(d["chosen"], "slow.comp")
 
-    def test_unverified_never_selected(self):
+    def _case_test_unverified_never_selected(self):
         cards = [self._card("x", [("bad.u", "unverified", "exact"),
                                   ("good.c", "competitor", "exact")])]
         perfs = [self._perf("bad.u", 1.0), self._perf("good.c", 100.0)]
         d = self.aq.select("x", "prefill-8k", "bfloat16", cards=cards, perfs=perfs)
         self.assertEqual(d["chosen"], "good.c")
 
-    def test_partial_semantics_refused_without_flag(self):
+    def _case_test_partial_semantics_refused_without_flag(self):
         cards = [self._card("x", [("part.p", "competitor", "partial")])]
         perfs = [self._perf("part.p", 50.0)]
         d = self.aq.select("x", "prefill-8k", "bfloat16", cards=cards, perfs=perfs)
@@ -123,7 +128,7 @@ class TestSelectLogicInline(unittest.TestCase):
                             cards=cards, perfs=perfs)
         self.assertEqual(d2["chosen"], "part.p")
 
-    def test_caliber_mismatch_refused(self):
+    def _case_test_caliber_mismatch_refused(self):
         cards = [self._card("x", [("m.n", "competitor", "exact")])]
         p1 = self._perf("m.n", 100.0, tp={"reads": 2, "writes": 2})
         p2 = self._perf("m.n", 50.0, tp={"reads": 2, "writes": 2})
@@ -131,6 +136,9 @@ class TestSelectLogicInline(unittest.TestCase):
         d = self.aq.select("x", "prefill-8k", "bfloat16", cards=cards, perfs=[p1, p2])
         self.assertIsNone(d["chosen"])
         self.assertIn("无法直接比", d["note"])
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

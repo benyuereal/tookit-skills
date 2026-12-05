@@ -21,6 +21,8 @@ from pathlib import Path
 
 import yaml
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 LOOP = REPO / "Plugins" / "ops" / "engine" / "loop.py"
 
@@ -69,7 +71,7 @@ def _doc(text):
 
 
 # ── ① 文本级：两种写法都 +1，其它不动 ─────────────────────────────
-def test_inline_direction_bump():
+def _case_test_inline_direction_bump():
     new, n, sealed, changed = L._bump_direction_in_text(INLINE, "occupancy", 2)
     assert changed and n == 1 and not sealed
     d = _doc(new)
@@ -79,7 +81,7 @@ def test_inline_direction_bump():
     assert "grid-tail" in new and "impl-hip" in new
 
 
-def test_inline_direction_seals_at_max():
+def _case_test_inline_direction_seals_at_max():
     t1, n1, s1, _ = L._bump_direction_in_text(INLINE, "occupancy", 2)
     t2, n2, s2, _ = L._bump_direction_in_text(t1, "occupancy", 2)
     assert (n1, s1) == (1, False)
@@ -89,7 +91,7 @@ def test_inline_direction_seals_at_max():
     assert d["directions"][0]["refutes"] == 2
 
 
-def test_block_direction_bump_and_seal():
+def _case_test_block_direction_bump_and_seal():
     t1, n1, s1, _ = L._bump_direction_in_text(BLOCK, "occupancy", 2)
     assert (n1, s1) == (1, False)
     t2, n2, s2, _ = L._bump_direction_in_text(t1, "occupancy", 2)
@@ -99,7 +101,7 @@ def test_block_direction_bump_and_seal():
     assert d["directions"][0]["status"] == "exhausted"
 
 
-def test_unknown_direction_is_noop():
+def _case_test_unknown_direction_is_noop():
     new, n, sealed, changed = L._bump_direction_in_text(INLINE, "no-such", 2)
     assert (changed, n, sealed) == (False, 0, False)
     assert new == INLINE
@@ -193,3 +195,12 @@ candidates:
     sw = [x for x in doc["directions"] if x.get("id") == "swap-library"][0]
     assert sw["refutes"] == 1
     assert doc["directions"][1]["refutes"] == 0, "别的方向不许动"
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_inline_direction_bump", _case_test_inline_direction_bump),
+        ("test_inline_direction_seals_at_max", _case_test_inline_direction_seals_at_max),
+        ("test_block_direction_bump_and_seal", _case_test_block_direction_bump_and_seal),
+        ("test_unknown_direction_is_noop", _case_test_unknown_direction_is_noop),
+    ])

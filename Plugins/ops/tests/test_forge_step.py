@@ -16,6 +16,8 @@ from pathlib import Path
 
 import pytest
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 SCRIPT = REPO / "scripts" / "forge_step.py"
 
@@ -33,7 +35,7 @@ F = _load()
 
 # ---------------------------------------------------------------- 选参
 
-def test_choose_params_prefers_vec2_at_4096():
+def _case_test_choose_params_prefers_vec2_at_4096():
     """H=4096 必须选实测最优的 THREADS=256/VEC=2，不是 512/VEC=1。
 
     反向意义：512/VEC=1 也「能整除、能编译、能跑」，只是慢 24%。
@@ -47,20 +49,20 @@ def test_choose_params_prefers_vec2_at_4096():
     assert p["WRITE_RO"] == 1, p
 
 
-def test_choose_params_rejects_unsupported_H():
+def _case_test_choose_params_rejects_unsupported_H():
     """**反向**：匹配不上就报错，不许兜底（兜底会产出算错的变体）。"""
     with pytest.raises(F.ForgeStepError) as e:
         F.choose_params(100)
     assert "不提供兜底" in str(e.value)
 
 
-def test_param_basis_declares_its_own_limit():
+def _case_test_param_basis_declares_its_own_limit():
     """选参依据必须自带 model_limit —— 一个形状上的结论不能当全类规律。"""
     assert "model_limit" in F.PARAM_BASIS
     assert len(F.PARAM_BASIS["measured"]) >= 4, "sweep 有 4 组，依据必须是同一批实测"
 
 
-def test_param_basis_conclusion_matches_measurement():
+def _case_test_param_basis_conclusion_matches_measurement():
     """**核心**：结论必须能被同文件里的实测数据**验算**，不能是散文。
 
     反向意义：我第一版把 27% 的差距归因成「512 线程占更多调度槽」，
@@ -80,7 +82,7 @@ def test_param_basis_conclusion_matches_measurement():
     assert F.PARAM_BASIS.get("refuted_claims"), "缺少 refuted_claims，旧错误会被重新引入"
 
 
-def test_param_basis_is_same_batch():
+def _case_test_param_basis_is_same_batch():
     """**核心**：依据必须声明是同批测量，且带 base。
 
     反向意义：0.2299 ms 那次的错误根源就是「拿孤立单跑跟别的数字比」。
@@ -95,21 +97,21 @@ def test_param_basis_is_same_batch():
 
 # ---------------------------------------------------------------- 体检
 
-def test_health_check_rejects_private_spill():
+def _case_test_health_check_rejects_private_spill():
     """private>0 ⇒ 寄存器数组溢出。实测慢 3.3 倍，且**不报错**。"""
     ok, probs = F.health_check({"private": 528, "vgpr": 40, "threads": 256}, 256)
     assert not ok
     assert "私有内存" in probs[0]
 
 
-def test_health_check_rejects_threads_mismatch():
+def _case_test_health_check_rejects_threads_mismatch():
     """threads 与 __launch_bounds__ 不符 ⇒ 编译器静默截断。"""
     ok, probs = F.health_check({"private": 0, "vgpr": 40, "threads": 128}, 256)
     assert not ok
     assert "launch_bounds" in probs[0]
 
 
-def test_health_check_passes_clean_profile():
+def _case_test_health_check_passes_clean_profile():
     """正向：干净的 profile 必须通过（否则上面两条是假绿）。"""
     ok, probs = F.health_check({"private": 0, "vgpr": 38, "threads": 256}, 256)
     assert ok and probs == []
@@ -157,5 +159,19 @@ def test_forge_failure_leaves_no_half_product(tmp_path):
     assert not so.exists(), "体检失败后留下了 .so —— 它会被同名变体误加载"
 
 
-def test_selftest_passes():
+def _case_test_selftest_passes():
     assert F.selftest() == 0
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_choose_params_prefers_vec2_at_4096", _case_test_choose_params_prefers_vec2_at_4096),
+        ("test_choose_params_rejects_unsupported_H", _case_test_choose_params_rejects_unsupported_H),
+        ("test_param_basis_declares_its_own_limit", _case_test_param_basis_declares_its_own_limit),
+        ("test_param_basis_conclusion_matches_measurement", _case_test_param_basis_conclusion_matches_measurement),
+        ("test_param_basis_is_same_batch", _case_test_param_basis_is_same_batch),
+        ("test_health_check_rejects_private_spill", _case_test_health_check_rejects_private_spill),
+        ("test_health_check_rejects_threads_mismatch", _case_test_health_check_rejects_threads_mismatch),
+        ("test_health_check_passes_clean_profile", _case_test_health_check_passes_clean_profile),
+        ("test_selftest_passes", _case_test_selftest_passes),
+    ])

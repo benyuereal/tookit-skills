@@ -16,6 +16,8 @@ import pathlib
 import re
 import unittest
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = pathlib.Path(__file__).resolve().parents[3]
 LIB = REPO / "Plugins/ops/skills/op-moe-w8a8/references/failure-modes.yaml"
 
@@ -33,12 +35,12 @@ class TestFailureModes(unittest.TestCase):
         cls.d = yaml.safe_load(LIB.read_text(encoding="utf-8")) or {}
         cls.modes = cls.d.get("failure_modes") or []
 
-    def test_counts(self):
+    def _case_test_counts(self):
         self.assertGreaterEqual(len(self.modes), 6, "失败模式少于 6 条")
         hard = [m for m in self.modes if m.get("class") == "hard"]
         self.assertGreaterEqual(len(hard), 3, "hard 类少于 3 条")
 
-    def test_hard_modes_have_executable_check(self):
+    def _case_test_hard_modes_have_executable_check(self):
         bad = []
         for m in self.modes:
             if m.get("class") != "hard":
@@ -50,13 +52,16 @@ class TestFailureModes(unittest.TestCase):
                 bad.append("%s: check 无可执行锚点 %r" % (m.get("id"), chk[:50]))
         self.assertEqual(bad, [], "\n".join(bad))
 
-    def test_every_mode_has_scope(self):
+    def _case_test_every_mode_has_scope(self):
         bad = [m.get("id") for m in self.modes if not str(m.get("scope") or "").strip()]
         self.assertEqual(bad, [], "这些条目缺 scope（结论无法复用）：%s" % bad)
 
-    def test_ids_unique(self):
+    def _case_test_ids_unique(self):
         ids = [m.get("id") for m in self.modes]
         self.assertEqual(len(ids), len(set(ids)), "id 有重复")
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

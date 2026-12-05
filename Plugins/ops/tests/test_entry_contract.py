@@ -19,20 +19,22 @@ from pathlib import Path
 
 import pytest
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 CLAUDE_MD = REPO / "CLAUDE.md"
 MARKET = REPO / ".claude-plugin/marketplace.json"
 ENTRY_SKILL = REPO / "Plugins/ops/skills/auto-iteration/SKILL.md"
 
 
-def test_claude_md_exists():
+def _case_test_claude_md_exists():
     """仓库根必须有 CLAUDE.md —— 否则 Claude 进来不知道从哪起手。"""
     assert CLAUDE_MD.is_file(), (
         "仓库根没有 CLAUDE.md。Claude Code 启动时读的是它，"
         "不是 AGENTS.md、不是 SKILL.md。")
 
 
-def test_claude_md_points_to_real_entry():
+def _case_test_claude_md_points_to_real_entry():
     """CLAUDE.md 必须指向真实存在的 auto-iteration，且说明它是唯一入口。"""
     text = CLAUDE_MD.read_text(encoding="utf-8")
     assert "Plugins/ops/skills/auto-iteration" in text, "没指向 auto-iteration"
@@ -40,14 +42,14 @@ def test_claude_md_points_to_real_entry():
     assert "唯一入口" in text, "没说明它是唯一入口"
 
 
-def test_claude_md_declares_the_three_hard_rules():
+def _case_test_claude_md_declares_the_three_hard_rules():
     """三条硬规矩必须在 CLAUDE.md 里 —— 否则 agent 会绕过门禁。"""
     text = CLAUDE_MD.read_text(encoding="utf-8")
     for kw in ("loop.py", "event_isolated", "card_sync"):
         assert kw in text, "CLAUDE.md 缺硬规矩关键词 %r" % kw
 
 
-def test_every_script_mentioned_in_claude_md_exists():
+def _case_test_every_script_mentioned_in_claude_md_exists():
     """**核心反向**：CLAUDE.md 里 `scripts/xxx.py` 形式的引用必须真实存在。
 
     这是防「文档写了但文件没了」——实测踩过：文档里写 `scripts/ab.py`，
@@ -61,7 +63,7 @@ def test_every_script_mentioned_in_claude_md_exists():
     assert missing == [], "CLAUDE.md 提到但不存在的脚本：%s" % sorted(set(missing))
 
 
-def test_marketplace_ops_description_mentions_optimize():
+def _case_test_marketplace_ops_description_mentions_optimize():
     """**核心反向**：ops 插件的 description 必须提到「优化」。
 
     实测：原来只写「算子卡域 —— 查卡片」，Claude 看到不会想到用它做优化。
@@ -75,7 +77,7 @@ def test_marketplace_ops_description_mentions_optimize():
     assert "优化" in desc, "description 没提「优化」"
 
 
-def test_entry_skill_description_covers_new_operator():
+def _case_test_entry_skill_description_covers_new_operator():
     """auto-iteration 的 description 必须覆盖「新算子」与「语言选型」两类场景。"""
     text = ENTRY_SKILL.read_text(encoding="utf-8")
     m = re.search(r'^description:\s*"(.+?)"$', text, re.M | re.S)
@@ -96,7 +98,7 @@ def _all_cards():
     return out
 
 
-def test_all_cards_have_only_allowed_top_level_fields():
+def _case_test_all_cards_have_only_allowed_top_level_fields():
     """每张卡的顶层字段必须在白名单内。
 
     **为什么这条测试必须存在**（2026-11-26 加）：
@@ -153,7 +155,7 @@ def test_documented_commands_actually_run(cmd):
                                                      p.stderr[-400:])
 
 
-def test_no_card_claims_full_shape_score_while_slower():
+def _case_test_no_card_claims_full_shape_score_while_slower():
     """S 项满分（覆盖 3+ 形状）的卡，geomean 不应该 >= 1。
 
     **这条测试故意用 xfail 语义的宽松判据**（只警告不失败）：
@@ -178,7 +180,7 @@ def test_no_card_claims_full_shape_score_while_slower():
     assert True
 
 
-def test_decision_wordlist_documented_where_people_look():
+def _case_test_decision_wordlist_documented_where_people_look():
     """ledger 决策词表必须真的能匹配它列出来的词。
 
     2026-11-26 实测踩过：两张 99 分的卡写了 5 轮，但用「决定/结论」，
@@ -204,7 +206,7 @@ def test_decision_wordlist_documented_where_people_look():
             "%r 被误判成决策词，会虚增轮次" % w)
 
 
-def test_env_probe_detects_bind_mode_not_just_device_count():
+def _case_test_env_probe_detects_bind_mode_not_just_device_count():
     """env_probe 必须同时测「纯 torch」和「自定义 kernel」。
 
     **这条测试守的是判据本身，不是被测对象。**
@@ -232,7 +234,7 @@ def test_env_probe_detects_bind_mode_not_just_device_count():
         "这条注释是防止后人把它简化掉的唯一提示")
 
 
-def test_every_bench_runs_preflight_by_default():
+def _case_test_every_bench_runs_preflight_by_default():
     """每个 bench/ab.py 都必须在 main 里调 preflight，且默认执行。
 
     2026-11-25 的 5 小时根因（设备绑定方式）本来 30 秒能查出来。
@@ -262,7 +264,7 @@ def test_every_bench_runs_preflight_by_default():
         "\n修法：参考 scripts/bench_preflight.py 的用法说明接进 main()")
 
 
-def test_failure_surfaces_are_complete_and_linked():
+def _case_test_failure_surfaces_are_complete_and_linked():
     """故障 surface 表必须完整、且 SKILL.md 指向它。
 
     这 6 条是从 2026-11-25 那 5 小时里提炼的。**有表但不指向，
@@ -293,7 +295,7 @@ def test_failure_surfaces_are_complete_and_linked():
     assert "failure-surfaces" in skill, "SKILL.md 没指向 failure-surfaces.yaml"
 
 
-def test_libraries_bounds_doc_exists_and_linked():
+def _case_test_libraries_bounds_doc_exists_and_linked():
     """库的可用边界必须有归口文档，且 SKILL.md 指向它。
 
     2026-11-26：`lightop.gemm` 的 M<=16、FlashMLA fp8 的 H<=32，
@@ -310,7 +312,7 @@ def test_libraries_bounds_doc_exists_and_linked():
     assert "libraries-bounds" in skill, "SKILL.md 没指向 libraries-bounds.md"
 
 
-def test_minimal_repro_tool_exists():
+def _case_test_minimal_repro_tool_exists():
     """递减实验工具必须存在，且 **最后一层是「换调用方式」**。
 
     2026-11-25 的 40 分钟就是漏了这一层：递减只减了被测对象，
@@ -332,7 +334,7 @@ def test_minimal_repro_tool_exists():
     assert "该怀疑调用方式" in s, "工具不会在「全崩」时提示查调用方式"
 
 
-def test_diagnosis_records_carry_hypothesis_and_falsifier():
+def _case_test_diagnosis_records_carry_hypothesis_and_falsifier():
     """诊断记录必须带「假设 → 判定」四字段：hypothesis / falsifier / evidence / status。
 
     **这条测试故意只警告不失败（参考 test_no_card_claims_full_shape_score_while_slower）。**
@@ -362,7 +364,7 @@ def test_diagnosis_records_carry_hypothesis_and_falsifier():
     assert isinstance(bad, list)
 
 
-def test_check_diagnosis_selftest_catches_bad_falsifier():
+def _case_test_check_diagnosis_selftest_catches_bad_falsifier():
     """check_diagnosis 的判据必须真的会报错 —— 守住「校验器自己没被校验」。
 
     正向：五字段齐全的记录要通过。
@@ -394,3 +396,24 @@ def test_check_diagnosis_selftest_catches_bad_falsifier():
                for p in check_record({**good, "evidence": ""})), "已证无证据没被抓住"
 
     assert STATUSES == ("未验", "部分证实", "已证", "已被推翻"), STATUSES
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_claude_md_exists", _case_test_claude_md_exists),
+        ("test_claude_md_points_to_real_entry", _case_test_claude_md_points_to_real_entry),
+        ("test_claude_md_declares_the_three_hard_rules", _case_test_claude_md_declares_the_three_hard_rules),
+        ("test_every_script_mentioned_in_claude_md_exists", _case_test_every_script_mentioned_in_claude_md_exists),
+        ("test_marketplace_ops_description_mentions_optimize", _case_test_marketplace_ops_description_mentions_optimize),
+        ("test_entry_skill_description_covers_new_operator", _case_test_entry_skill_description_covers_new_operator),
+        ("test_all_cards_have_only_allowed_top_level_fields", _case_test_all_cards_have_only_allowed_top_level_fields),
+        ("test_no_card_claims_full_shape_score_while_slower", _case_test_no_card_claims_full_shape_score_while_slower),
+        ("test_decision_wordlist_documented_where_people_look", _case_test_decision_wordlist_documented_where_people_look),
+        ("test_env_probe_detects_bind_mode_not_just_device_count", _case_test_env_probe_detects_bind_mode_not_just_device_count),
+        ("test_every_bench_runs_preflight_by_default", _case_test_every_bench_runs_preflight_by_default),
+        ("test_failure_surfaces_are_complete_and_linked", _case_test_failure_surfaces_are_complete_and_linked),
+        ("test_libraries_bounds_doc_exists_and_linked", _case_test_libraries_bounds_doc_exists_and_linked),
+        ("test_minimal_repro_tool_exists", _case_test_minimal_repro_tool_exists),
+        ("test_diagnosis_records_carry_hypothesis_and_falsifier", _case_test_diagnosis_records_carry_hypothesis_and_falsifier),
+        ("test_check_diagnosis_selftest_catches_bad_falsifier", _case_test_check_diagnosis_selftest_catches_bad_falsifier),
+    ])

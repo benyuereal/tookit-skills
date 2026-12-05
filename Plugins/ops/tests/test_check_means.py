@@ -12,6 +12,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 
 
@@ -41,41 +43,41 @@ class TestCheckMeans(unittest.TestCase):
     def setUpClass(cls):
         cls.m = _load()
 
-    def test_selftest_passes(self):
+    def _case_test_selftest_passes(self):
         self.assertEqual(self.m.selftest(), 0)
 
-    def test_complete_manual_candidate_passes(self):
+    def _case_test_complete_manual_candidate_passes(self):
         probs, st = self.m.check_card(_card([FULL]))
         self.assertEqual(probs, [])
         self.assertEqual(st["checked"], 1)
 
-    def test_effect_range_and_single_value_accepted(self):
+    def _case_test_effect_range_and_single_value_accepted(self):
         for eff in ("-6%~-10%", "0%", "-8%", "1.15x"):
             probs, _ = self.m.check_card(_card([dict(FULL, predicted_effect=eff)]))
             self.assertEqual(probs, [], eff)
 
     # ---- 反向用例 ----
 
-    def test_missing_means_rejected(self):
+    def _case_test_missing_means_rejected(self):
         c = {k: v for k, v in FULL.items() if k != "means"}
         probs, _ = self.m.check_card(_card([c]))
         self.assertTrue(probs)
         self.assertEqual(probs[0]["field"], "means")
         self.assertIn("缺 means", probs[0]["reason"])
 
-    def test_placeholder_means_rejected(self):
+    def _case_test_placeholder_means_rejected(self):
         """占位符不是「写了」—— TODO 进队列，跑完仍然无法归因。"""
         for bad in ("TODO", "待定", "略"):
             probs, _ = self.m.check_card(_card([dict(FULL, means=bad)]))
             self.assertTrue(probs, bad)
             self.assertIn("占位符", probs[0]["reason"])
 
-    def test_short_means_rejected(self):
+    def _case_test_short_means_rejected(self):
         probs, _ = self.m.check_card(_card([dict(FULL, means="调参")]))
         self.assertTrue(probs)
         self.assertIn("字符", probs[0]["reason"])
 
-    def test_prose_predicted_effect_rejected(self):
+    def _case_test_prose_predicted_effect_rejected(self):
         """散文预期无法证伪，必须拒。"""
         probs, _ = self.m.check_card(
             _card([dict(FULL, predicted_effect="省一次写回")]))
@@ -83,7 +85,7 @@ class TestCheckMeans(unittest.TestCase):
         self.assertEqual(probs[0]["field"], "predicted_effect")
         self.assertIn("可机检", probs[0]["reason"])
 
-    def test_invalid_bottleneck_rejected(self):
+    def _case_test_invalid_bottleneck_rejected(self):
         """自造词对不上 loop.py 的天花板约束。"""
         probs, _ = self.m.check_card(
             _card([dict(FULL, expected_bottleneck="gpu-bound")]))
@@ -91,13 +93,13 @@ class TestCheckMeans(unittest.TestCase):
         self.assertEqual(probs[0]["field"], "expected_bottleneck")
         self.assertIn("不在 surfaces.yaml", probs[0]["reason"])
 
-    def test_surfaces_class_is_accepted_as_bottleneck(self):
+    def _case_test_surfaces_class_is_accepted_as_bottleneck(self):
         """surfaces.yaml 的 class（如 memory-path）也是合法词表。"""
         probs, _ = self.m.check_card(
             _card([dict(FULL, expected_bottleneck="memory-path")]))
         self.assertEqual(probs, [])
 
-    def test_auto_candidate_without_forge_evidence_rejected(self):
+    def _case_test_auto_candidate_without_forge_evidence_rejected(self):
         """**核心反向**：没有证据就无法区分「真生成」和「手填冒充」。"""
         probs, _ = self.m.check_card(
             _card([{"id": "auto-1", "status": "pending",
@@ -105,28 +107,28 @@ class TestCheckMeans(unittest.TestCase):
         self.assertTrue(probs)
         self.assertEqual(probs[0]["field"], "forge_evidence")
 
-    def test_auto_candidate_with_evidence_exempt(self):
+    def _case_test_auto_candidate_with_evidence_exempt(self):
         probs, _ = self.m.check_card(
             _card([{"id": "auto-1", "status": "pending",
                     "_origin": "advance-overlay",
                     "forge_evidence": {"profile": {"threads": 256}}}]))
         self.assertEqual(probs, [], "自动生成候选免检，不许要求写 means")
 
-    def test_non_pending_skipped(self):
+    def _case_test_non_pending_skipped(self):
         """已 adopted/verified 的不回头补 means。"""
         probs, st = self.m.check_card(
             _card([dict(FULL, status="verified", means=None)]))
         self.assertEqual(probs, [])
         self.assertEqual(st["checked"], 0)
 
-    def test_checker_does_not_touch_files(self):
+    def _case_test_checker_does_not_touch_files(self):
         """纯函数式：跑一遍后 candidates.yaml 字节不变。"""
         d = _card([dict(FULL, means="TODO")])
         before = (d / "candidates.yaml").read_bytes()
         self.m.check_card(d)
         self.assertEqual((d / "candidates.yaml").read_bytes(), before)
 
-    def test_cli_exit_codes(self):
+    def _case_test_cli_exit_codes(self):
         ok = _card([FULL])
         bad = _card([dict(FULL, means=None)])
         r0 = subprocess.run([sys.executable, "-I",
@@ -142,7 +144,7 @@ class TestCheckMeans(unittest.TestCase):
         self.assertEqual(r1.returncode, 1, r1.stdout + r1.stderr)
         self.assertEqual(r2.returncode, 2, r2.stdout + r2.stderr)
 
-    def test_json_output_is_machine_readable(self):
+    def _case_test_json_output_is_machine_readable(self):
         import json
         bad = _card([dict(FULL, predicted_effect="省一次写回")])
         r = subprocess.run([sys.executable, "-I",
@@ -151,6 +153,9 @@ class TestCheckMeans(unittest.TestCase):
         out = json.loads(r.stdout)
         self.assertFalse(out["ok"])
         self.assertEqual(out["problems"][0]["field"], "predicted_effect")
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

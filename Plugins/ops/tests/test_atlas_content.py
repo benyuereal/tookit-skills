@@ -13,6 +13,8 @@ import pathlib
 import re
 import unittest
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = pathlib.Path(__file__).resolve().parents[3]
 CARDS = REPO / "Plugins/ops/op-atlas/cards"
 
@@ -33,7 +35,7 @@ def _items(text, field):
 
 
 class TestAtlasContentQuality(unittest.TestCase):
-    def test_no_generic_only_entries(self):
+    def _case_test_no_generic_only_entries(self):
         bad = []
         for p in sorted(CARDS.glob("*.yaml")):
             t = p.read_text(encoding="utf-8")
@@ -45,7 +47,7 @@ class TestAtlasContentQuality(unittest.TestCase):
                          "以下条目结构合法但没有信息量，读者看完仍不知该选谁：\n"
                          + "\n".join(bad))
 
-    def test_primary_impl_has_real_scenario(self):
+    def _case_test_primary_impl_has_real_scenario(self):
         """tier=primary 的条目，best_for 至少有一条实质内容。"""
         bad = []
         for p in sorted(CARDS.glob("*.yaml")):
@@ -61,7 +63,7 @@ class TestAtlasContentQuality(unittest.TestCase):
                     bad.append("%s: primary 的 best_for 全是泛词 %r" % (p.stem, vals))
         self.assertEqual(bad, [], "\n".join(bad))
 
-    def test_no_fabricated_ratio(self):
+    def _case_test_no_fabricated_ratio(self):
         """last_verdict.status=none 时 ratio 必须是 null（没测就不许有倍数）。"""
         bad = []
         for p in sorted(CARDS.glob("*.yaml")):
@@ -70,6 +72,9 @@ class TestAtlasContentQuality(unittest.TestCase):
                     r"(?m)^  ratio: null", t):
                 bad.append(p.stem)
         self.assertEqual(bad, [], "这些卡 status=none 但有 ratio：%s" % bad)
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 if __name__ == "__main__":

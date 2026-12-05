@@ -20,6 +20,8 @@ import json
 import sys
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 ENGINE = REPO / "Plugins" / "ops" / "engine"
 
@@ -36,7 +38,7 @@ loop = _load("_loop_inc_test", "loop.py")
 ns = _load("_ns_inc_test", "nextstep.py")
 
 
-def test_suspect_inconclusive_rule():
+def _case_test_suspect_inconclusive_rule():
     assert loop._is_suspect_inconclusive("INCONCLUSIVE", -2.5)
     assert loop._is_suspect_inconclusive("INCONCLUSIVE", 1.2)
     assert not loop._is_suspect_inconclusive("INCONCLUSIVE", -0.5)
@@ -49,7 +51,7 @@ def _rec(tag, decision, delta, iters=50):
     return {"tag": tag, "decision": decision, "delta_pct": delta, "iters": iters}
 
 
-def test_remeasure_action_for_suspect_inconclusive():
+def _case_test_remeasure_action_for_suspect_inconclusive():
     recs = [_rec("impl-fastmath", "INCONCLUSIVE", -2.5)]
     acts = ns._remeasure_actions(None, recs)
     assert len(acts) == 1, acts
@@ -57,18 +59,18 @@ def test_remeasure_action_for_suspect_inconclusive():
     assert acts[0]["rounds"] == 100, acts[0]
 
 
-def test_no_remeasure_when_later_conclusive():
+def _case_test_no_remeasure_when_later_conclusive():
     recs = [_rec("impl-fastmath", "INCONCLUSIVE", -2.5),
             _rec("impl-fastmath", "ACCEPTED_NUMERICS_PENDING_E2E", -2.6)]
     assert ns._remeasure_actions(None, recs) == []
 
 
-def test_no_remeasure_for_small_delta():
+def _case_test_no_remeasure_for_small_delta():
     recs = [_rec("x", "INCONCLUSIVE", -0.4)]
     assert ns._remeasure_actions(None, recs) == []
 
 
-def test_plan_required_actions_include_remeasure():
+def _case_test_plan_required_actions_include_remeasure():
     plan = {"task_type": "implement", "detail": {"tag": "auto-p1-x"}}
     acts = ns._attach_required_actions  # noqa: F841
     # 直接调内部：monkeypatch 两个输入
@@ -84,3 +86,13 @@ def test_plan_required_actions_include_remeasure():
     assert "remeasure" in kinds, kinds
 
 
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_suspect_inconclusive_rule", _case_test_suspect_inconclusive_rule),
+        ("test_remeasure_action_for_suspect_inconclusive", _case_test_remeasure_action_for_suspect_inconclusive),
+        ("test_no_remeasure_when_later_conclusive", _case_test_no_remeasure_when_later_conclusive),
+        ("test_no_remeasure_for_small_delta", _case_test_no_remeasure_for_small_delta),
+        ("test_plan_required_actions_include_remeasure", _case_test_plan_required_actions_include_remeasure),
+    ])

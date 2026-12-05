@@ -14,6 +14,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]   # tests/ -> ops/ -> Plugins/ -> repo
 BOOT = REPO / "scripts" / "op_bootstrap.py"
 
@@ -23,7 +25,7 @@ def _run(*args):
                           capture_output=True, text=True, cwd=str(REPO))
 
 
-def test_existing_card_with_knowledge_is_rejected():
+def _case_test_existing_card_with_knowledge_is_rejected():
     """老卡 op-moe-layer-l1 带 knowledge/kernels ⇒ 必须拒建。"""
     r = _run("--name", "moe-layer-l1", "--family", "moe",
              "--shape", "M=2048,N=1024,K=1024",
@@ -35,7 +37,7 @@ def test_existing_card_with_knowledge_is_rejected():
     assert "--force-new-card" in r.stderr
 
 
-def test_dry_run_is_not_blocked():
+def _case_test_dry_run_is_not_blocked():
     """--dry-run 不写盘 ⇒ 不该被拦（否则没法预览）。"""
     r = _run("--name", "moe-layer-l1", "--family", "moe",
              "--shape", "M=2048,N=1024,K=1024",
@@ -44,16 +46,25 @@ def test_dry_run_is_not_blocked():
     assert "已存在且带知识资产" not in r.stderr, r.stderr
 
 
-def test_force_new_card_escape_hatch():
+def _case_test_force_new_card_escape_hatch():
     """逃生口存在且能被解析（真正重建由调用方负责）。"""
     r = _run("--help")
     assert "--force-new-card" in r.stdout, r.stdout
 
 
-def test_brand_new_card_name_not_blocked():
+def _case_test_brand_new_card_name_not_blocked():
     """全新卡名不该被守卫误伤。"""
     r = _run("--name", "zz-guard-probe-nonexistent", "--family", "gemm",
              "--shape", "M=128,N=128,K=128",
              "--inputs", "A:bf16[M,K]", "--outputs", "C:bf16[M,N]",
              "--dry-run")
     assert "已存在且带知识资产" not in r.stderr, r.stderr
+
+
+def test_module_cases():
+    run_function_cases([
+        ("test_existing_card_with_knowledge_is_rejected", _case_test_existing_card_with_knowledge_is_rejected),
+        ("test_dry_run_is_not_blocked", _case_test_dry_run_is_not_blocked),
+        ("test_force_new_card_escape_hatch", _case_test_force_new_card_escape_hatch),
+        ("test_brand_new_card_name_not_blocked", _case_test_brand_new_card_name_not_blocked),
+    ])

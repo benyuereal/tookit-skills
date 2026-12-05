@@ -21,6 +21,8 @@ import re
 import unittest
 from pathlib import Path
 
+from _case_matrix import run_unittest_cases, run_class_cases, run_function_cases
+
 REPO = Path(__file__).resolve().parents[3]
 SKILLS_ROOT = REPO / "Plugins" / "ops" / "skills"
 CARD_SKILLS = ("op-gate", "op-profiling", "op-roofline")
@@ -107,7 +109,7 @@ def _index_text(skill):
 
 
 class TestCardInventory(unittest.TestCase):
-    def test_enough_cards(self):
+    def _case_test_enough_cards(self):
         self.assertGreaterEqual(len(CARDS), 10, "三个 skill 合计至少 10 张知识卡")
         per_skill = {}
         for c in CARDS:
@@ -115,7 +117,7 @@ class TestCardInventory(unittest.TestCase):
         for skill in CARD_SKILLS:
             self.assertGreaterEqual(per_skill.get(skill, 0), 1, "%s 至少一张知识卡" % skill)
 
-    def test_ids_are_globally_unique(self):
+    def _case_test_ids_are_globally_unique(self):
         seen = {}
         for c in CARDS:
             self.assertTrue(c.id, "%s 缺 id" % c.where)
@@ -123,7 +125,7 @@ class TestCardInventory(unittest.TestCase):
         dups = {k: v for k, v in seen.items() if len(v) > 1}
         self.assertEqual(dups, {}, "id 重复: %s" % dups)
 
-    def test_id_prefix_matches_skill(self):
+    def _case_test_id_prefix_matches_skill(self):
         """卡放错文件 = 索引也必定指错，直接判死。"""
         allowed = {"op-gate": {"OP-GATE", "OP-CALIBER"},
                    "op-profiling": {"OP-PROFILING", "OP-CALIBER"},
@@ -133,34 +135,40 @@ class TestCardInventory(unittest.TestCase):
             self.assertIn(prefix, allowed[c.skill],
                           "%s 放在 %s 里但前缀是 %s" % (c.id, c.skill, prefix))
 
-    def test_frontmatter_id_matches_heading(self):
+    def _case_test_frontmatter_id_matches_heading(self):
         for c in CARDS:
             self.assertEqual(c.frontmatter.get("id", "").strip(), c.id,
                              "%s 的 yaml 头 id 与段标题不一致" % c.where)
 
-    def test_every_card_starts_with_yaml_header(self):
+    def _case_test_every_card_starts_with_yaml_header(self):
         for c in CARDS:
             self.assertTrue(FM_BLOCK_RE.search(c.block), "%s 缺开头的 ```yaml 头" % c.where)
 
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
+
 
 class TestFrontmatter(unittest.TestCase):
-    def test_required_fields_present(self):
+    def _case_test_required_fields_present(self):
         for c in CARDS:
             for field in REQUIRED_FM:
                 self.assertTrue(c.frontmatter.get(field, "").strip(),
                                 "%s 缺字段 %s" % (c.where, field))
 
-    def test_category_and_status_are_legal(self):
+    def _case_test_category_and_status_are_legal(self):
         for c in CARDS:
             self.assertIn(c.frontmatter.get("category", "").strip(), CATEGORIES,
                           "%s category 非法" % c.where)
             self.assertIn(c.frontmatter.get("status", "").strip(), STATUSES,
                           "%s status 非法" % c.where)
 
-    def test_name_matches_heading_title(self):
+    def _case_test_name_matches_heading_title(self):
         for c in CARDS:
             self.assertEqual(c.frontmatter.get("name", "").strip(), c.title.strip(),
                              "%s 的 yaml 头 name 与段标题不一致（两处会漂）" % c.where)
+
+    def test_cases_matrix(self):
+        run_unittest_cases(self)
 
 
 class TestStructure(unittest.TestCase):
