@@ -70,6 +70,7 @@ from __future__ import annotations
 # ══════════════════════════════════════════════════════════════════
 
 import json
+import sys
 from pathlib import Path
 
 #: 优化层级（低层先做）。与 nextstep / loop 共用，**单点定义**。
@@ -1098,8 +1099,9 @@ def escalation_reasons(card) -> list:
     # 「为什么升不上去」：该层有候选却一条没跑过 —— 不落账就永远关不掉
     try:
         out += pool_reasons(card)
-    except Exception:                                    # noqa: BLE001
-        pass
+    except Exception as e:                               # noqa: BLE001
+        print("[warn] escalation_reasons: pool_reasons 失败，升级理由可能不全："
+              "%s: %s" % (type(e).__name__, e), file=sys.stderr)
     return out
 
 
@@ -2056,6 +2058,7 @@ def escalation_report(card) -> dict:
             rep["required_level"] = ""
             rep["required_language"] = "triton"
             rep["language_reason"] = "物理触顶，不再要求换语言"
-    except Exception:                                        # noqa: BLE001
-        pass
+    except Exception as e:                                   # noqa: BLE001
+        print("[warn] escalation_report: 物理触顶判定失败，按「未触顶」继续："
+              "%s: %s" % (type(e).__name__, e), file=sys.stderr)
     return rep
