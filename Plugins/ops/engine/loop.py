@@ -1425,6 +1425,24 @@ def decide(base, cand, acc_base, acc_cand, tol, primary, stress_mult,
     if "error" in cand:
         return "ERROR", cand["error"]
 
+    # ★ 2026-12-05 WorkBuddy：不劣化硬上限（独立于 judge 的显著性判定）。
+    # attempt-46：整层 dense-8x 1.118ms(7.10x)、稀疏换库 0.610ms(2.34x)，
+    # 都靠 3×MAD 才判「显著变慢」；而 1.2–1.5x 的中等劣化会落 INCONCLUSIVE，
+    # 于是 arm 原样重试同一路线，把整轮预算烧完（46 的 6 条 NO_GAIN 即如此）。
+    # 结论：首次测量只要 ≥1.5x base，就按结构性走偏处理，不做统计辩论。
+    try:
+        _bms = float(base["median_ms"])
+        _cms = float(cand["ms"])
+    except (KeyError, TypeError, ValueError):
+        _bms = _cms = 0.0
+    if _bms > 0.0 and _cms / _bms >= 1.5:
+        _x = _cms / _bms
+        return "REJECTED_NO_GAIN", (
+            "**%.1f%% 劣化（%.2fx base）≥ 1.5x 硬上限** —— 不是噪声能解释的差距，"
+            "属结构性走偏（整层换库 / dense-N× / 多趟 HBM / 一次 D2H 同步）。"
+            "该方向直接封，别微调；换回分段实现（gemm1 单段 __global__ 双缓冲）再测。"
+            % ((_x - 1.0) * 100.0, _x))
+
     warns = []
     if acc_cand:
         nf = sum(r.get("nonfinite", 0) for r in acc_cand.values())
@@ -4189,9 +4207,19 @@ def write_report(out_path, card, rec, plan=None, floor=None, cmdline=""):
     d = rec or {}
     nxt = (plan or {}).get("action")
     frags = _report_fragments()
+    # 口径可不可 claim 必须走 `measure_mode.claimable()`（唯一真源）。
+    # 原实现是**字符串全等** `== "event_isolated"`，而 ab.py 写的是
+    # `"event_isolated, per-iter sync"` ⇒ 永远判「不可 claim」，
+    # 哪怕数字本身完全可 claim（实测 op-flash-mla 的 report.md）。
+    try:
+        import sys as _sys_r
+        _sys_r.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+        import measure_mode as _mm_r
+        _claimable = _mm_r.claimable(str(d.get("measure_mode") or ""))
+    except Exception:                                  # noqa: BLE001
+        _claimable = str(d.get("measure_mode") or "") == "event_isolated"
     claim_note = _report_fill(
-        frags["wr_claimable"] if d.get("measure_mode") == "event_isolated"
-        else frags["wr_unclaimable"])
+        frags["wr_claimable"] if _claimable else frags["wr_unclaimable"])
     sig_note = _report_fill(
         frags["wr_significant"] if d.get("significant")
         else frags["wr_insignificant"])
@@ -4985,10 +5013,20 @@ def cmd_run(a):
     # tag（候选 id）≠ variant（已实现的变体名）。原先直接把 tag 当位置参数传给
     # ab.py，而 ab.py 只认 --variants。候选应声明它对应哪个变体。
     vmap = {}
+    _by_variant = {}          # 变体名 → 候选 id（反查）
     for c in cands["candidates"]:
         if isinstance(c, dict) and c.get("variant"):
             vmap[c.get("id")] = str(c["variant"])
-    tags = a.tags
+            _by_variant.setdefault(str(c["variant"]), c.get("id"))
+    # ★ 2026-12-05：**变体名也当合法入口**。
+    # `run hip-glm-maxn32` 传的是变体名，而 vmap 只按候选 id 建索引
+    # ⇒ 报「候选 hip-glm-maxn32 没声明 variant」（实测 op-flash-mla 交付报告）。
+    # 候选 id ≠ 变体名是常态，两个方向都该认。
+    tags = list(a.tags)
+    for _i, _t in enumerate(tags):
+        if _t not in vmap and _t in _by_variant:
+            tags[_i] = _by_variant[_t]
+    a.tags = tags
     unmapped = [t for t in tags if t not in vmap]
     if unmapped:
         print(_c("拒绝跑：候选 %s 没声明 variant（候选 id ≠ 变体名，"
