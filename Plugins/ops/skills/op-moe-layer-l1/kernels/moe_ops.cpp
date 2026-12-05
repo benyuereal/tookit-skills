@@ -6,7 +6,10 @@
 //                   int M, int H, int I, cudaStream_t stream)
 // 返回 0 = 成功；非 0 = 失败（引擎会判 impl-broken，不消耗方向预算）。
 //
-// **结构参照**（不要写朴素版）：baselines/impl.py 的 CFG 与
+// **移植来源 = 当前 baseline**（不要从零写）：先跑 `kernels/port_baseline.py .`
+// 生成 PORTING-SPEC.md；baseline 是 CUDA 就 hipify，是 Triton 就逐 kernel 翻 HIP。
+// 1:1 翻译保持同样 tile/边界/数值，先达到当前性能（≤1.0x，门限 1.5x）再优化。
+// 结构参照：baselines/impl.py 的 CFG 与
 //   baselines/kernels.py 的四段 Triton kernel（gate_route / gemm1_swiglu /
 //   gemm2 / combine）。1:1 移植 grouped + BM128xBN128xBK64 + LDS 双缓冲 +
 //   SwiGLU 融合 + mfma/MMA，再按 derive_hip_plan 推的参数优化。

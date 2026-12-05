@@ -7,6 +7,8 @@ methods:
   status: todo
 defaults:
   base: lightop-1000-128
+  # 业主 2026-12-05：强制 HIP 路线（粘性；HIP 达标 ≤1.5x base 前不回退）
+  force_language: hip
   rounds: 3
   bench_args:
   - --base
@@ -29,7 +31,7 @@ directions:
   class: residency
   level: P3
   status: open
-  refutes: 0
+  refutes: 1
 - id: structure-residency
   statement: 结构性降每线程累加器寄存器（num_warps / BM）以提高 CTA/CU 驻留；与 occupancy 方向历史上的 tile/LDS 扫描不同 —— 本次不改权重流量
   class: residency
@@ -42,8 +44,8 @@ directions:
   refutes: 0
 - id: swap-library
   statement: 换实现栈：判断该 shape 是否命中新库的调优表，未命中往往是最大收益
-  status: open
-  refutes: 0
+  status: exhausted
+  refutes: 2
 - id: occupancy
   statement: CTA/CU 驻留数是否被 LDS 或寄存器打到更低档
   class: residency
@@ -147,6 +149,25 @@ directions:
   status: open
   refutes: 1
 candidates:
+- id: impl-hip-gemm1
+  variant: impl-hip-gemm1
+  level: P3
+  direction: native-kernel
+  class: pipeline
+  action_class: pipeline-depth
+  purpose: performance
+  status: pending
+  priority: 1
+  language: hip
+  change_scope: kernels/moe_ops.cpp 增加 gemm1（w1/w3 grouped GEMM + SwiGLU）HIP 原生 kernel：BM128/BN128/BK64，mfma_16x16x16 bf16，LDS 双缓冲 + 显式预取，K-major 读 LDS 以减少 LDS 延迟暴露
+  means: 以 PMC 实测的 LDS 延迟暴露为靶（gemm1 SQ_WAIT_INST_LDS=2.93M、4.63 cyc/inst；真实驻留 2 CTA/CU、约束=LDS 不是 VGPR）。HIP 侧可控制流水（双缓冲/预取深度）与 LDS 读形态，Triton 表达不了（barrier/prefetch 方向 Triton 已证伪）。不改算法、不改访存流量。
+  expect: -20%
+  expect_basis: dense 等价物 B 预转置 -14%（p1-layout-pack 实测）+ 流水深度收益；gemm1 占整层 42.6%，-20% 约整层 -8%
+  expect_confidence: low
+  precondition: kernels/libmoe_ops.so 可加载；gemm1 的 PMC 显示 LDS 延迟为直接症状（runs/pmc/20261205T074846.json）
+  precondition_check: bash kernels/build.sh
+  expected_evidence: runs/loop 里 tag=impl-hip-gemm1 的同批 A/B + kernels/moe_ops.cpp 源码
+  precise_target_evidence: runs/*/loop/*.jsonl 里 tag=impl-hip-gemm1 的 cand_ms/base_ms
 - id: impl-hip-native
   variant: impl-hip-native
   status: pending

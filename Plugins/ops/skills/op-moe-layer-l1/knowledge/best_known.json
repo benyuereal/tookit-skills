@@ -1,34 +1,44 @@
 {
   "schema": 1,
   "card": "op-moe-layer-l1",
-  "updated": "2026-12-02T09:57:43",
+  "updated": "2026-12-05T07:12:42",
   "source": "card-authored",
   "note": "从 runs/loop 蒸馏 + 人工校订；**不是本轮证据** —— loop-evidence 门 / claim / D4 轮次统计都不认它。",
   "generated_by": "scripts/distill_knowledge.py（账本蒸馏；人工核定字段保留）",
   "best": {
     "pub-2048": {
-      "ms": 0.1824,
-      "variant": "impl-a",
+      "ms": 0.15712,
+      "variant": "impl-kpack",
       "sclk_mhz": 1200,
       "contention": "clean",
-      "caliber_sha256": "9fc09c4887dc07fdb14ea22e408961ad6d3f55c453c78de32dd579e5e38abcd3",
-      "impl_sha256": "a756a1e8c211b65dff468ae43b1a89f8692da99ba5e8fd24cacd7a94be3aba6f",
+      "caliber_sha256": "fc7fbcf00a6299f1f1b4a75482d846a3aba8b58ce37219de40a7f6d0933072c7",
+      "impl_sha256": "24a06882312c20c6c2bafc01b72324deb90d844677d2ab6b03507f60adc4a12c",
       "iters": 50,
-      "iters_source": "card-authored：SKILL.md『impl-a 的数是 50 iters / event_isolated 的中位数』；旧账本记录没有 iters 字段，迭代数由卡作者核定",
       "provenance": {
-        "file": "runs/loop/20261202.jsonl",
-        "line": 17,
-        "ts": "2026-12-02T02:59:57",
-        "tag": "lightop-persist",
-        "field": "base_ms",
-        "decision": "REJECTED_NO_GAIN",
-        "note": "同一轮 base=impl-a 的实测中位；该轮候选 lightop-persist 被拒（显著变慢），但分母的数有效"
+        "file": "runs/loop/20261204.jsonl",
+        "line": 63,
+        "ts": "2026-12-04T22:19:08",
+        "tag": "impl-kpack",
+        "field": "cand_ms",
+        "decision": "ACCEPTED_VS_TASK_BASELINE"
       }
     },
     "pub-4096": {
-      "ms": null,
-      "variant": null,
-      "note": "未测（账本 38 条记录全是 pub-2048，没有 pub-4096 的可采纳记录）"
+      "ms": 0.26072,
+      "variant": "impl-fastmath",
+      "sclk_mhz": 1200,
+      "contention": "clean",
+      "caliber_sha256": "fc7fbcf00a6299f1f1b4a75482d846a3aba8b58ce37219de40a7f6d0933072c7",
+      "impl_sha256": "cc760337323ae08ab345f39785ddff02dc0c102d1d7880a9df41a1de07426e3f",
+      "iters": 50,
+      "provenance": {
+        "file": "runs/loop/20261204.jsonl",
+        "line": 81,
+        "ts": "2026-12-04T23:31:52",
+        "tag": "impl-fastmath",
+        "field": "cand_ms",
+        "decision": "ACCEPTED_VS_TASK_BASELINE"
+      }
     }
   },
   "refuted_directions": [
@@ -37,6 +47,66 @@
       "why": "12.9GF→51.5GF，@232TF 需 0.216ms > 已知最好 0.182ms（C 臂算过，未入账）",
       "source": "agent-probe",
       "ts": "2026-12-02T12:00:00"
+    },
+    {
+      "direction": "occupancy",
+      "reason": "",
+      "source": "ledger",
+      "ts": "2026-12-03T02:50:31"
+    },
+    {
+      "direction": "prefetch-depth",
+      "reason": "**显著变慢 4.7%**（|Δ|=0.00832 > 3×MAD=0.000961）—— 该方向不仅无效且有害",
+      "source": "ledger",
+      "ts": "2026-12-04T04:36:24"
+    },
+    {
+      "direction": "output-copy",
+      "reason": "**显著变慢 66.5%**（|Δ|=0.119 > 3×MAD=0.00096）—— 该方向不仅无效且有害",
+      "source": "ledger",
+      "ts": "2026-12-04T05:41:40"
+    },
+    {
+      "direction": "grid-tail",
+      "reason": "**显著变慢 25.9%**（|Δ|=0.043 > 3×MAD=0.00408）—— 该方向不仅无效且有害",
+      "source": "ledger",
+      "ts": "2026-12-04T17:52:40"
+    },
+    {
+      "direction": "layout-pack",
+      "reason": "|Δ|=0.00088 ≤ 3×max(MAD)=0.0048（噪声内）",
+      "source": "ledger",
+      "ts": "2026-12-04T20:31:07"
+    },
+    {
+      "direction": "swap-library",
+      "reason": "**显著变慢 1469.2%**（|Δ|=2.4 > 3×MAD=0.0348）—— 该方向不仅无效且有害",
+      "source": "ledger",
+      "ts": "2026-12-04T20:24:06"
+    },
+    {
+      "direction": "precision-drop",
+      "reason": "主口径 qscale=1 对 fp32 参考 max_abs=7.81e-02 > 题面容差 5.0e-02",
+      "source": "ledger",
+      "ts": "2026-12-04T21:27:29"
+    },
+    {
+      "direction": "fusion-boundary",
+      "reason": "**显著变慢 31.1%**（|Δ|=0.0509 > 3×MAD=0.00504）—— 该方向不仅无效且有害",
+      "source": "ledger",
+      "ts": "2026-12-04T22:56:50"
+    },
+    {
+      "direction": "epilogue-expansion",
+      "reason": "**显著变慢 4.6%**（|Δ|=0.00768 > 3×MAD=0.00576）—— 该方向不仅无效且有害",
+      "source": "ledger",
+      "ts": "2026-12-04T23:02:06"
+    },
+    {
+      "direction": "structure-residency",
+      "reason": "**显著变慢 12.2%**（|Δ|=0.0193 > 3×MAD=0.00456）—— 该方向不仅无效且有害",
+      "source": "ledger",
+      "ts": "2026-12-04T23:40:47"
     }
   ]
 }
