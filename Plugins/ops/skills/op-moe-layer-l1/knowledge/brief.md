@@ -3,22 +3,22 @@
 <!-- auto:begin faststart -->
 ## ⚡ 本轮第一件事（自动生成：照做，不要先通读其它文档）
 
-- 任务类型：`implement` · tag=`impl-hip-gemm1`
-- 为什么：候选 'impl-hip-gemm1' 已登记但变体 'impl-hip-gemm1' 不可用 —— 这是唯一必须你来做的步骤：把它实现出来并登记进 _common.VARIANTS，之后 loop.py 接管度量与判定；跳过 P1（低于瓶颈路由层 P3，run 的强制门会拒）：mixed bound（roofline.bound=mixed；compute_util=47.9%（目标 75%）；achieved/achievable=0.48）→ 首选 P2：两个地板都没顶到，挡路的是占用率/流水/依赖链（bound-to-class 的 first_try 在 P2）；P2 池空/已走完
+- 任务类型：`implement`
+- 为什么：**强制换语言**（硬标准命中，不是建议）：E1 同层无进展：P0 连续 2 次 REJECTED_NO_GAIN；E4 实现形态到顶：P0 已试 ≥3 个变体，最好进展 <0.5%
 
-**硬约束**：最低可做层 `P3`；要求语言 `hip`
+**快速公路**（变体/候选已预置，只需实现 kernel 体）：
+- 实现文件：`kernels/moe_ops.cpp`
+- 编译：`bash kernels/build.sh`
+- 跑：`python3 -I /workspace/tookit-skills/Plugins/ops/engine/loop.py -C . run impl-hip-native`
+- 说明：变体已在 _common.VARIANTS 注册、候选已在队列、脚手架可编译：只需实现 kernels/moe_ops.cpp 的 moe_forward() → build → run。kernel 失败会被判 impl-broken（不消耗方向预算）；也可走 cuda→hip 迁移（/workspace/SkillHub/skills/cuda-to-hip）或 lightop 换库（P0 快速通道，见 kernels/README.md）
+
+**硬约束**：最低可做层 `P0`；要求语言 `hip`
 
 **已证伪·别重试**：p2-occupancy（roofline 的 occupancy 绑定判据算错了，所以这个方向的前提不成立。原判「resident=1 CTA/）；p1-table-miss（本卡没有可命中的调优表：它跑的是自己写的 Triton grouped GEMM（baselines/kernels.p）；p1-layout-pack（预转置 B 的收益真实存在但在 Triton 分组 GEMM 上不可达，已实测两条：(a) 同栈稠密 matmul，B ）；p4-precision-drop（契约直接排除，不需要跑实验：本卡 contract.yaml 的 vs_fp32_ref 是 rtol=0.02 + m）；p0-aiter-grouped-moe（attempt-18 实测：aiter ck_grouped_gemm_moe 适配后 2.566 ms vs base）；native-gate-route-hip（attempt-43 实测：把 gate_route 单独换成 HIP（wave/token + gate_w LDS ）
 
 **优化策略**：hip-rewrite（baseline 后端=triton，util=0.479）—— Triton 实现有结构性天花板：分段替换/重写为 HIP（先小段后 GEMM），并按 ISA/PMC 迭代
 
 **实现边界**：只允许**分段替换**冠军链（combine HIP 已有 → gemm1/gemm2）；**禁止整层重写成 dense-8×/rocBLAS 版**（8 倍算力，attempt-46 实测 7.1× 慢），也禁止用默认库 GEMM 顶替现有 Triton 段。
-
-**gemm1 实现要点**（照做，不要整层重写）：
-- 只改 `kernels/moe_ops.cpp` 的 gemm1 段：BM128/BN128/**BK32 双缓冲**（LDS 32KB 保持 2 CTA/CU）、`mfma_16x16x16`、K-major 读 LDS、SwiGLU epilogue 用 fast sigmoid
-- `_common.py` 注册 `VARIANTS["impl-hip-gemm1"]`（ctypes 读 `kernels/libmoe_ops.so` 的 `moe_forward`）
-- 验收：gemm1 **≤0.75x**（≈72µs）或整层 **<0.15696 ms**；PMC 看 `SQ_WAIT_INST_LDS/SQ_INSTS_LDS` ≤1.5
-- 参考 `kernels/GEMM1-HIP-PLAN.md` + `kernels/COMPILE-FAQ.md`
 
 **速查卡**：`kernels/QUICKSTART.md`（三步命令+契约+禁止项，先看这页，再决定要不要读别的）
 

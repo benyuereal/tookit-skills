@@ -26,12 +26,18 @@ bottleneck:
   bound: mixed
   derive_evidence: bootstrap 按访问模式 layer 算出的分母：33.571 MB
 directions:
+- id: gemm-call-fusion
+  statement: 把 per-expert 小 GEMM 合并成批量大 GEMM、per-expert 累加合并成单趟 combine，降低 HAL 派发开销与中间张量流量
+  class: pipeline
+  level: P3
+  status: exhausted
+  refutes: 2
 - id: native-kernel
   statement: HIP 原生 kernel 重写：参数（VGPR 预算/tile/warps）由 kernels/derive_hip_plan.py 从硬件公式与实测数据推导，agent 按模板实现；不预置优化答案
   class: residency
   level: P3
-  status: open
-  refutes: 1
+  status: exhausted
+  refutes: 2
 - id: structure-residency
   statement: 结构性降每线程累加器寄存器（num_warps / BM）以提高 CTA/CU 驻留；与 occupancy 方向历史上的 tile/LDS 扫描不同 —— 本次不改权重流量
   class: residency
