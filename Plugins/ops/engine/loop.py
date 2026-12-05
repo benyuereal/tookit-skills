@@ -6247,17 +6247,21 @@ def cmd_run(a):
                 # （只有 what/alloc/state/shape/device），完整五元组在 bench_std 里。
                 # 不回填的话，「每轮五元组完整」按 record 判不过、按交付物判过，
                 # 同一轮两种说法（2026-12-01 实测）。缺失的键就是 None，不假装完整。
-                "five_tuple": {
-                    "caliber_sha256": ((_doc.get("caliber") or {}).get("sha256")),
-                    "impl_sha256": ((_doc.get("code") or {}).get("impl_sha256")),
-                    "sclk_mhz": ((_doc.get("env") or {}).get("sclk_mhz")),
-                    "contention": ((_doc.get("window") or {}).get("contention")),
-                    "denominator_variant": ((_doc.get("denominator") or {}).get("variant")),
-                    # 迭代数是「这个中位数怎么来的」的一部分：iters=21 与
-                    # iters=50 的同名中位数不可比（迭代下限门只拦交付物）。
-                    # 旧记录没有这个字段，读取方必须容 None（distill 会跳过）。
-                    "iters": ((_doc.get("caliber") or {}).get("iters")),
-                },
+                #
+                # ★ 2026-12-05：**引擎自己能算的就地算，不等交付物**。
+                # 原实现五项**全部**从 `_doc`（bench_std.json）取，而 `_doc` 只在
+                # 「带了 --bench-std 且 cwd 有 results/」时才生成 ⇒ 普通 `run`
+                # 五元组恒空 ⇒ `is_first_champion()` 判 False ⇒ `champ=None`
+                # ⇒ 冠军链永久断 ⇒ 每轮都推 explore（实测 op-silu-mul 反复触发）。
+                #
+                # 其中三项本就不依赖交付物：
+                #   · impl_sha256 —— 读卡内实现文件的 hash
+                #   · sclk_mhz    —— hy-smi 当场读
+                #   · contention  —— 测量期间卡占用（preflight 已判过空闲）
+                # 只有 `caliber_sha256`（口径指纹）与 `denominator_variant`
+                # 必须来自交付物 —— 它们是「这份数按什么口径量」的承诺，
+                # 引擎没有资格替交付物作保，缺就保持 None。
+                "five_tuple": _five_tuple(card, _doc, ab),
                 # ---- 迭代链的 4 个字段（v4 §3）。少了它们，下一轮无法回读：
                 # 不知道该方向预期多少（expected_effect）、为什么试（root_cause_signal）、
                 # 按什么键检索（trigger_pattern）、算不算证伪（falsified）。
@@ -6466,6 +6470,14 @@ def cmd_run(a):
 
     return 0
 
+
+
+def _five_tuple(card, doc, ab):
+    """五元组行。实现在 engine/caliber.py 的 `FiveTuple`（口径的东西归口径管）。"""
+    mod = _engine("caliber")
+    if mod is None:                       # 单文件部署：没有兄弟模块
+        return {}
+    return mod.FiveTuple.of(card, doc, ab)
 
 
 def _env_fingerprint():

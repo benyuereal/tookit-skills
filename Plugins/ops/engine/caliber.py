@@ -183,6 +183,89 @@ def _hip_version():
     return m.group(1) if m else None
 
 
+# ------------------------------------------------------------------ 记录行
+
+#: 记录行里的五元组字段 ← 交付物（bench_std.json）里的取值路径
+DOC_PATHS = {
+    "caliber_sha256": ("caliber", "sha256"),
+    "impl_sha256": ("code", "impl_sha256"),
+    "sclk_mhz": ("env", "sclk_mhz"),
+    "contention": ("window", "contention"),
+    "denominator_variant": ("denominator", "variant"),
+    "iters": ("caliber", "iters"),
+}
+
+
+def _nested(d, path):
+    for k in path:
+        if not isinstance(d, dict):
+            return None
+        d = d.get(k)
+    return d
+
+
+def _impl_sha256(card):
+    """卡内实现文件的 sha256（第一个存在的候选）。"""
+    for pat in ("_common.py", "baselines/*.py", "kernels/*"):
+        for f in sorted(Path(str(card)).glob(pat)):
+            if f.is_file():
+                return file_sha256(f)
+    return None
+
+
+def _contention(ab):
+    """测量窗口是否无争用。preflight 被跳过或没判空闲 ⇒ None（不猜 clean）。"""
+    if not isinstance(ab, dict) or ab.get("preflight_skipped") is True:
+        return None
+    pf = ab.get("preflight")
+    return "clean" if isinstance(pf, dict) and pf.get("idle") is True else None
+
+
+class FiveTuple:
+    """一条 run 记录里的五元组行。
+
+    分工：**交付物优先，缺的由引擎就地补 —— 只补引擎有资格作保的**。
+    `caliber_sha256` / `denominator_variant` 只能来自交付物（它们是
+    「这份数按什么口径量的」的正式承诺），缺就保持 None。
+
+    为什么需要就地补（2026-12-05）：原先六项全部取自交付物，而交付物只在
+    「带 --bench-std 且 cwd 有 results/」时生成 ⇒ 普通 run 五元组恒空 ⇒
+    `nextstep.is_first_champion()` 判 False ⇒ champ=None ⇒ 冠军链永久断。
+    """
+
+    #: 交付物缺该字段时用的派生器
+    DERIVE = {
+        "impl_sha256": lambda card, ab: _impl_sha256(card),
+        "sclk_mhz": lambda card, ab: sclk_mhz(),
+        "contention": lambda card, ab: _contention(ab),
+    }
+
+    def __init__(self, card, doc=None, ab=None):
+        self.card = card
+        self.doc = doc if isinstance(doc, dict) else {}
+        self.ab = ab
+
+    def _derive(self, key):
+        fn = self.DERIVE.get(key)
+        if fn is None:
+            return None
+        try:
+            return fn(self.card, self.ab)
+        except Exception:                              # noqa: BLE001
+            return None
+
+    def row(self) -> dict:
+        out = {}
+        for key, path in DOC_PATHS.items():
+            v = _nested(self.doc, path)
+            out[key] = v if v is not None else self._derive(key)
+        return out
+
+    @classmethod
+    def of(cls, card, doc=None, ab=None) -> dict:
+        return cls(card, doc, ab).row()
+
+
 # ------------------------------------------------------------------ 检查
 
 REQUIRED = ("caliber", "code", "env", "window", "denominator")
