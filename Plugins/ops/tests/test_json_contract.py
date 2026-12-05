@@ -148,7 +148,7 @@ class TestJsonContract(unittest.TestCase):
 
     # ---------------------------------------------------------------- record
     def _case_test_record_json_path_exists(self):
-        with mock.patch.object(loop, "_env_fingerprint",
+        with mock.patch.object(loop._MODS["actions"], "_env_fingerprint",
                                return_value={"torch": "stub", "device": "cpu"}):
             rc, out, _err = self._main(
                 "record", "--tag", "c1", "--impl", "bench/ab.py:f",
@@ -228,14 +228,15 @@ class TestJsonContract(unittest.TestCase):
             "json.dump({'runs': []}, open(sys.argv[1], 'w'))\n",
             encoding="utf-8")
         out, err = io.StringIO(), io.StringIO()
-        loop._JSON_MODE = True
+        # P3.3：--json 状态的真源在 engine/loop_output.py（loop.py 只是门面）
+        loop._MODS["output"]._JSON_MODE = True
         try:
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
                 doc = loop.repeat_measure(
                     [sys.executable, str(script), str(ab)], ab, card, 1,
                     dict(**__import__("os").environ))
         finally:
-            loop._JSON_MODE = False
+            loop._MODS["output"]._JSON_MODE = False
         self.assertEqual(doc, {"runs": []})
         self.assertNotIn("RUN-CHILD-NOISE", out.getvalue())
 

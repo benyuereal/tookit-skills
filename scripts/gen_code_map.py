@@ -30,6 +30,14 @@ GROUPS = [
          "推导/补齐 roofline_inputs.json —— 结构性字段从卡内登记算，"
          "实测类写 null 并给测法；--from-ledger 取账本可 claim 的最小实测"),
         ("Plugins/ops/engine/loop.py", "队列 → 单实验 → 机器判定 → 落盘记账。**六道门都在这里**，也是唯一会跑 bench 的地方"),
+        ("Plugins/ops/engine/loop_output.py", "loop 的输出契约 + 公共设施：`--json` 单行契约、给 agent 的命令串格式化、路径/卡读取、measure_mode/caliber/floor/nextstep 加载（P3.3 的 L1 层）"),
+        ("Plugins/ops/engine/loop_ledger.py", "loop 的账本/atlas 层：记录读取、测量子进程、噪声隔离、可 claim 口径、atlas 实测/对比写回、追加账本（P3.3 的 L2 层）"),
+        ("Plugins/ops/engine/loop_gates.py", "loop 的六道门与主张判定：方向预算/瓶颈归因/done_when/停滞父代/容差/claim_gate/decide/judge/_significant（P3.3 的 L3 层）"),
+        ("Plugins/ops/engine/loop_base.py", "loop 的 base 可信性层：best_known 读取、base 来源身份、降级判定、方向证伪回写、promote_base（P3.3 的 L4 层）"),
+        ("Plugins/ops/engine/loop_impl.py", "loop 的 impl 契约/报告渲染：报告片段、MCP 证据、证据门、base 健康检查、write_report（P3.3 附加层，计划 §3.2）"),
+        ("Plugins/ops/engine/loop_promote.py", "loop 的基线晋升：baseline_history、五元组核对、can_promote、cmd_promote、selfdev 预检（P3.3 附加层，计划 §3.2）"),
+        ("Plugins/ops/engine/loop_views.py", "loop 的视图/只读子命令：enumerate/resume/next/status/queue/do 的渲染与提示（P3.3 的 L5 层）"),
+        ("Plugins/ops/engine/loop_actions.py", "loop 的一次性动作子命令：probe/record/claim/report/impl-broken/direction-refuted/stalled/refute/verify/adopt/toolbox + e2e 门（P3.3 附加层，计划 §3.2）"),
         ("Plugins/ops/engine/strategy.py",
          "优化策略分情况：baseline 后端（triton/cuda/hip/vendor）+ 性能等级（util）"
          "→ hip-rewrite / port-then-optimize / native-tune / vendor-tune"),

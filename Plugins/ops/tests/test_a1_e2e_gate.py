@@ -94,7 +94,8 @@ def test_non_pending_decisions_untouched(tmpcard, dec):
 
 def test_timeout_counts_as_failure(tmpcard, monkeypatch):
     """超时按失败算（rc=124）—— 「跑不完」不能读成「通过」。"""
-    monkeypatch.setattr(loop, "VERIFY_TIMEOUT_S", 1)
+    # P3.3：e2e 门随动作命令搬到 engine/loop_actions.py（loop.py 只做 re-export）
+    monkeypatch.setattr(loop._MODS["actions"], "VERIFY_TIMEOUT_S", 1)
     d, info, _ = loop.apply_e2e_decision(PENDING, "sleep 5", tmpcard)
     assert d == "REJECTED_ACCURACY"
     assert info["rc"] == 124
