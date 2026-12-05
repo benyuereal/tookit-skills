@@ -807,6 +807,44 @@ def _best_ledger_layer_us(card):
     return best
 
 
+def _sync_achieved_from_counts(roof, roof_p, new_us, ms, tag, ts) -> dict:
+    """没有线性缩放参考点时，**直接从 mmas/flops 算** achieved_tf 并落盘。
+
+    为什么需要（2026-12-05）：`sync_achieved_from_ledger` 依赖
+    `ceiling.measured_clean_2026_12_05.layer_us` 这个固化参考点，而多数卡
+    的 roofline 没有它 ⇒ 返回 `no-ref` ⇒ `achieved_tf` 永远是 None ⇒
+    perf gate 的主判据 `achieved_ratio` 恒 unknown（实测 op-flash-mla）。
+
+    `mmas × 8192 FLOP / 实测秒 / 1e12` 不依赖任何历史参考值，
+    只依赖「这条记录的 FLOP 数」和「实测耗时」两个独立事实。
+    """
+    import json as _j
+    mm = _f((roof.get("result") or {}).get("mmas"))
+    fl = _f(roof.get("flops")) or _f((roof.get("result") or {}).get("flops"))
+    sec = new_us / 1e6
+    if not sec:
+        return {"status": "no-ref"}
+    tf = None
+    if mm:
+        tf = (mm * 8192.0 / sec) / 1e12
+    elif fl:
+        tf = (fl / sec) / 1e12
+    if not tf:
+        return {"status": "no-ref"}
+    roof["achieved_tf"] = round(float(tf), 2)
+    roof["achieved_synced_at"] = {
+        "from_ledger": {"ms": ms, "tag": tag, "ts": ts},
+        "formula": "mmas*8192 / %s sec / 1e12" % round(sec, 9),
+        "note": "无线性参考点，直接从 FLOP 数与实测耗时算",
+    }
+    try:
+        roof_p.write_text(_j.dumps(roof, ensure_ascii=False, indent=1), encoding="utf-8")
+    except OSError:
+        return {"status": "write-failed"}
+    return {"status": "synced", "new_tf": roof["achieved_tf"],
+            "old_tf": None, "ledger_ms": ms, "tag": tag}
+
+
 def sync_achieved_from_ledger(card) -> dict:
     """把账本最快成绩同步进 roofline.achieved_tf（修「判据永远 short」）。
 
@@ -840,7 +878,7 @@ def sync_achieved_from_ledger(card) -> dict:
         ref = {"tf": roof.get("achieved_tf"), "layer_us": base.get("layer_us")}
         if not (isinstance(ref["tf"], (int, float)) and ref["tf"] > 0
                 and isinstance(ref["layer_us"], (int, float)) and ref["layer_us"] > 0):
-            return {"status": "no-ref"}
+            return _sync_achieved_from_counts(roof, roof_p, new_us, ms, tag, ts)
         roof["achieved_ref"] = ref
     ref_us = ref["layer_us"]
     ref_tf = ref["tf"]
