@@ -214,6 +214,10 @@ def analyze(src: str) -> dict:
         add("I-no-code", "有实测记录但本轮**没有改任何代码**（只重测）")
     if out["writes"] == 0 and recs == 0:
         add("J-idle", "无代码改动且无账本记录（空转）")
+    rejected = out["error_hits"].get("拒绝跑", 0)
+    if rejected >= 3 and recs == 0:
+        add("K-gate-friction", "被门拒绝 %d 次且无记录：候选纪律字段/语言门反复不通过"
+            "（change_scope 单改动、cost_account、language=hip 等）" % rejected)
     return out
 
 
