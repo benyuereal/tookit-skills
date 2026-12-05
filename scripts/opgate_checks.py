@@ -464,8 +464,10 @@ class Checks:
 
     def check_budget(self, card_list):
         probs = []
-        # 2026-12-05：auto-iteration 已搬出 skills/ 直属 ops（不是算子卡）
-        loop = self.skills.parent / "auto-iteration" / "loop.py"
+        # auto-iteration 在 `Plugins/ops/skills/auto-iteration/`（搬过两次，
+        # 这条注释原本写反了）。`self.skills` 已是 `Plugins/ops/skills`，
+        # 所以直接拼子目录，不能再 `.parent`。
+        loop = self.skills / "auto-iteration" / "loop.py"
         for card in card_list:
             if not (card / "candidates.yaml").exists():
                 continue
