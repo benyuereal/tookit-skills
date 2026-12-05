@@ -79,238 +79,76 @@ agent 先读约 60 行再动手，而不是通读 1400 行（wave3 实测 67% �
 from __future__ import annotations
 
 import ast
-import hashlib
+import importlib.util as _ilu
 import json
-import os
 import re
+import sys as _sys
 import tempfile
-import time
-from datetime import datetime
 from pathlib import Path
+
+_PKG_DIR = Path(__file__).resolve().parent / "persist"
+
 
 __all__ = ["PersistError", "persist_attempt", "verify_readback", "record_key"]
 
-# ── 相对路径常量（相对仓库根 / 相对卡根；不写成绝对路径，便于测试与迁移）
-SKILLS_REL = Path("Plugins") / "ops" / "skills"
-LOOP_REL = Path("runs") / "loop"
-RECEIPTS_REL = Path("runs") / "receipts"
-ADVANCE_REL = Path("runs") / "advance"
-PERSIST_REL = Path("runs") / "persist"
-KNOWLEDGE_REL = Path("knowledge")
-BASELINES_REL = Path("baselines")
-VARIANTS_REL = Path("variants")
-COMMON_NAME = "_common.py"
 
-#: 变体注册文件里 `source` 字段的固定值（一眼看出是 persist 写的，不是人手写的）
-CHAMPION_SOURCE = "persisted-by-persist"
-
-#: 读回证据 json 的 schema 版本
-EVIDENCE_SCHEMA = 1
-
-#: 账本去重键里 cand_ms 的兜底格式（浮点转字符串要稳定，别用 repr）
-_KEY_SEP = "|"
-
-
-class PersistError(RuntimeError):
-    """写回失败（显式失败；调用方据此把本轮交付判 invalid）。"""
-
-
-# ════════════════════════════════════════════════════════ 基础工具
-
-
-def _repo_root() -> Path:
-    """仓库根：向上找到 `.git` 为止（与 loop.py / toolbox.py 同一策略）。"""
-    here = Path(__file__).resolve()
-    return next((p for p in here.parents if (p / ".git").exists()),
-                here.parents[3])
-
-
-def _now() -> str:
-    return time.strftime("%Y-%m-%dT%H:%M:%S")
-
-
-def _sha256(data: bytes) -> str:
-    return hashlib.sha256(data).hexdigest()
-
-
-def _safe_name(name: str) -> str:
-    """把 attempt 目录名变成可做文件名的安全串（读回证据用）。"""
-    s = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(name or "")).strip("._")
-    return s or "attempt"
-
-
-def _ensure_regular(path: Path, what: str) -> None:
-    """源文件必须是普通文件；拒绝符号链接（防读出沙箱外的运行态）。"""
-    if path.is_symlink():
-        raise PersistError("%s 是符号链接，拒绝从链接读回：%s" % (what, path))
-
-
-def _read_text(path: Path, what: str) -> str:
-    _ensure_regular(path, what)
+def _load_package():
+    """按路径加载 `engine/persist/` 包（口径同 loop._engine：先挂 sys.modules 再 exec）。"""
+    key = "_ops_engine_persist"
+    if key in _sys.modules:
+        return _sys.modules[key]
+    spec = _ilu.spec_from_file_location(
+        key, str(_PKG_DIR / "__init__.py"),
+        submodule_search_locations=[str(_PKG_DIR)])
+    mod = _ilu.module_from_spec(spec)
+    _sys.modules[key] = mod
     try:
-        return path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as e:
-        raise PersistError("%s 读不出来（%s）：%s" % (what, path, e))
-
-
-def _read_bytes(path: Path, what: str) -> bytes:
-    _ensure_regular(path, what)
-    try:
-        return path.read_bytes()
-    except OSError as e:
-        raise PersistError("%s 读不出来（%s）：%s" % (what, path, e))
-
-
-def _loads_json(data, what: str):
-    try:
-        return json.loads(data)
-    except (TypeError, ValueError) as e:
-        raise PersistError("%s 不是合法 JSON：%s" % (what, e))
-
-
-def _load_json(path: Path, what: str):
-    return _loads_json(_read_text(path, what), "%s（%s）" % (what, path))
-
-
-def _write_bytes(path: Path, data: bytes) -> None:
-    """原子写：同目录临时文件 + fsync + os.replace。
-
-    写失败（只读目录 / 路径被普通文件占住 / 无权限）会抛 OSError，
-    由 `persist_attempt` 显式转成 `errors`，**绝不吞掉**。
-    """
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp = tempfile.mkstemp(prefix=".persist-", dir=str(path.parent))
-    tmp_path = Path(tmp)
-    try:
-        with os.fdopen(fd, "wb") as f:
-            f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
-        os.replace(tmp_path, path)
+        spec.loader.exec_module(mod)
     except BaseException:
-        try:
-            tmp_path.unlink()
-        except OSError:
-            pass
+        _sys.modules.pop(key, None)
         raise
+    return mod
 
 
-def _parse_ts(value) -> datetime:
-    s = str(value).strip()
-    if s.endswith("Z"):
-        s = s[:-1] + "+00:00"
-    return datetime.fromisoformat(s)
+_impl = _load_package()
 
+# 兼容：把已搬走的符号平铺回本命名空间（未搬走的仍在本文件定义）
+for _k, _v in vars(_impl).items():
+    if not _k.startswith("__"):
+        globals().setdefault(_k, _v)
+del _k, _v
 
-def _ts_is_newer(new, old):
-    """`new` 是否**严格晚于** `old`；任一缺失返回 None（无法比较）。"""
-    if new is None or old is None:
-        return None
-    if str(new) == str(old):
-        return False
-    try:
-        return _parse_ts(new) > _parse_ts(old)
-    except (TypeError, ValueError):
-        return str(new) > str(old)
+# ─────────────────── 沉淀回写（2026-12-05）：闭环的最后一段
+#
+# ## 断点
+#
+# `_step_knowledge` 只回写 `knowledge/best_known.json` **一个文件**（见本文件
+# 顶部回写表第 3 行）。而 agent 的机制沉淀落在别处：
+#   · `kernels/COMPILE-FAQ.md` —— ISA 语义 / 编译坑（attempt-52 的
+#     「mmac 算的是 C = A @ Bᵀ、B 不需转置」本该写这里）
+#   · `knowledge/` 下其它 md —— 资源约束、已证伪假设
+# 这些**不在白名单里**，persist 结束就随 attempt 目录一起沉没。
+# 实测 attempt-52：`written.knowledge = false`，副本与主仓库的 COMPILE-FAQ
+# md5 相同（都没被更新过），brief 的 md5 不同（brief 由 _step_brief 重新生成）。
+#
+# ## 铁律：只回写「本轮新增/改动」的文档，不许整目录覆盖
+#
+# 覆盖式回写会把手工维护的内容冲掉（brief 就是引擎生成 + 人工段落混排的）。
+# 判据三条：
+#   ① 只认文档类后缀（.md/.txt）—— .hip/.cpp/.so 是交付物，不回写
+#   ② 只回写 attempt 里**比仓库新**的文件（mtime 比较）
+#   ③ 同名但内容不同且 attempt 更旧 ⇒ 跳过并记 skipped，不覆盖
+#
+# ## 为什么不用「整目录 diff 合并」
+#
+# 文档是人工可读文本，机器合并会破坏结构。宁可少回写，不可回写坏。
+#: 沉淀回写的目录（相对卡根）。
+SEDIMENT_DIRS = ("knowledge", "kernels")
+#: 只认这些后缀 —— 实现源码与编译产物不是沉淀。
+SEDIMENT_SUFFIXES = (".md", ".txt")
 
-
-def _is_newer(src_ts, tgt_ts, src_mtime: float, tgt_mtime: float) -> bool:
-    """attempt 侧是否严格新于仓库侧。
-
-    优先比较显式时间戳；只要有一侧没有时间戳就退回 mtime
-    （staged 副本会保留仓库文件 mtime，所以「没改过」不会被误判成更新）。
-    """
-    if src_ts is not None and tgt_ts is not None:
-        cmp = _ts_is_newer(src_ts, tgt_ts)
-        if cmp is not None:
-            return bool(cmp)
-    return float(src_mtime) > float(tgt_mtime)
-
-
-# ════════════════════════════════════════════════════════ 账本去重键
-
-
-def _record_impl_sha(rec: dict):
-    """记录里的 `code.impl_sha256`（没有就是 None）。"""
-    code = rec.get("code")
-    if isinstance(code, dict):
-        v = code.get("impl_sha256")
-        if v:
-            return str(v)
-    return None
-
-
-def record_key(rec: dict) -> str:
-    """账本记录去重键：`ts + tag + impl_sha256`；没有 impl_sha256 用
-    `ts + tag + cand_ms` 兜底。
-
-    为什么要兜底而不是一律拼接：存量账本（2026-12 之前）没有 `code` 字段，
-    若强行取 `None` 会让同一 tag 同一秒的多条记录（不同 shape / 重测）互相
-    顶掉、丢数据。兜底键至少能区分测量值不同的记录。
-    """
-    if not isinstance(rec, dict):
-        raise PersistError("账本记录不是 JSON 对象：%r" % (rec,))
-    ts = rec.get("ts")
-    tag = rec.get("tag")
-    sha = _record_impl_sha(rec)
-    if sha:
-        return _KEY_SEP.join((str(ts), str(tag), sha))
-    return _KEY_SEP.join((str(ts), str(tag), "cand=%r" % (rec.get("cand_ms"),)))
-
-
-# ════════════════════════════════════════════════════════ 源定位
-
-
-def _find_skill_dir(attempt_root: Path) -> Path:
-    sub = attempt_root / "skill"
-    if sub.is_dir():
-        return sub
-    # 兼容直接把 staged skill 根当 attempt 传入
-    if (attempt_root / SKILLS_REL).is_dir():
-        return attempt_root
-    raise PersistError("attempt 里找不到 staged skill（既无 skill/ 也无 %s）：%s"
-                       % (SKILLS_REL, attempt_root))
-
-
-def _card_dir_matches(name: str, card_name: str) -> bool:
-    """`.artifacts/<arm>/<op>_<run>` 的目录名匹配：`<卡>` 或 `<卡>_<cwd名>`。"""
-    return name == card_name or name.startswith(card_name + "_")
-
-
-def _artifact_card_dirs(skill: Path, card_name: str):
-    """attempt 内所有属于这张卡的运行态目录（**按 cwd 名分开的各批都收**）。
-
-    目录形态：`<skill>/.artifacts/<arm>/<卡>_<cwd名>/`。不同 cwd 名的账本
-    是不同批实验（OPS_RUN_ID = cwd 目录名），全部要回写、不能只取第一个。
-    """
-    root = skill / ".artifacts"
-    out = []
-    if not root.is_dir():
-        return out
-    try:
-        entries = sorted(root.iterdir())
-    except OSError as e:
-        raise PersistError(".artifacts 列不出来（%s）：%s" % (root, e))
-    for entry in entries:
-        if not entry.is_dir():
-            continue
-        # 一级就是 <卡>_<run> 的旧布局（没有 arm 层）
-        if _card_dir_matches(entry.name, card_name):
-            out.append(entry)
-            continue
-        try:
-            children = sorted(entry.iterdir())
-        except OSError as e:
-            raise PersistError(".artifacts 子目录列不出来（%s）：%s" % (entry, e))
-        for child in children:
-            if child.is_dir() and _card_dir_matches(child.name, card_name):
-                out.append(child)
-    return out
-
-
-# ════════════════════════════════════════════════════════ 五类写回
-
-
+_FASTSTART_BEGIN = "<!-- auto:begin faststart -->"
+_FASTSTART_END = "<!-- auto:end faststart -->"
 def _step_ledger(ctx: dict) -> dict:
     """账本：`.artifacts/*/<卡>_*/runs/loop/*.jsonl` + 卡内镜像 → 仓库卡，合并去重。"""
     tgt_dir = ctx["card_dir"] / LOOP_REL
@@ -419,7 +257,6 @@ def _step_ledger(ctx: dict) -> dict:
     return {"status": status, "added": added_total, "added_keys": added_keys,
             "files": files_report, "records_after": records_after}
 
-
 def _step_receipts(ctx: dict) -> dict:
     """receipts：按文件名复制，同名同内容即跳过；同名不同内容显式失败。"""
     src_dir = ctx["attempt_card"] / RECEIPTS_REL
@@ -468,37 +305,6 @@ def _step_receipts(ctx: dict) -> dict:
         status = "no-op"
     return {"status": status, "added": added, "skipped": skipped_names,
             "total": len(existing | set(added))}
-
-
-# ─────────────────── 沉淀回写（2026-12-05）：闭环的最后一段
-#
-# ## 断点
-#
-# `_step_knowledge` 只回写 `knowledge/best_known.json` **一个文件**（见本文件
-# 顶部回写表第 3 行）。而 agent 的机制沉淀落在别处：
-#   · `kernels/COMPILE-FAQ.md` —— ISA 语义 / 编译坑（attempt-52 的
-#     「mmac 算的是 C = A @ Bᵀ、B 不需转置」本该写这里）
-#   · `knowledge/` 下其它 md —— 资源约束、已证伪假设
-# 这些**不在白名单里**，persist 结束就随 attempt 目录一起沉没。
-# 实测 attempt-52：`written.knowledge = false`，副本与主仓库的 COMPILE-FAQ
-# md5 相同（都没被更新过），brief 的 md5 不同（brief 由 _step_brief 重新生成）。
-#
-# ## 铁律：只回写「本轮新增/改动」的文档，不许整目录覆盖
-#
-# 覆盖式回写会把手工维护的内容冲掉（brief 就是引擎生成 + 人工段落混排的）。
-# 判据三条：
-#   ① 只认文档类后缀（.md/.txt）—— .hip/.cpp/.so 是交付物，不回写
-#   ② 只回写 attempt 里**比仓库新**的文件（mtime 比较）
-#   ③ 同名但内容不同且 attempt 更旧 ⇒ 跳过并记 skipped，不覆盖
-#
-# ## 为什么不用「整目录 diff 合并」
-#
-# 文档是人工可读文本，机器合并会破坏结构。宁可少回写，不可回写坏。
-#: 沉淀回写的目录（相对卡根）。
-SEDIMENT_DIRS = ("knowledge", "kernels")
-#: 只认这些后缀 —— 实现源码与编译产物不是沉淀。
-SEDIMENT_SUFFIXES = (".md", ".txt")
-
 
 def _step_sediment(ctx: dict) -> dict:
     """把 attempt 里新增/更新的机制沉淀文档回写仓库卡。
@@ -562,7 +368,6 @@ def _step_sediment(ctx: dict) -> dict:
             "wrote": wrote, "skipped": skipped,
             "count": len(wrote)}
 
-
 def _step_knowledge(ctx: dict) -> dict:
     """knowledge：**只在 attempt 的 `updated` 严格更新时**才覆盖仓库那份。"""
     src = ctx["attempt_card"] / KNOWLEDGE_REL / "best_known.json"
@@ -617,7 +422,6 @@ def _step_knowledge(ctx: dict) -> dict:
     return {"status": "would-write" if ctx["dry_run"] else "written",
             "wrote": True, "updated": src_updated}
 
-
 def _base_history_entry(ctx: dict, base_doc: dict, src_bytes: bytes) -> dict:
     ts = base_doc.get("ts")
     return {
@@ -634,28 +438,11 @@ def _base_history_entry(ctx: dict, base_doc: dict, src_bytes: bytes) -> dict:
         "source": "persist.py（attempt → 仓库卡写回）",
     }
 
-
 def _history_key(entry: dict) -> str:
     """历史去重键：`ts + base + ms`（同一次晋升只留一行；缺 ts 时取空串）。"""
     return _KEY_SEP.join((str(entry.get("ts") or ""),
                           str(entry.get("base") or ""),
                           "ms=%r" % (entry.get("ms"),)))
-
-
-# ════════════════════════════════════════════════════════ 冠军变体源码持久化（B4）
-
-
-def _tag_suffix(tag: str) -> str:
-    """变体 tag → 合法标识符后缀：`impl-b` → `impl_b`（`_load_<suffix>` 用）。"""
-    s = re.sub(r"[^0-9A-Za-z_]+", "_", str(tag or "")).strip("_")
-    return s or "variant"
-
-
-def _tag_file(tag: str) -> str:
-    """变体 tag → 安全文件名主干（防 `../` 路径穿越；`impl-b` 原样保留）。"""
-    s = re.sub(r"[^0-9A-Za-z_.-]+", "_", str(tag or "")).strip("._")
-    return s or "variant"
-
 
 def _impl_scan_dirs(ctx: dict) -> list:
     """可能放实现源码的目录（**只列目录本身，不递归** —— 防泄漏底线）。"""
@@ -674,7 +461,6 @@ def _impl_scan_dirs(ctx: dict) -> list:
         seen.add(key)
         out.append(d)
     return out
-
 
 def _ledger_impl_sha(ctx: dict, tag: str, base_ms=None):
     """账本里冠军 tag **真正被测源码**的 sha256（`five_tuple.impl_sha256` /
@@ -734,7 +520,6 @@ def _ledger_impl_sha(ctx: dict, tag: str, base_ms=None):
     cands.sort(key=lambda x: (x[0], x[1], x[2]), reverse=True)
     return {"sha256": cands[0][3], "ms_hit": bool(cands[0][0])}
 
-
 def _resolve_impl_rel(ctx: dict, rel: str):
     """把 `_common.py` 里声明的相对路径解析成 attempt 内真实 `.py`；找不到 None。"""
     rel = str(rel or "").replace("\\", "/").strip().strip('"').strip("'")
@@ -759,7 +544,6 @@ def _resolve_impl_rel(ctx: dict, rel: str):
         except OSError:
             continue
     return None
-
 
 def _declared_impl_candidates(ctx: dict, tag: str) -> list:
     """从 attempt 卡 `_common.py::_load_<tag>()` 的函数体里解析源码路径。
@@ -797,7 +581,6 @@ def _declared_impl_candidates(ctx: dict, tag: str) -> list:
         return out
     return []
 
-
 def _named_impl_candidates(ctx: dict, tag: str) -> list:
     """按 tag 命名找实现文件：`scripts/<tag>.py` / `baselines/<tag>.py` / `<tag>.py`。"""
     stems = (_tag_file(tag), _tag_suffix(tag))
@@ -811,7 +594,6 @@ def _named_impl_candidates(ctx: dict, tag: str) -> list:
             except OSError:
                 continue
     return out
-
 
 def _sha_scan_candidates(ctx: dict, tag: str, want_sha) -> list:
     """按账本 sha 反查实现文件（只扫明确目录顶层的 impl*/moe*/kernels*/<tag>）。"""
@@ -841,7 +623,6 @@ def _sha_scan_candidates(ctx: dict, tag: str, want_sha) -> list:
                 out.append(q)
     return out
 
-
 def _entry_of_source(path: Path, default: str = "moe_layer") -> str:
     """从源码 AST 取入口函数名：优先 `moe_layer`，否则第一个 ≥4 参数的顶层函数。"""
     try:
@@ -858,7 +639,6 @@ def _entry_of_source(path: Path, default: str = "moe_layer") -> str:
             return n.name
     return default
 
-
 def _src_label(ctx: dict, path: Path) -> str:
     """源码来源的相对标签（证据用；落不进 attempt/skill 时退回绝对路径）。"""
     for root, label in ((ctx["attempt"], "attempt"), (ctx["skill"], "skill")):
@@ -868,7 +648,6 @@ def _src_label(ctx: dict, path: Path) -> str:
         except (OSError, ValueError):
             continue
     return str(path)
-
 
 def _resolve_delivery_shim(ctx: dict, path: Path, tag: str):
     """交付 shim → 真实实现体：`scripts/moe_layer_impl.py` 只是 exec 另一个文件。
@@ -898,7 +677,6 @@ def _resolve_delivery_shim(ctx: dict, path: Path, tag: str):
         except OSError:
             continue
     return None
-
 
 def _find_champion_source(ctx: dict, tag: str, base_ms=None):
     """定位冠军变体在 attempt 里的源码：账本 sha 命中 > loader 声明 > tag 命名。"""
@@ -937,14 +715,12 @@ def _find_champion_source(ctx: dict, tag: str, base_ms=None):
             "how": how,
             "sha_matches_ledger": (sha == want_sha) if want_sha else None}
 
-
 def _validate_python_text(text: str, what: str) -> None:
     """语法校验（不执行）：`_common.py` 改完先过这关，过不了就不写。"""
     try:
         compile(text, "<%s>" % what, "exec")
     except (SyntaxError, ValueError) as e:
         raise PersistError("%s 语法校验失败（拒绝写入）：%s" % (what, e))
-
 
 def _validate_python_file(path: Path) -> None:
     """落盘后再用 `python3 -m py_compile` 验一次。
@@ -969,7 +745,6 @@ def _validate_python_file(path: Path) -> None:
                                % (path, (r.stderr or r.stdout).strip()))
     finally:
         shutil.rmtree(tmpdir, ignore_errors=True)
-
 
 def _common_registration_state(text: str, tag: str):
     """`_common.py` 里变体注册的三件事是否就位。
@@ -1004,7 +779,6 @@ def _common_registration_state(text: str, tag: str):
     return {"variants": has_variant, "loader": has_loader, "branch": has_branch,
             "normal": bool(has_variant and has_loader and has_branch)}
 
-
 def _loader_source(fn_name: str, impl_file: str, entry: str, tag: str) -> str:
     """生成 `_load_<tag>()` 追加块（照现有 `_load_impl_a` 的写法）。"""
     mod = "_" + _tag_suffix(tag)
@@ -1027,7 +801,6 @@ def _loader_source(fn_name: str, impl_file: str, entry: str, tag: str) -> str:
         % (fn_name, tag, impl_file, json.dumps(mod), json.dumps(impl_file),
            json.dumps(mod), entry)
     )
-
 
 def _edit_common_text(text: str, tag: str, impl_file: str, entry: str):
     """**只追加**地改 `_common.py`：VARIANTS 条目 + get_runner 分支 + `_load_<tag>`。
@@ -1121,7 +894,6 @@ def _edit_common_text(text: str, tag: str, impl_file: str, entry: str):
                            % fn_name)
     return new_text, changes
 
-
 def _register_champion_in_common(ctx: dict, tag: str, impl_file: str,
                                  entry: str) -> dict:
     """在卡内 `_common.py` 注册冠军变体（幂等、备份、py_compile；只追加）。"""
@@ -1169,7 +941,6 @@ def _register_champion_in_common(ctx: dict, tag: str, impl_file: str,
     _validate_python_file(tgt)               # 落盘后 py_compile 终验
     return {"status": "written", "changes": changes, "path": str(tgt),
             "base_from": base_from, "backup": str(backup) if backup else None}
-
 
 def _champion_pipeline(ctx: dict, tag: str, base_doc: dict,
                        candidate_purpose: str = "calibration") -> dict:
@@ -1259,7 +1030,6 @@ def _champion_pipeline(ctx: dict, tag: str, base_doc: dict,
         "source": _src_label(ctx, src),
     }
 
-
 def _infer_action_class(ctx: dict, tag: str):
     """从变体实现源码推断 `action_class`（persist 自动条目用）。
 
@@ -1285,7 +1055,6 @@ def _infer_action_class(ctx: dict, tag: str):
         if any(k in text for k in keys):
             return cls
     return None
-
 
 def _ensure_candidate_entry(ctx: dict, tag: str, ms=None,
                             purpose: str = "calibration") -> dict:
@@ -1435,7 +1204,6 @@ def _ensure_candidate_entry(ctx: dict, tag: str, ms=None,
     return {"status": "written", "path": str(yaml_path), "written": True,
             "id": str(tag), "backup": str(backup)}
 
-
 def _persist_champion_variant(ctx: dict, base_doc: dict) -> dict:
     """B4：晋升成功时把冠军变体**源码**持久化进卡（幂等；找不到源码只 skipped）。
 
@@ -1455,7 +1223,6 @@ def _persist_champion_variant(ctx: dict, base_doc: dict) -> dict:
                               "reason": "冠军变体持久化失败：%s" % e})
         return {"status": "error", "tag": tag, "reason": str(e)}
 
-
 def _load_brief_script(repo: Path):
     """按路径加载 `scripts/brief.py`（不 import 包：scripts/ 不是包）。
 
@@ -1474,7 +1241,6 @@ def _load_brief_script(repo: Path):
         return mod
     except Exception:                            # noqa: BLE001
         return None
-
 
 def _set_refutes_text(text: str, direction: str, target_n: int,
                       sealed: bool) -> tuple:
@@ -1527,7 +1293,6 @@ def _set_refutes_text(text: str, direction: str, target_n: int,
                 break
     lines[start:end] = block
     return "".join(lines), True
-
 
 def _step_direction_counts(ctx: dict) -> dict:
     """把 attempt 卡的 `direction.refutes/status` 合并回**仓库卡**（只增不减）。
@@ -1587,11 +1352,6 @@ def _step_direction_counts(ctx: dict) -> dict:
         return {"status": "no-op", "merged": {}}
     return {"status": str("would-write" if ctx.get("dry_run") else "written"),
             "merged": merged}
-
-
-_FASTSTART_BEGIN = "<!-- auto:begin faststart -->"
-_FASTSTART_END = "<!-- auto:end faststart -->"
-
 
 def _render_faststart(ctx: dict) -> str:
     """从 `nextstep.plan_next` 生成「本轮第一件事」块（失败返回空串，不阻塞）。
@@ -1715,7 +1475,6 @@ def _render_faststart(ctx: dict) -> str:
               "④ 自己写 /tmp 脚本代替引擎工具；⑤ 用 `2>/dev/null` 吞错误。"]
     return "\n".join(lines).rstrip() + "\n"
 
-
 def _inject_faststart(text: str, block: str) -> str:
     """把 faststart 块插到简报最顶部（标题之后）；已有则替换。"""
     if not block:
@@ -1731,7 +1490,6 @@ def _inject_faststart(text: str, block: str) -> str:
             return "".join(lines[:k + 1]) + "\n" + wrapped + "".join(lines[k + 1:])
     return wrapped + text
 
-
 def _apply_faststart(ctx: dict, target: Path) -> bool:
     """把「本轮第一件事」块写进简报（**独立于 update_card**：brief 的 80 行
     上限会拒绝重渲染，但顶部行动块必须能更新）。返回是否真的改了文件。"""
@@ -1745,7 +1503,6 @@ def _apply_faststart(ctx: dict, target: Path) -> bool:
     except Exception as e:                               # noqa: BLE001
         ctx["warnings"].append("brief faststart 注入失败：%s" % e)
     return False
-
 
 def _step_roofline(ctx: dict) -> dict:
     """把账本最快成绩同步进 roofline.achieved_tf（修「判据永远 short」）。
@@ -1764,7 +1521,6 @@ def _step_roofline(ctx: dict) -> dict:
     except Exception as e:                               # noqa: BLE001
         ctx["warnings"].append("roofline 同步失败（不影响写回）：%s" % e)
         return {"status": "error", "reason": str(e)}
-
 
 def _step_brief(ctx: dict) -> dict:
     """brief：用**卡里已有的数据**重新派生 `knowledge/brief.md` 的 auto 区。
@@ -1816,7 +1572,6 @@ def _step_brief(ctx: dict) -> dict:
                                "reason": "auto 区已是最新（逐字节相同）"})
     return {"status": "written" if wrote else "no-op", "wrote": wrote,
             "lines": res.get("lines")}
-
 
 def _step_base(ctx: dict) -> dict:
     """base：晋升基线 → `<卡>/baselines/base.json` + 追加 `baseline_history.jsonl`。
@@ -1922,7 +1677,6 @@ def _step_base(ctx: dict) -> dict:
             "history_total": len(hist_entries) + appended,
             "champion": champion}
 
-
 def _attempt_ledger_records(ctx: dict) -> list:
     """读 attempt 的账本记录（`.artifacts/*/<卡>_*/runs/loop` + 卡内镜像），去重。"""
     out, seen = [], set()
@@ -1960,7 +1714,6 @@ def _attempt_ledger_records(ctx: dict) -> list:
             out.append(rec)
     return out
 
-
 def _card_has_variant(ctx: dict, tag: str) -> bool:
     """仓库卡 `_common.py` 里是否已经注册了这个变体（幂等快判，读文本不执行）。"""
     p = ctx["card_dir"] / COMMON_NAME
@@ -1968,7 +1721,6 @@ def _card_has_variant(ctx: dict, tag: str) -> bool:
         return p.is_file() and ('"%s"' % tag) in p.read_text(encoding="utf-8")
     except OSError:
         return False
-
 
 def _repo_variant_sha(ctx: dict, tag: str):
     """仓库卡 `variants/<tag>.json` 里记录的 sha256（没有返回 None）。"""
@@ -1979,12 +1731,10 @@ def _repo_variant_sha(ctx: dict, tag: str):
     except (OSError, ValueError):
         return None
 
-
 def _attempt_impl_sha(ctx: dict, tag: str, ms=None):
     """attempt 里该变体**被测量源码**的 sha256（找不到返回 None）。"""
     found = _find_champion_source(ctx, tag, ms)
     return (found or {}).get("sha256")
-
 
 def _step_accepted_variants(ctx: dict) -> dict:
     """把**非冠军但已被判 ACCEPTED** 的实现也持久化（源码 + 注册 + 候选条目）。
@@ -2086,14 +1836,12 @@ def _step_accepted_variants(ctx: dict) -> dict:
                 for v in done.values())
     return {"status": "written" if wrote else "no-op", "variants": done}
 
-
 def _rec_shape_name(rec: dict) -> str:
     """记录的形状名（`shape._name` / `shape` 字符串；没有返回空）。"""
     sh = (rec or {}).get("shape")
     if isinstance(sh, dict):
         return str(sh.get("_name") or sh.get("name") or "")
     return str(sh or "")
-
 
 def _current_base_tag(ctx: dict) -> str:
     """仓库当前冠军基线 tag（`baselines/base.json::base`；没有返回空）。"""
@@ -2102,7 +1850,6 @@ def _current_base_tag(ctx: dict) -> str:
         return str((json.loads(p.read_text(encoding="utf-8")) or {}).get("base") or "")
     except (OSError, ValueError):
         return ""
-
 
 def _record_certifiable(rec: dict) -> tuple:
     """记录级审计（与 `loop.claim_gate` 同判据，单一概念两处实现需同步）。
@@ -2138,7 +1885,6 @@ def _record_certifiable(rec: dict) -> tuple:
                                                    "vendor_library"):
         return False, "evidence_unverified"
     return True, ""
-
 
 def _step_promote_accepted(ctx: dict) -> dict:
     """把本轮**记录级审计通过、且比仓库基线更快**的 ACCEPTED 实现晋升为仓库基线。
@@ -2222,7 +1968,6 @@ def _step_promote_accepted(ctx: dict) -> dict:
                      "sha256": impl.get("sha256"),
                      "sha_matches_ledger": impl.get("sha_matches_ledger")}}
 
-
 def _yaml_list_item_lines(item: dict, indent: str) -> str:
     """把一个 dict 序列化成 YAML 列表项（块式，键顺序保持 dict 顺序）。"""
     import yaml as _yaml
@@ -2234,7 +1979,6 @@ def _yaml_list_item_lines(item: dict, indent: str) -> str:
             continue
         out.append(indent + ln)
     return "\n".join(out) + "\n"
-
 
 def _append_to_section(text: str, section: str, items: list) -> tuple:
     """在 `section:` 段首插入 YAML 列表项（文本级，保留注释与其它段）。
@@ -2268,7 +2012,6 @@ def _append_to_section(text: str, section: str, items: list) -> tuple:
         block += _yaml_list_item_lines(it, indent)
     lines.insert(idx + 1, block)
     return "".join(lines), len(items)
-
 
 def _step_candidates_merge(ctx: dict) -> dict:
     """把 attempt 卡**新增的候选 / 方向 / 证伪条目**合并回仓库卡（只追加）。
@@ -2334,7 +2077,6 @@ def _step_candidates_merge(ctx: dict) -> dict:
     return {"status": str("would-write" if ctx.get("dry_run") else "written"),
             "added": added}
 
-
 def _step_overlay(ctx: dict) -> dict:
     """overlay：整体替换，**保留 `updated_at` 最晚的那份**（内容按原字节保真）。"""
     src = ctx["attempt_card"] / ADVANCE_REL / "overlay.yaml"
@@ -2390,7 +2132,6 @@ def _step_overlay(ctx: dict) -> dict:
     return {"status": "would-write" if ctx["dry_run"] else "written", "wrote": True,
             "sha256": _sha256(src_bytes), "updated_at": src_updated}
 
-
 def _overlay_updated_at(path: Path, *, required: bool = True):
     if not path.is_file():
         return None
@@ -2404,10 +2145,6 @@ def _overlay_updated_at(path: Path, *, required: bool = True):
         if required:
             raise PersistError("overlay 读不出来（%s）：%s" % (path, e))
         return None
-
-
-# ════════════════════════════════════════════════════════ 读回验证
-
 
 def _ts_at_least(actual, expected) -> bool:
     """`actual` 是否**不早于** `expected`（ISO 字符串比较；解析失败按严格相等）。
@@ -2431,7 +2168,6 @@ def _ts_at_least(actual, expected) -> bool:
         return da >= db
     except (ValueError, TypeError):
         return a == b
-
 
 def verify_readback(card_dir, *, expected) -> dict:
     """读回验证：**直接从仓库卡**读回账本 / receipts / knowledge / base / overlay。
@@ -2641,10 +2377,6 @@ def verify_readback(card_dir, *, expected) -> dict:
     return {"ok": not errors and not missing, "read": read,
             "missing": missing, "errors": errors}
 
-
-# ════════════════════════════════════════════════════════ 期望构造 / 汇总
-
-
 def _expected_from_detail(detail: dict) -> dict:
     """从各步结果算出「新 attempt 应该能读到」的期望（给 verify_readback 用）。"""
     exp = {}
@@ -2684,7 +2416,6 @@ def _expected_from_detail(detail: dict) -> dict:
             exp["champion"]["registered"] = True
     return exp
 
-
 def _summarize_written(detail: dict) -> dict:
     base = detail.get("base") or {}
     return {
@@ -2695,7 +2426,6 @@ def _summarize_written(detail: dict) -> dict:
         "history": int(base.get("history_added") or 0),
         "overlay": bool((detail.get("overlay") or {}).get("wrote")),
     }
-
 
 def _run_step(report: dict, name: str, fn, ctx: dict) -> None:
     """跑一步：失败**显式**记入 errors（继续跑其它步，尽量把能写的写掉）。"""
@@ -2711,10 +2441,6 @@ def _run_step(report: dict, name: str, fn, ctx: dict) -> None:
         report["errors"].append(
             {"what": name, "reason": "未预期异常 %s: %s" % (type(e).__name__, e)})
         report["detail"][name] = {"status": "error"}
-
-
-# ════════════════════════════════════════════════════════ 主入口
-
 
 def persist_attempt(attempt_dir, card_name, *, dry_run=False, repo_root=None) -> dict:
     """把一次 attempt 内的一轮产物写回仓库级卡目录。返回报告 dict。
