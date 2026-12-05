@@ -342,6 +342,12 @@ def _ceiling_action_problems(declared, tags, allowed) -> tuple:
                 str(cand.get("direction") or "") == "swap-library"
                 or str(cand.get("library") or "").strip()):
             continue                     # P0 换库：不按动作类约束
+        # ★ 2026-12-05：**消融件不按动作类约束**。它不优化任何东西，
+        # 是给已有冠军做对照的（「删掉某个改动」）—— 用「这个动作类对
+        # 当前瓶颈无效」去拦它没有意义（实测 op-flash-mla 的 hip-glm-as-ablation
+        # 被 reduce-flops 不在 memory 允许集合拒掉）。
+        if str(cand.get("purpose") or "") == "ablation":
+            continue
         cls = cand.get("action_class")
         if cls is None:
             if str(cand.get("purpose") or "") != "calibration":

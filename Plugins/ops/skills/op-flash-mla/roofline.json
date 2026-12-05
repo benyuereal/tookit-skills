@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "card": "op-flash-mla",
+  "shape": "decode-glm53",
+  "generated_at": "2026-12-05T10:30:00+08:00",
+  "generated_by": "op-roofline/derive.py + sparse_mla",
+  "result": {
+    "blocks": 64,
+    "ctas": 64,
+    "mmas": 1048576.0,
+    "kv_mb": 128.0,
+    "bound": "memory",
+    "mem_us": 71.77418609625668,
+    "mma_us": 36.18274672187716,
+    "split": 1,
+    "combine_us": 0.0,
+    "combine_mb": 0.0,
+    "per_block": {
+      "mem_us": 1.1214716577540107,
+      "mma_us": 0.5653554175293306,
+      "slots_per_cu": 64.0
+    },
+    "cta_per_cu": 2,
+    "rounds": 1,
+    "lds_kb": 28.0,
+    "lds_ratio": 0.4375,
+    "lds_ok": true,
+    "waves_per_cu": 4.0,
+    "serial_chain": 64,
+    "h_per_block": 32
+  },
+  "context": {
+    "launch_ctas": 64,
+    "resident_cta_per_cu": 2,
+    "waves": 4.0
+  },
+  "bound": "memory",
+  "binding": "memory",
+  "ceiling": {
+    "kind": "floor_us",
+    "us": 71.77418609625668,
+    "basis": "derive 重叠地板 = max(内存地板, 算力地板)"
+  },
+  "cu_count": 64,
+  "launch_ctas": 64,
+  "resident_ctas_per_cu": 2,
+  "waves": 4.0,
+  "cost_bound": "memory",
+  "ceiling_basis": "derive 重叠地板 = max(内存地板, 算力地板)",
+  "peak_bw_gbs": 1783.3709716796875,
+  "bandwidth_gbs": 1870.0,
+  "bytes_denominator_mb": 128.0
+}

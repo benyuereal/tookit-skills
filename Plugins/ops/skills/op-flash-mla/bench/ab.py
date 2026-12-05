@@ -171,7 +171,12 @@ def main(argv=None):
         # `_name` 是**档位名**（shapes.yaml 的键），账本蒸馏/knowledge 门
         # 按它归档；缺了它记录会被判「不属于任何形状」（实测：flash-mla 的
         # 记录 shape='' ⇒ distill 永远认不出，best_known 恒空 ⇒ promote 不可达）。
-        "shape": {"_name": a.shape, "shape": a.shape,
+        # `_name` 要**带上区分参数**：同一个档位名（decode-glm53）在不同 S 下
+        # 耗时差 3 倍（S=32 0.23ms vs S=128 0.71ms）。只写档位名会让归因
+        # 把两个形状的数放在一起比（实测：ablate 拿 S=128 的消融件去比
+        # S=32 的冠军，得出 3 倍的假归因）。
+        "shape": {"_name": "%s@s%d" % (a.shape, a.s), "shape": a.shape,
+                  "s": a.s,
                   "s": a.s, "heads": a.heads, "d": d_qk, "topk": a.topk,
                   "nvalid": a.nvalid, "seed": a.seed},
         "runs": [],

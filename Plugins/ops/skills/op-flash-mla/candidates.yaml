@@ -1,35 +1,37 @@
 methods:
-  - id: "memory.coalesced_access"
-    desc: "合并各段的首尾访存"
-    status: "todo"
-  - id: "latency.waitcnt_pipeline"
-    desc: "段间流水与等待调度，压 launch 间空隙"
-    status: "todo"
-
+- id: skip-cross-lane-allreduce
+  desc: running max 每 32 块刷新一次，跳过 31/32 次跨 lane AllReduce<MaxOp>
+  status: adopted
+- id: memory.coalesced_access
+  desc: 合并各段的首尾访存
+  status: todo
+- id: latency.waitcnt_pipeline
+  desc: 段间流水与等待调度，压 launch 间空隙
+  status: todo
 defaults:
   base: hip-glm
   bench_args:
-  - '--base'
-  - 'hip-glm'
-  - '--shape'
-  - 'decode-glm53'
-  - '--s'
+  - --base
+  - hip-glm
+  - --shape
+  - decode-glm53
+  - --s
   - '128'
-  - '--topk'
+  - --topk
   - '2048'
-  - '--nvalid'
+  - --nvalid
   - '2000'
-  - '--heads'
+  - --heads
   - '64'
-  - '--skv'
+  - --skv
   - '32768'
-  - '--rounds'
+  - --rounds
   - '3'
-  - '--measure-mode'
-  - 'event_isolated'
+  - --measure-mode
+  - event_isolated
   acc_args:
-  - '--shape'
-  - 'decode-glm53'
+  - --shape
+  - decode-glm53
   acc_qscale:
   - 1
   s: 128
@@ -42,10 +44,13 @@ defaults:
   - 327680
 bottleneck:
   bound: mixed
-  derive_evidence: |
-    refuted:cross_head_kv_reuse_g64 的实测：S=128/320k 时 DRAM 348 MB ÷ 1724 GB/s
+  derive_evidence: 'refuted:cross_head_kv_reuse_g64 的实测：S=128/320k 时 DRAM 348 MB ÷ 1724 GB/s
+
     = 202 µs，只占实耗 693 µs 的 29%（MBU 26.9%，无单元打满）；两个地板都没顶到，
+
     挡路的是依赖链/占用率（2 CTA/CU，1 CTA/CU 实测慢 67~69%）。
+
+    '
 directions:
 - id: grid-tail
   statement: grid 是否为 CU 数的整数倍；尾波占比多少（本卡实测 grid 均 %64==0，无尾波 → 已证伪）
@@ -69,30 +74,54 @@ directions:
   refutes: 1
   note: 2026-11-13 新增。LDS 探针实测：1 CTA/CU 比 2 慢 67~69%，本 kernel 对驻留数极度敏感。已判死 1 条路（lds_cut_to_3cta，结构零余量）；剩下的路是 d 跨 CTA 切分（重写级）。
 - id: prefill-fp8-kv-bh64
-  statement: prefill 稀疏 MLA 改 fp8 KV 直读 + B_H=64（一行 KV 被 64 个 head 复用），
-    把算术强度从 32 FLOP/B 抬到 ~128，同时每 token 的 KV 字节从 1152 降到 528
+  statement: prefill 稀疏 MLA 改 fp8 KV 直读 + B_H=64（一行 KV 被 64 个 head 复用）， 把算术强度从 32 FLOP/B 抬到 ~128，同时每 token 的 KV 字节从 1152 降到 528
   status: open
   refutes: 0
 - id: prefill-gather-coalesce
-  statement: 提 prefill 的 top-k gather 有效带宽（实测 306 GB/s = 15.6% 峰值）：
-    按 KV block 分桶、合并连续行、提前预取
+  statement: 提 prefill 的 top-k gather 有效带宽（实测 306 GB/s = 15.6% 峰值）： 按 KV block 分桶、合并连续行、提前预取
   status: open
   refutes: 0
 - id: fp8-kv-direct-read-qbf16
-  statement: KV cache 存 fp8（行内 per-128 scale），attention 直接读 fp8 并在 kernel 内反量化成
-    bf16；Q 保持 bf16、MMA 仍走 bf16。目标是省 HBM 字节（每 token KV 1024→528 B），不是换 MMA 精度
+  statement: KV cache 存 fp8（行内 per-128 scale），attention 直接读 fp8 并在 kernel 内反量化成 bf16；Q 保持 bf16、MMA 仍走 bf16。目标是省 HBM 字节（每 token KV 1024→528 B），不是换 MMA 精度
   status: open
   refutes: 0
-  note: 2026-11-27 / BW1100 / gfx938。decode 已生产验证（NOPE512，TPOT 54.70→50.91 ms，
-    cos 0.999991 / max_abs 3.1e-4）；prefill 待实现（候选 prefill_fp8kv_qbf16）。
-    反例是「Q 也量化成 fp8、走 fp8×fp8 MMA」（/workspace/fp8_mla，2026-11-21），
-    机制与反例见 SKILL.md §八。
+  note: 2026-11-27 / BW1100 / gfx938。decode 已生产验证（NOPE512，TPOT 54.70→50.91 ms， cos 0.999991 / max_abs 3.1e-4）；prefill 待实现（候选 prefill_fp8kv_qbf16）。 反例是「Q 也量化成 fp8、走 fp8×fp8 MMA」（/workspace/fp8_mla，2026-11-21）， 机制与反例见 SKILL.md §八。
 candidates:
+- id: hip-glm-as-ablation
+  variant: hip-glm
+  status: pending
+  priority: 1
+  level: P2
+  direction: shorten-max-chain
+  class: pipeline
+  action_class: reduce-flops
+  purpose: ablation
+  ablates: skip-cross-lane-allreduce
+  means: 消融件：hip-glm 保留每块刷新 running max（含跨 lane AllReduce<MaxOp>），maxn32 跳过 31/32 次
+  hypothesis: 若跳过 AllReduce 真有效，保留它应显著变慢；差值即该项贡献
+  expect: 未实测：消融对照
+  expect_confidence: low
+  expect_basis: 消融件：自身不追求更快，产出 attribution
+  change_scope: 消融件：把 running max 改回每块刷新
+  expected_evidence: runs/loop 里 hip-glm 的 cand_ms 高于 hip-glm-maxn32
+  precise_target_evidence: runs/loop/*.jsonl 里两者 cand_ms 差值（同口径 event_isolated）
+  cost_account:
+    saves: （消融件）不省
+    adds: 每块一次跨 lane AllReduce<MaxOp>
+    fits: 无
+    verdict: unknown
+    basis: 消融对照
+  fusion_check:
+    saves: 不省：消融件，保留每块一次跨 lane AllReduce<MaxOp>
+    adds: 每 KV 块一次 AllReduce + 其 LDS workspace 往返
+    fits: 无新增资源（同一 kernel，只改 max 刷新频率）
+    recompute_vs_store: 不涉及
+    concurrency_real: 不涉及
 - id: mainloop_restage
   refuted_evidence:
-    - "kernel:ledger 二-20 —— num_stages 1 与 0 差异在噪声内，无流水重叠可买"
-    - "source:厂商 perf/sparse_mla/sparse_mla_fwd.py:314 —— 主循环 num_stages 由 get_best_config 固定为 0"
-    - "kernel:ledger 三 prefetch_on_h64_bm32 —— 同一手工预取手法 bm32/H64 上 +21.3%"
+  - kernel:ledger 二-20 —— num_stages 1 与 0 差异在噪声内，无流水重叠可买
+  - source:厂商 perf/sparse_mla/sparse_mla_fwd.py:314 —— 主循环 num_stages 由 get_best_config 固定为 0
+  - kernel:ledger 三 prefetch_on_h64_bm32 —— 同一手工预取手法 bm32/H64 上 +21.3%
   variant: mla-mainloop-restage
   parent: prefetch_1slice
   direction: bypass-tilelang-codegen
@@ -108,8 +137,7 @@ candidates:
   reason: 'prefetch_1slice 的失败点不在「预取」而在「谁来做预取」。 它把预取手工塞进循环，于是预取本身变成依赖；交给编译器则预取与计算 由同一套流水调度。这条候选是**从 stalled 父代再出发**的第一次实践。
 
     '
-  blocked_by: '未测定（2026-11-23）：本机没有 tilelang 源码树。bench/bench.py --mode config 需要 --tilelang-root 指向 perf/sparse_mla/sparse_mla_fwd.py，实测该路径不存在。 所以这条候选只完成了「从 stalled 父代再出发」的排队，**没有完成验证**。 不许把它的存在读成「stalled
-    机制已经产生收益」。
+  blocked_by: '未测定（2026-11-23）：本机没有 tilelang 源码树。bench/bench.py --mode config 需要 --tilelang-root 指向 perf/sparse_mla/sparse_mla_fwd.py，实测该路径不存在。 所以这条候选只完成了「从 stalled 父代再出发」的排队，**没有完成验证**。 不许把它的存在读成「stalled 机制已经产生收益」。
 
     '
   expect_confidence: low
@@ -126,36 +154,18 @@ candidates:
   hypothesis: running max 不必每块更新，每 32 块求一次
   expect: 三个 SKV 档位一致 −11.7~−11.9%；非逐位一致
   evidence: ledger §二 30
-  measured_2026_12_05: "hand-written HIP hip-glm-maxn32: S=32/topk=2048/128k full pool,
-    -6.3% (215.4 -> 201.8 us, same-process interleaved, 5 rounds median),
-    vs fp32 reference max_abs=0.00087 / cos=0.9999979 == baseline bit-for-bit in metrics.
-    Saving comes from skipping the cross-lane AllReduce<MaxOp> on 31 of 32 blocks."
-  note: 代码已验；进生产还差 GPQA/HumanEval 端到端一档。**2026-11-13 按 done_when 新规从 adopted 降回 pending**：它的变体由 `/tmp/alt/xform.py` 的 maxn 变换现场生成（不入库），仓库里没有任何可复跑命令能裁决这条结论 ⇒ 不满足「状态必须能被机器验证」。要重新 adopted：先把 xform 收进仓库并注册成可执行变体，再给本候选写
-    done_when（correctness + 端到端质量门两段）。结论本身（−11.7%、非逐位）不变，变的只是「能不能被外部裁决」。
+  measured_2026_12_05: 'hand-written HIP hip-glm-maxn32: S=32/topk=2048/128k full pool, -6.3% (215.4 -> 201.8 us, same-process interleaved, 5 rounds median), vs fp32 reference max_abs=0.00087 / cos=0.9999979 == baseline bit-for-bit in metrics. Saving comes from skipping the cross-lane AllReduce<MaxOp> on 31 of 32 blocks.'
+  note: 代码已验；进生产还差 GPQA/HumanEval 端到端一档。**2026-11-13 按 done_when 新规从 adopted 降回 pending**：它的变体由 `/tmp/alt/xform.py` 的 maxn 变换现场生成（不入库），仓库里没有任何可复跑命令能裁决这条结论 ⇒ 不满足「状态必须能被机器验证」。要重新 adopted：先把 xform 收进仓库并注册成可执行变体，再给本候选写 done_when（correctness + 端到端质量门两段）。结论本身（−11.7%、非逐位）不变，变的只是「能不能被外部裁决」。
   expect_confidence: low
   expect_basis: 本条预期是**判据型**（多条件同时成立）或端到端指标，不是单一的"快了百分之几"。calibrate.py 无法把它折成数值比值，因此标 low —— 保留原文，不强行改成一个数（那会丢掉判据含义）。
-  done_when: >-
-    python3 -I /workspace/tookit-skills/Plugins/ops/skills/op-flash-mla/bench/acc_probe.py
-    hip-glm-maxn32 --json /tmp/acc_maxn32.json --s 32
-    && python3 -c "import json;d=json.load(open('/tmp/acc_maxn32.json'))['qscale']['1']['rows'][0];
-    assert d['max_abs'] is not None and d['max_abs']<=1.0e-2 and d['cosine']>=0.9999,
-    'maxn32 precision gate failed: %r'%d"
+  done_when: 'python3 -I /workspace/tookit-skills/Plugins/ops/skills/op-flash-mla/bench/acc_probe.py hip-glm-maxn32 --json /tmp/acc_maxn32.json --s 32 && python3 -c "import json;d=json.load(open(''/tmp/acc_maxn32.json''))[''qscale''][''1''][''rows''][0]; assert d[''max_abs''] is not None and d[''max_abs'']<=1.0e-2 and d[''cosine'']>=0.9999, ''maxn32 precision gate failed: %r''%d"'
   adopted_on: 2026-12-05
-  scope_limit: >-
-    ONLY holds for small S (reverse evidence, 2026-12-05): at the S=128 anchor the
-    4-round AB/BA paired ratios are 1.0011 / 0.9989 / 1.0013 / 0.9984 (noise gate
-    1.0204) -- all inside noise, so this change produces NO measurable gain at S=128
-    and must not be cited as a general speedup. Mechanism: at S=32 the grid is 64 CTA
-    = one round filling 64 CU, so the AllReduce wait has nowhere to hide; at S=128
-    there are 4 rounds and other CTAs' issue fills that wait. The gain is bought by
-    occupancy granularity, not by fewer instructions. Production decode (M=32) sits on
-    the small-S side, so the win is real there. Evidence: runs/paired/20261205.jsonl
-
+  scope_limit: 'ONLY holds for small S (reverse evidence, 2026-12-05): at the S=128 anchor the 4-round AB/BA paired ratios are 1.0011 / 0.9989 / 1.0013 / 0.9984 (noise gate 1.0204) -- all inside noise, so this change produces NO measurable gain at S=128 and must not be cited as a general speedup. Mechanism: at S=32 the grid is 64 CTA = one round filling 64 CU, so the AllReduce wait has nowhere to hide; at S=128 there are 4 rounds and other CTAs'' issue fills that wait. The gain is bought by occupancy granularity, not by fewer instructions. Production decode (M=32) sits on the small-S side, so the win is real there. Evidence: runs/paired/20261205.jsonl'
 - id: handwrite_mainloop
   refuted_evidence:
-    - "kernel:ledger 二-20 —— num_stages 1 与 0 差异在噪声内，无流水重叠可买"
-    - "source:厂商 perf/sparse_mla/sparse_mla_fwd.py:314 —— 主循环 num_stages 由 get_best_config 固定为 0"
-    - "kernel:ledger 三 prefetch_on_h64_bm32 —— 同一手工预取手法 bm32/H64 上 +21.3%"
+  - kernel:ledger 二-20 —— num_stages 1 与 0 差异在噪声内，无流水重叠可买
+  - source:厂商 perf/sparse_mla/sparse_mla_fwd.py:314 —— 主循环 num_stages 由 get_best_config 固定为 0
+  - kernel:ledger 三 prefetch_on_h64_bm32 —— 同一手工预取手法 bm32/H64 上 +21.3%
   variant: mla-handwrite-mainloop
   direction: bypass-tilelang-codegen
   parent_surface: cross-lane-fold
@@ -178,22 +188,17 @@ candidates:
   evidence: A/B 记录见 dev/COMPILE.md；对照源码（标量版 + scalar_ref）在 1.6.0 提交 2c9cf34，之后移除，BW1100 gfx938
   source: dev/COMPILE.md（原 dev/sparse_mla_hip.hip 头注释已并入）；原语出处 tilelang core/arch/amd_buffer_addressing.hpp
   verified_on: 2026-10-29 / BW1100 gfx938 / DTK 6.3.26113
-  note: 接法：include 真实 tilelang device 头（tl_templates/hcu/{common,gemm,reduce,barrier}.h，编译 -I $TILELANG_HYGON_ROOT/src）；copy.h 混入了本机 DTK 没有的 async builtins（__builtin_amdgcn_asyncmark / __builtin_amdgcn_wait_asyncmark
-    / __builtin_amdgcn_*_buffer_load_async_lds）会编译失败，故只 vendor 了 copy.h 里两个顶层 hcu_buffer_load/hcu_buffer_store 包装（真正的 make_wave_buffer_resource + *_impl 在 common.h 已引入的 amd_buffer_addressing.hpp）
+  note: 接法：include 真实 tilelang device 头（tl_templates/hcu/{common,gemm,reduce,barrier}.h，编译 -I $TILELANG_HYGON_ROOT/src）；copy.h 混入了本机 DTK 没有的 async builtins（__builtin_amdgcn_asyncmark / __builtin_amdgcn_wait_asyncmark / __builtin_amdgcn_*_buffer_load_async_lds）会编译失败，故只 vendor 了 copy.h 里两个顶层 hcu_buffer_load/hcu_buffer_store 包装（真正的 make_wave_buffer_resource + *_impl 在 common.h 已引入的 amd_buffer_addressing.hpp）
 - id: aicc_mllvm_compile
   direction: bypass-tilelang-codegen
   parent_surface: cross-lane-fold
   status: verified
   priority: 1
   hypothesis: 手写 HIP kernel 必须用 aicc + **完整镜像对标 tilelang kernel 的编译 flag**（含 pass_configs 条件项）；hipcc 不行（不是慢，是拒收）
-  reason: 这批 flag 是 tilelang JIT 在本机（aicc 在 PATH 时）实际编译 kernel 用的那套，本 kernel 少一套就慢 ~1.12×/CTA（A/B 实测）；hipcc（后端 dcc/lld）对这批 -mllvm 项报 Unknown command line argument，必须直接调 aicc（/opt/dtk/bin/aicc）。flag 本质是给后端
-    LLVM 做指令调度/延迟建模/寄存器预算（mmac 延迟、LDS 延迟、768 VGPR 预算、waitcnt 时机），不改变数值（实测位级一致）。**2026-10-29 GLM 档追加：flag 列表不止 10 个无条件项——get_hcu_compile_flags 还有 pass_configs 条件项（TL_ENABLE_FAST_MATH → -mllvm=-enable-hcu-approx-func-fp-math，hcu.py:271），sparse_mla_fwd
-    的 @tilelang.jit 开了 FAST_MATH。首版手写构建只抄 10 个无条件项，慢 1.16×/CTA（GLM S=128/320k 0.952 vs 0.810 ms，两版输出位级一致）——规则：镜像对标 kernel 的 pass_configs，不是抄静态 flag 列表**
+  reason: 这批 flag 是 tilelang JIT 在本机（aicc 在 PATH 时）实际编译 kernel 用的那套，本 kernel 少一套就慢 ~1.12×/CTA（A/B 实测）；hipcc（后端 dcc/lld）对这批 -mllvm 项报 Unknown command line argument，必须直接调 aicc（/opt/dtk/bin/aicc）。flag 本质是给后端 LLVM 做指令调度/延迟建模/寄存器预算（mmac 延迟、LDS 延迟、768 VGPR 预算、waitcnt 时机），不改变数值（实测位级一致）。**2026-10-29 GLM 档追加：flag 列表不止 10 个无条件项——get_hcu_compile_flags 还有 pass_configs 条件项（TL_ENABLE_FAST_MATH → -mllvm=-enable-hcu-approx-func-fp-math，hcu.py:271），sparse_mla_fwd 的 @tilelang.jit 开了 FAST_MATH。首版手写构建只抄 10 个无条件项，慢 1.16×/CTA（GLM S=128/320k 0.952 vs 0.810 ms，两版输出位级一致）——规则：镜像对标 kernel 的 pass_configs，不是抄静态 flag 列表**
   expect: 位级一致 + 相对 hipcc/无 flag 路径快 ~1.12×/CTA；漏条件 flag 再多慢 ~1.16×/CTA
-  evidence: aicc vs hipcc 两版 .so A/B；4 变体同进程 A/B（GLM 档）；机器码对照 .text 11276B(漏 flag) vs 10960B(tilelang 同体)，BW1100 gfx938；flag 出处 tilelang/contrib/hcu.py get_hcu_compile_flags()（compiler != aicc 时 early-return
-    []，即 aicc 才生效）
-  source: dev/COMPILE.md 与 dev/sparse_mla_hip_glm.hip 头注释「编译」段（完整命令）；op-hip-compile/derive_flags.py（可直接复算）；<tilelang-hygon>/tilelang/contrib/hcu.py get_hcu_compiler()/get_hcu_compile_flags()；perf/sparse_mla/sparse_mla_fwd.py
-    @tilelang.jit(pass_configs=...)
+  evidence: aicc vs hipcc 两版 .so A/B；4 变体同进程 A/B（GLM 档）；机器码对照 .text 11276B(漏 flag) vs 10960B(tilelang 同体)，BW1100 gfx938；flag 出处 tilelang/contrib/hcu.py get_hcu_compile_flags()（compiler != aicc 时 early-return []，即 aicc 才生效）
+  source: dev/COMPILE.md 与 dev/sparse_mla_hip_glm.hip 头注释「编译」段（完整命令）；op-hip-compile/derive_flags.py（可直接复算）；<tilelang-hygon>/tilelang/contrib/hcu.py get_hcu_compiler()/get_hcu_compile_flags()；perf/sparse_mla/sparse_mla_fwd.py @tilelang.jit(pass_configs=...)
   verified_on: 2026-10-29 / BW1100 gfx938 / DTK 6.3.26113
   note: 完整命令见 SKILL.md §六「手写 HIP 交付物」；少任何一个 -mllvm 项都算复现失败（含条件项）
 - id: kernel_body_bytecopy_needs_flag_mirror
@@ -202,8 +207,7 @@ candidates:
   status: verified
   priority: 2
   hypothesis: 「kernel body 是 tilelang 生成体逐字节搬入」不等于「二进制相同」——搬入方必须逐条镜像编译 flag（含 pass_configs 条件项）+ host launch 参数，否则同体不同速
-  reason: GLM 档实测：token 级 diff 证明 body 逐字一致（仅 sm_scale 形参 vs 常量），host grid/smem/dispatch 也与 tilelang 相同，但 shipped .so 比 tilelang 慢 13%（S=128/320k）——根因是编译时少一条 FAST_MATH 条件 flag。排查路径（可复用）：① get_kernel_source()
-    导出对标 kernel 源码做 token diff；② llvm-readelf --notes 读 .so 内嵌 GPU ELF 的 .text 大小/VGPR/SGPR 对照；③ 同进程 A/B 逐 flag 变体
+  reason: GLM 档实测：token 级 diff 证明 body 逐字一致（仅 sm_scale 形参 vs 常量），host grid/smem/dispatch 也与 tilelang 相同，但 shipped .so 比 tilelang 慢 13%（S=128/320k）——根因是编译时少一条 FAST_MATH 条件 flag。排查路径（可复用）：① get_kernel_source() 导出对标 kernel 源码做 token diff；② llvm-readelf --notes 读 .so 内嵌 GPU ELF 的 .text 大小/VGPR/SGPR 对照；③ 同进程 A/B 逐 flag 变体
   expect: body 一致 + flag 镜像 + host 参数一致 → 同体同速（实测对齐后反超 tilelang 1~3.5%，差异来自 host 路径微差）
   evidence: GLM 档 4 变体 A/B + .text/SGPR 机器码对照 + token diff，BW1100 gfx938
   source: dev/sparse_mla_hip_glm.hip；kb/op-opt/sparse-mla-hip-glm-20261029.md
@@ -214,11 +218,9 @@ candidates:
   status: verified
   priority: 1
   hypothesis: H=64 档大 S（≥64）落后 flash_mla ~1.13-1.19× 且随 S 单调恶化是结构性的：计算地板 2.2× + REPLICATE_H=2（block_m 唯一可达点）+ 缺跨 head KV 复用；所有 body 内调参已穷尽，破局需重写 kernel
-  reason: 'PMC 钉死：flash_mla 零 LDS bank 冲突、L1 busy 66%、DRAM 728MB（跨 head 复用生效）；本 kernel LDS 冲突 8.72M(12% 墙钟，但 swizzle 消不掉——非串行瓶颈)、VALU 1.86×。ledger §二 #2/#8/#12/#16/#18 + 2026-10-29 本轮 5 个新证伪（LDS swizzle 0%
-    / launch_bounds 无效 / threads=512 +16% / prefetch@H64 +21% / WDRA +1.2%）'
+  reason: 'PMC 钉死：flash_mla 零 LDS bank 冲突、L1 busy 66%、DRAM 728MB（跨 head 复用生效）；本 kernel LDS 冲突 8.72M(12% 墙钟，但 swizzle 消不掉——非串行瓶颈)、VALU 1.86×。ledger §二 #2/#8/#12/#16/#18 + 2026-10-29 本轮 5 个新证伪（LDS swizzle 0% / launch_bounds 无效 / threads=512 +16% / prefetch@H64 +21% / WDRA +1.2%）'
   expect: 小 S（≤32）split 路径领先（1.57-2.88×）；大 S 天花板 ~1.17×；要破需跨 token KV 共享或换 tiling 降 LDS/寄存器占用
-  note: '2026-11-13 更正：本条原先写的「occupancy=1 CTA/CU（VGPR 252，等 gather 时无 CTA 切换）」是**工具常数错误**造成的（VF_LIMIT 用了非 768 模式的 65536）。实测见 candidates: lds_budget_3cta —— 基线是 **2 CTA/CU**，强制到 1 反而慢 68%。所以「缺第二个 CTA」不是本条的成因；REPLICATE_H=2
-    与缺跨 head 复用仍是主因。'
+  note: '2026-11-13 更正：本条原先写的「occupancy=1 CTA/CU（VGPR 252，等 gather 时无 CTA 切换）」是**工具常数错误**造成的（VF_LIMIT 用了非 768 模式的 65536）。实测见 candidates: lds_budget_3cta —— 基线是 **2 CTA/CU**，强制到 1 反而慢 68%。所以「缺第二个 CTA」不是本条的成因；REPLICATE_H=2 与缺跨 head 复用仍是主因。'
   evidence: hipprof --pmc --pmc-type 3 对照（GRBM 最小行）+ 全 S A/B（S=16..1024@320k），BW1100 gfx938
   source: ledger §二 2/8/12/16/18 + kb/op-opt/sparse-mla-hip-glm-20261029.md（已证伪 5 条）
   verified_on: 2026-10-29 / BW1100 gfx938 / DTK 6.3.26113 / 320k pool=full
@@ -227,7 +229,7 @@ candidates:
   direction: shorten-max-chain
   parent_surface: barrier-width
   status: deferred
-  deferred_why: "被实测取代（2026-12-05）：本条的前提是「陈旧 running max 有精度代价，只能靠端到端不掉分来裁决」。但手写 HIP 版实测对 fp32 参考 max_abs=8.69e-04 / cos=0.9999979，与未改的 hip-glm 基线逐项相同 —— 陈旧上界只影响内部缩放 alpha，softmax 归一化后抵消。端到端门没有可测对象。真要做端到端，需要另立一条带模型路径与并发数的候选。"
+  deferred_why: 被实测取代（2026-12-05）：本条的前提是「陈旧 running max 有精度代价，只能靠端到端不掉分来裁决」。但手写 HIP 版实测对 fp32 参考 max_abs=8.69e-04 / cos=0.9999979，与未改的 hip-glm 基线逐项相同 —— 陈旧上界只影响内部缩放 alpha，softmax 归一化后抵消。端到端门没有可测对象。真要做端到端，需要另立一条带模型路径与并发数的候选。
   priority: 2
   hypothesis: maxn32 的精度代价在端到端评测上不可见
   reason: 它是本轮唯一进账，但非逐位一致，判据只能是 GPQA/HumanEval 不掉分
@@ -236,94 +238,133 @@ candidates:
   expect_confidence: low
   expect_basis: 本条预期是**判据型**（多条件同时成立）或端到端指标，不是单一的"快了百分之几"。calibrate.py 无法把它折成数值比值，因此标 low —— 保留原文，不强行改成一个数（那会丢掉判据含义）。
   fails:
-    - "2026-12-05 前提已被本次实测推翻，端到端没有可测对象：原假设是 maxn32 用陈旧 running max 会付精度代价，故判据只能是 GPQA/HumanEval 不掉分。但手写 HIP 版实测对 fp32 参考 max_abs=8.69e-04 / cosine=0.9999979，与未改的 hip-glm 基线完全相同（机制：陈旧上界只影响内部缩放 alpha，softmax 归一化后相互抵消）。⇒ 若要真端到端，另立一条带模型路径与并发数的 e2e 候选。"
+  - 2026-12-05 前提已被本次实测推翻，端到端没有可测对象：原假设是 maxn32 用陈旧 running max 会付精度代价，故判据只能是 GPQA/HumanEval 不掉分。但手写 HIP 版实测对 fp32 参考 max_abs=8.69e-04 / cosine=0.9999979，与未改的 hip-glm 基线完全相同（机制：陈旧上界只影响内部缩放 alpha，softmax 归一化后相互抵消）。⇒ 若要真端到端，另立一条带模型路径与并发数的 e2e 候选。
 - id: prefill_fp8_bh64
   variant: mla-prefill-fp8-bh64
   expect_confidence: low
-  expect_basis: "判据型：这条要回答的是「fp8 KV 的字节宽度能否把 prefill 从 22% 算力利用抬起来」，答案取决于 bh 与 h_q 的组合；给单一百分比会把两种结论混成一个数"
+  expect_basis: 判据型：这条要回答的是「fp8 KV 的字节宽度能否把 prefill 从 22% 算力利用抬起来」，答案取决于 bh 与 h_q 的组合；给单一百分比会把两种结论混成一个数
   direction: prefill-fp8-kv-bh64
   parent_surface: kv-byte-width
   status: deferred
-  deferred_why: "所需外部树在本机不存在（2026-12-05 核实：/workspace/fp8_mla/flashmla-fp8 与 flash_mla/cuda*.so 都没有）⇒ fp8-bh64 / fp8-bh64-qonly 两个变体也起不来。这是环境缺失，不是实现问题；补齐树后再开。"
+  deferred_why: 所需外部树在本机不存在（2026-12-05 核实：/workspace/fp8_mla/flashmla-fp8 与 flash_mla/cuda*.so 都没有）⇒ fp8-bh64 / fp8-bh64-qonly 两个变体也起不来。这是环境缺失，不是实现问题；补齐树后再开。
   priority: 1
-  hypothesis: |
-    现役 flash_mla bf16 prefill（B_H=16、每 CTA 只算 1 个 query token）的算术强度只有 32 FLOP/B，
+  hypothesis: '现役 flash_mla bf16 prefill（B_H=16、每 CTA 只算 1 个 query token）的算术强度只有 32 FLOP/B，
+
     bf16 ridge 是 142 ⇒ 算力利用率天花板 22%（per-rank h_q=8 时实际 11%）；
+
     实测只跑到 306 GB/s = 15.6% HBM，算力 1.8~3.5% of 279 TFLOPS。
+
     /workspace/fp8_mla/flashmla-fp8（2026-11-21 已实现并编译）把 B_H 抬到 64（跨 head 复用 ×4）、
+
     KV 换 e4m3 直读（8 B/lane gather，字节 ÷2.18），两项叠加后强度 ~128 FLOP/B，贴到 ridge。
+
+    '
   expect: 该算子 0.4~0.6×；prefill 段整体 −8~10%（prefill 占 TTFT 的 ~1/2、占 TPOT 的 ~1/6）
   evidence: /workspace/fp8_mla/flashmla-fp8（phase1_fp8.cuh FINAL + cuda.so 已编译）；旧 bench 脚本 bench_final2.py（S=16384）
-  done_when: 'python3 -I bench/prefill_fp8_gate.py --shape prefill-glm53-8k --rounds 5 --json /tmp/prefill_fp8.json'
-  note: |
-    gate 用两个 tag 把账分开：ratio_kernel 取 fp8-bh64-qonly（Q 量化在计时外），
+  done_when: python3 -I bench/prefill_fp8_gate.py --shape prefill-glm53-8k --rounds 5 --json /tmp/prefill_fp8.json
+  note: 'gate 用两个 tag 把账分开：ratio_kernel 取 fp8-bh64-qonly（Q 量化在计时外），
+
     ratio_net 取 fp8-bh64（Q 的 per-row 量化计入，保守）。生产 KV 本来就在 cache 里是 fp8，
+
     所以 KV 量化不计入 op_call；Q 量化可由 fused_rms_quant 吸收。
+
     **与已证伪方向的区别（必须写清楚，否则等于重跑死路）**：refuted 里的 `cross_head_kv_reuse_g64`
+
     说的是 **bf16** 下 bm=64 跨 head 复用：acc_o 与 Q_split 各要 `bm·512/thr`=128 个 fp32 VGPR，
+
     合起来 256 已顶到单线程上限，实测 scratch 141 B、DRAM 4.09×、墙钟 +98%；退 thr512 又掉 occupancy。
+
     本候选之所以不是重跑：**fp8 的 Q 只占 32 B/线程（bf16 是 128 B），直接省掉 96 个 VGPR**，
+
     这正是 bf16 那条不等式无解的约束项。⇒ 首次测量必须同时记 `scratch` 与 DRAM 字节，
+
     若 fp8 版仍有 spill，本条立刻转 impl-broken 而不是硬推。
+
     **另一未验证项**：serving 侧 per-rank 只有 h_q=8（H=64/TP8），B_H=64 是否按掩码空跑一半以上 lane
+
     必须实测，否则「跨 head 复用 ×4」只在单卡满 64 head 时成立。先测 H=8/16/64 三档。
+
+    '
 - id: prefill_fp8kv_qbf16
   variant: mla-prefill-fp8kv-qbf16
   direction: fp8-kv-direct-read-qbf16
   parent_surface: kv-byte-width
   status: deferred
-  deferred_why: "同 prefill_fp8_bh64：依赖 /workspace/fp8_mla 树与 fp8 runner，本机均不存在（2026-12-05 核实）。decode 侧配方（Q bf16 + KV fp8 直读）已在 ledger §六 记录，prefill 实现需先有树。"
+  deferred_why: 同 prefill_fp8_bh64：依赖 /workspace/fp8_mla 树与 fp8 runner，本机均不存在（2026-12-05 核实）。decode 侧配方（Q bf16 + KV fp8 直读）已在 ledger §六 记录，prefill 实现需先有树。
   priority: 1
-  hypothesis: |
-    prefill 现在走「fp8 cache → 上转 bf16 → bf16 kernel」，因为 flash_mla 的 sparse prefill
+  hypothesis: 'prefill 现在走「fp8 cache → 上转 bf16 → bf16 kernel」，因为 flash_mla 的 sparse prefill
+
     接口要求 `kv: bfloat16`。照 decode 已验证的配方改成 **Q bf16 + KV fp8 直读 + kernel 内
+
     `dequant_fp8_to_bf16()`**、MMA 仍 bf16 后，每 token KV 字节 1024→528（−48%），
+
     理论上限 ~1.9×；但 prefill kernel 的 KV 是 global→LDS 直通（不经寄存器），反量化要多一次
+
     寄存器中转与 LDS store，现实收益预期 1.3~1.6×。
-  expect: '1.3x'
-  reason: |
-    为什么不是 prefill_fp8_bh64 的重跑：那条把 **Q 也量化成 fp8**（Q 只占 32 B/线程，为 B_H=64
+
+    '
+  expect: 1.3x
+  reason: '为什么不是 prefill_fp8_bh64 的重跑：那条把 **Q 也量化成 fp8**（Q 只占 32 B/线程，为 B_H=64
+
     省 VGPR），走的是 fp8×fp8 MMA；Q fp8 在 decode 上已实测精度不过（cos 0.999506 /
+
     max_abs 2.44e-2，容差 3e-4）。本候选保持 Q bf16，只把 KV 的**读**路径换成 fp8，
+
     计算域与现役 bf16 一致（decode 对照：cos 0.999991 / max_abs 3.1e-4）。
-  evidence: |
-    decode 生产实测（2026-11-27 / BW1100 / gfx938）：TPOT 54.70→50.91 ms（−6.9%），
+
+    '
+  evidence: 'decode 生产实测（2026-11-27 / BW1100 / gfx938）：TPOT 54.70→50.91 ms（−6.9%），
+
     median 56.27→52.09 ms（−7.4%），吞吐 +6.4%，TTFT 不变；cos 0.999991 / max_abs 3.1e-4；
+
     v3 trace 里 decode_gather_and_up_convert_with_indices 占 3.63 ms/step（8.3%）。
+
     反例 /workspace/fp8_mla（2026-11-21）：decode 形态只 −8.4%（36.81→33.71 ms），
+
     cos 0.999506 / max_abs 2.44e-2；该 fp8 kernel 262 GB/s（13% 峰值）vs bf16 1165 GB/s（59% 峰值）。
+
     正确 decode 实现：/workspace/FlashMLA-das/csrc/gfx93/decode/sparse_fp8/（Element=bfloat16_t，
+
     dequant_fp8_to_bf16() 在 splitkv_mla.cuh:23）。
+
+    '
   expect_basis: 未在本仓实测；1.3× 取现实区间 1.3~1.6× 的下沿，理论上限 ~1.9×（KV 字节 −48%）
-  blocked_by: |
-    当前 bench/prefill_fp8_gate.py 的 TAGS 只有 flash_mla / fp8-bh64 / fp8-bh64-qonly，
+  blocked_by: '当前 bench/prefill_fp8_gate.py 的 TAGS 只有 flash_mla / fp8-bh64 / fp8-bh64-qonly，
+
     后两者是 **Q 也量化成 fp8** 的反例码路；_common.get_runner 里没有「Q bf16 + KV fp8 直读」
+
     的 prefill runner。因此本候选**没有可机器裁决的 done_when**：先实现 runner（照 decode 的
+
     sparse_fp8/，Element=bfloat16_t，读 fp8 行 + scale 反量化），在 gate 里加 tag，再把
+
     done_when 指向 `python3 -I bench/prefill_fp8_gate.py --shape prefill-glm53-8k --rounds 5 ...`。
+
     在那之前不要用 loop.py verify 把它判成「完成」。
-  note: |
-    实现障碍（已确认）：prefill kernel 的 KV 是 `buffer_load_dwordx4 ... lds` 直接 global→LDS、
+
+    '
+  note: '实现障碍（已确认）：prefill kernel 的 KV 是 `buffer_load_dwordx4 ... lds` 直接 global→LDS、
+
     不经寄存器（/workspace/FlashMLA-das/csrc/gfx93/prefill/sparse/phase1_hip.cuh）；加反量化必须
+
     走寄存器中转 + 额外的 LDS store，必须实测确认「省的 HBM 字节」大于「多出的 LDS/VALU 开销」。
+
     读放大前置检查：prefill 实测 h_q≤16 时 1 CTA/token 无冗余，h_q=64 时 4 CTA/token
+
     （2.88 vs 1.80 µs/token）；prefill 若按 M-block 分 CTA，先算行宽 × NUM_M_BLOCKS 再判收益。
+
+    '
 - id: prefill_gather_floor
   variant: mla-prefill-gather-floor
   expect_confidence: low
-  expect_basis: "判据型：这条只问「gather 是不是地板」，两种结果各自给出下一步；没有可预设的百分比"
+  expect_basis: 判据型：这条只问「gather 是不是地板」，两种结果各自给出下一步；没有可预设的百分比
   direction: prefill-gather-coalesce
   parent_surface: gather-transaction
   status: deferred
-  deferred_why: "依赖 prefill 档位的实测输入构造，而当前 shapes.yaml 的 prefill 档（prefill-8k / prefill-320k / prefill-glm53）在账本里都还是「未测」，本机也没有对应 bench_std 产物；先有基线才谈地板。"
+  deferred_why: 依赖 prefill 档位的实测输入构造，而当前 shapes.yaml 的 prefill 档（prefill-8k / prefill-320k / prefill-glm53）在账本里都还是「未测」，本机也没有对应 bench_std 产物；先有基线才谈地板。
   priority: 1
-  hypothesis: |
-    306 GB/s 是 kernel 抓得慢，还是 top-k gather 本身就这个地板？
-    用 torch 的纯 index_select 量同一组 (S, topk, d) 的搬运带宽：
-      纯 gather ≥1200 GB/s 而 kernel 306 GB/s ⇒ 有 4 倍空间，改布局/预取（B）
-      纯 gather 也只有 ~300 GB/s ⇒ 先回头核对字节模型（是否有冗余读/重复 gather）
+  hypothesis: "306 GB/s 是 kernel 抓得慢，还是 top-k gather 本身就这个地板？\n用 torch 的纯 index_select 量同一组 (S, topk, d) 的搬运带宽：\n  纯 gather ≥1200 GB/s 而 kernel 306 GB/s ⇒ 有 4 倍空间，改布局/预取（B）\n  纯 gather 也只有 ~300 GB/s ⇒ 先回头核对字节模型（是否有冗余读/重复 gather）\n"
   expect: 判据型（两种结果各自给出下一步），不预设百分比
-  done_when: 'python3 -I bench/gather_probe.py --shape prefill-glm53-8k'
+  done_when: python3 -I bench/gather_probe.py --shape prefill-glm53-8k
   note: 这是 B 的第一步，零新代码；跑完把 gather_only 与 flash_mla 的两个 GB/s 写回本 note 再决定是否做 coalesce。
 - id: maxn32_registered
   direction: shorten-max-chain
@@ -332,33 +373,39 @@ candidates:
   action_class: reduce-flops
   status: adopted
   adopted_on: 2026-12-05
-  done_when: >-
-    python3 -I /workspace/tookit-skills/Plugins/ops/skills/op-flash-mla/bench/acc_probe.py
-    hip-glm-maxn32 --json /tmp/acc_maxn32_reg.json --s 32
-    && python3 -c "import json;d=json.load(open('/tmp/acc_maxn32_reg.json'))['qscale']['1']['rows'][0];
-    assert d['max_abs'] is not None and d['max_abs']<=1.0e-2 and d['cosine']>=0.9999,
-    'gate failed: %r'%d"
-  resolution: "2026-12-05 已落地：变换收进 dev/sparse_mla_hip_glm_maxn32.hip（两处 i_i_1 & 31 守卫，跳过跨 lane AllReduce<MaxOp>），以 hip-glm-maxn32 注册进 _common.VARIANTS。S=32/topk=2048/128k 实测 -5.4%（engine: ACCEPTED_VS_TASK_BASELINE），精度 max_abs=8.69e-04 / cos=0.9999979 与基线相同。本条要补的「可机器复跑」这一环已完成。"
+  done_when: 'python3 -I /workspace/tookit-skills/Plugins/ops/skills/op-flash-mla/bench/acc_probe.py hip-glm-maxn32 --json /tmp/acc_maxn32_reg.json --s 32 && python3 -c "import json;d=json.load(open(''/tmp/acc_maxn32_reg.json''))[''qscale''][''1''][''rows''][0]; assert d[''max_abs''] is not None and d[''max_abs'']<=1.0e-2 and d[''cosine'']>=0.9999, ''gate failed: %r''%d"'
+  resolution: '2026-12-05 已落地：变换收进 dev/sparse_mla_hip_glm_maxn32.hip（两处 i_i_1 & 31 守卫，跳过跨 lane AllReduce<MaxOp>），以 hip-glm-maxn32 注册进 _common.VARIANTS。S=32/topk=2048/128k 实测 -5.4%（engine: ACCEPTED_VS_TASK_BASELINE），精度 max_abs=8.69e-04 / cos=0.9999979 与基线相同。本条要补的「可机器复跑」这一环已完成。'
   priority: 2
   variant: maxn32
-  hypothesis: |
-    现有 maxn32 候选的结论（三个 SKV 档位一致 -11.7~-11.9%、非逐位一致）来自
+  hypothesis: '现有 maxn32 候选的结论（三个 SKV 档位一致 -11.7~-11.9%、非逐位一致）来自
+
     /tmp/alt/xform.py 的现场变换，仓库里没有可复跑的变体 ⇒ 按 done_when 新规
+
     只能停在 pending（见该条 note）。本候选补的就是这一环：把「running max 每
+
     32 块更新一次」的变换收进仓库，注册成 _common.VARIANTS 里的 maxn32 变体
+
     （照 tilelang-prefetch 的 _load_*_module 动态改写厂商源码），让结论可被
+
     机器复跑裁决。
+
+    '
   expect: -11%
   expect_confidence: medium
-  expect_basis: |
-    ledger §二 30 实测：三个 SKV 档位一致 -11.7~-11.9%，非逐位一致。
+  expect_basis: 'ledger §二 30 实测：三个 SKV 档位一致 -11.7~-11.9%，非逐位一致。
+
     本候选只补「变体入库 + 可复跑」，预期复跑同量级，取 -11% 作下沿；
+
     **未在本仓复跑**（xform 尚未入库）。
-  note: |
-    变体名不在 _common.VARIANTS（tilelang / tilelang-prefetch / flash_mla /
+
+    '
+  note: '变体名不在 _common.VARIANTS（tilelang / tilelang-prefetch / flash_mla /
+
     hip-glm / fp8-bh64 / fp8-bh64-qonly）里。精度门必须记录「非逐位一致」的
+
     max_abs/cos，不能按 bit-exact 判；若复跑收益 <5%，按 impl-broken 记账。
 
+    '
 stalled:
 - id: prefetch_1slice
   kind: stalled
@@ -368,9 +415,7 @@ stalled:
   what_changed: '把 T.copy(KV_spilt0_local→shared) 提到循环体最前、切片0 的 gather 索引改成 min(i_i+1, vN-1)、循环前加 prologue —— 结构上多了一段跨迭代的寄存器依赖， 不再是纯 T.Pipelined 主体
 
     '
-  reason: '**预取方向彻底关闭（第 3 次独立复现）**。只预取切片 0（把 `T.copy(KV_spilt0_local→shared)` 提到循环体最前，切片0 的 gather 索引改成 `min(i_i+1, valid_NI-1)`，循环前加 prologue）——S=128 base 0.9071 → 1.0839（**+19.5%**）、S=64 0.4153 → 0.5763（**+38.8%**），输出**逐位一致**。加上此前的
-    3 片预取（+33%）与 2 片（+21%），与在途片数正相关但仍单调为负。**机制（推测，未单独坐实）**：`KV_spilt0_local` 变成循环携带寄存器依赖（本轮末写、下轮初读），破坏了编译器对 `T.Pipelined` 主体做软件流水/展开的能力；同时 `T.min(i_i+1, ...)` 的地址算式落在内层 `T.Parallel` 里，每元素重算一次。⇒ 不是「预取这个想法错」，而是「在
-    num_stages=0 的循环里手工加预取 = 用循环携带依赖换重叠，后者更贵」。要真做重叠得在编译器层面重排（即 handwrite_mainloop 的原意），而我们已论证它被 LDS/VGPR 预算卡死。'
+  reason: '**预取方向彻底关闭（第 3 次独立复现）**。只预取切片 0（把 `T.copy(KV_spilt0_local→shared)` 提到循环体最前，切片0 的 gather 索引改成 `min(i_i+1, valid_NI-1)`，循环前加 prologue）——S=128 base 0.9071 → 1.0839（**+19.5%**）、S=64 0.4153 → 0.5763（**+38.8%**），输出**逐位一致**。加上此前的 3 片预取（+33%）与 2 片（+21%），与在途片数正相关但仍单调为负。**机制（推测，未单独坐实）**：`KV_spilt0_local` 变成循环携带寄存器依赖（本轮末写、下轮初读），破坏了编译器对 `T.Pipelined` 主体做软件流水/展开的能力；同时 `T.min(i_i+1, ...)` 的地址算式落在内层 `T.Parallel` 里，每元素重算一次。⇒ 不是「预取这个想法错」，而是「在 num_stages=0 的循环里手工加预取 = 用循环携带依赖换重叠，后者更贵」。要真做重叠得在编译器层面重排（即 handwrite_mainloop 的原意），而我们已论证它被 LDS/VGPR 预算卡死。'
   true: '2026-11-13'
   reclassified_from: refuted
   reclassified_why: '2026-11-23：本条 why 原文已写明「不是预取这个想法错，而是在这个循环结构里 手工加预取不划算」—— 这正是 stalled 的定义（变慢但结构变了）。 原先记成 refuted 会连带封掉 bypass-tilelang-codegen 方向，属于误判死。 改记 stalled 后，它可作为「编译器层面重排」路线的前置父代。
@@ -380,8 +425,8 @@ refuted:
 - id: bm64_vgpr_squeeze
   kind: direction
   direction: raise-heads-per-wave
-  reason: "bm64 的可行性已被同卡 refuted:cross_head_kv_reuse_g64 用三条硬约束互斥证明不可行；本条要压的 ~128 VGPR 几乎全是 Q_spilt，而把 Q 搬出寄存器在 bm32 上已实测 +3.0x（refuted:q_in_shared）。更根本的是本条判据自身不可满足：heads/wave=16 且 m=64 要求 thr=256；而 thr=256 下放得下要求 2*bm*512/thr + 临时量(~128) <= 256 ⇒ bm <= 32。判据同时要求 heads/wave==16 与 scratch==0，二者互斥。"
-  on: 2026-12-05
+  reason: bm64 的可行性已被同卡 refuted:cross_head_kv_reuse_g64 用三条硬约束互斥证明不可行；本条要压的 ~128 VGPR 几乎全是 Q_spilt，而把 Q 搬出寄存器在 bm32 上已实测 +3.0x（refuted:q_in_shared）。更根本的是本条判据自身不可满足：heads/wave=16 且 m=64 要求 thr=256；而 thr=256 下放得下要求 2*bm*512/thr + 临时量(~128) <= 256 ⇒ bm <= 32。判据同时要求 heads/wave==16 与 scratch==0，二者互斥。
+  true: 2026-12-05
 - id: gemm_is_bottleneck
   kind: claim
   reason: 否：热工作集下同一份 kernel 的 GEMM 路径达 135~138 TF（≈55% 峰值），GEMM 只占总时间约 21%（0.067/0.327）。瓶颈是 gather 带宽，不是 GEMM 效率。
@@ -452,8 +497,7 @@ refuted:
 - id: occupancy_2cta
   reason: 做不到：bm32/thr256 显式局部数组已占 ≈168 VGPR，编译器实测 256；要到 128 以下需砍掉一半以上，且要把寄存器搬到 LDS，而 LDS 指令正是要砍的东西。
 - id: lds_pitch_swizzle_handhip
-  reason: 手写 HIP 版上改 LDS 行 pitch（256B→280B 奇数 bank）+ GEMM2 标量 B 读改 128-bit + S_shared pitch：PMC bank 冲突 8.72M→8.72M（0 变化）、墙钟 1.000×。那 12%「等 LDS」在 gfx938 上被流水吸收，不是串行瓶颈。与旧 swizzle_layout（tilelang annotate_layout
-    9 种）同结论：冲突数消不掉也换不来墙钟。
+  reason: 手写 HIP 版上改 LDS 行 pitch（256B→280B 奇数 bank）+ GEMM2 标量 B 读改 128-bit + S_shared pitch：PMC bank 冲突 8.72M→8.72M（0 变化）、墙钟 1.000×。那 12%「等 LDS」在 gfx938 上被流水吸收，不是串行瓶颈。与旧 swizzle_layout（tilelang annotate_layout 9 种）同结论：冲突数消不掉也换不来墙钟。
 - id: launch_bounds_force_2cta
   reason: 手写 HIP 版 `__launch_bounds__(256,2)` 强压 VGPR 换 2 CTA/CU：aicc 忽略 minBlocks 请求，VGPR 252 纹丝不动（读 GPU ELF notes 验证），性能/输出 1.000× 一致。occupancy 墙对这套编译器只能靠 kernel 重分片破，launch_bounds 不是 lever。
 - id: thr512_bm32
@@ -463,38 +507,24 @@ refuted:
 - id: prefetch_on_h64_bm32
   reason: prefetch 在 H=64/bm32（GLM 生产形状）上 +21.3% 更慢（逐位一致，320k 真池实测）——与旧 prefetch_on_bm32 的「慢 20%」吻合。该 lever 只对 H=16/bm16（REPLICATE_H=1）成立，H=64 档别试。
 - id: lds_cut_to_3cta
-  reason: 想把动态 LDS 从 28672 压到 ≤21845 换 3 CTA/CU（VGPR 侧允许 3，LDS 是唯一约束）。**结构上不可达，不是调参问题**：① QK 阶段的 acc_s 必须凑齐整个 d=512 才能做 online-softmax，所以列切片 0/1/2 必须同时在 LDS（3×8192=24576），切片 3 不进 LDS（QK 直接读 KV_spilt3_local
-    寄存器）；② PV 阶段切片 3 复用 buf0，前提是 PV0 已经消费完切片 0——现有顺序 QK0,1,2 → (softmax) → PV0 → 写切片3→buf0 → QK3 → PV1,2,3 已经是这条约束下的最紧排布；③ 24576 + S/workspace 4096 = 28672 正好是当前值，**零余量**。压下去只有三条路：bi 32→16（已证伪，净亏 27%）、列宽
-    128→64（总量不变，QK 仍需整个 d 驻留）、d 跨 CTA 切分（算法改动：部分 acc_s + 跨 CTA 归约）。⇒ 当前 tiling 下 2 CTA/CU 已是上限。
+  reason: 想把动态 LDS 从 28672 压到 ≤21845 换 3 CTA/CU（VGPR 侧允许 3，LDS 是唯一约束）。**结构上不可达，不是调参问题**：① QK 阶段的 acc_s 必须凑齐整个 d=512 才能做 online-softmax，所以列切片 0/1/2 必须同时在 LDS（3×8192=24576），切片 3 不进 LDS（QK 直接读 KV_spilt3_local 寄存器）；② PV 阶段切片 3 复用 buf0，前提是 PV0 已经消费完切片 0——现有顺序 QK0,1,2 → (softmax) → PV0 → 写切片3→buf0 → QK3 → PV1,2,3 已经是这条约束下的最紧排布；③ 24576 + S/workspace 4096 = 28672 正好是当前值，**零余量**。压下去只有三条路：bi 32→16（已证伪，净亏 27%）、列宽 128→64（总量不变，QK 仍需整个 d 驻留）、d 跨 CTA 切分（算法改动：部分 acc_s + 跨 CTA 归约）。⇒ 当前 tiling 下 2 CTA/CU 已是上限。
   kind: impl
   note: 但方向本身没死：1 CTA/CU 比 2 慢 67~69%（LDS 探针实测，见下面 lds_occupancy_probe），用 1/(1+a/n) 拟合 a≈4.25 ⇒ 若真能到 3 CTA/CU 约值 23%。要拿到它只能走「d 跨 CTA 切分」，那是重写级改动。
 - id: lds_occupancy_probe
-  reason: '**这不是失败的候选，是校准数据**（放在 refuted 里是因为它不是待跑项）。把 SMLA_GLM_SHARED_BYTES 28672→40960（kernel 只读前 28672，输出逐值 bit-identical）强制成 1 CTA/CU：S=64 0.3975→0.6644 ms、S=128 0.7865→1.3276 ms，ABBA 四轮可复现 ⇒ **基线是 2 CTA/CU，且
-    1 CTA/CU 慢 67~69%**。这条同时证伪了旧结论「occupancy=1 CTA/CU，等 gather 时无 CTA 可切」——那是 VF_LIMIT 常数错（65536，应为 768 模式的 196608）算出来的假象。'
+  reason: '**这不是失败的候选，是校准数据**（放在 refuted 里是因为它不是待跑项）。把 SMLA_GLM_SHARED_BYTES 28672→40960（kernel 只读前 28672，输出逐值 bit-identical）强制成 1 CTA/CU：S=64 0.3975→0.6644 ms、S=128 0.7865→1.3276 ms，ABBA 四轮可复现 ⇒ **基线是 2 CTA/CU，且 1 CTA/CU 慢 67~69%**。这条同时证伪了旧结论「occupancy=1 CTA/CU，等 gather 时无 CTA 可切」——那是 VF_LIMIT 常数错（65536，应为 768 模式的 196608）算出来的假象。'
   kind: claim
 - id: cross_head_kv_reuse_g64
   kind: direction
   direction: raise-heads-per-wave
   parent_surface: occupancy
-  reason: '**在 gfx938 上不可行，且不是实现问题，是三条硬约束互斥（先算后写，没动代码）。** ① **复用维度只能是 head**：topk 索引按 (token, kv_group=1) 共享，同一 token 的 64 个 head 读同一份 2048 行 KV ⇒「一份 KV 只读一次」⇔ 一个 CTA 覆盖全部 heads ⇔ bm=64 / REPLICATE_H=1。② **寄存器按
-    head 数线性膨胀，且 acc_o 与 Q_spilt 同阶**：两者各需 `bm·512/thr` VGPR/线程（bm32/thr256 = 64+64 = 128，实测声明段 120、编译器 256；bm64/thr256 = 128+128 = **256，恰好等于单线程硬上限**，还没算 KV fragment ≈32 与临时量 ≈90 ⇒ 声明段 342）。R1 ⇒ 编译前即可判「必然
-    spill」，实测 scratch 141 B（另一 build 636 B）、DRAM 420→1724 MB（4.09×）、墙钟 +98%。③ **退到 thr512 能消 spill**（acc_o/Q 各 64，总 252、scratch 0），但同时 heads/wave = `64·bm/thr` 从 16 掉回 8（LDS/MFMA 1.16→2.19），且 768-VGPR 模式下
-    `VF_LIMIT/(256·thr)`=196608/131072=**1 ⇒ CTA/CU 掉到 1**（R3；1 CTA/CU 实测比 2 慢 67~69%），墙钟 +38.6%（S=128/320k，三档 SKV 一致）。**三条不等式无解**：heads/wave=16 且 m=64 ⇒ thr=256；放得下 ⇒ `2·bm·512/thr + 临时量(~128) ≤ 256` ⇒
-    bm ≤ 32；occupancy≥2 ⇒ `256·thr ≤ 98304` ⇒ thr ≤ 384。**没有任何 thr 同时满足。** 收益侧同样不成立：复用只把逻辑 KV 读 512→256 MiB（内存地板 311→156 µs），而实测 DRAM 348 MB 在 1724 GB/s 下只占 202 µs = 实耗 693 µs 的 **29%**（MBU 26.9%，无单元打满），且要完全串行才拿得到这
-    101 µs ⇒ **上界 ≈14.6%**，覆盖不了任何一条路 38.6%/98% 的代价。**LDS 不是约束**（24576+bm·bi·4：bm64=32768=50%，仍允许 2 CTA/CU）；**occupancy 在 thr256 也不会掉到 1**（VGPR 允许 3、LDS 允许 2）——杀的只有 VGPR 这一项。'
-  note: '**可迁移机制（换算子/换设备都成立）**：(a)「复用一份输入」的收益上界 = **该输入在墙钟里的占比**，不是「字节数减半」；先在 PMC 看对应单元占用率，<50% 就别指望复用换时间。(b) 要让一个 CTA 服务 N 个消费者，累加器按 N 线性膨胀；判据 = 先算 `acc_vgpr = N·输出宽·4B/(thr·4B)`，它与输入片段 VGPR 之和必须 ≤ 单线程硬上限（gfx9
-    = 256），否则 R1 直接否，不用编译。(c)「抬 amortization（heads-per-wave）」与「抬占用（CTA/CU）」在 thr 上反向：前者要 thr 小、后者要 thr 大，同一个 N 撑不住两边时该换算法而不是调参。**同时判死 candidates:bm64_vgpr_squeeze 的可行路径**：要压的 ~128 VGPR 几乎全是 Q_spilt，把 Q
-    搬出寄存器已在 bm32 上实测慢 3.0×（refuted:q_in_shared），剩下的临时量不是主项；按本轮「只追加」纪律未改该条 status，loop 侧应改判 refuted。'
+  reason: '**在 gfx938 上不可行，且不是实现问题，是三条硬约束互斥（先算后写，没动代码）。** ① **复用维度只能是 head**：topk 索引按 (token, kv_group=1) 共享，同一 token 的 64 个 head 读同一份 2048 行 KV ⇒「一份 KV 只读一次」⇔ 一个 CTA 覆盖全部 heads ⇔ bm=64 / REPLICATE_H=1。② **寄存器按 head 数线性膨胀，且 acc_o 与 Q_spilt 同阶**：两者各需 `bm·512/thr` VGPR/线程（bm32/thr256 = 64+64 = 128，实测声明段 120、编译器 256；bm64/thr256 = 128+128 = **256，恰好等于单线程硬上限**，还没算 KV fragment ≈32 与临时量 ≈90 ⇒ 声明段 342）。R1 ⇒ 编译前即可判「必然 spill」，实测 scratch 141 B（另一 build 636 B）、DRAM 420→1724 MB（4.09×）、墙钟 +98%。③ **退到 thr512 能消 spill**（acc_o/Q 各 64，总 252、scratch 0），但同时 heads/wave = `64·bm/thr` 从 16 掉回 8（LDS/MFMA 1.16→2.19），且 768-VGPR 模式下 `VF_LIMIT/(256·thr)`=196608/131072=**1 ⇒ CTA/CU 掉到 1**（R3；1 CTA/CU 实测比 2 慢 67~69%），墙钟 +38.6%（S=128/320k，三档 SKV 一致）。**三条不等式无解**：heads/wave=16 且 m=64 ⇒ thr=256；放得下 ⇒ `2·bm·512/thr + 临时量(~128) ≤ 256` ⇒ bm ≤ 32；occupancy≥2 ⇒ `256·thr ≤ 98304` ⇒ thr ≤ 384。**没有任何 thr 同时满足。** 收益侧同样不成立：复用只把逻辑 KV 读 512→256 MiB（内存地板 311→156 µs），而实测 DRAM 348 MB 在 1724 GB/s 下只占 202 µs = 实耗 693 µs 的 **29%**（MBU 26.9%，无单元打满），且要完全串行才拿得到这 101 µs ⇒ **上界 ≈14.6%**，覆盖不了任何一条路 38.6%/98% 的代价。**LDS 不是约束**（24576+bm·bi·4：bm64=32768=50%，仍允许 2 CTA/CU）；**occupancy 在 thr256 也不会掉到 1**（VGPR 允许 3、LDS 允许 2）——杀的只有 VGPR 这一项。'
+  note: '**可迁移机制（换算子/换设备都成立）**：(a)「复用一份输入」的收益上界 = **该输入在墙钟里的占比**，不是「字节数减半」；先在 PMC 看对应单元占用率，<50% 就别指望复用换时间。(b) 要让一个 CTA 服务 N 个消费者，累加器按 N 线性膨胀；判据 = 先算 `acc_vgpr = N·输出宽·4B/(thr·4B)`，它与输入片段 VGPR 之和必须 ≤ 单线程硬上限（gfx9 = 256），否则 R1 直接否，不用编译。(c)「抬 amortization（heads-per-wave）」与「抬占用（CTA/CU）」在 thr 上反向：前者要 thr 小、后者要 thr 大，同一个 N 撑不住两边时该换算法而不是调参。**同时判死 candidates:bm64_vgpr_squeeze 的可行路径**：要压的 ~128 VGPR 几乎全是 Q_spilt，把 Q 搬出寄存器已在 bm32 上实测慢 3.0×（refuted:q_in_shared），剩下的临时量不是主项；按本轮「只追加」纪律未改该条 status，loop 侧应改判 refuted。'
   device: gfx938 / BW1100 / sclk 1200 MHz（测量时）/ CU=64（torch multi_processor_count 探测；constants.yaml 记 69、tilelang 头注释记 70，三者不一致，见 device_dependency）
-  device_dependency: '**换设备必须重算**：VF_LIMIT 取决于是否开 `-support-768-vgprs`（768 模式 = 4·64·768 = 196608；非 768 = 65536）。若目标设备不在 768 模式，连基线 bm32/thr256 的 CTA/CU 都会从 2 掉到 1，本条所有相对耗时与 occupancy 论证作废、须重测。LDS 容量非 64
-    KB、或单线程 VGPR 上限非 256 时，②③ 的不等式要按新常数重写。**本条只承诺在 gfx938 + 768-VGPR 模式下成立；其他 gfx 未验证。** CU 数也不要用本文件的 64/69/70 任一值当判据：本声音 CU 只影响 rounds 与 per-CU 摊销，不影响 ②③ 的寄存器/占用不等式，但会影响任何绝对耗时预测。'
-  source: derive.py sparse-mla --s 128 --h 64 --topk 2048 --d 512 --replicate-h {1,2} --bm {32,64} --thr {256,512}（复算内存地板 311.4→155.7 µs、LDS 28672→32768、thr512 时 CTA/CU=1）；kb/op-opt/sparse-mla-20261027.md
-    §14.3 / §15.2 / §20.1；candidates.yaml:bm64_any / thr512_bm32 / q_in_shared / lds_occupancy_probe；2026-11-13 同进程 ABBA 基线复测
+  device_dependency: '**换设备必须重算**：VF_LIMIT 取决于是否开 `-support-768-vgprs`（768 模式 = 4·64·768 = 196608；非 768 = 65536）。若目标设备不在 768 模式，连基线 bm32/thr256 的 CTA/CU 都会从 2 掉到 1，本条所有相对耗时与 occupancy 论证作废、须重测。LDS 容量非 64 KB、或单线程 VGPR 上限非 256 时，②③ 的不等式要按新常数重写。**本条只承诺在 gfx938 + 768-VGPR 模式下成立；其他 gfx 未验证。** CU 数也不要用本文件的 64/69/70 任一值当判据：本声音 CU 只影响 rounds 与 per-CU 摊销，不影响 ②③ 的寄存器/占用不等式，但会影响任何绝对耗时预测。'
+  source: derive.py sparse-mla --s 128 --h 64 --topk 2048 --d 512 --replicate-h {1,2} --bm {32,64} --thr {256,512}（复算内存地板 311.4→155.7 µs、LDS 28672→32768、thr512 时 CTA/CU=1）；kb/op-opt/sparse-mla-20261027.md §14.3 / §15.2 / §20.1；candidates.yaml:bm64_any / thr512_bm32 / q_in_shared / lds_occupancy_probe；2026-11-13 同进程 ABBA 基线复测
   verified_on: '2026-11-13'
 - id: s128_gap_is_card_dependent
-  reason: '**「S=128 落后 flash_mla 1.07×」不是通用事实，是卡 0 的现象**（2026-11-13 同进程 ABBA 四轮、组内 MAD <0.1% 的干净测量）：卡 0 fm 0.6464 ms / hip 0.6931 ms ⇒ 1.073×；卡 4 fm 0.7074 / hip 0.6927 ⇒ 0.979×；卡 6 fm 0.7140 / hip 0.6933
-    ⇒ 0.971×。**我们的实现三张卡一致（0.6927~0.6933，漂移 0.1%），变的是 flash_mla（0.6464~0.7140，10.5%）** ⇒ 跨实现比值不是卡不变量。S=64 无此问题（fm 0.3814~0.3836、hip 0.3507~0.3509，三卡一致）。根因未定位（CU/arch/L2 三卡完全相同：CU=64、gfx938、8 MB；疑似 KV 335
-    MB 池的物理页/DRAM bank 分布只影响 fm 的 713 MB 重读、不影响我们 348 MB/L2 命中 50% 的访问模式）⇒ 引用「S≥128 站位」时必须带卡号，且先确认当时卡上没有别的负载。'
+  reason: '**「S=128 落后 flash_mla 1.07×」不是通用事实，是卡 0 的现象**（2026-11-13 同进程 ABBA 四轮、组内 MAD <0.1% 的干净测量）：卡 0 fm 0.6464 ms / hip 0.6931 ms ⇒ 1.073×；卡 4 fm 0.7074 / hip 0.6927 ⇒ 0.979×；卡 6 fm 0.7140 / hip 0.6933 ⇒ 0.971×。**我们的实现三张卡一致（0.6927~0.6933，漂移 0.1%），变的是 flash_mla（0.6464~0.7140，10.5%）** ⇒ 跨实现比值不是卡不变量。S=64 无此问题（fm 0.3814~0.3836、hip 0.3507~0.3509，三卡一致）。根因未定位（CU/arch/L2 三卡完全相同：CU=64、gfx938、8 MB；疑似 KV 335 MB 池的物理页/DRAM bank 分布只影响 fm 的 713 MB 重读、不影响我们 348 MB/L2 命中 50% 的访问模式）⇒ 引用「S≥128 站位」时必须带卡号，且先确认当时卡上没有别的负载。'
   kind: claim
   note: 测量纪律补一条：本轮复测期间遇到外部负载（无本地进程、hy-smi HCU% 仍显示 0.0%，但 sclk 1200→1350 MHz、两实现同时慢 20~30%、比值被压平）——**hy-smi 的 HCU% 不能证明卡空闲**，判据要用「重复测量的组内 MAD」：干净时 <0.1%，被占时 >5%。
   device: gfx938 / BW1100 / CU=64 / sclk 1200 MHz；三卡同一 arch、同一 L2（8 MB）、同一 CU 数
@@ -502,8 +532,6 @@ refuted:
   source: /tmp/calib_s128.py（卡 4）、/tmp/recheck128.py（卡 0、卡 6），2026-11-13
   verified_on: '2026-11-13'
 - id: bf16_mls_matrix_load
-  reason: '**bf16 走不了 MLS（硬件矩阵 LDS 读），这是编译期硬约束**。给 Q 的 global→shared `T.copy` 加 `prefer_instruction="matrix_load"` 后编译失败：`MatrixLoad dst Gemm consumer must have kPack=1, got 2`。我们的 `kpack = min((kv_vectorized+3)//4,
-    2) = 2`（由 gather 向量化宽度推出，mmac_k=32），而 MLS 要求 k_pack=1；把 kpack 降到 1 等于把 gather 宽度砍半，伤访存，不划算。⇒ **MLS 只能经由 fp8 取得**（`gemm_fp8_channelwise` 用 k_pack=1 + MLS，gfx938 8192³ 432 TF vs 标量 LDS 332 TF）。这条同时说明：fp8
-    不只是精度/显存选项，它是解锁 MLS 的前提。'
+  reason: '**bf16 走不了 MLS（硬件矩阵 LDS 读），这是编译期硬约束**。给 Q 的 global→shared `T.copy` 加 `prefer_instruction="matrix_load"` 后编译失败：`MatrixLoad dst Gemm consumer must have kPack=1, got 2`。我们的 `kpack = min((kv_vectorized+3)//4, 2) = 2`（由 gather 向量化宽度推出，mmac_k=32），而 MLS 要求 k_pack=1；把 kpack 降到 1 等于把 gather 宽度砍半，伤访存，不划算。⇒ **MLS 只能经由 fp8 取得**（`gemm_fp8_channelwise` 用 k_pack=1 + MLS，gfx938 8192³ 432 TF vs 标量 LDS 332 TF）。这条同时说明：fp8 不只是精度/显存选项，它是解锁 MLS 的前提。'
   kind: impl
   note: gfx938 / 2026-11-13 / S=128 与 S=64 均在编译期失败，未产生性能数字。脚本 /tmp/mls_bench.py。
