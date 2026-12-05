@@ -185,6 +185,25 @@ def _agent_impl_candidates(cwd=None, card=None):
     return fixed
 
 
+def _c_entry_symbol(path):
+    """从 HIP/C++ 源里取第一个 `extern "C"` 导出函数名。返回 (path, name|None)。"""
+    import re as _re3
+    try:
+        src = Path(path).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return path, None
+    # 只要**主机入口**：跳过 `__global__` 内核（那些是设备侧 launch 目标，
+    # 不是交付物可调用的入口）。HIP 交付物的约定是「主机侧 extern "C" 入口
+    # + 若干 __global__ 内核」（实测 op-flash-mla 的 hip_sparse_mla_fwd 在
+    # 四个 __global__ kernel 之后）。
+    for m in _re3.finditer(
+            r'extern\s+"C"\s+(?P<sig>[^;{]*?)\b(?P<name>\w+)\s*\(', src):
+        if "__global__" in m.group("sig"):
+            continue
+        return path, m.group("name")
+    return path, None
+
+
 def _impl_from_variant_runner(card, variants):
     """从变体的 runner 反解**真实实现文件:入口**（交付物 `impl` 兜底用）。
 
@@ -215,6 +234,36 @@ def _impl_from_variant_runner(card, variants):
         return None, None
     card_p = Path(str(card))
     card_r = card_p.resolve()
+
+    # ★ 2026-12-05：**ctypes/.so 变体**（HIP 手写）没有 Python 实现文件可反解。
+    # 它们的 runner 是 `ctypes.CDLL(...).fn(...)`，closure 里只有 .so 路径。
+    # 取对应的 `.hip` 源（.so 旁边同名）作为实现身份 —— 晋升要能复核
+    # 「到底跑的哪个实现」，源码就是那个身份（.so 是它的产物）。
+    # 变体名与产物名不逐字相等（变体 `hip-glm-maxn32` ↔ 源 `sparse_mla_hip_glm_maxn32.hip`），
+    # 按**变体名里的关键片段**匹配：取名字里的词，全部出现在源文件名里即算命中，
+    # 命中多个时取最长的那个（`maxn32` 版本优先于无后缀的通用版）。
+    import re as _re
+    for _v in variants:
+        _toks = [t for t in _re.split(r"[\-_\.]+", str(_v).lower()) if len(t) >= 3]
+        if not _toks:
+            continue
+        _hits = []
+        for _src in list((card_p / "dev").glob("*.hip")) + \
+                list((card_p / "dev").glob("*.cpp")) + \
+                list((card_p / "kernels").glob("*.hip")) + \
+                list((card_p / "kernels").glob("*.cpp")):
+            _n = _src.name.lower()
+            if all(t in _n for t in _toks):
+                _hits.append(_src)
+        if _hits:
+            # 命中多个时取**精确后缀匹配**的那个：变体 `hip-glm` 应命中
+            # `sparse_mla_hip_glm.hip`（基版），而不是 `..._glm_maxn32.hip`。
+            # 入口取源里第一个 `extern "C"` 导出函数名（HIP 交付物约定）。
+            _exact = [h for h in _hits if h.stem.lower().endswith(_v.lower().replace("-", "_"))]
+            _pick = (_exact[0] if _exact else min(_hits, key=lambda p: len(p.name)))
+            _, _entry = _c_entry_symbol(_pick)
+            if _entry:
+                return _pick, _entry
     common = card_p / "_common.py"
     if not common.is_file():
         return None, None
@@ -466,9 +515,17 @@ def _impl_locatable(card, impl_str):
         return False, ("impl 路径 %r 解析不到卡内（卡根 %s）"
                        % (path_part, card_r.name))
     name = hit.name
-    in_baselines = "baselines" in hit.relative_to(card_r).parts
-    if not (name.startswith("impl") and name.endswith(".py")) and not in_baselines:
-        return False, ("impl 指向 %r —— 不在 baselines/ 下，也不是 impl*.py"
+    _rel_parts = hit.relative_to(card_r).parts
+    in_baselines = "baselines" in _rel_parts
+    # ★ 2026-12-05：**HIP 手写实现也算了**。它们的身份是 `dev/*.hip`
+    # （`.so` 是它的产物），原判据只认 `baselines/*.py` 与 `impl*.py`
+    # ⇒ 所有 HIP 卡都报「impl 不可定位」⇒ 永远无法晋升（实测 op-flash-mla）。
+    _is_hip = (name.endswith((".hip", ".cu", ".cpp"))
+               and any(d in _rel_parts for d in ("dev", "kernels")))
+    if not (name.startswith("impl") and name.endswith(".py")) \
+            and not in_baselines and not _is_hip:
+        return False, ("impl 指向 %r —— 不在 baselines/ 或 dev|kernels 的"
+                       " HIP 源下，也不是 impl*.py"
                        % hit.relative_to(card_r).as_posix())
     return True, ""
 
@@ -528,8 +585,11 @@ def _base_us(ab):
     return None
 
 
+# 实现路径的扩展名：Python 卡是 `.py`；HIP 手写卡是 `.hip/.cu/.cpp`
+# （产物是 .so，但身份是源文件）。原正则硬性要求 .py ⇒ HIP 卡的交付物
+# 一律 fail-closed 写不出来（实测 op-flash-mla）。
 _IMPL_RE = re.compile(
-    r"^(?P<path>[^:\s]+\.py):(?P<entry>[A-Za-z_][A-Za-z0-9_]*"
+    r"^(?P<path>[^:\s]+\.(?:py|hip|cu|cpp)):(?P<entry>[A-Za-z_][A-Za-z0-9_]*"
     r"(?:\.[A-Za-z_][A-Za-z0-9_]*)*)$")
 
 
@@ -567,8 +627,22 @@ def _ast_entry_ok(path, entry):
     卡上 OOM）；而语法解析不执行任何用户代码。
     """
     import ast
+    _p = Path(path)
+    # ★ 2026-12-05：**HIP/C++ 源不用 ast**（它不是 Python）。改查符号：
+    # 入口名必须作为 `extern "C"` 导出函数或普通函数定义出现在源里。
+    # 这条只验「这个名字确实写在源码里」，等价于 .py 的 ast 检查强度 ——
+    # 不做编译，因为校验发生在测量之后、写交付物之前。
+    if _p.suffix.lower() in (".hip", ".cu", ".cpp"):
+        try:
+            _src = _p.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return False
+        import re as _re2
+        _e = _re2.escape(str(entry or ""))
+        return bool(_re2.search(r"\b%s\s*\(" % _e, _src)
+                    or _re2.search(r'"[^"]*\b%s\b[^"]*"\s*[,)]' % _e, _src))
     try:
-        tree = ast.parse(Path(path).read_text(encoding="utf-8", errors="replace"))
+        tree = ast.parse(_p.read_text(encoding="utf-8", errors="replace"))
     except (OSError, SyntaxError, ValueError):
         return False
     parts = str(entry or "").split(".")

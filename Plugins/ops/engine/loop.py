@@ -4443,6 +4443,48 @@ def can_promote(card, tag):
     rec = _latest_record_for(card, tag)
     if not rec:
         return False, "没有 %s 的记录" % tag, {}
+    # ★ 2026-12-05：**已经是 knowledge 当前最强 ⇒ 晋升已完成，不再要求「再赢一次自己」**。
+    #
+    # 死锁：`sediment` 把冠军写进 knowledge 后，`run` 的 base 取 knowledge 最强
+    # ⇒ base_variant 与候选同名 ⇒ 两条记录是同一实现的两次测量 ⇒ 差异必然在
+    # 噪声内 ⇒ claim=FAIL(not_significant) ⇒ promote 永远过不了，而 `next`
+    # 却一直推 promote（实测 op-flash-mla 的 hip-glm-maxn32）。
+    #
+    # 判据只看「它是不是已经是最强」这一事实，不放松任何别的门 ——
+    # 下方 ②五元组 / ②'端到端 / ④可定位 仍然逐条要走（这里只跳过「必须更快」
+    # 与「必须显著」，因为对「自己 vs 自己」这两条没有意义）。
+    _kb = None
+    try:
+        _best = (_read_best_known(card) or {}).get("best") or {}
+        for _sh, _e in _best.items():
+            _ms = (_e or {}).get("ms")
+            if not isinstance(_ms, (int, float)):
+                continue
+            if _kb is None or float(_ms) < float(_kb["ms"]):
+                _kb = {"variant": (_e or {}).get("variant"), "ms": float(_ms),
+                       "shape": _sh}
+    except Exception:                                  # noqa: BLE001
+        _kb = None
+    if _kb and str(_kb.get("variant") or "") == str(tag):
+        _same = True
+    else:
+        _same = False
+    if _same:
+        # 仍要过完整性门（五元组、端到端、impl 可定位），只是不比快慢
+        five, miss = _five_tuple_of(card, rec)
+        if miss:
+            return False, "缺五元组 %s，不可信" % ",".join(miss), {}
+        _dm0 = _engine("decisions")
+        if _dm0 is not None and _dm0.is_pending_e2e(rec.get("decision")):
+            return False, ("记录判定 %s（数对了但端到端未测）—— 先跑 e2e "
+                           % rec.get("decision")), {}
+        _okd, _whyd = _impl_locatable(card, rec.get("impl"))
+        if not _okd:
+            return False, "impl 不可定位（%s）—— 这条记录不能作晋升依据" % _whyd, {}
+        return True, ("%s 已是 knowledge 当前最强（%.4f ms）—— 晋升已生效，"
+                      "无需再以自己为 base 赢一次" % (tag, float(_kb.get("ms") or 0))), {
+            "from": _kb.get("variant"), "from_ms": _kb.get("ms"),
+            "to": tag, "to_ms": rec.get("cand_ms"), "delta_pct": 0.0}
     # ① claim 必须 PASS：记录里没写 claim 就用引擎自己的 claim_gate 现算
     claim = rec.get("claim")
     if claim is None:
