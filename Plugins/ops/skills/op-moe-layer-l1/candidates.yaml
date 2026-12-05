@@ -237,6 +237,7 @@ candidates:
   priority: 1
   direction: baseline
   class: isa-policy
+  action_class: improve-locality   # kpack=2 = LDS/MFMA 操作数按 2 个 k 打包（后端布局）；天花板门要求声明
   purpose: performance
   source: persist:champion
   counts_as_optimization: false

@@ -190,3 +190,29 @@ K 维：gemm1 K=1024/BK=64 → 16 次迭代；gemm2 K=512 → 8 次。
   正式测得 ACCEPTED → claim → 晋升为 base（当前 base 0.16272）。
 - 结构方向仍未动：gemm1 89.7/90 TF（当前结构上限），要突破需 **HIP 重写抬驻留**
   （VGPR 80→≤64，2 CTA/CU，目标 133.7 TF）或 **P1 fusion**（gemm2+combine）。
+
+## 12. 冠军实现恢复事故 + 高采样复核（attempt-24/28，2026-12-05 10:25）
+
+**事故**：persist 恢复冠军源码时选中了 arm 里的
+`scripts/moe_layer_impl.py` —— 那是**交付入口 shim**（拼 `skill/Plugins/...`
+路径再 exec 真正的 `baselines/impl-kpack.py`）。把 shim 当实现写回仓库后：
+① 仓库里加载必失败（`FileNotFoundError: <card>/skill/Plugins/...`）；
+② shim 的 sha（ec20b3…）≠ 真实实现体 sha（eae89a…）→ 证据链对不上；
+③ 冠军无法被复测（`run` 报错），认证环节断掉。
+
+**修法**：
+- `persist._resolve_delivery_shim`：源码同时含 `exec_module` + `"skill"` 路径拼接
+  → 视为交付 shim，改取 attempt 卡 `baselines/<tag>.py` 真实实现体
+  （`how=…+shim-target`）；仓库已恢复为真实现体，`variants/impl-kpack.json` 与
+  `base.json::record_sha` 校正为 eae89a…（ms 不变：测量时 shim 加载的就是它）。
+- 新增 `test_persist_shim_resolve.py` 锁住（解 shim / 写回的是实现体字节）。
+
+**高采样复核**（引擎 `bench/ab.py`，100 轮、`event_isolated`、vs impl-hip）：
+
+| 形状 | impl-kpack | Δ | 显著 |
+|---|---|---|---|
+| pub-2048 | **0.1557 ms** | **−3.57%** | True |
+| pub-4096 | 0.2638 ms | +1.60% | False |
+
+结论：冠军收益**只在 pub-2048**（−3.6%，比记录的 −3.2% 还略好）；kpack 对
+pub-4096 无益甚至略慢 → 该档需要别的方向（结构/语言），不能靠 kpack 外推。

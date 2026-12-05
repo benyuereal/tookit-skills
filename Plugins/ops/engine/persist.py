@@ -777,6 +777,36 @@ def _src_label(ctx: dict, path: Path) -> str:
     return str(path)
 
 
+def _resolve_delivery_shim(ctx: dict, path: Path, tag: str):
+    """交付 shim → 真实实现体：`scripts/moe_layer_impl.py` 只是 exec 另一个文件。
+
+    ## 为什么（真臂 attempt-24 恢复事故，2026-12-05 10:20）
+
+    冠军源码定位选中了 arm 里的 `scripts/moe_layer_impl.py`（**交付入口 shim**：
+    拼 `skill/Plugins/...` 路径再 exec 真正的 `baselines/<tag>.py`）。
+    persist 把 shim 当实现写回仓库 → 在仓库里加载必失败
+    （`FileNotFoundError: <card>/skill/Plugins/...`），且 shim 的 sha 与真实
+    实现体的 sha 不同（证据链对不上）。判据：源码里同时出现 `exec_module`
+    和 `"skill"` 路径拼接 → 视为 shim，改取 attempt 卡 `baselines/<tag>.py`。
+    """
+    try:
+        text = path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    if "exec_module" not in text or "skill" not in text:
+        return None
+    for base in (ctx.get("attempt_card"), ctx.get("skill")):
+        if not base:
+            continue
+        cand = Path(base) / "baselines" / (_tag_file(tag) + ".py")
+        try:
+            if cand.is_file() and cand.resolve() != path.resolve():
+                return cand
+        except OSError:
+            continue
+    return None
+
+
 def _find_champion_source(ctx: dict, tag: str, base_ms=None):
     """定位冠军变体在 attempt 里的源码：账本 sha 命中 > loader 声明 > tag 命名。"""
     want = _ledger_impl_sha(ctx, tag, base_ms)
@@ -801,11 +831,15 @@ def _find_champion_source(ctx: dict, tag: str, base_ms=None):
         return None
     scored.sort(key=lambda x: x[0])
     path = scored[0][1]
+    how = ("ledger-sha", "_common-loader", "tag-name")[scored[0][0]]
+    _body = _resolve_delivery_shim(ctx, path, tag)
+    if _body is not None:
+        # ★ 定位到的是交付 shim → 换成真实实现体（否则仓库里加载会失败）
+        path, how = _body, how + "+shim-target"
     try:
         sha = _sha256(_read_bytes(path, "冠军源码"))
     except (PersistError, OSError):
         return None
-    how = ("ledger-sha", "_common-loader", "tag-name")[scored[0][0]]
     return {"path": path, "sha256": sha, "want_sha256": want_sha,
             "how": how,
             "sha_matches_ledger": (sha == want_sha) if want_sha else None}
@@ -1133,6 +1167,33 @@ def _champion_pipeline(ctx: dict, tag: str, base_doc: dict,
     }
 
 
+def _infer_action_class(ctx: dict, tag: str):
+    """从变体实现源码推断 `action_class`（persist 自动条目用）。
+
+    真臂 attempt-29 后冠军复测被天花板动作类门拒：「未声明 action_class，
+    天花板约束无法生效」→ **冠军自己没法被复测**（证据链断在认证环节）。
+    自动条目不能靠人补；按实现源码特征推断，判不出返回 None（不猜）。
+    """
+    impl = ctx["card_dir"] / "baselines" / (_tag_file(tag) + ".py")
+    try:
+        text = impl.read_text(encoding="utf-8", errors="replace").lower()
+    except OSError:
+        return None
+    rules = (
+        ("improve-locality", ("kpack", "k_pack", "swizzle", "dot layout",
+                              "mfma layout", "lds_")),
+        ("precision-drop", ("v_rcp", "fastmath", "approx", "rcp_f32",
+                            "fdiv fast")),
+        ("raise-concurrency", ("num_warps", "maxnreg", "occupancy",
+                               "resident_cta")),
+        ("pipeline-depth", ("num_stages", "prefetch", "pipeline_depth")),
+    )
+    for cls, keys in rules:
+        if any(k in text for k in keys):
+            return cls
+    return None
+
+
 def _ensure_candidate_entry(ctx: dict, tag: str, ms=None,
                             purpose: str = "calibration") -> dict:
     """在 `<卡>/candidates.yaml` 补一条 calibration 候选（幂等、只追加）。
@@ -1189,9 +1250,11 @@ def _ensure_candidate_entry(ctx: dict, tag: str, ms=None,
             _cls = sorted(_classes)[0]
     except Exception:                                    # noqa: BLE001
         _cls = "residency"
+    _cls_ac = _infer_action_class(ctx, tag)
     entry = {
         "id": str(tag), "variant": str(tag), "status": "pending", "priority": 1,
-        "direction": direction, "class": _cls, "purpose": str(purpose),
+        "direction": direction, "class": _cls,
+        "action_class": _cls_ac, "purpose": str(purpose),
         "source": "persist:champion", "counts_as_optimization": False,
         "expect": "certify：persist 回写的冠军变体（不声称新收益）",
         "cost_account": {
@@ -1239,6 +1302,9 @@ def _ensure_candidate_entry(ctx: dict, tag: str, ms=None,
         '%s  priority: 1\n' % indent,
         '%s  direction: %s\n' % (indent, _json.dumps(entry["direction"], ensure_ascii=False)),
         '%s  class: %s\n' % (indent, _json.dumps(entry["class"], ensure_ascii=False)),
+        (('%s  action_class: %s\n'
+          % (indent, _json.dumps(entry["action_class"], ensure_ascii=False)))
+         if entry.get("action_class") else ""),
         '%s  purpose: %s\n' % (indent, _json.dumps(str(purpose), ensure_ascii=False)),
         '%s  source: %s\n' % (indent, _json.dumps(entry["source"], ensure_ascii=False)),
         '%s  counts_as_optimization: false\n' % indent,
