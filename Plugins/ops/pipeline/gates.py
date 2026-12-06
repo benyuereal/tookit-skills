@@ -31,7 +31,7 @@ _GATE_HOW = {
     "stage.s0_cardspec": "按 reasons 补 contract/candidates 卡面字段，或先 op_bootstrap 建卡",
     "stage.s0_baseline": "先跑 `loop.py run <tag>` 落一条基线记录（引擎发收据）",
     "stage.s1_roofline": "补 roofline_inputs.json 后重跑 derive；缺实测分母先采 PMC",
-    "stage.s1_evidence": "调 pmc_counters / isa_probe / kernel_trace 真采（会落 runs/ 产物）",
+    "stage.s1_evidence": "调 pmc_collect / isa_probe / kernel_trace 真采（会落 runs/ 产物；pmc_counters 只列清单不落盘）",
     "stage.s2_pool": "跑 explore/route 出题，或在 candidates.yaml 登记候选（direction+expect）",
     "stage.s3_plan": "select 一条候选并写 expect/means；缺字段按 reasons 补",
     "stage.s4_impl": "把剩余 todo/doing 实现成变体并 `loop.py run`；不要只测不实现",
@@ -127,7 +127,7 @@ def s1_profile_gate(bb) -> GateResult:
     if not evidence:
         return _fail(
             "stage.s1_evidence",
-            "只有 roofline 数字、没有 PMC/ISA/TRACE 归因证据：先 pmc_counters/isa_probe",
+            "只有 roofline 数字、没有 PMC/ISA/TRACE 归因证据：先 pmc_collect/isa_probe",
         )
     return GateResult(
         True,

@@ -39,8 +39,8 @@ RULES = {
     },
     "analyze.roofline_mismatch": {
         "threshold": "roofline 自洽门 selfcheck != mismatch（叙述与 PMC 判据不许打架）",
-        "how_to_satisfy": ("按 next --json 的 diagnose 重采 PMC：`pmc_counters` 落 "
-                           "`runs/pmc/<ts>.json` → 重跑 derive 让 bindng 与实测同源"),
+        "how_to_satisfy": ("按 next --json 的 diagnose 重采 PMC：`pmc_collect` 落 "
+                           "`runs/pmc/<ts>.json` → 重跑 derive 让 binding 与实测同源"),
         "retry_hint": "重跑 analyze 命令后再 `loop.py next`；**不许带着矛盾往下做**",
     },
     "analyze.binding_missing": {
@@ -121,13 +121,26 @@ RULES = {
     },
     "gate.perf_evidence": {
         "threshold": "direction 要求的性能证据必须齐且新鲜（`perf_evidence.required_for(direction)`）",
-        "how_to_satisfy": "按 blocked[].current 的缺项调对应 MCP 工具真采：pmc_counters / isa_probe / kernel_trace（会落 runs/ 下）",
+        "how_to_satisfy": ("按 blocked[].current 的缺项调对应 MCP 工具真采：pmc_collect / "
+                           "isa_probe / kernel_trace（都会落 runs/ 下）；pmc_counters 只列清单不落盘"),
         "retry_hint": "采完直接重跑 `loop.py run`，门只看产物在不在、指纹对不对，不看你调了几次",
     },
     "gate.perf_evidence.pmc": {
-        "threshold": "direction 要求的 PMC 证据必须存在且新鲜（runs/pmc/*.json，指纹对得上源码）",
-        "how_to_satisfy": "调 MCP 工具 `pmc_counters` 真采（落 runs/pmc/<ts>.json，含 geometry/metrics/profiled_source_sha256）",
+        "threshold": "direction 要求的 PMC 证据必须存在且新鲜（runs/pmc/*.json 中 status=collected，指纹对得上源码）",
+        "how_to_satisfy": ("调 MCP 工具 `pmc_collect(card, device=0)` **真采一次** —— 它落 "
+                           "runs/pmc/<ts>.json（含 geometry/metrics/profiled_source_sha256）；"
+                           "`pmc_counters` 只列计数器清单、**不落盘**，不要拿它当采集"),
         "retry_hint": "采完直接重跑同一条 `loop.py run`；源码没变不用重采，门只看产物指纹",
+    },
+    # FIX17：PMC 工具不可用（环境缺 DTK/hipprof）是**另一种处境**，不许与「没采过」
+    # 共用一句 how_to_satisfy —— 否则 agent 会无限重试一件环境不许可的事（attempt-69）。
+    "gate.perf_evidence.pmc.unavailable": {
+        "threshold": "本机必须有可用的 PMC 采集工具（hipprof/rocprof）；缺则 PMC 证据物理上产不出",
+        "how_to_satisfy": ("装 DTK（提供 /opt/dtk/bin/hipprof）后重跑 `pmc_collect(card, device=0)`；"
+                           "探测是运行时的，装了自动转可用。**在此之前不要反复重试采集** —— "
+                           "它只会再落一份 explicit_unavailable；把这条报给人并改用 ISA/trace 继续"),
+        "retry_hint": ("反复重试 PMC 采集不会改变结论（runs/pmc/*.json 会一直是 "
+                       "explicit_unavailable）；要么装 DTK，要么把环境缺口写进报告"),
     },
     "gate.perf_evidence.isa": {
         "threshold": "direction 要求的 ISA 证据必须存在且新鲜（runs/isa/<kernel>.ISA + sidecar 指纹）",
@@ -194,7 +207,7 @@ RULES = {
     },
     "stage.s1_evidence": {
         "threshold": "至少一类归因证据（PMC / ISA / TRACE）且新鲜",
-        "how_to_satisfy": "调 pmc_counters / isa_probe / kernel_trace 真采（会落 runs/ 产物）",
+        "how_to_satisfy": "调 pmc_collect / isa_probe / kernel_trace 真采（会落 runs/ 产物；pmc_counters 只列清单）",
         "retry_hint": "采完重跑 S1；采过但源码变了要重采（门看指纹）",
     },
     "stage.s2_pool": {
@@ -319,7 +332,7 @@ RULES = {
         "retry_hint": "重跑同一条命令（不吞 stderr）；错误是判据不是噪音",
     },
     "gate.tool_first": {
-        "threshold": "本阶段该先调对应 MCP 工具（kernel_trace/pmc_counters/isa_probe）",
+        "threshold": "本阶段该先调对应 MCP 工具（kernel_trace/pmc_collect/isa_probe）",
         "how_to_satisfy": "按提示调用指定 MCP 工具（真执行、会落 runs/ 产物）再继续",
         "retry_hint": "调完工具重试；只写脚本自测不算引擎证据",
     },

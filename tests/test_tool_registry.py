@@ -24,8 +24,10 @@ NS = _load("_t_nextstep", REPO / "Plugins/ops/engine/nextstep.py")
 BRIEF = _load("_t_brief", REPO / "scripts/brief.py")
 EV = _load("_t_perf_evidence", REPO / "Plugins/ops/engine/perf_evidence.py")
 
-def test_registry_has_20_valid_specs():
-    assert len(REG.SPECS) == 20, "ToolSpec 必须 20 条，当前 %d" % len(REG.SPECS)
+def test_registry_specs_are_valid():
+    # FIX17：20 → 21（新增 pmc_collect —— PMC 证据的唯一真生产者）。
+    # 数量只用来防「误删一条」，不是目标；语义契约由 registry.validate() 守。
+    assert len(REG.SPECS) == 21, "ToolSpec 必须 21 条，当前 %d" % len(REG.SPECS)
     assert REG.validate() is True
     for s in REG.SPECS:
         assert s.id and isinstance(s.id, str)
@@ -63,8 +65,8 @@ def _server_registered_names():
 
 def test_mcp_registration_generated_from_registry():
     srv = _server_registered_names()
-    assert len(srv) == 20, "MCP 注册数应保持 20（当前 %d）：%s" % (len(srv), srv)
-    assert len(set(srv)) == 20, "MCP 注册名有重复：%s" % srv
+    assert len(srv) == 21, "MCP 注册数应保持 21（当前 %d）：%s" % (len(srv), srv)
+    assert len(set(srv)) == 21, "MCP 注册名有重复：%s" % srv
     assert set(srv) == set(REG.mcp_names()), (
         "MCP 注册与 registry 不一致：只在服务端 %s / 只在 registry %s"
         % (sorted(set(srv) - set(REG.mcp_names())),

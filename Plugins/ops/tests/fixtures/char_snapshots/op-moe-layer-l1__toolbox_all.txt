@@ -1,6 +1,6 @@
 # rc: 0
 # command: loop.py -C <TMP>/repo/Plugins/ops/skills/op-moe-layer-l1 toolbox --all
-工具清单（20 条；`status` 按状态只露 5 条；命令里的 {card} 渲染时换成真实卡路径）
+工具清单（21 条；`status` 按状态只露 5 条；命令里的 {card} 渲染时换成真实卡路径）
 
 distill_knowledge  从账本蒸馏历史最好成绩
   什么时候用：我要判断这张卡有没有历史成绩，但 status 说「共记录 0 条」
@@ -109,6 +109,13 @@ pmc_counters  本卡可用 PMC 计数器清单
   文件      ：scripts/tools/pmc_counters.py
   底层工具  ：rocprofiler XML（gfx_metrics.xml / metrics.xml）
   命令      ：python3 -I scripts/tools/pmc_counters.py --list --filter SQ
+
+pmc_collect  真跑 PMC 采集并落盘证据（runs/pmc/<ts>.json）
+  什么时候用：门要 PMC 证据，但我手里只有计数器清单（pmc_counters 只列列名、不落盘）—— 必须先真采一次
+  适用状态  ：has_candidate / has_champion
+  文件      ：scripts/pmc_tools.py
+  底层工具  ：hipprof --pmc（rocprof 降级）
+  命令      ：python3 -I scripts/pmc_tools.py collect --card {card} --device 0 --iters 8
 
 toolbox_list  列出全部工具与用法（不确定有什么工具时先看它）
   什么时候用：我不知道这轮能用哪些工具

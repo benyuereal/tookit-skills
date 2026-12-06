@@ -63,14 +63,34 @@ _SOURCE_GLOBS = ("kernels/*.hip", "kernels/*.cpp", "kernels/*.cu", "kernels/*.cc
                  "baselines/impl*.py", "baselines/kernels*.py",
                  "scripts/pmc_kernel_driver.py")
 
-#: 各证据种类的采集方式（写进拒绝信息，agent 不需要猜）
+#: 环境类阻塞的满足方式（与 COLLECT_HINT 分开：这条不是「去采」，是「先修环境」）。
+COLLECT_HINT_ENV = {
+    "pmc.unavailable": (
+        "本机缺 PMC 采集工具（hipprof/rocprof 都不在 PATH/DTK 里）。"
+        "装 DTK（提供 /opt/dtk/bin/hipprof）后重跑 "
+        "`pmc_collect(card, device=0)`；探测是运行时的，装了自动变可用。"
+        "**在此之前不要反复重试 PMC 采集** —— 它只会再落一份 explicit_unavailable；"
+        "把这件事写进报告/提交给人，改用可拿到的证据继续（ISA/trace）。"),
+}
+
 #: 证据种类 → 稳定 rule_id（P4-C：门拒绝文案必须带 rule_id，agent 报告它而不是绕门）。
 EVIDENCE_RULE_ID = {
     "pmc": "gate.perf_evidence.pmc",
+    "pmc.unavailable": "gate.perf_evidence.pmc.unavailable",
     "isa": "gate.perf_evidence.isa",
     "trace": "gate.perf_evidence.trace",
     "isa_expect": "gate.isa_expect",
 }
+
+#: PMC 门三态（FIX17）。`status` 取自 `runs/pmc/*.json` 的 `status` 字段：
+#:   collected        采集成功 ⇒ 按指纹判新鲜（指纹一致 = 过）
+#:   explicit_unavailable  本机没有 PMC 工具（DTK/hipprof 缺）⇒ 独立 rule_id，
+#:                     提示「装 DTK 后重跑」；这不是 agent 的错，不许与「没采」同文案
+#:   collect_failed / collector_unverified 等 ⇒ 采过但没产出有效数据 ⇒ 按指纹/失败处理
+PMC_COLLECTED = "collected"
+PMC_UNAVAILABLE = "explicit_unavailable"
+#: 明确说明「采集工具不可用」的历史状态值（老记录用 unavailable）
+_PMC_UNAVAILABLE_STATES = frozenset({PMC_UNAVAILABLE, "unavailable"})
 
 
 def rule_id_for(kind) -> str:
@@ -79,8 +99,10 @@ def rule_id_for(kind) -> str:
 
 
 COLLECT_HINT = {
-    "pmc": ("调用 MCP 工具 `pmc_counters`（真执行，会落盘 "
-            "`runs/pmc/<ts>.json`，含 geometry / metrics / profiled_source_sha256）"),
+    "pmc": ("调用 MCP 工具 `pmc_collect(card, device=0)` —— **真采一次**，"
+            "落盘 `runs/pmc/<ts>.json`（含 geometry / metrics / "
+            "profiled_source_sha256，门按它指纹判新鲜）；"
+            "只想看本卡有哪些计数器列名用 `pmc_counters`（**只列清单，不落盘**）"),
     "isa": ("调用 MCP 工具 `isa_probe`（真执行，会落盘 `runs/isa/<kernel>.ISA`）"),
     "trace": ("调用 MCP 工具 `kernel_trace`（真执行，会落盘 "
               "`runs/kernel-trace/trace.json`，含每个 dispatch 的 dur_ns）"),
@@ -209,18 +231,88 @@ def _pmc_freshness(card: Path, rec: Path):
     return True, "记录比被测源码新（老记录无指纹，按 mtime 判）"
 
 
+def _pmc_record_state(data) -> str:
+    """PMC 记录的三态（FIX17）：collected / unavailable / 其它失败态。
+
+    **向后兼容**：FIX17 之前的记录没有 `status` 字段（老 schema 只有 ts/metrics），
+    视为 `collected` —— 否则历史证据会被一夜判无效，逼所有卡重采。
+    """
+    st = str((data or {}).get("status") or "").strip().lower()
+    if st in _PMC_UNAVAILABLE_STATES:
+        return "unavailable"
+    if not st or st == PMC_COLLECTED:
+        return "collected"          # 空 status = 老记录（FIX17 前无该字段）
+    return st
+
+
 def pmc_status(card: Path):
-    """最新一份 PMC 记录是否有效。返回 dict(ok, why, record, ts, n_records)。"""
+    """PMC 证据的**三态**判定（FIX17）。返回 dict(ok, state, rule_id, why, ...)。
+
+    ## 为什么必须区分三态（attempt-69 死锁）
+    旧实现只问「最新一份 react 记录新不新鲜」，于是两种完全不同的处境被同一句
+    `gate.perf_evidence.pmc` 打发：
+      · 卡里根本没有 PMC 工具（DTK/hipprof 缺）→ 记录是 `explicit_unavailable`；
+      · 真的没采过 → `runs/pmc/` 空。
+    前者的 how_to_satisfy 若是「去采一次」，agent 会无限重试一件环境不许可的事
+    （attempt-69 就是这样撞死在 pmc 门上）。所以这里把 `unavailable` 单列：
+    独立 rule_id `gate.perf_evidence.pmc.unavailable` + 「装 DTK/hipprof 后重跑」。
+
+    判定顺序：
+      1. 从新到旧找 `status=collected` 且指纹/新鲜度过关的记录 → **过**；
+      2. 有 collected 但都过期 → 拒（指纹不匹配，重采）；
+      3. 没有 collected、但有 explicit_unavailable → unavailable（环境缺工具）；
+      4. 一条记录都没有 → missing（从没采过）。
+    """
     card = Path(card)
     d = card / "runs" / "pmc"
-    recs = sorted(d.glob("*.json")) if d.is_dir() else []
-    rec = _newest(recs)
-    if rec is None:
-        return {"ok": False, "why": "卡里没有任何 PMC 记录（runs/pmc/ 空）",
+    recs = sorted(d.glob("*.json"),
+                  key=lambda q: q.stat().st_mtime if q.is_file() else 0.0,
+                  reverse=True) if d.is_dir() else []
+    if not recs:
+        return {"ok": False, "state": "missing", "rule_id": rule_id_for("pmc"),
+                "why": "卡里没有任何 PMC 记录（runs/pmc/ 空）—— 还没采过",
                 "record": None, "ts": "", "n_records": 0}
-    fresh, why = _pmc_freshness(card, rec)
-    data = _load(rec) or {}
-    return {"ok": fresh, "why": why, "record": str(rec.relative_to(card)),
+
+    stale = []          # collected 但指纹/新鲜度不过
+    unavailable = []    # explicit_unavailable
+    other = []          # collect_failed / collector_unverified …
+    for rec in recs:
+        data = _load(rec) or {}
+        st = _pmc_record_state(data)
+        if st == "unavailable":
+            unavailable.append((rec, data))
+            continue
+        if st != "collected":
+            other.append((rec, data, st))
+            continue
+        fresh, why = _pmc_freshness(card, rec)
+        if fresh:
+            return {"ok": True, "state": "collected",
+                    "rule_id": rule_id_for("pmc"),
+                    "why": why, "record": str(rec.relative_to(card)),
+                    "ts": str(data.get("ts") or ""), "n_records": len(recs)}
+        stale.append((rec, data, why))
+
+    if stale:
+        rec, data, why = stale[0]
+        return {"ok": False, "state": "stale", "rule_id": rule_id_for("pmc"),
+                "why": why, "record": str(rec.relative_to(card)),
+                "ts": str(data.get("ts") or ""), "n_records": len(recs)}
+    if unavailable:
+        rec, data = unavailable[0]
+        return {"ok": False, "state": "unavailable",
+                "rule_id": rule_id_for("pmc.unavailable"),
+                "why": ("本机没有可用的 PMC 采集工具（hipprof/rocprof 探测不到）："
+                        "采集路径已试过，落的是 explicit_unavailable 证据 —— "
+                        "这不是「没采」，是环境缺 DTK"),
+                "record": str(rec.relative_to(card)),
+                "ts": str(data.get("ts") or ""), "n_records": len(recs)}
+    rec, data, st = other[0]
+    return {"ok": False, "state": st or "failed", "rule_id": rule_id_for("pmc"),
+            "why": ("最近一次 PMC 采集没有产出有效证据（status=%s）：%s"
+                    % (st or "?", str(data.get("reason") or "看 runs/pmc/%s"
+                                       % rec.name))),
+            "record": str(rec.relative_to(card)),
             "ts": str(data.get("ts") or ""), "n_records": len(recs)}
 
 
@@ -449,9 +541,15 @@ def check(card, direction: str, tag: str = ""):
                              "hint": COLLECT_HINT.get(kind, ""), "soft": True})
             continue
         if not st.get("ok"):
-            problems.append({"kind": kind, "rule_id": rule_id_for(kind),
+            # FIX17：三态各自带自己的 rule_id / hint（unavailable ≠ 没采过）
+            _state = str(st.get("state") or "")
+            _rid = st.get("rule_id") or rule_id_for(kind)
+            _hint = (COLLECT_HINT_ENV.get("%s.%s" % (kind, _state))
+                     or COLLECT_HINT.get(kind, ""))
+            problems.append({"kind": kind, "rule_id": _rid,
+                             "state": _state or None,
                              "why": st.get("why") or "无效",
-                             "hint": COLLECT_HINT.get(kind, ""), "soft": False})
+                             "hint": _hint, "soft": False})
     if tag:
         try:
             problems += check_isa_expect(card, str(tag))

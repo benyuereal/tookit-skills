@@ -70,6 +70,7 @@ TOOLBOX_STAGE_ORDER = {
         "isa_probe",           # 实现前先看它会编成什么
         "kernel_trace",        # 跑一次真 dispatch：grid/耗时/占用（归因第一步）
         "pmc_counters",        # 要写 pmc.txt 但不知道这卡有哪些计数器
+        "pmc_collect",         # 门要 PMC 证据：真采一次，落 runs/pmc/<ts>.json
         "measure_mode",        # 跑之前确认测量口径可 claim
         "method_options",      # 有候选但不确定方向 → 按瓶颈轴复核该试哪些方法
         "kernel_stack",        # 想知道「谁调它」→ 调用链
@@ -78,6 +79,7 @@ TOOLBOX_STAGE_ORDER = {
         "ablate",              # 收益来自哪一步（消融归因）
         "att_trace",           # 冠军的指令级 trace（= SQTT 等价物）
         "pmc_counters",        # 归因要用计数器：先确认这卡到底有哪几列
+        "pmc_collect",         # 归因要真数据：采一份 runs/pmc/<ts>.json
         "check_diagnosis",     # 诊断四字段：假设 → 判定
         "check_closed_loop",   # 闭环四查：产出被下一环消费了吗
         "compare_bench",       # 两份测量是否可比（五元组）
@@ -119,6 +121,9 @@ class ToolSpec:
     engine: str | None = None     # 同一能力的 engine 层文件（可选）
     card_path: str | None = None  # 卡内脚本相对路径（per-card 工具，如 derive_hip_plan）
     meta: bool = False            # True = 不是性能工具（toolbox_list / engine_status）
+    #: True = 该 kind 的**真生产者**（产物由它落盘）。同一 kind 允许多条工具
+    #: （pmc_counters 只列清单、pmc_collect 真采集），`artifact_tool()` 取 primary。
+    collects_primary: bool = False
 
     @property
     def toolbox_stages(self) -> tuple:
@@ -391,11 +396,35 @@ SPECS = (
         prompt="本卡可用 PMC 计数器清单（rocprofiler XML）",
         owner_gate="perf_evidence",
         owners=("gate:perf_evidence", "brief:digest.pmc", "brief:digest.pmc_list"),
+        # FIX17：**只列清单、不落盘**。它 collect="pmc" 是为了让 brief/gate 能按
+        # kind 反查到「计数器有哪些列」这个读数；但真证据生产者是 pmc_collect
+        # （collects_primary=True）。这条区别就是 attempt-69 死锁的根源。
+        collects_primary=False,
         when="我要写 pmc.txt 采计数器，但不知道这卡到底有哪些列名",
         path="scripts/tools/pmc_counters.py",
         cmd="python3 -I scripts/tools/pmc_counters.py --list --filter SQ",
         template="pmc_counters",
         tool="rocprofiler XML（gfx_metrics.xml / metrics.xml）",
+    ),
+    ToolSpec(
+        id="pmc_collect",
+        what='真跑 PMC 采集并落盘证据（runs/pmc/<ts>.json）',
+        mcp_name="pmc_collect",
+        stages=("profile", "verify"),
+        collects="pmc", freshness="source_sha", cost="expensive",
+        prompt=("真跑一次 PMC 采集并落盘 `runs/pmc/<ts>.json`"
+                "（geometry / metrics / profiled_source_sha256）"),
+        owner_gate="perf_evidence",
+        owners=("gate:perf_evidence", "brief:digest.pmc"),
+        collects_primary=True,        # runs/pmc/*.json 的唯一真生产者（FIX17）
+        when=("门要 PMC 证据，但我手里只有计数器清单（pmc_counters 只列列名、不落盘）"
+              "—— 必须先真采一次"),
+        path="scripts/pmc_tools.py",
+        # `--device {device}` 里的 {device} 由调用方换成设备号（MCP 的 pmc_collect
+        # 默认空 = 不传）。**这一条是 PMC 证据的唯一生产者**：pmc_counters 只列清单。
+        cmd=("python3 -I scripts/pmc_tools.py collect --card {card} "
+             "--device {device} --iters 8"),
+        tool="hipprof --pmc（rocprof 降级）",
     ),
     ToolSpec(
         id="toolbox_list",
@@ -493,10 +522,20 @@ def tools_collecting(kind: str) -> tuple:
     return tuple(s.id for s in SPECS if s.collects == k)
 
 def artifact_tool(kind: str) -> ToolSpec | None:
+    """该 artifact 的**真生产者**（优先 `collects_primary`）。
+
+    FIX17 修复点：`pmc` 有两条工具 —— `pmc_counters`（只列清单、不落盘）与
+    `pmc_collect`（真采集、落 `runs/pmc/<ts>.json`）。旧实现按 SPECS 顺序取第一条，
+    于是「PMC 证据由谁产」的答案永远是 pmc_counters，agent 照着调就永远产不出证据
+    （`gate.perf_evidence.pmc` 死锁）。primary 标记把这条区别写进单一真源。
+    """
     k = str(kind or "").strip()
-    cands = [s for s in SPECS if s.collects == k and s.owner_gate]
-    if not cands:
-        cands = [s for s in SPECS if s.collects == k]
+    cands = [s for s in SPECS if s.collects == k]
+    primary = [s for s in cands if s.collects_primary]
+    if primary:
+        return primary[0]
+    gated = [s for s in cands if s.owner_gate]
+    cands = gated or cands
     return cands[0] if cands else None
 
 def gate_artifacts() -> dict:
@@ -547,7 +586,7 @@ def validate() -> bool:
         if not cond:
             raise AssertionError(msg)
 
-    _need(len(SPECS) == 20, "ToolSpec 必须 20 条，当前 %d" % len(SPECS))
+    _need(len(SPECS) == 21, "ToolSpec 必须 21 条，当前 %d" % len(SPECS))
     for s in SPECS:
         _need(bool(s.id), "缺 id")
         _need(s.id not in ids_seen, "id 重复：%s" % s.id)
@@ -591,8 +630,18 @@ def validate() -> bool:
         _need(task_tools(tt) is not None, "nextstep 提示丢了：%s" % tt)
     for st in ("profile", "route", "implement", "verify", "sediment"):
         _need(task_tools(st) is not None, "stage 别名渲染不了：%s" % st)
-    _need(set(evidence_tools()) == {"pmc_counters", "isa_probe", "kernel_trace"},
+    _need(set(evidence_tools()) == {"pmc_collect", "pmc_counters", "isa_probe",
+                                    "kernel_trace"},
           "证据门工具集合漂了：%s" % (evidence_tools(),))
+    # FIX17：`runs/pmc/*.json` 的唯一真生产者是 pmc_collect；pmc_counters 只列
+    # 计数器清单（不落盘），不许再被当成 PMC 证据生产者（那是 attempt-69 死锁的根源）。
+    _need(artifact_tool("pmc") is not None and artifact_tool("pmc").id == "pmc_collect",
+          "PMC 证据生产者漂了：%s（必须是 pmc_collect）"
+          % (getattr(artifact_tool("pmc"), "id", None),))
+    _need(by_id("pmc_counters").collects_primary is False,
+          "pmc_counters 不许声明为真生产者（它只列清单、不落盘）")
+    _need(by_id("pmc_collect").cost == "expensive" and by_id("pmc_collect").path,
+          "pmc_collect 必须是 expensive 脚本工具且声明 path")
     _need(gate_artifacts().get("perf_evidence") == ("pmc", "isa", "trace"),
           "证据门 artifact 集合漂了：%s" % (gate_artifacts().get("perf_evidence"),))
     for tid, _label in BRIEF_READINGS:
