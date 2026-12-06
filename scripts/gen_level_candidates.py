@@ -202,7 +202,7 @@ def _load_p4_catalog() -> list:
             and p.get("in_repo") is not False]
 
 
-def _p4_candidate_of(pattern: dict, families: set) -> dict:
+def _p4_candidate_of(pattern: dict) -> dict:
     """把 P4 pattern 变成候选。**算法细节与等价性论证必须 agent 填**（引擎不代写）。
 
     三条核心思想（目录 v2）：①数学等价变换（结果不变）②加载与计算重叠
@@ -295,7 +295,7 @@ def main(argv=None) -> int:
                 if isinstance(c, dict)}
     added, skipped = [], []
     for _pat in p4_patterns:
-        _c = _p4_candidate_of(_pat, _op_families(card))
+        _c = _p4_candidate_of(_pat)
         if _c["id"] in existing and not a.force:
             skipped.append(_c["id"])
             continue

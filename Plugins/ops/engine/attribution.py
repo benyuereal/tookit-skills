@@ -92,8 +92,6 @@ class StageFamily:
     def stage(self, sid: str) -> Optional[Stage]:
         return next((s for s in self.stages if s.id == sid), None)
 
-    def axes_of(self, sid: str) -> List[Axis]:
-        return [a for a in self.axes if a.stage == sid]
 
 
 # --------------------------------------------------------------------- 归因表

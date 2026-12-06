@@ -2,7 +2,7 @@
 
 > 用途：**按「我要干什么」找文件，不按文件名猜。**
 >
-> 本文件由 `scripts/` 与 `Plugins/ops/engine/` 的实际文件生成，
+> 本文件由 `scripts/`、`Plugins/ops/engine/` 与 `Plugins/ops/pipeline/` 的实际文件生成，
 > 并由 `Plugins/ops/tests/test_code_map.py` 守住：新增 .py 而不更新地图，测试会红。
 > 地图会腐烂，除非有人守。
 
@@ -44,7 +44,7 @@
 | 查「这个操作以前谁做过」 | `scripts/atlas_query.py` / `scripts/recall.py` | 图谱查询 / 跨卡检索 |
 | 算分：深度/覆盖/质量 | `scripts/scorecard.py` / `scripts/depth.py` | 三维可机检 |
 
-## 四、全量清单（按角色分组，共 164 个文件）
+## 四、全量清单（按角色分组，共 169 个文件）
 
 ### ① 驱动一次优化（入口）
 
@@ -87,7 +87,6 @@
 | `Plugins/ops/engine/caliber.py` | 数字五元组：口径指纹 + 代码 md5 + sclk + 窗口 + 分母；缺一即不可比 |
 | `Plugins/ops/engine/receipts.py` | 测量收据的唯一实现：写/读/校验；没收据的数字不能 claim（diagnostic vs claimable 的界） |
 | `Plugins/ops/engine/decisions.py` | 判定字符串的唯一解释处：is_accepted() 排除 ACCEPTED_VS_TASK_BASELINE（只赢题目基线不算接受，防假胜利从冠军层漏回） |
-| `Plugins/ops/engine/purpose_policy.py` | purpose 豁免的唯一判据源：白名单（performance/ablation/calibration）、豁免件强制 exempt_reason、判定归一（ABLATION_ONLY/CALIBRATION_ONLY）与主张面/交付面的拦截文案（P4-B） |
 | `Plugins/ops/engine/cli.py` | explore / floor 的薄 CLI 层：只解析参数、打印、定退出码 |
 | `Plugins/ops/engine/judge.py` | 从 description+shapes 生成 judge、GPU 校准并**冻结容差**（fail-closed） |
 | `Plugins/ops/engine/ablate.py` | 消融流水线：champion 逐项删方法 → 引擎测 → 自动生成 ablate spec（归因仍由 scripts/tools/ablate.py 算） |
@@ -256,6 +255,17 @@
 | `Plugins/ops/engine/mcp_tool_owners.py` | MCP 工具归属表：20 条工具 → 门/简报/提示的消费方（防漏登） |
 | `Plugins/ops/engine/perf_targets.py` | 每张卡的**性能目标**：从该卡 roofline 推达标线（带宽利用率 / 算力利用率 / 达成率），供 nextstep 的收工门当硬判据 —— 跑赢基线不算交付 |
 
+### ⑩ pipeline/（Blackboard/调度/影子，P0-D/P1/P2 新增）
+
+| 文件 | 职责 |
+|---|---|
+| `Plugins/ops/pipeline/blackboard.py` | Blackboard 单一状态 + brief/status/stage 三种渲染视图（P0-D 骨架，**不接运行时**） |
+| `Plugins/ops/pipeline/contracts.py` | Stage/Tool/Artifact/Action 契约的唯一形状与枚举单源（P0-D/P2-A） |
+| `Plugins/ops/pipeline/scheduler.py` | Blackboard → 下一步 stage 决策（P2-B **影子**；fallback 契约 S4→S2、S1→S0） |
+| `Plugins/ops/pipeline/shadow.py` | Blackboard 只读影子：构建 / 三种视图渲染 / 与旧渲染对账 diff（P1-B/P2-A） |
+| `Plugins/ops/pipeline/stage_registry.py` | 7 个 StageSpec 的唯一注册表：requires/tools/produces/gate/fallback（P2-B 影子） |
+| `Plugins/ops/pipeline/stop_policy.py` | 停止判定的唯一策略：四来源阈值 + 影子对账（P1-A，**影子模式**） |
+
 ---
 
 ## 五、这张地图怎么维护
@@ -265,4 +275,6 @@
 3. `pytest Plugins/ops/tests/test_code_map.py` 必须绿。
 
 测试守两件事：**仓库里每个 .py 都在地图里**、**地图里每个路径都真实存在**。
+（`test_code_map.py` 的路径正则认 `scripts/` 与 `engine/`；`pipeline/` 组由生成器的
+`missing/extra` 双向检查兜底。）
 只守前者会留下死链，只守后者会漏新文件。

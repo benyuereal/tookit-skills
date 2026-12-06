@@ -526,4 +526,3 @@ def implemented_variants(card) -> set:
     if forged.is_dir():
         got |= {p.stem for p in forged.glob("*.py")}
     return got
-    card = Path(card)

@@ -647,26 +647,6 @@ class BudgetSpend:
             return None
         return max(0.0, float(self.total_budget_s) - float(self.spent_s))
 
-    def add_session(self, spent_s, total_budget_s=None) -> "BudgetSpend":
-        """记一次会话的消耗（原地更新并返回 self，便于链式）。
-
-        `total_budget_s=None` 表示**这次不知道总预算**，此时**保留已有的值**
-        （不是抹成 None）。理由：第 1 次会话业主给了 2700s，第 2 次会话没重新
-        指定 —— 总预算没变，不该因为没传就丢信息。
-        """
-        try:
-            self.spent_s += max(0.0, float(spent_s or 0.0))
-        except (TypeError, ValueError):
-            pass
-        self.sessions += 1
-        if total_budget_s is not None:
-            try:
-                self.total_budget_s = float(total_budget_s)
-            except (TypeError, ValueError):
-                pass
-        self.last_at = time.strftime("%Y-%m-%dT%H:%M:%S")
-        return self
-
     def describe(self) -> str:
         """一行摘要（status/报告用）。total 未知时明说，不编。"""
         if self.total_budget_s is None:
@@ -687,29 +667,6 @@ def load_progress(card):
         pass
     return {"card": Path(card).name, "round": 0, "stage": "idle",
             "since": time.strftime("%Y-%m-%dT%H:%M:%S"), "history": []}
-
-
-def load_budget(card) -> BudgetSpend:
-    """读跨会话预算账（`progress.json` 的 **`budget` 嵌套字段**）。没有就是 0/None。
-
-    注意：传进去的必须是 `doc["budget"]` 这一层，不是整个 progress doc ——
-    两者字段完全不同（progress 有 card/round/stage/history），
-    直接把整个 doc 喂给 `BudgetSpend.from_doc` 会静默读成 0/None（实测踩过）。
-    """
-    return BudgetSpend.from_doc((load_progress(card) or {}).get("budget"))
-
-
-def save_budget(card, spend: BudgetSpend) -> None:
-    """把预算账写回 progress.json（**保留其它字段**，不覆盖 round/stage/history）。
-
-    注意：读的是**磁盘上**的 progress.json 再合并，所以调用方必须先
-    `load_budget` → 修改 → `save_budget`（不要用旧的 BudgetSpend 对象反复写，
-    否则会把中间的其他会话记录覆盖掉 —— 这是并发下的已知取舍：
-    预算记账不是强一致需求，宁可丢一次也不要写坏 progress.json）。
-    """
-    state = load_progress(card)
-    state["budget"] = spend.to_doc()
-    save_progress(card, state)
 
 
 def save_progress(card, state):

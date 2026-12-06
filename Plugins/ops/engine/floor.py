@@ -383,7 +383,7 @@ def analyze(spec, ladder):
         return {"error": "既没有 bytes_mb+pattern，也没有 flops —— 给不出地板"}
 
     bind = max(floors, key=lambda x: x[0])
-    t_floor, bind_kind, bind_why, bind_den = bind
+    t_floor, bind_kind, _bind_why, bind_den = bind
     t_floor += launch                       # launch 是加性固定代价，不是可重叠项
     remaining = (t / t_floor - 1.0) if t else None
     g, advice = gate_of(remaining)

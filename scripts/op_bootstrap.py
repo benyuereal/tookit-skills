@@ -439,8 +439,8 @@ def build_common(name, inputs, reference_expr):
     # 生成的是**字符串元组**，必须带引号；原模板写成 INPUT_NAMES = (x, r)
     # 会在 import 时 NameError（实测 2026-11-27 新卡第一次运行就炸）。
     in_names_lit = ", ".join('"%s"' % t["name"] for t in inputs)
-    out_names = ", ".join(t["name"] for t in outputs_ref(outputs=None)) \
-        if False else "y"
+    # 模板里输出名固定为 y；旧 `outputs_ref(outputs=None)` 分支恒假，已删（C1）
+    out_names = "y"
     return '''#!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """op-%s 的 adapter（bootstrap 生成，**需要人工补齐 reference 的数学**）。
@@ -525,10 +525,6 @@ def get_runner(name, **kwargs):
         return lambda *a, **kw: reference(*a, params=kw)
     raise RuntimeError("变体 %%r 的 adapter 尚未实现" %% name)
 ''' % (name, in_names_lit, in_names, reference_expr)
-
-
-def outputs_ref(outputs):
-    return outputs or []
 
 
 def build_skill_md(name, title, math, inputs, outputs, pattern, bytes_mb):
