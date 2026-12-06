@@ -4,8 +4,8 @@
 > **性质**：只读观测 + 可复现证据。**本文不包含任何已提交的代码改动**，只列问题与建议。
 > **基线**：`/data/yuebin/tookit-skills` 工作区，arm-C / `moe-layer-l1-opt`，attempt-38 ~ attempt-43。
 > **不重复的部分**：语言门 / 强制晋升门的单轮合规性，已由
-> [`REAL-ARM-ESCALATION-2026-12-04.md`](REAL-ARM-ESCALATION-2026-12-04.md) 与
-> [`REAL-ARM-HIP-ESCALATION-2026-12-04.md`](REAL-ARM-HIP-ESCALATION-2026-12-04.md) 覆盖。
+> [`REAL-ARM-ESCALATION-2026-12-04.md`](archive/2026-12/REAL-ARM-ESCALATION-2026-12-04.md) 与
+> [`REAL-ARM-HIP-ESCALATION-2026-12-04.md`](archive/2026-12/REAL-ARM-HIP-ESCALATION-2026-12-04.md) 覆盖。
 > 本文只写**它们没覆盖到的、且跨轮才暴露的**问题。
 
 ---
@@ -74,7 +74,7 @@ b=d['best']['pub-2048'];print(b['ms'], d['updated'])"
    现在 15:02 那次写入是静默的，没人知道丢了 4KB 记录。
 3. 加一条 CI/doctor 检查：`runs/loop` 若存在多份副本且 md5 不同 → 红。
 
-> 相关既有文档：[`WORKFLOW-DATA-PLACEMENT-2026-12-04.md`](WORKFLOW-DATA-PLACEMENT-2026-12-04.md)
+> 相关既有文档：[`WORKFLOW-DATA-PLACEMENT-2026-12-04.md`](archive/2026-12/WORKFLOW-DATA-PLACEMENT-2026-12-04.md)
 > 已经系统梳理过"生产者与消费者用了不同路径"。本文这一条是它在**跨轮场景**下的再次出现，
 > 建议并进去而不是新开一题。
 

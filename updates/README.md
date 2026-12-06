@@ -1,47 +1,97 @@
-# 历史留档 · updates/
+# updates/ 索引
 
-> **这里放的是审计轨迹，不是指导性文档。** 读它们是为了知道「当时为什么这么定」；当前该怎么做，看 [文档站正文](../docs/README.md)。
+> **这里放审计轨迹，不放指导性文档。** 读它是为了知道「当时为什么这么定」；
+> 当前该怎么做，看 [文档站正文](../docs/README.md)。
 
-← [文档站首页](../docs/README.md) · 浏览器版：[INDEX.html](INDEX.html)
+---
 
-**目录**
+## 一、按「我要查什么」找文档
 
-- [三个目录](#三个目录)
-- [约定（和 `docs/` 相反的那几条）](#约定和-docs-相反的那几条)
-- [目录结构](#目录结构)
+| 我要查… | 读这份 | 一句话 |
+|---|---|---|
+| **某个门禁 bug 是怎么修的** | [GATE-FIXES.md](handoff/GATE-FIXES.md) | FIX6–15：症状 → 根因（文件:行）→ 修法 → 验证数字 |
+| **引擎某个模块为什么这么设计** | [ENGINE-TRACKS.md](handoff/ENGINE-TRACKS.md) | P1/P2/P4：StopPolicy / Blackboard / 后门封堵 |
+| **`loop.py` 是怎么拆的** | [REFACTOR-P3.md](handoff/REFACTOR-P3.md) | P3：7257→555 行，139/140 函数逐字节 IDENTICAL |
+| **v2 流水线的状态** | [PIPELINE-COORDINATION.md](handoff/PIPELINE-COORDINATION.md) | W1/W2/INT-1：默认不变 + 开关矩阵 |
+| **真臂为什么 0 产出** | [ARM-DIAGNOSIS.md](handoff/ARM-DIAGNOSIS.md) | attempt-64/66 复盘：四种归因必须分开 |
+| **opbench 流程有哪些缺陷** | [OPBENCH-FLOW-DEFECTS.md](handoff/OPBENCH-FLOW-DEFECTS-2026-12-06.md) | 7 项缺陷 + 复现命令（长期有效）|
+| **某次具体交接的原始上下文** | `archive/<YYYY-MM>/` | 已合并文档的原文（不维护、只追溯）|
 
-## 三个目录
+---
 
-| 目录 | 是什么 | 入口 | 量 |
+## 二、五份主文档（2026-12-06 整理后）
+
+| 文档 | 合并自 | 内容 | 体量 |
 |---|---|---|---|
-| [`handoff/`](handoff/README.md) | 交接记录：一次交接一份快照（做成了什么、踩了哪些坑、下一步） | [index.html](handoff/index.html) | 顶层 17 + 归档 160 |
-| [`engineering-iteration/`](engineering-iteration/README.md) | 工程迭代复盘：一个 sprint 一篇；`roadmap-history/` 存路线图演进 | [index.html](engineering-iteration/index.html) | 3 + 11 |
-| [`archive/`](archive/README.md) | 2026-12-02 的整体归档（旧 docs / 旧 handoff） | — | 23 |
+| **GATE-FIXES.md** | 8 份（FIX6–15）| 门禁/引擎缺陷的复现、根因、修法、验证 | ~330 行 |
+| **ENGINE-TRACKS.md** | 9 份（P1/P2/P4）| 引擎层重构轨道 | ~300 行 |
+| **REFACTOR-P3.md** | 8 份（P3 系列）| `loop.py`/`nextstep`/`persist`/`skills` 拆分 | ~330 行 |
+| **PIPELINE-COORDINATION.md** | 7 份（W1/W2/INT/VERIFY/协调）| v2 流水线 + 跨会话协作 | ~280 行 |
+| **ARM-DIAGNOSIS.md** | 4 份（ATTEMPT/IMPL/REAL-ARM）| 真臂行为复盘 | ~200 行 |
 
-## 约定（和 `docs/` 相反的那几条）
+**合计：36 份原始文档（6,077 行）→ 5 份（约 1,440 行，压缩 76%）**
 
-1. **handoff 是快照**：一次交接写一份新的，旧的**不删除**（`git mv` 进 `handoff/archive/<YYYY-MM>/`）。
-2. **iteration 是按时间段的复盘**：一个 sprint 一篇，讲「当时以为的问题 vs 实际的问题」。
-3. **不重复正文**：架构边界去 `docs/architecture/ENGINE.md`，技术债去 `docs/judgment/DEBT.md`。
-4. **数字必须带口径**（`event_isolated` / `back_to_back`）和来源（`results/*.json`）。
-5. **一次性报告只进这里**，不进 `docs/`。
+---
 
-## 目录结构
+## 三、整理原则
 
+### 保留什么
+
+| 类型 | 例 |
+|---|---|
+| **可复现的 bug 与修法** | 「`2>&1` 被当 tag」的文件:行 + 修法 + 21 条回归 |
+| **精确数字** | 「139/140 函数逐字节 IDENTICAL」「202 passed / 0 failed」 |
+| **反直觉结论** | 「0 记录不是 agent 懒，是四面夹死的死锁」 |
+| **代码引用点** | 哪个文件引用了这份交接（防死链）|
+| **遗留问题** | 未修的 U1/U2/U3（带证据）|
+
+### 删掉什么
+
+| 类型 | 为什么 |
+|---|---|
+| 过程性流水（逐步命令、中间失败尝试）| 结论已足够复现 |
+| 重复的「背景 / 目的」段落 | 五份文档各写一遍 |
+| 已被后续轨道取代的中间状态 | 查当前状态看代码 |
+| 冗长的分支/commit 编号列表 | 只保留关键的 |
+
+### 格式统一
+
+每份文档固定结构：
+
+```markdown
+# 标题（含合并来源）
+
+> **合并自 N 份原始交接** / **性质** / **最后更新**
+
+## 0. 总览（表格）
+## 1..N 逐条记录
+  每条：症状 → 根因（文件:行）→ 修法 → 验证数字
+## 末尾：遗留问题 / 共性结论
 ```
-updates/
-  README.md                 ← 本文件
-  INDEX.html                ← 本区的 HTML 索引
-  handoff/                  ← 交接记录：顶层放未消化/被引用的（当前 17 份）
-    README.md / index.html
-    archive/2026-11/        ← 按月归档（不维护、只追溯）
-    archive/2026-12/
-  engineering-iteration/    ← 工程迭代记录
-    README.md / index.html
-    roadmap-history/        ← 路线图版本留存（v5.1 → v8）
-  archive/                  ← 更早的整体归档
-```
 
-**规则**：新的交接文档写进 `handoff/` 顶层；任务完成后把不再需要的 `git mv` 到 `handoff/archive/<YYYY-MM>/`。
+---
 
-> 2026-12-06 文档收敛：18 份旧交接 + `docs/judgment/` 2 篇一次性报告 + 根 `HANDOFF.md` 已归位到 `handoff/archive/`（映射见 [docs/design/CLEANUP-DOCS.md](../docs/design/CLEANUP-DOCS.md)）。
+## 四、`archive/` 说明
+
+`archive/` 下是整理前的原文（2026-12-06 前的 handoff / docs），**不维护、只追溯**。
+
+| 目录 | 内容 |
+|---|---|
+| `archive/handoff-2026-12-06/` | 本次整理前的 36 份 handoff 原文 |
+| `archive/docs-2026-12-02/` | 更早的 docs 归档 |
+| `archive/scripts-2026-12-06/` | 一次性脚本归档 |
+
+**归档不等于删除** —— 原文在 git 历史里，也在 archive 目录下。
+
+---
+
+## 五、写新交接的规矩
+
+1. **文件名**：`TOPIC-YYYY-MM-DD.md`（全大写 kebab，日期后缀）
+2. **开头三行内说清**：给谁、什么事、结论是什么
+3. **数字必须带口径**（`event_isolated` / `back_to_back`）和来源
+4. **未验证的推测显式标注「未验证」**
+5. **结论之后才写过程**
+
+> 如果新交接属于已有主题（门禁修复 / 引擎轨道 / P3 重构），**直接追加到对应主文档**，
+> 不再新建单文件。只有全新主题才建新文件。
