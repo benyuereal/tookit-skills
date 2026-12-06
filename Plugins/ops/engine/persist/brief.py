@@ -15,11 +15,6 @@ _FASTSTART_END = "<!-- auto:end faststart -->"
 
 
 def _load_brief_script(repo: Path):
-    """
-    按路径加载 `scripts/brief.py`（不 import 包：scripts/ 不是包）。
-
-        加载失败返回 None —— 老仓库/裁剪副本里可能没有这个脚本，那不是错误。
-    """
     p = Path(repo) / "scripts" / "brief.py"
     if not p.is_file():
         return None
@@ -36,9 +31,6 @@ def _load_brief_script(repo: Path):
 
 
 def _render_faststart(ctx: dict) -> str:
-    """
-    从 `nextstep.plan_next` 生成「本轮第一件事」块（失败返回空串，不阻塞）。
-    """
     import contextlib
     import importlib.util as _ilu
     import io as _io
@@ -175,7 +167,6 @@ def _render_faststart(ctx: dict) -> str:
 
 
 def _inject_faststart(text: str, block: str) -> str:
-    """把 faststart 块插到简报最顶部（标题之后）；已有则替换。"""
     if not block:
         return text
     wrapped = _FASTSTART_BEGIN + "\n" + block + _FASTSTART_END + "\n"
@@ -191,8 +182,6 @@ def _inject_faststart(text: str, block: str) -> str:
 
 
 def _apply_faststart(ctx: dict, target: Path) -> bool:
-    """把「本轮第一件事」块写进简报（**独立于 update_card**：brief 的 80 行
-    上限会拒绝重渲染，但顶部行动块必须能更新）。返回是否真的改了文件。"""
     try:
         cur = _read_bytes(target, "简报").decode("utf-8", "replace")
         fs = _render_faststart(ctx)
@@ -206,13 +195,6 @@ def _apply_faststart(ctx: dict, target: Path) -> bool:
 
 
 def _step_brief(ctx: dict) -> dict:
-    """
-    brief：用**卡里已有的数据**重新派生 `knowledge/brief.md` 的 auto 区。
-
-        幂等：同状态渲染结果逐字节相同 → 不写盘、报 `no-op`。
-        不新建：卡里没有 brief.md → `absent`（**不是错误**，只是这张卡还没立简报）。
-        人工区保护由 `brief.update_card` 内部保证（渲染前后 sha256 比对）。
-    """
     card_dir = ctx["card_dir"]
     target = card_dir / KNOWLEDGE_REL / "brief.md"
     if not target.is_file():

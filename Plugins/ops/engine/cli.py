@@ -1,12 +1,6 @@
 # -*- coding: utf-8 -*-
 """
 cli —— explore / floor 的**薄 CLI 层**：只解析参数、打印、定退出码。
-
-## 薄到什么程度
-
-## 为什么 `scripts/tools/explore.py` 不直接写这些
-
-## 为什么 advance 的 main 不在这里
 """
 from __future__ import annotations
 
@@ -18,7 +12,6 @@ _ENGINE_DIR = Path(__file__).resolve().parent
 
 
 def _engine(name):
-    """按路径加载 engine/ 下的兄弟模块（见 engine/loop.py::_engine 的说明）。"""
     key = "_ops_engine_" + name
     if key in sys.modules:
         return sys.modules[key]
@@ -84,11 +77,7 @@ def main_explore(argv=None):
         # ★ 2026-12-04 修：**同时把候选用到的新方向登记进卡的 directions 段**。
         #
         # `loop.py run` 校验 `direction` 必须在卡自己的 directions 段里：
-        #   「候选 X 的 direction=occupancy 不在 directions 段里（拼错？）」
         # 而 bootstrap 的卡 directions 只有 `baseline` → explore 出的题
-        # **永远跑不了**（实测撞了两次：occupancy、memory-path）。
-        #
-        # 这里只登记**候选真的用到的**方向，且 status=open（待探索，不是结论）。
         _reg = ledger.register_directions(
             a.card, sorted({str(p.get("direction") or "")
                             for p in r["proposals"] if p.get("direction")}))

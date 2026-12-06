@@ -35,7 +35,6 @@ def _median(xs):
 
 
 def _make_launcher(fn, inp):
-    """把 (fn, inp) 解析成零参可调用：参数拼装只在建一次时发生。"""
     if inp and isinstance(inp[-1], dict):
         args = tuple(inp[:-1])
     else:
@@ -48,9 +47,6 @@ _LAST_ITERS = {"n": 0}
 
 
 def _measure(fn, inp, rounds, warmup_ms, rep_ms, mode):
-    """
-    返回 (median_ms, mad_ms, min_ms)。inp 的最后一项是输出/占位，不传进 fn。
-    """
     if mode == "event_batched":
         import torch
         iters = BATCHED_ITERS

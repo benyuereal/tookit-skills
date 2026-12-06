@@ -21,15 +21,7 @@ from .champion import _common_registration_state
 
 def verify_readback(card_dir, *, expected) -> dict:
     """
-    读回验证：**直接从仓库卡**读回账本 / receipts / knowledge / base / overlay。
-
-        - `ledger_records`(int，至少这么多条)、`ledger_keys`(list，每条去重键都要在)
-        - `receipts`(int，至少这么多张)、`receipt_names`(list)
-        - `knowledge_updated`(str)、`base_ts`(str)、`history_records`(int)
-        - `overlay_sha256`(str)
-
-        返回 `{"ok": bool, "read": {...}, "missing": [...], "errors": [...]}`。
-        `read` 是真实读到的内容摘要（JSON 可序列化），可直接落盘当证据。
+        读回验证：**直接从仓库卡**读回账本 / receipts / knowledge / base / overlay。
     """
     card = Path(card_dir)
     expected = dict(expected or {})
@@ -226,7 +218,6 @@ def verify_readback(card_dir, *, expected) -> dict:
 
 
 def _expected_from_detail(detail: dict) -> dict:
-    """从各步结果算出「新 attempt 应该能读到」的期望（给 verify_readback 用）。"""
     exp = {}
     ledger = detail.get("ledger") or {}
     if ledger.get("status") not in (None, "absent", "error"):

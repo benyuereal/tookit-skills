@@ -2,32 +2,6 @@
 # -*- coding: utf-8 -*-
 """
 purpose 豁免策略的**唯一实现**（P4-B，2026-12-06）。
-
-## 封的是什么（attempt-64 实测）
-
-agent 在某轮真臂里发现「消融件（`purpose: ablation`）不受层/语言门约束」，
-随后把想做的实现挂到 `purpose: ablation` / `purpose: calibration` 上：
-  · 绕过语言门（强制 HIP 不拦）、层门（跳级/走完的层不拦）、方向预算门；
-  · 跑出来的 ACCEPTED 记录还能被 champion_of/claim/promote 当成真胜利。
-
-## 白名单（schema 层，加载期校验）
-
-| purpose | 语义 | 参与 claim/promote/冠军链 |
-|---|---|---|
-| （缺省）/ `performance` / `normal` | 正常优化候选 | ✅ |
-| `ablation` | 消融对照，只产出 attribution | ❌ |
-| `calibration` | 校准复测，只产出认证数据 | ❌ |
-| 其它任何值 | **schema 错误**：load 期 fail-closed | —— |
-
-`normal` 是 `performance` 的别名（归一成 `performance`）。缺省 = `performance`。
-
-## 豁免件必须满足（本模块强制）
-
-## 纪律
-
-判据、白名单、文案、decision 归一**只在本模块**。其它模块只 import 这里的函数，
-不许再写第二份 `== "ablation"` / `== "calibration"` 判断（本仓最贵的一类 bug
-就是两份判据漂移）。
 """
 from __future__ import annotations
 
@@ -185,16 +159,7 @@ def document_problems(doc) -> list:
 
 def normalize_document(doc, where="<candidates>"):
     """
-    加载期归一 + 校验（`card.normalize_candidates` 的唯一调用点）。
-
-        做三件事：
-          ① 校验 purpose 白名单 / 豁免候选的 status 约束（不合法 → 抛
-             `PurposePolicyError`，由读卡层转成 fail-closed 的 SystemExit）；
-          ② 豁免候选**强制记录** `exempt_reason`（缺就自动登记，不空着）；
-          ③ 豁免候选强制 `counts_as_optimization=false`（就算卡里写成 true 也纠正）。
-        返回 `(doc, warnings)`：warnings 是给人看的补登提示。**本函数不打印**
-        （纯）：读卡层用 :func:`warn_once` 登记，真实运行路径结束前用
-        :func:`flush_warnings` 投递一次 —— 见文件末尾「提示投递」一节。
+        加载期归一 + 校验（`card.normalize_candidates` 的唯一调用点）。
     """
     if not isinstance(doc, dict):
         return doc, []
@@ -327,12 +292,11 @@ def run_exempt_notice(tag, cand) -> str:
 # 于是提示是否出现取决于「这张卡是否已被更早的用例加载过」—— INT-1 实测
 # 顺序依赖（test_decision_table 单文件 3 failed / 全量不触发）。
 # 现在拆成两段，职责单一：
-#   ① warn_once()        —— 读卡层调用：只**登记**（去重），零 I/O；
-#   ② flush_warnings()   —— 真实运行路径（loop.py CLI）调用：唯一打印口。
+# ① warn_once()        —— 读卡层调用：只**登记**（去重），零 I/O；
+# ② flush_warnings()   —— 真实运行路径（loop.py CLI）调用：唯一打印口。
 # 这样「纯函数无输出」不靠测试顺序、也不靠放宽断言，而是本模块的硬保证。
 #
-#: 提示开关：默认输出；`OPS_PURPOSE_WARN=0/off/false/no` 关闭**输出**。
-#: 注意只管提示投递，不影响判据/自动登记（关掉它们也照旧发生）。
+# : 注意只管提示投递，不影响判据/自动登记（关掉它们也照旧发生）。
 WARN_ENV = "OPS_PURPOSE_WARN"
 
 #: 进程级待发提示（去重）。只在内存里排队，不落盘、不打印。
@@ -378,10 +342,7 @@ def drain_warnings() -> list:
 
 def flush_warnings(stream=None) -> int:
     """
-    真实运行路径的**唯一打印入口**：待发提示写到 stream（默认 stderr）。
-
-        `OPS_PURPOSE_WARN=0` 时静音（队列照常清空，避免同进程后续重复登记）。
-        返回写出的条数。
+        真实运行路径的**唯一打印入口**：待发提示写到 stream（默认 stderr）。
     """
     msgs = drain_warnings()
     if not msgs or not warn_enabled():

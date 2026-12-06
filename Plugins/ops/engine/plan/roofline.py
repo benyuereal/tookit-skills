@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
-"""分析层：roofline 自洽/状态、PMC 读数、analyze 命令、方向出题。
-
-P3.2b（2026-12-06，P3.2-WIP 轨）：从 `engine/nextstep.py` **机械搬出**，只搬不改。
+"""
+分析层：roofline 自洽/状态、PMC 读数、analyze 命令、方向出题。
 """
 from __future__ import annotations
 
@@ -46,23 +45,16 @@ _RESOURCE_RE = re.compile(r"(?i)(?<![a-z0-9_])(lds|vgpr|hbm|l2|occupancy)")
 
 
 def _pmc_num(x):
-    """PMC 计数字段 → 数值；缺失/布尔/非数 → None（**不是 0**）。"""
     if isinstance(x, bool) or not isinstance(x, (int, float)):
         return None
     return int(x) if float(x).is_integer() else x
 
 
 def _show_num(x) -> str:
-    """数值 → 文案写法；缺字段写 `?`（未知不是 0）。"""
     return "?" if x is None else str(x)
 
 
 def _norm_resource(name) -> str:
-    """
-    资源名归一：`LDS` / `lds_bytes_pmc` / `shared` → `lds`。
-
-        不认识的保留小写原文（调用方再判断认识不认识），空值 → ""。
-    """
     s = str(name or "").strip().lower().replace("-", "_")
     if not s:
         return ""
@@ -76,9 +68,6 @@ def _norm_resource(name) -> str:
 
 
 def _narrated_resources(roof: dict) -> list:
-    """
-    叙述句里说的 limiter 资源（按出现顺序去重）。
-    """
     ceiling = roof.get("ceiling")
     texts = [roof.get("layer_why"),
              ceiling.get("upgrade_path") if isinstance(ceiling, dict) else None]
@@ -94,9 +83,6 @@ def _narrated_resources(roof: dict) -> list:
 
 
 def _pmc_real_limiter(pmc: dict, narrated: list) -> tuple:
-    """
-    PMC 判的真实 limiter → (短名|None, 依据|"", 驻留数 dict, 备注)。
-    """
     resid = {"lds": _pmc_num(pmc.get("residency_by_lds")),
              "vgpr": _pmc_num(pmc.get("residency_by_vgpr"))}
     likely = _norm_resource(pmc.get("likely_limiter"))
@@ -114,16 +100,7 @@ def _pmc_real_limiter(pmc: dict, narrated: list) -> tuple:
 
 def roofline_selfcheck(card) -> dict:
     """
-    A2 自洽门：同一份 roofline.json 里「叙述说的 limiter」vs「PMC 说的」。
-
-        返回字段（**恒定存在**，供 status / plan_next 直接消费）：
-          · real_limiter:  PMC 判的真实 limiter（lds/vgpr/hbm/l2/occupancy）；
-                           pmc_crosscheck 缺失/没数 → None
-          · selfcheck:     "ok"（自洽）/ "mismatch"（矛盾）/ "unknown"（没数据可比）
-          · blocked_by:    矛盾时的中文阻断理由（str；自洽/未知 → ""）
-          · selfcheck_why: 判据说明（status 展示 / 排障用）
-
-        向后兼容：老 roofline 没有 pmc_crosscheck → 不阻塞、selfcheck="unknown"。
+        A2 自洽门：同一份 roofline.json 里「叙述说的 limiter」vs「PMC 说的」。
     """
     out = {"real_limiter": None, "selfcheck": "unknown", "blocked_by": "",
            "selfcheck_why": ("roofline.json 没有 pmc_crosscheck（老文件/未做 PMC "
@@ -165,12 +142,7 @@ def roofline_selfcheck(card) -> dict:
 
 def roofline_state(card) -> dict:
     """
-    analyze 的产物判据：roofline.json 存在 + layer 是**能往下走**的枚举。
-
-        layer/launch 几何的判据**只有一份实现**（`engine/selfdev.py::diagnose`），
-        这里只把它的返回值翻译成「分析做完没有」，不重写第二份判据。
-        特别地：`layer=measured/unknown` 一律不许往下走（hygon：「null 是未知，
-        不是 0」），返回 done=False + 补分析命令。
+        analyze 的产物判据：roofline.json 存在 + layer 是**能往下走**的枚举。
     """
     p = Path(card) / "roofline.json"
     sc = roofline_selfcheck(card)
@@ -206,12 +178,6 @@ def roofline_state(card) -> dict:
 
 
 def _first_shape(card) -> str:
-    """
-    给 derive 用的档位名。没有就返回 ""。
-
-        优先 decode 档（工作量最大、信号最容易暴露问题），其次第一个非自检档；
-        全是自检档时退回第一个（不返回 ""：卡里确实只有它，让人看到那个形状）。
-    """
     try:
         shapes = _load("card").load_shapes(card) or {}
     except Exception:                                        # noqa: BLE001
@@ -226,9 +192,6 @@ def _first_shape(card) -> str:
 
 
 def _derive_model(card) -> str:
-    """
-    卡该用哪个 derive 模型。
-    """
     try:
         contract = _load("card").load_contract(card) or {}
         op = str(contract.get("op") or "")
@@ -260,7 +223,6 @@ _MODEL_NEEDS_INPUTS_CACHE = {}
 
 
 def _model_needs_card_inputs(model: str) -> bool:
-    """这个模型是不是必读逐卡 `roofline_inputs.json`（读模型自己的 MODEL_SPEC）。"""
     if not model:
         return False
     if model in _MODEL_NEEDS_INPUTS_CACHE:
@@ -284,23 +246,11 @@ def _model_needs_card_inputs(model: str) -> bool:
 
 
 def _card_roofline_inputs(card) -> dict:
-    """`<卡>/roofline_inputs.json` 读得出 dict 就返回；没有/读不出返回空 dict。"""
     d = _read_json(Path(card) / "roofline_inputs.json")
     return d if isinstance(d, dict) else {}
 
 
 def _needs_missing_card_inputs(card, model=None) -> bool:
-    """
-    这张卡**确定**会用逐卡模型、但缺 `roofline_inputs.json` 吗？
-
-        判据要**窄**，否则会把「不知道模型」的旧卡/夹具也判成不可达：
-
-          · `contract.yaml` 存在且写了 `op:`（= 这张卡自己声明了算子）
-          · 该 op 推出的模型在 `_NEEDS_CARD_INPUTS` 里（要逐卡参数）
-          · 卡里没有可用的 `roofline_inputs.json`
-
-        三条同时成立，才认定「引擎给的 derive 命令**必然失败**」→ 空 cmd + need。
-    """
     if model is None:
         model = _derive_model(card)
     if not _model_needs_card_inputs(model):
@@ -316,17 +266,7 @@ def _needs_missing_card_inputs(card, model=None) -> bool:
 
 def analyze_cmd(card) -> str:
     """
-    补分析命令：derive.py <模型> -C <卡> --shape <第一档形状>。
-
-        ⇒ 这种情况返回**空串**，由 analyze 分支补 `blocked_by` + `need`
-        （`fail-closed` 优于 `fail-guaranteed`）。
-
-        ## ★ 2026-12-04 修（业主：「能测就测，别让流程走不动」）
-
-        `scripts/roofline_inputs.py` 能从卡内登记推导这些结构性字段，实测类
-        （measured_us / achievable_tf / route_counts）写 null = 未知（derive 要求的口径）。
-        所以现在返回**两条命令串联**：先推导/写 inputs，再跑 derive ——
-        是一条真能跑通的命令（推导不齐时它自己 rc=1 并列出缺哪几个字段）。
+        补分析命令：derive.py <模型> -C <卡> --shape <第一档形状>。
     """
     model = _derive_model(card)
     if _needs_missing_card_inputs(card, model):
@@ -344,14 +284,7 @@ def analyze_cmd(card) -> str:
 
 def analyze_need(card, rs=None) -> list:
     """
-    analyze 的 `detail.need`：只写「缺什么、怎么补」。**不泄题**（不写瓶颈/该改哪）。
-
-        两类：
-          ① cmd 为空（逐卡模型缺 roofline_inputs.json）→ 缺哪个文件、字段从哪来。
-          ② roofline.json 有了但 `layer` 不可判定（`layer=measured`）→
-             判 layer 需要**同形状实测耗时**（`derive_layer` 的第一条判据就是
-             `measured <= compute_floor*1.3`），没有它永远判不出层。
-             这里只说要补什么，不暗示瓶颈在哪。
+        analyze 的 `detail.need`：只写「缺什么、怎么补」。**不泄题**（不写瓶颈/该改哪）。
     """
     model = _derive_model(card)
     if _needs_missing_card_inputs(card, model):
@@ -392,35 +325,19 @@ def analyze_need(card, rs=None) -> list:
 
 # ---------------------------------------------------------------- 死锁 A/B 判据
 #
-# ★ 2026-12-03 死锁 A：「paired 把自己配给自己」。
-#   无冠军分支取「账本里最好的一条」当 candidate，又拿 `defaults.base` 当 control；
-#   两者同源时（calibration 轮的 baseline-ref 正是 defaults.base）→ 命令自比 →
-#   `paired.py` rc=2「--control 与 --candidate 是同一个 tag」→ 下一轮还是同一句。
+# 两者同源时（calibration 轮的 baseline-ref 正是 defaults.base）→ 命令自比 →
+# `paired.py` rc=2「--control 与 --candidate 是同一个 tag」→ 下一轮还是同一句。
 #
-#   修法选 **A2（cmd="" + need）**，不选 A1（改推 ab_test）：
-#     · A1 的 ab_test 命令在这里**必然也是坏命令**：`runnable` 只收「变体已实现
-#       且还没跑过」的 pending 候选，而自比场景的前提恰恰是**队列空/该变体已跑过**
-#       —— 推 run 只会得到一条重复记录（拿同一个实现跟自己比），既烧 GPU 又不产生
-#       新信息，等于把 fail-guaranteed 换个壳。
-#     · hengon 的纪律：配对要两个**不同**实现（control 与 candidate 解析到同一个
-#       变体时 paired.py 自己也会 rc=2）。第二个对照组只能由人从卡设计里指定
-#       （选错就是拿两个不同基线比，这正是既有注释要防的）。
-#     ⇒ 引擎不编第二个基线，如实说「缺对照组」。
+# ⇒ 引擎不编第二个基线，如实说「缺对照组」。
 #
-# ★ 死锁 B：「explore --apply 无候选可写」。
-#   队列空 + 无冠军时无条件推 `explore --apply`，但 explore 自己也可能出不了题
-#   （最硬的一条：`explore_report()` 拿不到档位时**直接返回 0 条**）→ rc=1、
-#   不改任何产物 → 下一轮还是同一句。**引擎不许推荐保证失败的命令**
-#   （fail-closed 优于 fail-guaranteed）。
+# （最硬的一条：`explore_report()` 拿不到档位时**直接返回 0 条**）→ rc=1、
+# 不改任何产物 → 下一轮还是同一句。**引擎不许推荐保证失败的命令**
 
 #: atlas 卡目录（判断「有没有 floor 来源」的第二个位置，与 floor.py 同源）。
 _ATLAS_CARDS = _REPO / "Plugins" / "ops" / "op-atlas" / "cards"
 
 
 def _has_floor_source(card) -> bool:
-    """
-    这张卡**有没有** explore 能用的地板来源（derive 模型 / atlas 卡）。
-    """
     try:
         cardio = _load("card")
         shapes = cardio.load_shapes(card) or {}
@@ -439,19 +356,7 @@ def _has_floor_source(card) -> bool:
 
 def explore_cannot_propose(card, variants=None) -> tuple:
     """
-    explore **必然出不了题**吗？返回 (bool, 缺什么)。
-
-        **判据要窄**（失败关闭的边界：只覆盖确定失败），三条与
-        `engine/cli.py::explore_report()` / `engine/propose.py` 的早退条件对应：
-
-          ① 拿不到档位（shapes.yaml 为空）→ `explore_report` 直接返回 proposals=[]
-             （`pick_shape()` 返回 None 就 return）。
-          ② 攻击面白名单为空 → `propose.allow()` 会把每一条方向都拒掉。
-          ③ 没有已实现变体 **且** 没有地板来源 → 规则 0（校准候选）出不来，
-             而 `propose()` 在「既没有 derive 模型也没有 floor」时直接 return out。
-
-        取不到/判不出时一律返回 False（**按能出题处理**）—— 宁可保留原命令，
-        也不把一条可能能跑的路径挡死。只有三条里任一成立才判「必然失败」。
+        explore **必然出不了题**吗？返回 (bool, 缺什么)。
     """
     try:
         shapes = _load("card").load_shapes(card) or {}
@@ -491,11 +396,6 @@ def explore_cannot_propose(card, variants=None) -> tuple:
 
 
 def _pmc_reading_present(card) -> dict:
-    """
-    这张卡**现在**有没有可用的 PMC 读数（`_stage_evidence_present(card,"pmc")` 的别名）。
-
-        ## 时序，不是策略（2026-12-04，业主指出）
-    """
     return _stage_evidence_present(card, "pmc")
 
 
@@ -520,9 +420,6 @@ STAGE_EVIDENCE = {
 
 
 def _stage_evidence_present(card, stage) -> dict:
-    """
-    这个**阶段**有没有留下物证。返回 `{ok, reason, source, stage}`。
-    """
     spec = STAGE_EVIDENCE.get(str(stage))
     if not spec:
         return {"ok": False, "stage": stage, "source": None,
@@ -569,11 +466,7 @@ def _stage_evidence_present(card, stage) -> dict:
 
 def direction_plan(card, cid, variants=None) -> dict:
     """
-    direction 分支的 `cmd` / `need` / `blocked_by`（死锁 B 的 fail-closed 出口）。
-
-        · 能出题 → 原样给 `explore --apply`（**正常卡行为完全不变**）；
-        · 必然出不了题 → `cmd=""` + `need`（人给方向/补输入）+ `blocked_by`，
-          不再推一条 100% 失败的命令。
+        direction 分支的 `cmd` / `need` / `blocked_by`（死锁 B 的 fail-closed 出口）。
     """
     cannot, why = explore_cannot_propose(card, variants)
     if not cannot:

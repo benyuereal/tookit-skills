@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
-"""通用底座：常量、按路径加载兄弟模块、命令/字段格式工具、账本小工具。
-
-P3.2b（2026-12-06，P3.2-WIP 轨）：从 `engine/nextstep.py` **机械搬出**，只搬不改。
+"""
+通用底座：常量、按路径加载兄弟模块、命令/字段格式工具、账本小工具。
 """
 from __future__ import annotations
 
@@ -41,7 +40,6 @@ KNOWLEDGE_REL = Path("knowledge") / "best_known.json"
 
 
 def _load(name):
-    """加载 engine/ 下的兄弟模块（key `_ns_<name>`；失败不留缓存）。"""
     return _load_module("_ns_" + name, _ENGINE_DIR / (name + ".py"))
 
 
@@ -51,7 +49,6 @@ FAILCLOSED_ENV = "OPS_FAILCLOSED"
 
 
 def _failclosed_warn(where: str, why: str) -> bool:
-    """开关开 → stderr 显式告警并返回 True；默认关 → 静默返回 False（旧行为）。"""
     if str(os.environ.get(FAILCLOSED_ENV) or "").strip().lower() not in (
             "1", "true", "yes", "on"):
         return False
@@ -61,9 +58,6 @@ def _failclosed_warn(where: str, why: str) -> bool:
 
 
 def _load_candidates(card):
-    """
-    `candidates.yaml` → candidate dict 列表（P0-B 回归修复）。
-    """
     try:
         esc = _load("escalation")
         doc = esc._load_candidates(card) or {}
@@ -78,29 +72,16 @@ def _load_candidates(card):
 
 
 def _decisions():
-    """
-    判定字符串的唯一解释处（`engine/decisions.py`）。
-    """
     return _load("decisions")
 
 
 # ---------------------------------------------------------------- 12 类 task_type
 #
-# 2026-12-02：`plan_next()` 原本只判 7 类 action（report/run/implement/explore/\
-# baseline/stop/fix），缺 card/analyze/direction/ablate/isa/paired/claim/promote/
-# sediment 8 类 —— C 臂真实会话只走到 5/12 分支的根因就在这里：nextstep 不会
-# 建议 analyze/ablate/claim，agent 自然不会做。
+# ① 上游产物不存在 → 该 task 不可达（blocked_by 非空，不许跳步）
+# ② 下游产物已存在且有效 → 该 task 已完成（不重复做）
 #
-# 扩法照 docs/architecture/ARCH-COORDINATOR.md §3：**每个 task_type 声明三件事**
-# （消费哪个产物 / 命令 / 产出哪个产物），判定规则只有两条：
-#   ① 上游产物不存在 → 该 task 不可达（blocked_by 非空，不许跳步）
-#   ② 下游产物已存在且有效 → 该 task 已完成（不重复做）
-# 所有判据都从仓库事实算（文件/记录/字段），不靠 agent 猜。
-#
-# 判定顺序（ARCH §3，不可乱）：
-#   stop 检查 → card 检查 → analyze 检查 → 按产物缺失顺序走
-#   ③ direction ④ implement ⑤ ab_test ⑥ ablate/isa ⑦ paired ⑧ claim
-#   ⑨ promote ⑩ deliver ⑪ sediment ⑫ 都齐了 → 回到 ①
+# stop 检查 → card 检查 → analyze 检查 → 按产物缺失顺序走
+# ⑨ promote ⑩ deliver ⑪ sediment ⑫ 都齐了 → 回到 ①
 
 #: 12 类 task_type 的规范名（顺序 = docs/architecture/ARCH-COORDINATOR.md §3 表顺序）。
 TASK_TYPES = ("card", "analyze", "direction", "implement", "ab_test", "ablate",
@@ -139,7 +120,6 @@ LEVEL_NOGAIN_STREAK = 2
 
 
 def _slug(text: str) -> str:
-    """把库名/候选 id 变成可做文件名的片段（`aiter-ck-moe` → `aiter_ck_moe`）。"""
     import re as _re
     out = _re.sub(r"[^0-9a-zA-Z]+", "_", str(text or "")).strip("_").lower()
     return out or "lib"
@@ -157,39 +137,27 @@ _DISTILL = _REPO / "scripts" / "tools/distill_knowledge.py"
 
 
 def _q(x) -> str:
-    """shell 转义（命令要能直接复制执行 -> 含空格的卡路径必须引起来）。"""
     return shlex.quote(str(x))
 
 
 def _loop_cmd(card, *args) -> str:
-    """生成一条 `python3 -I <loop.py> -C <卡> <args...>` 命令。"""
     return " ".join(["python3", "-I", _q(_LOOP_PY), "-C", _q(card)]
                     + [str(a) for a in args])
 
 
 def _rel(cid, *parts) -> str:
-    """卡相对产物名（`<卡>/roofline.json` 口径，给 upstream/downstream 用）。"""
     return "/".join((str(cid),) + tuple(str(p) for p in parts))
 
 
 def _need(*items) -> list:
-    """
-    `detail.need` —— **我拿不到**的东西（题面/数据/字段），得由人/外部提供。
-    """
     return [str(x) for x in items if str(x).strip()]
 
 
 def _manual(*steps) -> list:
-    """
-    `detail.manual_steps` —— **要你动手**的事（写代码/填 YAML/改配置）。
-    """
     return [str(x) for x in steps if str(x).strip()]
 
 
 def _fix_steps(problems) -> list:
-    """
-    预检问题 → 「要你动手」的具体步骤（只分类，不改问题本身）。
-    """
     steps = []
     for p in (problems or []):
         t = str(p)
@@ -256,7 +224,6 @@ def _read_json(p) -> dict:
 
 
 def _jsonl_records(card, sub) -> list:
-    """读 `<卡>/runs/<sub>/*.jsonl`（ablate/paired/isa 这类旁路证据）。"""
     out = []
     d = Path(card) / "runs" / sub
     if not d.is_dir():
@@ -278,5 +245,4 @@ def _jsonl_records(card, sub) -> list:
 
 
 def _num(x) -> bool:
-    """真数字（排除 bool：`isinstance(True, int)` 是 True，会骗过数值判断）。"""
     return isinstance(x, (int, float)) and not isinstance(x, bool)

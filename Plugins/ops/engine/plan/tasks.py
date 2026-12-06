@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
-"""任务产物判定：card/题面定位、冠军/claim/promotion、ablate/isa/paired、性能目标。
-
-P3.2b（2026-12-06，P3.2-WIP 轨）：从 `engine/nextstep.py` **机械搬出**，只搬不改。
+"""
+任务产物判定：card/题面定位、冠军/claim/promotion、ablate/isa/paired、性能目标。
 """
 from __future__ import annotations
 
@@ -42,31 +41,20 @@ _TASKS_SKIP_DIRS = frozenset({"runs", "results", "scratch", "node_modules"})
 
 
 def _task_def_files(d) -> list:
-    """目录里有哪些题面文件（固定顺序 `definition.json`, `workload.jsonl`）。"""
     return [f for f in _TASK_DEF_FILES if _exists(Path(d) / f)]
 
 
 def _norm_task_name(name) -> str:
-    """名字归一：小写、`_`→`-`、去掉 `op-` 前缀（卡名常带、题名不带）。"""
     s = str(name or "").strip().lower().replace("_", "-")
     return s[3:] if s.startswith("op-") else s
 
 
 def _name_hits_card(task_dir, card) -> bool:
-    """题名与卡名是否**互含**（容忍 `op-` 前缀 / 档位后缀差异）。"""
     t, c = _norm_task_name(Path(task_dir).name), _norm_task_name(Path(card).name)
     return bool(t and c and (t in c or c in t))
 
 
 def _task_dirs_under(root) -> list:
-    """
-    `<root>/tasks/*/` 里**能当题面输入**的子目录（跳过噪声，**不递归**）。
-
-        ## 为什么门槛是 `definition.json` 而不是「两个文件有其一」
-
-        `workload.jsonl` 缺席**不**影响入选（题面可能只给了定义），此时返回
-        `(dir, ["definition.json"])`，与卡根分支的既有语义一致。
-    """
     try:
         subs = sorted((Path(root) / "tasks").iterdir())
     except OSError:                       # 没有 tasks/ 或没权限
@@ -86,9 +74,6 @@ def _task_dirs_under(root) -> list:
 
 
 def _pick_task_dir(dirs, card):
-    """
-    多个 `tasks/*/` 命中时的取舍（**先名字，后 mtime**）：
-    """
     if not dirs:
         return None
     named = [d for d in dirs if _name_hits_card(d, card)]
@@ -106,15 +91,7 @@ def _pick_task_dir(dirs, card):
 
 def task_definition_dir(card):
     """
-    建卡任务的题面目录 → (目录, 题面文件清单)。
-
-        扫描顺序（**找到就返回**）：
-
-        多个 `tasks/*/` 命中：名字含任务 id 的优先，否则 mtime 最新（`_pick_task_dir`）。
-        扫到的子目录必须带 `definition.json`（理由见 `_task_dirs_under`）。
-
-        边界：**只找到一个文件也返回**（`definition.json` 有、`workload.jsonl` 缺 →
-        `(目录, ["definition.json"])`），缺哪个由调用方判。都没有 → `(None, [])`。
+        建卡任务的题面目录 → (目录, 题面文件清单)。
     """
     card = Path(card)
     for d in (card, Path.cwd()):                             # ①② 老行为
@@ -147,7 +124,6 @@ def paired_control_problem(card, cands, tag, control) -> tuple:
                       "写到：%s 的 defaults.base" % _rel(Path(card).name,
                                                        "candidates.yaml")))
     def _variant_of(x):
-        """候选 id → variant；已经是变体名就原样返回。"""
         for c in ((cands or {}).get("candidates") or []):
             if isinstance(c, dict) and str(c.get("id")) == str(x):
                 return str(c.get("variant") or "")
@@ -170,28 +146,16 @@ def paired_control_problem(card, cands, tag, control) -> tuple:
 
 # ---------------------------------------------------------------- 死锁 C 判据
 #
-# ★ 2026-12-03 死锁 C：「全新卡永远拿不到第一个冠军」。
-#
-# 现象：新卡 knowledge 为空、只有题面基线；v1 快 40% 却被 `_downgrade_decision`
 # 降级成 `ACCEPTED_VS_TASK_BASELINE`（防假胜利，**设计正确**）→ `champion_of()`
 # 返回 None → ablate/isa/promote/deliver/sediment 全部不可达。
 #
 # 根因不是降级判据错，是**缺一个「首轮冠军」的合法口径**：全新卡根本不存在
-# 「当前最强」可比，要求它先赢一个不存在的东西 = 永远起不了步。
 #
-# 修法（C1 + C3 组合）：
-#   · C1  `has_current_best()` False 时（= 卡里没有可当参照的当前最强），
-#         `is_first_champion()` 通过**四道记录级判据**的记录可以当冠军；
-#   · C3  即使 C1 不通过，`plan_next` 也必须给出**明确的 blocked_by**
-#         说清「需要先确立当前最强」，而不是让后半段静默不可达。
+# `is_first_champion()` 通过**四道记录级判据**的记录可以当冠军；
 #
-# **语义边界（写死在这里，评审就盯这一段）**：
-#   首轮冠军**只用于让 nextstep 的冠军链起步**。它不改变：
-#     · `is_accepted()`            —— 弱基线判定仍然**不是**真接受；
-#     · promote                    —— `can_promote()` 的 ④' 仍然拒绝弱基线记录；
-#     · distill/knowledge          —— 采纳规则不经过这里；
-#     · atlas / 方法状态 / standings；
-#   而 `deliver`/`sediment` 的产物仍按原判据生成，只是**入口可达了**。
+# · C3  即使 C1 不通过，`plan_next` 也必须给出**明确的 blocked_by**
+#
+# 而 `deliver`/`sediment` 的产物仍按原判据生成，只是**入口可达了**。
 
 #: 首轮冠军必须完整的五元组键（与 `scripts/tools/distill_knowledge.py::FIVE_KEYS`
 #: 同一口径）。缺一格就不能当冠军 —— 与「口径不全的数不进知识/交付物」同原则。
@@ -226,18 +190,14 @@ def current_best_card(card, know=None) -> dict | None:
 
 def has_current_best(card, know=None) -> bool:
     """
-    这张卡**有没有**可当「当前最强」的参照？
-
-        读不到/格式不认识 → False（fail-closed：不能当首轮冠军）。
+        这张卡**有没有**可当「当前最强」的参照？
     """
     return current_best_card(card, know) is not None
 
 
 def is_first_champion(rec: dict) -> bool:
     """
-    这条**弱基线**记录能否当「首轮冠军」（★ 死锁 C 的 C1）。
-
-        四道记录级判据，缺一不可 —— 任一条不过就 False（fail-closed）：
+        这条**弱基线**记录能否当「首轮冠军」（★ 死锁 C 的 C1）。
     """
     dec = _decisions()
     d = str((rec or {}).get("decision") or "")
@@ -254,10 +214,7 @@ def is_first_champion(rec: dict) -> bool:
 
 def first_champion_of(recs) -> dict | None:
     """
-    弱基线记录里能当**首轮冠军**的那一条（按 cand_ms 取最快）。
-
-        与 `champion_of()` 严格分开：它**不**放宽 `champion_of` 的判据，
-        只在「没有真正冠军」时给冠军链一个起步点（见模块级注释的语义边界）。
+        弱基线记录里能当**首轮冠军**的那一条（按 cand_ms 取最快）。
     """
     best = None
     for r in recs or []:
@@ -307,9 +264,6 @@ def champion_of(recs) -> dict | None:
 
 
 def _candidate_of(cands, tag):
-    """
-    按候选 id 找候选；找不到再按**变体名**找一次（不猜，只做反查）。
-    """
     cs = [c for c in ((cands or {}).get("candidates") or []) if isinstance(c, dict)]
     for c in cs:
         if str(c.get("id")) == str(tag):
@@ -321,9 +275,6 @@ def _candidate_of(cands, tag):
 
 
 def _methods_trace_hint(card, methods) -> str:
-    """
-    给 ablate 的 implement 提示：方法名在源码里找不到痕迹时提一句。
-    """
     import re as _re
     card = Path(str(card))
     try:
@@ -375,19 +326,7 @@ def ablate_state(card, tag) -> dict:
             continue
     # ★ 2026-12-04 修：**删掉"有记录但没冠军字段 ⇒ done"的兜底**。
     #
-    # 原实现：
-    #     done = bool(measurable) or bool(recs and not any(r.get("champion") for r in recs))
-    # 第二个条件的本意是「老记录格式没写 champion，也算跑过归因」。但实测它把
-    #     {"measurable_n": 0}
-    # 判成 done=True —— **明明一项都没测到**，却因为"没有 champion 字段"被当成完成。
     # 这正是 `docs/judgment/JUDGMENT-TABLE.md` 行 11 明令禁止的「把没做归因当做完了」。
-    #
-    # 为什么可以直接删（不是收紧）：`loop.py ablate` 写的记录**一律带 champion**
-    # （全仓 `runs/ablate/` 0 个 jsonl，但代码路径上 `_ablate_record` 必写该字段）；
-    # 真有"没 champion 的老记录"时，它也无法证明是**这个冠军**的归因 ——
-    # 拿它给任意 tag 背书，等于用无关证据宣布完成。
-    #
-    # 现在只有一条路径能 done：命中记录里 measurable_n > 0（真的测到了）。
     done = bool(measurable)
     return {"done": done, "records": len(recs), "hits": len(hits),
             "measurable_n": len(measurable),
@@ -424,10 +363,7 @@ def paired_state(card, tag) -> dict:
 
 def claim_state(rec) -> tuple:
     """
-    该记录 claim PASS 没有 → (bool, reasons)。
-
-        判据来源：记录里有 `claim` 字段（审计产物）就以字段为准；没有就调
-        `loop.claim_gate()`（**claim 的唯一实现**，不在这里重写一份五项判据）。
+        该记录 claim PASS 没有 → (bool, reasons)。
     """
     v = (rec or {}).get("claim")
     if isinstance(v, str):
@@ -476,12 +412,7 @@ def promotion_state(card, tag) -> dict:
 # 性能目标门（★ 2026-12-05 业主口径：跑赢基线不是交付判据）
 # ══════════════════════════════════════════════════════════════════
 #
-# 真实失败：`op-moe-layer-l1` 第 7 轮，2400s 预算只跑 1232s、76 轮对话 2 条实测，
-# 以「交付完成」收工；而同一份 roofline 上 achieved_tf/achievable_tf = 41.9%，
 # 目标 0.70。**收工判据只看「交付物在不在」，从没看过「性能够不够」**。
-#
-# 目标本身由 `engine/perf_targets.py` 从该卡的 roofline + contract + shapes 推
-# （阈值复用 opt_matrix，不在这里写常数）。
 
 
 def perf_targets_state(card):
@@ -496,17 +427,6 @@ def perf_targets_state(card):
 
 
 def _perf_gate(card) -> tuple:
-    """
-    收工门：`(blocked, why, ev)`。blocked=True ⇒ **不许 stop**。
-
-        四种结论（判据全在 `perf_targets`，这里只做分类）：
-          · `short`   → blocked，why 写明**还差多少**（带宽/算力/达成率各差几个 pt）
-          · `ceiling` → 允许 stop，why=「已到物理极限，停止」
-          · `met`     → 允许 stop，why=「达标：…」
-          · `unknown` → 允许 stop，why=「目标不可判定（缺 X）」——
-            **不拿未知当未达标**（会把缺数据的卡永久锁死），也**不拿未知当达标**
-            （文案写清缺哪个字段）。
-    """
     pt = _load("perf_targets")
     if pt is None:
         return False, "性能目标模块不可用（engine/perf_targets.py）—— 按原判据收工", {}
@@ -519,14 +439,12 @@ def _perf_gate(card) -> tuple:
 
 
 def _r4(x):
-    """比例 → 4 位小数（进 plan detail；None 原样，不把未知写成 0）。"""
     if isinstance(x, bool) or not isinstance(x, (int, float)):
         return None
     return round(float(x), 4)
 
 
 def _pdump(ev) -> dict:
-    """性能目标的**紧凑快照**（进 `plan["detail"]` / `--json`，不塞整个 metrics）。"""
     if not ev:
         return {}
     return {"verdict": ev.get("verdict"), "m": ev.get("m"),
@@ -537,7 +455,6 @@ def _pdump(ev) -> dict:
 
 
 def _perf_steps(card, ev) -> list:
-    """「继续压」要动手做什么 —— 全部来自卡片自己的数据，不写通用鸡汤。"""
     steps = []
     up = str((ev or {}).get("upgrade_path") or "").strip()
     if up:
@@ -564,7 +481,6 @@ def _perf_steps(card, ev) -> list:
 
 
 def _perf_need(ev) -> list:
-    """目标不可判定的项 → 「需要你提供」的东西（补数据，不是补一句话）。"""
     out = []
     for x in ((ev or {}).get("unknown") or [])[:3]:
         out.append("补数据：%s（缺它这一项目标不可判定）" % x)

@@ -2,23 +2,6 @@
 # -*- coding: utf-8 -*-
 """
 守卫：**执行自由，伪造不自由**。
-
-## 2026-12-02 改版：黑名单 → 写权边界
-
-    _EXEC_TARGETS = ("ab.py", "acc_probe.py")   # ← 已删
-
-所以判据不再绑在**文件身份**上，改绑在**产物**上：
-
-| 动作 | 允许？ |
-|---|---|
-| 写自己的分析脚本、跑它 | ✅ 随便 |
-| 跑 `ab.py` / `acc_probe.py` | ✅ 也允许（但跑出来的数**没有收据**，不可 claim）|
-| **写引擎产物**（账本 / 交付物 / 基线 / 知识 / 收据）| ❌ 拒绝 |
-
-## 谁在用
-
-- `Plugin/ops/hooks/ops_gate.py`（PreToolUse，Write/Edit 路径）
-- 单测 `Plugins/ops/tests/test_guard.py`
 """
 from __future__ import annotations
 
@@ -41,7 +24,6 @@ class ArtifactWriteViolation(RuntimeError):
 
 
 def _norm(p) -> str:
-    """归一化路径：消 `.`/`..`/重复斜杠，统一分隔符。**不解析符号链接**。"""
     s = str(p or "").replace("\\", "/")
     s = re.sub(r"/+", "/", s)
     # 纯文本归一化：折叠 `x/../y`（不碰盘，防 `./runs/loop/../loop/a.jsonl` 绕过）
@@ -94,7 +76,6 @@ def engine_artifact_reason(path) -> str:
 
 
 def _artifact_reason_one(path) -> str:
-    """单一（未解析链接的）路径判定。"""
     target = _norm(path)
     card = find_card_root(path)
     # 收据/账本等都在卡内；找不到卡时按"路径里是否出现这些片段"兜底判
@@ -157,7 +138,6 @@ def guard_no_bench(cmd) -> None:
 
 
 def _fnmatch(name, pattern) -> bool:
-    """极小的 fnmatch 子集（只支持 `*.ext` 和 `*`），避免 import fnmatch 的意外语义。"""
     if pattern in ("*", None):
         return True
     if pattern.startswith("*."):

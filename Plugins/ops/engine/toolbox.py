@@ -38,25 +38,10 @@ STAGE_WHEN = {
 DEFAULT_STAGE = "has_candidate"
 
 # ─────────────────────────────── 单一来源：`Plugins/ops/tools/registry.py`
-#
-# 2026-12-06 P0-B：工具清单从**本文件**搬到了 `Plugins/ops/tools/registry.py`
-# （20 条 ToolSpec 单一真源）。这里只做两件事：
-#   1. 把 registry 的 20 条声明转成历史上 `TOOLS` 的 dict 形状（下面的生成代码）；
-#   2. 按 registry 的 `TOOLBOX_STAGE_ORDER` 生成三个 stage 的显示顺序。
-#
-# **不再在这里手写工具清单**：以前 MCP 注册表（20 条）/ TOOLS（17 条）/
-# nextstep 提示（6 类）三套各写一份，名字都能对不上（attempt-59 的 0 次 MCP
-# 调用就是这么来的）。一致性由 `tests/test_tool_registry.py` 守。
-#
-# 部署裁剪（只有 engine/ 的单文件布局）下 registry 可能不存在：
-# 此时 TOOLS 为空、`check()`/`render()` 明确报错，**不编造清单**。
 _REGISTRY_ERROR = ""
 
 
 def _registry():
-    """
-    按路径加载 `Plugins/ops/tools/registry.py`（本文件不 import engine 兄弟模块）。
-    """
     import importlib.util
     p = Path(__file__).resolve().parents[1] / "tools" / "registry.py"
     if not p.is_file():
@@ -175,7 +160,6 @@ def check(root=None):
 
 
 def _disp_width(s):
-    """终端显示宽度：CJK 宽字符算 2 列（对齐用）。"""
     return sum(2 if unicodedata.east_asian_width(ch) in ("W", "F") else 1 for ch in s)
 
 
@@ -184,13 +168,6 @@ def _pad(s, width):
 
 
 def _stages_text(tool):
-    """
-    `--all` / `--show` 的「适用状态」列。
-
-        三类工具分开写，别让 agent 把「meta 不参与 stage」误读成「这工具没用」：
-          仓库性能工具 → 三个历史状态；meta → 明确写 meta；
-          卡内脚本（derive_hip_plan）→ 它的流水线阶段（select/plan）。
-    """
     if tool.get("stages"):
         return " / ".join(tool["stages"])
     if tool.get("meta"):
@@ -203,14 +180,7 @@ def _stages_text(tool):
 
 def resolve_path(p, root=None):
     """
-    **唯一**的声明路径解析入口：`scripts/x.py` / `engine/y.py` → 绝对路径。
-
-        ## 为什么必须是唯一入口（2026-12-03 实测）
-
-        实测后果：agent 读到「可用工具」却一条都跑不通，猜路径也错，
-        最后回 `loop.py run` → 注册表工具使用数 ≈ 0。
-
-        **规则：凡给 agent 的命令，路径必须来自这个函数。**
+        **唯一**的声明路径解析入口：`scripts/x.py` / `engine/y.py` → 绝对路径。
     """
     if not p:
         return Path("")
@@ -227,9 +197,6 @@ def resolve_script(tool, root=None):
 
 
 def _instrument():
-    """
-    加载 `Plugins/ops/instrument/__init__.py`（playbook 渲染器）；失败返回 None。
-    """
     import importlib.util
     p = Path(__file__).resolve().parents[1] / "instrument" / "__init__.py"
     if not p.is_file():
@@ -244,9 +211,6 @@ def _instrument():
 
 
 def _tpl_render(name, **ctx):
-    """
-    严格模板渲染（`instrument/render.py`，按路径加载，见 `_instrument`）。
-    """
     inst = _instrument()
     if inst is None:                              # pragma: no cover - 部署裁剪
         raise RuntimeError("instrument/ 缺失，提示词模板渲染不了：%s" % name)
@@ -258,9 +222,6 @@ def _tpl_render(name, **ctx):
 
 
 def _playbook_context(tool, card, root=None):
-    """
-    给 playbook 模板的上下文：脚本绝对路径 + 卡绝对路径 + repo 根。
-    """
     return {
         "script": str(resolve_script(tool, root)),
         "card": _card_arg(card),
@@ -295,14 +256,7 @@ def render_command(tool, card, root=None):
 
 def stage_for_tool(tool_id, default=None):
     """
-    工具 id → 它适用的**第一个** stage。用于让 `status` 的 stage 与「下一步」同源。
-
-        ## 为什么需要（2026-12-03 实测）
-
-        `status` 里 stage 由 `best`（**只认 ACCEPTED，排除 NUMERICS_PENDING_E2E**）算，
-        而「下一步」由 `nextstep.plan_next`（**从 knowledge 看冠军**）算 —— 两套冠军判定。
-
-        改成：stage 从「下一步」的 action 反查注册表 → 两边同源。
+        工具 id → 它适用的**第一个** stage。用于让 `status` 的 stage 与「下一步」同源。
     """
     for t in TOOLS:
         if t.get("id") == tool_id:
@@ -313,10 +267,7 @@ def stage_for_tool(tool_id, default=None):
 
 def selfcheck(card=None):
     """
-    逐条验证：脚本存在 + `python3 -I <脚本> --help` 能跑（≤10s）。
-
-        返回 `{"ok": bool, "n": int, "bad": [{id, path, why, rc, tail}]}`。
-        **每条都验**，不抽样 —— 因为给 agent 的命令必须条条能跑。
+        逐条验证：脚本存在 + `python3 -I <脚本> --help` 能跑（≤10s）。
     """
     import subprocess
     import sys as _sys
@@ -347,7 +298,6 @@ def selfcheck(card=None):
 
 
 def _card_arg(card):
-    """把卡目录换成命令里可复制的绝对路径。"""
     p = Path(card)
     if p.is_absolute():
         return str(p)
@@ -409,12 +359,7 @@ def by_id(tool_id):
 
 def show_one(tool_id, card):
     """
-    只打印**一条**工具的明细（含可直接复制的绝对路径命令）。
-
-        ## 为什么需要（2026-12-05 实测）
-
-        找不到 id 时**返回报错文本而不是空串**：空串会让调用方以为「工具存在但
-        没有输出」，与「id 拼错」分不开。
+        只打印**一条**工具的明细（含可直接复制的绝对路径命令）。
     """
     t = by_id(tool_id)
     if t is None:
@@ -443,10 +388,7 @@ def show_one(tool_id, card):
 
 def detail():
     """
-    全部工具的明细（含 when）—— 给人看「什么时候该用哪条」。
-
-        文本骨架在 `instrument/prompts/toolbox/detail.txt`；这里只把 `TOOLS` 摊成
-        模板要的字段（`if t.get("tool")` 那三行的条件由模板的 `{{if:…}}` 段表达）。
+        全部工具的明细（含 when）—— 给人看「什么时候该用哪条」。
     """
     return _tpl_render(
         "toolbox/detail",

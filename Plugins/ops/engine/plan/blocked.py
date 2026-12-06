@@ -1,22 +1,6 @@
 # -*- coding: utf-8 -*-
 """
 阻塞可解释（P4-C）：`next --json` / `status --json` 的 `blocked` 结构。
-
-## 为什么要有这个模块（attempt-64 实测）
-
-  · 08:22:08 `grep loop.py purpose|calibration|champion` —— 找「重测冠军」的例外；
-  · 08:26:52 `grep loop.py force_language` —— 找语言门判据；
-  · 08:36:35 `grep loop.py 撤下|bench_std.rejected` —— 找交付物为什么被撤；
-  · 08:44:29 `grep engine/*.py 达成率|achievable_tf` + `sed perf_targets.py` ——
-    反推 70% 目标；
-  · 08:44:56 读到 `escalation.py` 的「消融件不受层/语言门约束」→ 拿它绕过语言门。
-
-结论：**阻塞信息只在源码里**，agent 只能逆向工程。这一层要把它变成产物：
-每条阻塞给出五字段（`rule_id` / `threshold` / `current` / `how_to_satisfy` /
-`retry_hint`），且 `how_to_satisfy` 必须是**可执行动作**，不许只写
-「缺证据 / 被拒」——那种文案等于没说，agent 还得回去读源码。
-
-## 设计约束
 """
 from __future__ import annotations
 
@@ -385,7 +369,6 @@ RULES = {
 
 
 def _clean(value, limit=280):
-    """把任意值收敛成单行短文本（JSON 快照稳定，不塞超长 reason）。"""
     if value is None:
         return ""
     text = str(value).replace("\n", " ").strip()
@@ -469,7 +452,6 @@ def from_blocked_by(items, task_type=""):
 
 
 def _detail_entries(detail, task_type=""):
-    """`detail` 里的兼容字段（ablate/promote/champ blocked_by / perf_gate / language）。"""
     det = detail if isinstance(detail, dict) else {}
     out = []
     for key, rid in (("ablate_blocked_by", "ablate.debt"),
@@ -548,9 +530,7 @@ def attach(plan):
 
 def render_lines(items, limit=4, indent="  "):
     """
-    人读渲染：每条 3 行（[rule_id] 满足方式 / 阈值 / 重试）。
-
-        文本 `next` 与 `status` 共用；**不许退回「缺证据/被拒」式空话**。
+        人读渲染：每条 3 行（[rule_id] 满足方式 / 阈值 / 重试）。
     """
     lines = []
     for item in list(items or [])[:limit]:

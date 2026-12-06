@@ -1,10 +1,6 @@
 # -*- coding: utf-8 -*-
 """
 _loader —— 「按路径加载模块」的**唯一实现**。
-
-## 为什么要有它
-
-## 为什么不能裸 import
 """
 from __future__ import annotations
 
@@ -22,10 +18,7 @@ REPO_ROOT = next((p for p in Path(__file__).resolve().parents if (p / ".git").ex
 
 def load_module(key: str, path):
     """
-    按路径加载模块，**带 `sys.modules` 缓存**；失败时从缓存删除再抛。
-
-        `key` 是模块在 `sys.modules` 里的名字。同一个 key 第二次调用直接返回
-        第一次的模块对象（不重复 exec）。
+        按路径加载模块，**带 `sys.modules` 缓存**；失败时从缓存删除再抛。
     """
     if key in sys.modules:
         return sys.modules[key]

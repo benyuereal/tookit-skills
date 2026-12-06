@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
-"""状态读取：账本记录、claimable 判定、knowledge、地板、交付物状态。
-
-P3.2b（2026-12-06，P3.2-WIP 轨）：从 `engine/nextstep.py` **机械搬出**，只搬不改。
+"""
+状态读取：账本记录、claimable 判定、knowledge、地板、交付物状态。
 """
 from __future__ import annotations
 
@@ -21,7 +20,6 @@ from plan.common import (KNOWLEDGE_REL,
 
 
 def _jsonl_in(d) -> list:
-    """读一个目录下所有 `.jsonl`。坏行跳过，不抛。"""
     out = []
     try:
         if not d.is_dir():
@@ -39,16 +37,6 @@ def _jsonl_in(d) -> list:
 
 
 def _run_ledger_dir(card: Path):
-    """
-    本轮**真账本**的目录（`.artifacts/<arm>/<卡>_<run>/runs/loop`）。
-
-        ## 为什么必须有它（2026-12-04 实测「数据落错位置」）
-
-        ## 返回 None 的语义
-
-        拿不到 `loop.artifact_dir`（单文件部署 / 循环 import）时返回 None，
-        调用方退回「只读卡内」—— 与改动前行为一致，不制造新的失败模式。
-    """
     try:
         import importlib.util as _ilu
         p = _ENGINE_DIR / "loop.py"
@@ -70,14 +58,7 @@ def _run_ledger_dir(card: Path):
 
 def read_records(card: Path) -> list:
     """
-    读账本。**运行账（.artifacts）优先，卡内历史只作补充**。
-
-        ## 两个位置都要读（2026-12-04）
-
-        | 位置 | 是什么 | 谁写 |
-        |---|---|---|
-        | `.artifacts/<arm>/<卡>_<run>/runs/loop/` | **本轮真账本** | `loop.py run` |
-        | `<卡>/runs/loop/` | 卡内历史（staging 带入 / 旧布局） | persist 镜像、历史 |
+        读账本。**运行账（.artifacts）优先，卡内历史只作补充**。
     """
     seen, out = set(), []
     for src in (_run_ledger_dir(card), Path(card) / "runs" / "loop"):
@@ -98,17 +79,7 @@ def read_records(card: Path) -> list:
 
 def round_records(card: Path) -> list:
     """
-    **只要本轮**的运行账（`.artifacts/.../runs/loop/`），不含卡内历史。
-
-        ## 为什么单独一个函数（2026-12-04）
-
-          实测 attempt-9：本轮 impl-a INCONCLUSIVE ×2
-                          历史 impl-b ACCEPTED_NUMERICS_PENDING_E2E 0.1755
-          ⇒ 合并视图选出的冠军是 impl-b，而它不在 candidates.yaml 队列里
-            → deliver/promote 全部被拒 → 后半段永久走不到。
-
-        返回空 list 表示「本轮还没跑过」—— 调用方应据此回落或报「先跑一轮」，
-        **不要**悄悄用历史填坑。
+        **只要本轮**的运行账（`.artifacts/.../runs/loop/`），不含卡内历史。
     """
     d = _run_ledger_dir(card)
     return _jsonl_in(d) if d is not None else []
@@ -116,9 +87,7 @@ def round_records(card: Path) -> list:
 
 def claimable(rec: dict) -> bool:
     """
-    这条记录算不算"可 claim 的实测"。
-
-        **判据是 `measure_mode.claimable`（唯一真源），不是硬编码的某个模式名。**
+        这条记录算不算"可 claim 的实测"。
     """
     if not _claimable_mode(str(rec.get("measure_mode"))):
         return False
@@ -127,12 +96,6 @@ def claimable(rec: dict) -> bool:
 
 
 def _claimable_mode(mode: str) -> bool:
-    """
-    调 `scripts/tools/measure_mode.py::claimable`（唯一真源）。
-
-        import 失败时**保守退化**为只认 event_isolated（而不是放行一切）——
-        fail-closed 优于 fail-open。
-    """
     try:
         import importlib.util as _ilu
         p = _REPO / "scripts" / "tools/measure_mode.py"
@@ -164,9 +127,7 @@ def rec_shape_name(rec: dict) -> str:
 
 def read_knowledge(card) -> dict:
     """
-    读卡作者维护的「已知最好成绩」：`<card>/knowledge/best_known.json`。
-
-        ## 为什么知识要单独一层（2026-12-02 的实测根因）
+        读卡作者维护的「已知最好成绩」：`<card>/knowledge/best_known.json`。
     """
     p = Path(card) / KNOWLEDGE_REL
     try:
@@ -225,7 +186,6 @@ def deliverable_args() -> str:
 
 
 def _smallest_shape(card: Path) -> tuple[str, dict]:
-    """取 shapes.yaml 里元素数最小的那档，smoke 用（不碰大形状）。"""
     import re as _re
     p = card / "shapes.yaml"
     if not p.is_file():
@@ -250,9 +210,6 @@ def _smallest_shape(card: Path) -> tuple[str, dict]:
 
 
 def _bench_std_belongs(p, card) -> bool:
-    """
-    `bench_std.json` 是不是**这张卡**的交付物（防读到别人的 results/）。
-    """
     doc = _read_json(p)
     if not doc:
         return False
@@ -291,9 +248,7 @@ def deliverable_state(card) -> dict:
 
 def deliver_target(card) -> Path:
     """
-    交付物写哪：题目工作目录（有 results/ 或题面）优先，否则写回卡目录。
-
-        ## 2026-12-04 修：跨仓库调用时误判成仓库根
+        交付物写哪：题目工作目录（有 results/ 或题面）优先，否则写回卡目录。
     """
     card = Path(card)
     cwd = Path.cwd()

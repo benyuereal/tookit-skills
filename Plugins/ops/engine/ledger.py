@@ -1,10 +1,6 @@
 # -*- coding: utf-8 -*-
 """
 ledger —— 记账：候选计划、判死/停滞流水、overlay 与进度文件。
-
-## 为什么单独一个模块
-
-## 一条纪律
 """
 from __future__ import annotations
 
@@ -63,9 +59,7 @@ class Top(list):
 
 class RecordView:
     """
-    **只读的 dict 兼容层**：类型化记录对象仍然可以按旧方式 `r["key"]` 读。
-
-        ## 为什么需要它（而不是「全仓改成属性访问」）
+        **只读的 dict 兼容层**：类型化记录对象仍然可以按旧方式 `r["key"]` 读。
     """
 
     def to_dict(self) -> dict:  # pragma: no cover - 抽象，子类实现
@@ -132,19 +126,7 @@ def read_records(card):
 @dataclass
 class Judgement(RecordView):
     """
-    `judge()` 的返回：本轮账本新增记录的主判定。
-
-        ## 为什么从裸 dict 改成类（2026-12-04 业主指出）
-
-        `scripts/advance.py` 的 `run_advance` 用 `j["decision"]` 取值，测试也这么
-        读。这个形状只有一个生产者（`judge`），但**两个模块消费**（编排 + 测试），
-        且 `decision` 为 `None` 是合法值（「本轮没有新增记录」）—— 用 `.get()` 读取
-        时，「字段拼错」和「值为 None」无法区分。属性访问 + 默认值把这两种情况分开。
-
-        ## 字段语义
-          decision  本轮最后一条新增记录的 decision；没有新增记录时为 None
-          records   本轮新增的全部记录（**原样保留**，供报告/审计）
-          reason    「为什么是这个判定」的一句话（人读；不是机器判据）
+        `judge()` 的返回：本轮账本新增记录的主判定。
     """
     decision: str = None
     records: list = field(default_factory=list)
@@ -179,14 +161,7 @@ def confirm_record(card, before_len):
 
 def parse_gain(text):
     """
-    把 surfaces.yaml 的 `expected_gain` 文本解析成一个 0..1 的**代理值**。
-
-        这是 plan 的**简化版**（完整 EV 归 plan.py，后续阶段）。它不是 EV：
-        只用于排序与 replan 的塌缩判据。取值口径写死如下，避免「凭感觉」：
-          20~60%  → 区间中点 0.40
-          ≤15%    → 上界 0.15
-          ≈0      → 0.0
-          约 2×   → 1.0（2 倍加速 = 收益 100%）
+        把 surfaces.yaml 的 `expected_gain` 文本解析成一个 0..1 的**代理值**。
     """
     if not text:
         return 0.0
@@ -251,16 +226,7 @@ def build_plan(cands, surfaces, ledger=None):
 @dataclass(eq=False)
 class Citation(RecordView):
     """
-    「新 top1 为什么要换向」引用的上轮 verdict（`ledger_cites` 的返回值）。
-
-        ## 为什么从裸 dict 改成类（2026-12-04 业主指出）
-
-        ## 字段语义
-          tag      被引用的候选 id
-          verdict  上轮判定（`cited-by-candidate` = 候选自己写的理由，
-                   否则是 runs/loop 记录里的 verdict/decision）
-          card     记录所属卡名；来源是候选自带 cites 时为 None
-          ts       记录时间戳；来源是候选自带 cites 时为 None
+        「新 top1 为什么要换向」引用的上轮 verdict（`ledger_cites` 的返回值）。
     """
     tag: str
     verdict: str
@@ -303,11 +269,7 @@ class Citation(RecordView):
 @dataclass(eq=False)
 class ReplanDecision(RecordView):
     """
-    `replan()` 的返回值（§6.3 防 EV 塌缩）。
-
-        ## 为什么从裸 dict 改成类（2026-12-04 业主指出）
-
-        ## 关键约束：`to_dict()` 必须与改类之前逐字节相同
+        `replan()` 的返回值（§6.3 防 EV 塌缩）。
     """
     action: str
     reason: str
@@ -423,13 +385,7 @@ _DIRECTION_STATEMENT = {
 
 def register_directions(card, direction_ids) -> list:
     """
-    把方向 id 登记进卡的 `candidates.yaml::directions` 段（幂等）。
-
-        ## 为什么必须自动登记（2026-12-04）
-
-        ## 边界
-
-        返回**本次新登记**的 id 列表（空 = 没新增）。
+        把方向 id 登记进卡的 `candidates.yaml::directions` 段（幂等）。
     """
     from pathlib import Path as _P
     want = [str(d).strip() for d in (direction_ids or []) if str(d or "").strip()]
@@ -471,10 +427,7 @@ def register_directions(card, direction_ids) -> list:
 
 def write_overlay(card, entries):
     """
-    把生成的候选写进 runs/advance/overlay.yaml（**只新增，不覆盖**）。
-
-        loop.py 的 `load_candidates` 会合并它，并拒绝同 id 冲突。
-        这里也做一次同 id 检查：两次生成同名变体时应当停下，而不是让第二次静默赢。
+        把生成的候选写进 runs/advance/overlay.yaml（**只新增，不覆盖**）。
     """
     import sys
     card_io = _card()
@@ -517,15 +470,7 @@ def progress_path(card):
 @dataclass
 class BudgetSpend:
     """
-    **跨会话**的预算账（2026-12-04，断点续传的记账层）。
-
-        ## 为什么需要它（业主：「端点续传，不能每次都从最开始驱动引擎」）
-
-        这个类只记**事实**（每次会话花了多少秒、多少次），不猜「还剩多少」——
-        剩余由调用方用 total_budget_s - spent_s 算，且 total 未知（None）时
-        不假装知道（返回 None 而不是 0）。
-
-        ## 字段语义
+        **跨会话**的预算账（2026-12-04，断点续传的记账层）。
     """
     sessions: int = 0
     spent_s: float = 0.0
@@ -609,7 +554,6 @@ def advance_stage(state, stage):
 # ---------------------------------------------------------------- 内部
 
 def _card():
-    """按路径加载 card 模块（见 engine/loop.py::_engine 的说明）。"""
     import sys
     key = "_ops_engine_card"
     if key in sys.modules:
@@ -634,11 +578,6 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 def _real_card_dir(card_dir):
-    """
-    workspace 副本路径 → **主仓**卡路径（DISPATCH-14 §1）。
-
-        只在「目录名形如 op-* 且主仓存在同名卡」时映射，否则原样返回。
-    """
     if card_dir is None:
         return None
     p = Path(str(card_dir)).resolve()
@@ -661,7 +600,6 @@ def _real_card_dir(card_dir):
 
 
 def _f(rec, key, default=None):
-    """兼容 dataclass（属性）与 dict（键）两种 record —— 两个入口各用一种。"""
     if isinstance(rec, dict):
         return rec.get(key, default)
     return getattr(rec, key, default)
@@ -669,10 +607,7 @@ def _f(rec, key, default=None):
 
 def append_round(card_dir, rec) -> None:
     """
-    把一轮写进 `<卡>/ledger.md` —— scorecard.py 的 D4 只认这个文件。
-
-        格式是契约（`scorecard.py::ledger_rounds`）：`### 轮 N` 标题 + 正文出现
-        adopt / refute / stalled 之一，两者取小才是轮次数。只追加，不改历史。
+        把一轮写进 `<卡>/ledger.md` —— scorecard.py 的 D4 只认这个文件。
     """
     card_dir = _real_card_dir(card_dir)
     if card_dir is None:

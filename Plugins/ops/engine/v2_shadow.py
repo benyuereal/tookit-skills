@@ -2,11 +2,6 @@
 # -*- coding: utf-8 -*-
 """
 v2_shadow —— W1 接线：`next --json` 的 v2 只读影子块（默认 shadow，可关）。
-
-    卡目录 → pipeline.shadow.build_blackboard(card)
-           → pipeline.compose.plan_next(bb)
-           → 摘要 dict（signature/decision/execution/prompt）
-           → `loop_views.cmd_next` 的 `next --json` 输出新增 `v2` 键
 """
 from __future__ import annotations
 
@@ -63,12 +58,6 @@ _compose_mod = None
 
 
 def _pipeline():
-    """
-    惰性 import `pipeline.shadow` / `pipeline.compose`；失败抛出（调用方降级）。
-
-        为什么惰性：单文件部署/裁剪副本可能没有 `pipeline/` 包 —— 那时 `next` 仍要
-        能跑，本模块 import 也必须成功。两模块都是纯只读的（P1-B/P5-F 边界）。
-    """
     global _shadow_mod, _compose_mod
     if _shadow_mod is None or _compose_mod is None:
         if str(_OPS_DIR) not in sys.path:
@@ -80,19 +69,14 @@ def _pipeline():
     return _shadow_mod, _compose_mod
 
 
-# ---------------------------------------------------------------------------
 # 开关解析（纯函数，无副作用）
-# ---------------------------------------------------------------------------
 def _raw_mode() -> str:
     return (os.environ.get(V2_ENV) or "").strip().lower()
 
 
 def mode_name() -> str:
     """
-    归一后的开关值：``shadow`` / ``next`` / ``prompt`` / ``off``。
-
-        **非法值回退 ``shadow``（fail-safe）**：开关解析失败只许改变 v2 分支，
-        不许改变 `next` 的旧路径/rc —— 与 V2-WIRING-PLAN §2 的 fail-safe 一致。
+        归一后的开关值：``shadow`` / ``next`` / ``prompt`` / ``off``。
     """
     raw = _raw_mode()
     if not raw:
@@ -123,11 +107,7 @@ def mode_warning() -> str:
 # ---------------------------------------------------------------------------
 def build_blackboard(card):
     """
-    按路径加载 `pipeline.shadow.build_blackboard(card)` 构建只读 Blackboard。
-
-        :param card: 卡目录（str / Path；与 `loop.py -C` 同一个路径）。
-        :return: 合法 ``Blackboard``；任何失败 → ``{"ok": False, "error": "<类型>: <信息>"}``
-                 （**不抛**：v2 影子块失败不许影响 `next`）。
+        按路径加载 `pipeline.shadow.build_blackboard(card)` 构建只读 Blackboard。
     """
     try:
         shadow_mod, _ = _pipeline()
@@ -136,15 +116,12 @@ def build_blackboard(card):
         return {"ok": False, "error": "%s: %s" % (type(exc).__name__, exc)}
 
 
-# ---------------------------------------------------------------------------
 # 摘要（compose.plan_next → JSON）
-# ---------------------------------------------------------------------------
 def _ms(t0: float) -> float:
     return round((time.perf_counter() - t0) * 1000.0, 1)
 
 
 def _rule_ids(rows) -> list[str]:
-    """阻塞项 → ``rule_id`` 列表（dict / 对象两种形态都收；保持原顺序）。"""
     out: list[str] = []
     for row in rows or ():
         if isinstance(row, dict):
@@ -157,9 +134,6 @@ def _rule_ids(rows) -> list[str]:
 
 
 def _blocked_brief(rows, *, limit: int = 6, text_limit: int = 200) -> list[dict]:
-    """
-    阻塞项 → 短摘要（robot 消费只需要 rule_id / 满足方式 / 可重试）。
-    """
     out: list[dict] = []
     for row in list(rows or ())[:limit]:
         if isinstance(row, dict):
@@ -181,7 +155,6 @@ def _blocked_brief(rows, *, limit: int = 6, text_limit: int = 200) -> list[dict]
 
 
 def _summarize(result) -> dict:
-    """``ComposeResult`` → v2 块（JSON 安全；不嵌 prompt 正文）。"""
     data = result.to_json() if hasattr(result, "to_json") else {}
     sig = data.get("signature") or {}
     decision = data.get("decision") or {}
@@ -217,11 +190,7 @@ def _summarize(result) -> dict:
 
 def shadow_next(card) -> dict:
     """
-    `compose.plan_next(bb)` 的 JSON 摘要（**纯只读、不抛、不 print**）。
-
-        :return: 成功 ``{"ok": True, "schema": 1, "signature": {...}, "decision": {...},
-                 "execution": {...}, "prompt": {...}, "blocked": [...], "notes": [...],
-                 "render_ms": <float>}``；失败 ``{"ok": False, "error": "<类型>: <信息>"}``。
+        `compose.plan_next(bb)` 的 JSON 摘要（**纯只读、不抛、不 print**）。
     """
     try:
         bb = build_blackboard(card)
@@ -238,10 +207,7 @@ def shadow_next(card) -> dict:
 # ---------------------------------------------------------------------------
 def next_block(card):
     """
-    `next --json` 的 ``v2`` 键 → ``(block | None, warning)``。
-
-        :return: ``(None, "")`` = 不输出（off）；``(None, 告警)`` = 未接线档（prompt）；
-                 ``(dict, 告警)`` = 输出块（非法值告警，块已回退 shadow）。
+        `next --json` 的 ``v2`` 键 → ``(block | None, warning)``。
     """
     raw = _raw_mode()
     warn = mode_warning()

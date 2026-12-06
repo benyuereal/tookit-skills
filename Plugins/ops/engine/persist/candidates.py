@@ -15,13 +15,6 @@ from .io import (
 
 
 def _infer_action_class(ctx: dict, tag: str):
-    """
-    从变体实现源码推断 `action_class`（persist 自动条目用）。
-
-        真臂 attempt-29 后冠军复测被天花板动作类门拒：「未声明 action_class，
-        天花板约束无法生效」→ **冠军自己没法被复测**（证据链断在认证环节）。
-        自动条目不能靠人补；按实现源码特征推断，判不出返回 None（不猜）。
-    """
     impl = ctx["card_dir"] / "baselines" / (_tag_file(tag) + ".py")
     try:
         text = impl.read_text(encoding="utf-8", errors="replace").lower()
@@ -44,11 +37,6 @@ def _infer_action_class(ctx: dict, tag: str):
 
 def _ensure_candidate_entry(ctx: dict, tag: str, ms=None,
                             purpose: str = "calibration") -> dict:
-    """
-    在 `<卡>/candidates.yaml` 补一条 calibration 候选（幂等、只追加）。
-
-        ## 为什么（D25 第二半，真臂 attempt-13 实测 2026-12-05）
-    """
     yaml_path = Path(ctx["card_dir"]) / "candidates.yaml"
     if not yaml_path.is_file():
         ctx["skipped"].append({"what": "candidate_entry",
@@ -183,12 +171,6 @@ def _ensure_candidate_entry(ctx: dict, tag: str, ms=None,
 
 def _set_refutes_text(text: str, direction: str, target_n: int,
                       sealed: bool) -> tuple:
-    """
-    把文本里 direction 的 refutes 设为 target_n（内联/块式两种写法）。
-
-        与 `loop._bump_direction_in_text` 同一格式口径（改动格式时两处同步）；
-        这里只做「设值」，幂等。返回 `(new_text, ok)`。
-    """
     import re as _re
     pat = _re.compile(
         r"(\{[^}\n]*?\bid:\s*[\"']?%s[\"']?[^}\n]*?\brefutes:\s*)(\d+)"
@@ -236,17 +218,6 @@ def _set_refutes_text(text: str, direction: str, target_n: int,
 
 
 def _step_direction_counts(ctx: dict) -> dict:
-    """
-    把 attempt 卡的 `direction.refutes/status` 合并回**仓库卡**（只增不减）。
-
-        ## 为什么（2026-12-05 真臂实证）
-
-        方向证伪回写发生在 attempt 卡；不写回仓库卡的话每轮 persist 后计数归零
-        → 「P0–P4 覆盖 / 方向预算」下一轮全丢（P2 被证伪 9 次仍显示 refutes=0）。
-
-        语义：按 direction id 取 `refutes = max(attempt, repo)`；任一 exhausted 或
-        refutes ≥ 2 → exhausted。**不动**候选列表/其它段/注释（文本级设值 + YAML 校验）。
-    """
     import yaml as _yaml
     src = Path(ctx["attempt_card"]) / "candidates.yaml"
     dst = Path(ctx["card_dir"]) / "candidates.yaml"
@@ -297,7 +268,6 @@ def _step_direction_counts(ctx: dict) -> dict:
 
 
 def _yaml_list_item_lines(item: dict, indent: str) -> str:
-    """把一个 dict 序列化成 YAML 列表项（块式，键顺序保持 dict 顺序）。"""
     import yaml as _yaml
     dumped = _yaml.safe_dump([item], allow_unicode=True, sort_keys=False,
                              default_flow_style=False, width=100000)
@@ -310,11 +280,6 @@ def _yaml_list_item_lines(item: dict, indent: str) -> str:
 
 
 def _append_to_section(text: str, section: str, items: list) -> tuple:
-    """
-    在 `section:` 段首插入 YAML 列表项（文本级，保留注释与其它段）。
-
-        返回 `(new_text, added_count)`。找不到段 / 无可加 → 原样返回。
-    """
     import re as _re
     if not items:
         return text, 0
@@ -345,11 +310,6 @@ def _append_to_section(text: str, section: str, items: list) -> tuple:
 
 
 def _step_candidates_merge(ctx: dict) -> dict:
-    """
-    把 attempt 卡**新增的候选 / 方向 / 证伪条目**合并回仓库卡（只追加）。
-
-        ## 为什么（真臂 attempt-25 实测，2026-12-05 07:49）
-    """
     import yaml as _yaml
     src = ctx["attempt_card"] / "candidates.yaml"
     dst = ctx["card_dir"] / "candidates.yaml"
@@ -403,7 +363,6 @@ def _step_candidates_merge(ctx: dict) -> dict:
 
 
 def _step_overlay(ctx: dict) -> dict:
-    """overlay：整体替换，**保留 `updated_at` 最晚的那份**（内容按原字节保真）。"""
     src = ctx["attempt_card"] / ADVANCE_REL / "overlay.yaml"
     tgt = ctx["card_dir"] / ADVANCE_REL / "overlay.yaml"
     if not src.is_file():
@@ -474,11 +433,6 @@ def _overlay_updated_at(path: Path, *, required: bool = True):
 
 
 def _ts_at_least(actual, expected) -> bool:
-    """
-    `actual` 是否**不早于** `expected`（ISO 字符串比较；解析失败按严格相等）。
-
-        ## 为什么允许「更新」（真臂 attempt-25 实测，2026-12-05）
-    """
     a = str(actual or "")
     b = str(expected or "")
     if a == b:

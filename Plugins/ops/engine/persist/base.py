@@ -35,16 +35,12 @@ def _base_history_entry(ctx: dict, base_doc: dict, src_bytes: bytes) -> dict:
 
 
 def _history_key(entry: dict) -> str:
-    """历史去重键：`ts + base + ms`（同一次晋升只留一行；缺 ts 时取空串）。"""
     return _KEY_SEP.join((str(entry.get("ts") or ""),
                           str(entry.get("base") or ""),
                           "ms=%r" % (entry.get("ms"),)))
 
 
 def _step_base(ctx: dict) -> dict:
-    """
-    base：晋升基线 → `<卡>/baselines/base.json` + 追加 `baseline_history.jsonl`。
-    """
 
     tgt = ctx["card_dir"] / BASELINES_REL / "base.json"
     hist = ctx["card_dir"] / BASELINES_REL / "baseline_history.jsonl"
@@ -145,7 +141,6 @@ def _step_base(ctx: dict) -> dict:
 
 
 def _attempt_ledger_records(ctx: dict) -> list:
-    """读 attempt 的账本记录（`.artifacts/*/<卡>_*/runs/loop` + 卡内镜像），去重。"""
     out, seen = [], set()
     sources = []
     for d in ctx.get("artifact_dirs") or []:
@@ -183,7 +178,6 @@ def _attempt_ledger_records(ctx: dict) -> list:
 
 
 def _card_has_variant(ctx: dict, tag: str) -> bool:
-    """仓库卡 `_common.py` 里是否已经注册了这个变体（幂等快判，读文本不执行）。"""
     p = ctx["card_dir"] / COMMON_NAME
     try:
         return p.is_file() and ('"%s"' % tag) in p.read_text(encoding="utf-8")
@@ -192,7 +186,6 @@ def _card_has_variant(ctx: dict, tag: str) -> bool:
 
 
 def _repo_variant_sha(ctx: dict, tag: str):
-    """仓库卡 `variants/<tag>.json` 里记录的 sha256（没有返回 None）。"""
     p = ctx["card_dir"] / VARIANTS_REL / (_tag_file(tag) + ".json")
     try:
         d = json.loads(p.read_text(encoding="utf-8"))
@@ -202,17 +195,11 @@ def _repo_variant_sha(ctx: dict, tag: str):
 
 
 def _attempt_impl_sha(ctx: dict, tag: str, ms=None):
-    """attempt 里该变体**被测量源码**的 sha256（找不到返回 None）。"""
     found = _find_champion_source(ctx, tag, ms)
     return (found or {}).get("sha256")
 
 
 def _step_accepted_variants(ctx: dict) -> dict:
-    """
-    把**非冠军但已被判 ACCEPTED** 的实现也持久化（源码 + 注册 + 候选条目）。
-
-        ## 为什么（真臂 attempt-22 实测，2026-12-05）
-    """
     recs = _attempt_ledger_records(ctx)
     newest = {}
     for r in recs:
@@ -300,7 +287,6 @@ def _step_accepted_variants(ctx: dict) -> dict:
 
 
 def _rec_shape_name(rec: dict) -> str:
-    """记录的形状名（`shape._name` / `shape` 字符串；没有返回空）。"""
     sh = (rec or {}).get("shape")
     if isinstance(sh, dict):
         return str(sh.get("_name") or sh.get("name") or "")
@@ -308,7 +294,6 @@ def _rec_shape_name(rec: dict) -> str:
 
 
 def _current_base_tag(ctx: dict) -> str:
-    """仓库当前冠军基线 tag（`baselines/base.json::base`；没有返回空）。"""
     p = ctx["card_dir"] / BASELINES_REL / "base.json"
     try:
         return str((json.loads(p.read_text(encoding="utf-8")) or {}).get("base") or "")
@@ -317,9 +302,6 @@ def _current_base_tag(ctx: dict) -> str:
 
 
 def _record_certifiable(rec: dict) -> tuple:
-    """
-    记录级审计（与 `loop.claim_gate` 同判据，单一概念两处实现需同步）。
-    """
     # 与 `loop._record_caliber` 同口径归一：adapter 写法不统一（有的把设备放
     # caliber.device，多数放 env_fingerprint），不归一会把合规记录误杀 ——
     # 实测 attempt-24 的 impl-kpack 记录 caliber.device=unstated 但 env.gfx 有值。
@@ -349,11 +331,6 @@ def _record_certifiable(rec: dict) -> tuple:
 
 
 def _step_promote_accepted(ctx: dict) -> dict:
-    """
-    把本轮**记录级审计通过、且比仓库基线更快**的 ACCEPTED 实现晋升为仓库基线。
-
-        ## 为什么（真臂 attempt-24 实测，2026-12-05 07:10）
-    """
     recs = _attempt_ledger_records(ctx)
     base_p = ctx["card_dir"] / BASELINES_REL / "base.json"
     cur = {}

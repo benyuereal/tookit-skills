@@ -1,20 +1,6 @@
 # -*- coding: utf-8 -*-
 """
 propose —— 信号 → 候选（「拟做」，不是「待做」）。
-
-## 这里的规则为什么长这样
-
-每条规则都必须能回答三问：**看到什么、指向哪个攻击面、怎么验收**。
-答不出来的方向，提出来只会浪费一次方向预算（同方向证伪 2 次就封）。
-
-## 它不绕过任何一道门
-
-* 生成的候选 `status: proposed`，**不是** `pending`；
-* `loop.py run` 仍然拒绝它（变体确实还不存在，冒名跑等于造假账）；
-* `expect` 一律 `0%` + `expect_basis`，不许编一个百分比去搅乱 EV 排序；
-* 方向**只允许**来自 `references/surfaces.yaml`，不许发明（forge_next 同规矩）。
-
-## 为什么和 probe 分家
 """
 from __future__ import annotations
 
@@ -57,16 +43,7 @@ def make(sig, n, direction, action_class, hypothesis, mechanism,
     }
     # ★ 2026-12-04 补：`run` 的四项纪律字段，`explore` 生成时必须给**骨架**。
     #
-    # 原来一条都不给，于是拟做（proposed）转成待做（pending）后，
-    # `run` 逐条拒绝：「缺 cost_account / change_scope / expected_evidence /
-    # precise_target_evidence」。实测连续撞 4 次。
-    #
-    # 骨架的语义边界（**不越权替人做判断**）：
-    #   · `verdict: "unknown"` —— 机器派生的判断**只能是未知**，
-    #     不许替人拍板「这个改动一定划算」（那是 selfdev 的 `_auto` 规矩）；
-    #   · `saves`/`adds`/`fits` 写**本方向的理论形态**，不是实测结论；
-    #   · `basis` 指向推导来源（信号里的具体数字），可核。
-    # 人/agent 实测后把 verdict 改成 net_positive/metric 实测值即可。
+    # 不许替人拍板「这个改动一定划算」（那是 selfdev 的 `_auto` 规矩）；
     d.setdefault("cost_account", {
         "saves": "（未核算）本方向的理论收益形态：%s" % mechanism,
         "adds": "（未核算）预期的额外开销：见 change_scope",
@@ -87,10 +64,7 @@ def make(sig, n, direction, action_class, hypothesis, mechanism,
 
 def propose(sig):
     """
-    信号 → 候选。**只出方向，不出变体**；变体由人/agent 实现后改成 pending。
-
-        返回 (proposals, skipped)。skipped 是「为什么没出题」的逐条原因 ——
-        它和 proposals 一样重要：**没有候选时，用户唯一需要知道的就是为什么**。
+        信号 → 候选。**只出方向，不出变体**；变体由人/agent 实现后改成 pending。
     """
     out, skipped = [], []
     surfs = set(sig.get("surfaces") or [])
@@ -140,18 +114,11 @@ def propose(sig):
 
     # floor.py 的 gate 分两档，**只有 at_floor 该停**：
     #
-    # 原实现是 `gate != "headroom"` 就 return —— 于是 `structural`
-    # （remaining 10%~30%，floor.py 自己的建议就是「做结构变换
-    # fusion / split / layout」）被判成「别再出候选」，**一条都不出**。
     # 实测 2026-12-04：op-rmsnorm-fused（remaining 0.228，structural）→
-    # 拟做 0 条；而 surfaces.yaml 里 fusion-boundary / layout-pack / split-k
-    # 都在白名单里 —— 即「能力存在但没接线」，不是「没有这个方向」。
     #
-    # 现在：
-    #   · at_floor / below_floor → 停（贴地板 / 判据反了，不该再开方向）；
-    #   · structural / headroom → 继续走下面的规则；structural 额外把
-    #     「结构变换」那几个方向作为候选给出（见规则 0b）。
-    # `gate` 为 None（derive 模型没给 gate）也继续 —— 那是「没判」不是「判停」。
+    # · at_floor / below_floor → 停（贴地板 / 判据反了，不该再开方向）；
+    #
+    # · structural / headroom → 继续走下面的规则；structural 额外把
     if sig.get("gate") in ("at_floor", "below_floor"):
         skipped.append("floor.py 判定 gate=%s（remaining=%s）：%s"
                        % (sig.get("gate"), sig.get("remaining"),
@@ -288,7 +255,6 @@ def propose(sig):
 
 
 def _roof_block(sig):
-    """roof 三行（地板 / 几何 / 达成）；没有 derive 模型时整块为空。"""
     if not (sig.get("roof") or {}):
         return ""
     fl = sig.get("floors_us") or {}

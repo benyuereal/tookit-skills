@@ -1,15 +1,6 @@
 # -*- coding: utf-8 -*-
 """
 signals —— 采信号：把「判断需要哪些通用事实」集中取一次。
-
-## 为什么单独一个模块
-
-拆开之后职责变成一句话：
-  · **probe**：取事实。取不到的项显式记 None + 原因，**绝不猜一个数**。
-  · **propose**：消费事实，产出候选。每条都必须能回答「看到什么 / 指向哪个
-    攻击面 / 为什么 / 怎么验收」。
-
-## 纪律
 """
 from __future__ import annotations
 
@@ -60,16 +51,7 @@ def load_surfaces():
 
 def load_surfaces_detail() -> list:
     """
-    攻击面**完整条目**（id / level / class / transform / legality …）。
-
-        ## 为什么需要（2026-12-04）
-
-        生成侧要把 surface 变成候选，而候选必须带 `level`（P0–P4）——
-        `load_surfaces()` 只返回 id，level 在这一处被丢掉了，
-        于是「按层调度」在生成侧就断了（全仓候选 level 分布曾是 {None:75, P0:5}）。
-
-        返回 list[dict]；表读不到返回 []（**不编兜底** —— 兜底没有 level，
-        编一套假的 level 分布比没有更糟）。
+        攻击面**完整条目**（id / level / class / transform / legality …）。
     """
     d = card.read_yaml(SURFACES, {})
     ss = d.get("surfaces") if isinstance(d, dict) else d
@@ -80,12 +62,6 @@ _MM_MOD = None
 
 
 def _claimable_mode(mode) -> bool:
-    """
-    口径能不能 claim —— 调 `scripts/tools/measure_mode.py::claimable`（唯一真源）。
-
-        与 `loop._claimable_mode` / `nextstep._claimable_mode` 同语义，**三处必须一起改**。
-        本模块被 explore/propose 按路径加载，不能 import loop（会拖起整套引擎）。
-    """
     global _MM_MOD
     m = str(mode or "")
     try:
@@ -104,10 +80,6 @@ def _claimable_mode(mode) -> bool:
 
 
 def _rec_shape_name(rec):
-    """
-    记录属于哪个形状（`pub-2048` 这种档位名）。**与 `nextstep.rec_shape_name`
-        同语义，改一处必须改两处。**
-    """
     s = rec.get("shape")
     if isinstance(s, dict):
         for k in ("_name", "shape"):
@@ -119,10 +91,7 @@ def _rec_shape_name(rec):
 
 def achieved_us(card_dir, shape=None):
     """
-    从 runs/loop/*.jsonl 里取**已达到**的最小耗时（微秒）。没有就 None。
-
-        只认 `measure_mode=event_isolated` 或未标注的记录：`back_to_back` 口径
-        永远不可 claim（见 loop.py 的口径说明），拿它算达成率等于自己骗自己。
+        从 runs/loop/*.jsonl 里取**已达到**的最小耗时（微秒）。没有就 None。
     """
     best = None
     for d in card.load_roofline_measurements(card_dir):
@@ -196,17 +165,7 @@ def available_variants(card_dir):
 @dataclass
 class Signals:
     """
-    `collect()` 的取数结果 —— **类型化对象，不是裸 dict**。
-
-        ## 为什么改成对象（2026-12-04 业主指出）
-
-        ## 与对外契约的关系
-
-        `explore --json` 的 `signals` 字段名**是契约**（测试与 agent 都在读）。
-        所以 `to_dict()` 只需输出**非 None** 的字段 —— 与旧 dict「写过才有」
-        的行为一致（旧代码从不写 None 到 dict 里，除少数显式 None 分支）。
-
-        ## 兼容
+        `collect()` 的取数结果 —— **类型化对象，不是裸 dict**。
     """
     card: str = ""
     shape: str = None
@@ -273,13 +232,7 @@ class Signals:
 
 def collect(card_dir, shape):
     """
-    把判断需要的通用事实集中取一次。取不到的项显式记 None + 原因。
-
-        返回的 dict 就是 `explore --json` 里的 `signals`，字段名是**对外契约**
-        （测试与 agent 都在读 `signals.roof` / `signals.achieved_us` / `signals.missing`）。
-
-        地板只在这里取一次（`floor.resolve`），不再「先试 derive、失败再起子进程
-        调 floor.py」—— 那个顺序现在是 engine/floor.py 里的唯一实现。
+        把判断需要的通用事实集中取一次。取不到的项显式记 None + 原因。
     """
     card_dir = Path(card_dir)
     sig = Signals(card=card_dir.name, shape=shape)
@@ -385,22 +338,6 @@ def collect(card_dir, shape):
 
 
 def _floors_from_roof(roof):
-    """
-    derive 产物里**没有 `floors_us`** 时，从它自己的数里拼出四条地板。
-
-        ## 为什么需要（2026-12-04 实测）
-
-        三条地板全都在产物里，只是没接线；这里按 derive 的口径换算，
-        **不发明数字**：
-          · compute = `binding_evidence.compute_floor_us`（flops / 同形状可达）
-          · memory  = 必要字节 / 同口径实测带宽（与 `gap_evidence.memory` 同一算法）
-          · overlap = max(memory, compute)   —— derive 的 overlap 定义
-          · serial  = memory + compute       —— derive 的 serial 定义
-        任一条凑不齐就返回空 dict（保持「算不出」而不是「0」）。
-
-        这与 `op-roofline/models/grouped_gemm.py::_three_axis_gaps` 里 Δm 的
-        建模口径同源（读 1870 / 写 1692 GB/s，constants.yaml 实测档）。
-    """
     ev = (roof or {}).get("binding_evidence") or {}
     comp = ev.get("compute_floor_us")
     mem = None
@@ -421,12 +358,6 @@ def _floors_from_roof(roof):
 
 
 def _lds_ratio_from_roof(roof):
-    """
-    `context.launch.lds_per_cta_kb` ÷ constants.yaml 的每 CU LDS（KB）。
-
-        grouped_gemm 把 LDS 放在上下文里（没有平铺 `lds_ratio`），而 surfaces 的
-        `lds-read-form` / `occupancy` 判据要的正是这个比值。读不到常量就返回 None。
-    """
     kb = (((roof or {}).get("context") or {}).get("launch") or {}).get("lds_per_cta_kb")
     if not isinstance(kb, (int, float)) or isinstance(kb, bool) or kb <= 0:
         return None
@@ -443,7 +374,6 @@ _CONST_CACHE = {}
 
 
 def _constant(section, key, field):
-    """读 `op-roofline/constants.yaml` 的一个数；读不到返回 None（不猜）。"""
     ck = (section, key, field)
     if ck in _CONST_CACHE:
         return _CONST_CACHE[ck]

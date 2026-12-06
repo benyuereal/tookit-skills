@@ -2,20 +2,6 @@
 # -*- coding: utf-8 -*-
 """
 判定字符串的**唯一解释处**。
-
-## 为什么要有这个模块
-
-| 判定 | 含义 | 能当冠军/晋升依据吗 |
-|---|---|---|
-| `ACCEPTED_BITEXACT` | 显著加速且逐位一致 | ✅ |
-| `ACCEPTED_NUMERICS` | 显著加速、非逐位 → 须过端到端 | ✅ |
-| `ACCEPTED_NUMERICS_PENDING_E2E` | 数对了，端到端未测 | ✅（claim/promote 会继续卡）|
-| `ACCEPTED_NO_NUMERICS` | 快了但缺精度证据 | ✅（同上）|
-| **`ACCEPTED_VS_TASK_BASELINE`** | **只赢了题目基线，没赢当前最强** | ❌ **不能** |
-
-## 为什么要单独一个模块
-
-## 用法
 """
 
 from __future__ import annotations
@@ -63,10 +49,7 @@ FIRST_CHAMPION_DECISIONS = frozenset({WEAK_BASELINE_DECISION})
 
 def is_first_champion_decision(decision) -> bool:
     """
-    这条**弱基线**判定能否在「没有真正冠军」时充当首轮冠军（只判判定名）。
-
-        记录内容层面的四道判据在 `nextstep.is_first_champion()` —— 这里只管
-        「判定名在不在白名单」。未知/新加的 `ACCEPTED_VS_*` 一律 False（fail-closed）。
+        这条**弱基线**判定能否在「没有真正冠军」时充当首轮冠军（只判判定名）。
     """
     return str(decision or "") in FIRST_CHAMPION_DECISIONS
 

@@ -2,23 +2,6 @@
 # -*- coding: utf-8 -*-
 """
 卡资产写回 step：`contract.yaml` 与 `*_adapter.py`（agent 本轮对卡契约/适配器的增量）。
-
-## 断点（attempt-66，2026-12-06 实测）
-
-  · `<卡>/contract.yaml` 增加 `e2e:` 质量门（冠军 PENDING_E2E 转正要用；
-    `engine/card.py::e2e_cmd` 读的就是 `contract.yaml::e2e`）
-  · `<卡>/e2e_adapter.py` 新增 opcheck adapter shim（`--adapter e2e_adapter`）
-
-## 与 P3.4 拆包无关（同一夹具 A/B 已核实）
-
-## 白名单（只认卡根，不递归）
-
-| 文件 | 为什么回写 |
-|---|---|
-| `contract.yaml` | 卡契约本体：e2e 门 / 容差 / gates 的载体，`card.py::e2e_cmd` 直接读 |
-| `*_adapter.py` | opcheck adapter（`e2e_adapter.py` / `acc_adapter.py`）；`--adapter` 按模块名 import，必须在卡根 |
-
-## 铁律
 """
 from __future__ import annotations
 
@@ -33,9 +16,6 @@ CARD_ASSET_GLOBS = ("*_adapter.py",)
 
 
 def _validate_contract(text: str, rel: str) -> None:
-    """
-    `contract.yaml` 结构校验：与 `scripts/opcheck.py::load_card` 同口径。
-    """
     try:
         import yaml
     except ImportError as e:                          # pragma: no cover
@@ -50,7 +30,6 @@ def _validate_contract(text: str, rel: str) -> None:
 
 
 def _validate_python(text: str, rel: str) -> None:
-    """adapter 语法校验：能 `compile()`；失败就是写进去也 import 不了。"""
     try:
         compile(text, rel, "exec")
     except SyntaxError as e:
@@ -59,7 +38,6 @@ def _validate_python(text: str, rel: str) -> None:
 
 
 def _asset_relpaths(src_card: Path) -> list:
-    """卡根下要写回的资产相对路径（固定名 + `*_adapter.py`，不递归）。"""
     out = []
     for name in CARD_ASSET_FILES:
         if (src_card / name).is_file():
@@ -72,11 +50,6 @@ def _asset_relpaths(src_card: Path) -> list:
 
 
 def _step_card_assets(ctx: dict) -> dict:
-    """
-    把 attempt 卡根下本轮新增/改动的契约与 adapter 写回仓库卡。
-
-        返回 `{"status", "wrote": [相对路径...], "skipped": [...], "count": n}`。
-    """
     src_card = Path(ctx["attempt_card"])
     tgt_card = Path(ctx["card_dir"])
     dry = bool(ctx.get("dry_run"))

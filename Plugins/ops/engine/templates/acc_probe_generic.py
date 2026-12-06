@@ -2,20 +2,6 @@
 # -*- coding: utf-8 -*-
 """
 通用精度适配器（loop.py 的 ADAPTER_ACC 契约）—— 由 op_bootstrap 生成。
-
-## 为什么必须有它
-
-    if not a.no_acc and (card / acc_adapter).exists():
-
-## 契约
-
-    {"qscale": {"1": {"ref_absmax": <float>, "rows": [
-        {"tag": "...", "max_abs": <float>, "mean_abs": <float>,
-         "cosine": <float>, "max_ulp": <float>, "nonfinite": 0}, ...]}}}
-
-## 判据用 ULP 而不是固定 max_abs
-
-## 这个文件是**模板**
 """
 import argparse
 import os
@@ -40,7 +26,6 @@ import _common as C  # noqa: E402
 
 
 def _ulp_worst(got, ref):
-    """最差 ULP。多输出取最差那份 —— 一份合格掩盖不了另一份不合格。"""
     if isinstance(got, (tuple, list)):
         worst = 0.0
         for a, b in zip(got, ref):
@@ -59,7 +44,6 @@ def _ulp_worst(got, ref):
 
 
 def _stats(got, ref):
-    """max_abs / mean_abs / cosine，多输出取最差。"""
     if isinstance(got, (tuple, list)):
         w = {"max_abs": 0.0, "mean_abs": 0.0, "cosine": 1.0}
         for a, b in zip(got, ref):
@@ -82,9 +66,6 @@ def _nonfinite(got):
 
 
 def _call_ref(inp, params):
-    """
-    调本卡的参考实现。
-    """
     try:
         return C.reference(*inp, params=params)
     except TypeError:

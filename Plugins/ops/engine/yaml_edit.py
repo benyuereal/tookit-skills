@@ -1,14 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""candidates.yaml 的**文本级**改写 —— 唯一一处知道「条目怎么写」的代码。
-
-为什么文本级而不是 yaml.safe_dump：safe_dump 会重排注释、引号、多行折叠，
-把人工维护的卡文件洗成机器格式。卡是给人读的，所以改写必须**只动目标区域**。
-
-缩进规则（本模块存在的理由）：卡片的列表缩进不统一 —— moe 是 `  - id:`（两格），
-flash-mla / silu-mul 是顶格 `- id:`。任何往条目里写字段的地方都必须按
-**该段现有条目的实际缩进**推，写死缩进会在顶格卡上生成坏 YAML。
-这条规矩出过 5 次 bug，所以集中到 `section_item_indent` 一个真源。
+"""
+candidates.yaml 的**文本级**改写 —— 唯一一处知道「条目怎么写」的代码。
 """
 from __future__ import annotations
 
@@ -62,10 +55,7 @@ def entry_indent(text, section, item_id):
 
 def item_block(text, section, item_id):
     """
-    段内 `- id: <item_id>` 那一块的绝对 [start, end)。
-
-        边界：同一缩进的下一个 `- id: ` 或**顶格非空行**（顶格条目的边界）。
-        只在指定段里找，避免 directions / candidates / refuted 三处同名 id 互相误伤。
+        段内 `- id: <item_id>` 那一块的绝对 [start, end)。
     """
     sp = section_span(text, section)
     if sp is None:
@@ -184,11 +174,7 @@ def to_refuted(text, tag, why, kind, direction=None):
 
 def to_stalled(text, tag, why, what_changed, direction=None, ratio=None):
     """
-    把条目挪进 stalled —— **变慢但结构变了，留作父代**。
-
-        与 _to_refuted 的区别只有一条：stalled **不计方向预算**，所以方向不会被封。
-        结构上必须记 `what_changed`（结构上变了什么），否则「变慢」就退化成
-        「试过，慢」——那是本仓库明令禁止的写法，也没法当父代复用。
+        把条目挪进 stalled —— **变慢但结构变了，留作父代**。
     """
     blk = cand_block(text, tag)
     if blk:

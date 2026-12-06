@@ -48,15 +48,7 @@ def artifact_dir(card):
     # 只对仓库内的真实卡有意义。单测用 tmpdir 建卡，若也搬过去，30 个既有
     # 断言（账本在 <card>/runs/loop）会全红（实测 2026-11-28）。
     #
-    # ★ 2026-12-04 修「跨仓库调用时数据落错位置」：
-    # 原来锚定 `REPO_ROOT`（**运行这份代码的**仓库根）。真臂里引擎被从
-    # `<attempt>/skill/Plugins/ops/engine/loop.py` 调起，而卡在
-    # `<attempt>/skill/Plugins/ops/skills/<卡>` —— 但若调用方用的是
-    # `/workspace/tookit-skills` 的代码（诊断/复用场景），`card` 不在
     # `REPO_ROOT` 下 → `return card` → **账本写进卡内**，与臂内引擎副本
-    # 读到的是两个位置（实测 186 vs 2）。
-    # 现在改成**按卡自己往上找仓库根**（找 `scripts/opverify.py`），
-    # 找不到才回落 `REPO_ROOT`。这样跨仓库调用也落到同一处。
     _card_root = None
     try:
         for _q in Path(str(card)).resolve().parents:

@@ -38,7 +38,6 @@ def _summarize_written(detail: dict) -> dict:
 
 
 def _run_step(report: dict, name: str, fn, ctx: dict) -> None:
-    """跑一步：失败**显式**记入 errors（继续跑其它步，尽量把能写的写掉）。"""
     try:
         report["detail"][name] = fn(ctx)
     except PersistError as e:
@@ -55,25 +54,7 @@ def _run_step(report: dict, name: str, fn, ctx: dict) -> None:
 
 def persist_attempt(attempt_dir, card_name, *, dry_run=False, repo_root=None) -> dict:
     """
-    把一次 attempt 内的一轮产物写回仓库级卡目录。返回报告 dict。
-
-        :param attempt_dir: attempt 根目录（内含 `skill/`；也接受直接传 skill 根）
-        :param card_name: 卡目录名（`Plugins/ops/skills/<card_name>`，只接受单层名）
-        :param dry_run: True 时只算「会写什么」，不落盘、不写读回证据
-        :param repo_root: 仓库根（默认按本文件位置向上找 `.git`；测试可传临时仓库）
-
-        返回（调用方用它判本轮交付是否 invalid）：
-        ```python
-        {
-          "ok": bool,                       # False ⇒ 至少一步写失败（errors 非空）
-          "written": {"ledger": n, "receipts": n, "knowledge": bool,
-                       "base": bool, "history": n, "overlay": bool},
-          "skipped": [{"what": ..., "reason": ...}],   # 幂等跳过的要能看见
-          "errors": [{"what": ..., "reason": ...}],    # 显式失败
-          "readback": {"ledger_n": ..., "base_variant": ..., "overlay": bool, ...},
-          "detail": {步骤: 详情}, "artifact_dirs": [...],
-        }
-        ```
+        把一次 attempt 内的一轮产物写回仓库级卡目录。返回报告 dict。
     """
     report = {
         "ok": True,

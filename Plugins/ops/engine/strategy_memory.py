@@ -1,22 +1,6 @@
 # -*- coding: utf-8 -*-
 """
 strategy_memory —— 策略记忆数据层：本卡「哪些方法试过、结论如何」的唯一读写入口。
-
-## 为什么要有它
-
-这份记忆是「有状态优化」的最小载体：方法 id + 参数 + 判定 + 证据路径。
-不落进卡里，下一轮（或下一条臂）就只能从零开始重试。
-
-## Schema（严格照 `docs/archive/WORKFLOW-FIX-PLAN.md` §2 B1）
-
-## API
-
-    load(card)                                        -> dict（缺文件返回空记忆）
-    append(card, entry)                               -> dict（去重追加 / 同键更新）
-    query(card, *, binding=None, backend=None, verdict=None) -> list
-    as_refuted(card)                                  -> {method_id: reason}（死路）
-
-## 纪律
 """
 from __future__ import annotations
 
@@ -41,7 +25,6 @@ def path(card) -> Path:
 
 
 def _now() -> str:
-    """带时区的本地时间（与卡内其它记录同口径）。"""
     return datetime.now().astimezone().isoformat(timespec="seconds")
 
 
@@ -52,10 +35,7 @@ def empty() -> dict:
 
 def load(card) -> dict:
     """
-    读本卡策略记忆；文件不存在返回 `{"schema": 1, "entries": []}`。
-
-        与「读不到就当没有」不同：**文件存在但 JSON 损坏要抛**，
-        因为损坏的记忆静默变空 = 死路过滤失效，agent 会再踩一遍。
+        读本卡策略记忆；文件不存在返回 `{"schema": 1, "entries": []}`。
     """
     p = path(card)
     if not p.is_file():
@@ -76,7 +56,6 @@ def load(card) -> dict:
 
 
 def _key(raw) -> tuple:
-    """去重键。对残缺条目也容忍（不抛），否则一条脏数据会让整张卡写不进去。"""
     if not isinstance(raw, dict):
         return ("", "", "", "", repr(raw))
     params = raw.get("params") or {}
@@ -93,12 +72,6 @@ def _key(raw) -> tuple:
 
 
 def _norm_entry(entry, base=None) -> dict:
-    """
-    校验并补齐一条记忆。`base` 是同键旧条目（更新时沿用缺省字段）。
-
-        必填：`method_id`（非空字符串）、`verdict`（三选一）。
-        其余字段有默认值；`params` 必须是对象。
-    """
     if not isinstance(entry, dict):
         raise ValueError("entry 必须是 dict，拿到 %r" % (entry,))
 
@@ -137,7 +110,6 @@ def _norm_entry(entry, base=None) -> dict:
 
 
 def _write(card, d: dict) -> Path:
-    """原子写回（先写 `.tmp` 再 replace，防中途崩出半个 JSON）。"""
     p = path(card)
     p.parent.mkdir(parents=True, exist_ok=True)
     d = dict(d)
@@ -151,10 +123,7 @@ def _write(card, d: dict) -> Path:
 
 def append(card, entry) -> dict:
     """
-    去重追加一条记忆，返回写回后的整份记忆。
-
-        去重键见模块 docstring：同键 → 更新那一条（`entry` 缺省字段沿用旧值、
-        其余覆盖），不新增条目。这是幂等的，`loop.py run` 失败重跑不会灌重复。
+        去重追加一条记忆，返回写回后的整份记忆。
     """
     d = load(card)
     entries = d["entries"]

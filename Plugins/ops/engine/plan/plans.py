@@ -28,9 +28,7 @@ import time
 
 
 
-# ══════════════════════════════════════════════════════════════
 # authoring：implement/ab_test 等判定
-# ══════════════════════════════════════════════════════════════
 def plan_fix(ctx, phase="premise"):
     """fix：登记/分析层可修问题（③c-1 premise、③c preflight、冠军 e2e 声明）。"""
     card, cid = ctx.card, ctx.cid
@@ -59,18 +57,9 @@ def plan_fix(ctx, phase="premise"):
     if phase == "preflight":
         # ================================================================ ③c fix（preflight 驱动）
         #
-        # ★ 2026-12-04 P1：修 fix 可达。
-        #
-        # 实测 check_reachability.py：fix 用例（唯一候选变体不可用 + 缺字段）
-        # 实际走 ④ implement，永远到不了 fix。
-        # 而 `preflight()` **已经能检出**这类问题（"变体不在可跑清单里"/"缺适配器"/
         # "占位符 reference"），且它复用 loop.py 的六道门 —— 是权威判据，不用第二套。
         #
-        # 这里在 implement/ab_test 之前先问 preflight：
-        #   pending+proposed 里**每一条**都有问题，且至少一条**可修**（能给出
-        #   具体落点：_fix_steps 非空，或纯分析层问题能跑 derive）
-        #   → 推 fix（让人去修），而不是 implement（那会让人以为要写新代码）。
-        # 只要还有一条 preflight 通过，就继续原流程（别让一条坏候选堵住好的）。
+        # → 推 fix（让人去修），而不是 implement（那会让人以为要写新代码）。
         if pending or proposed:
             _pf_all, _pf_bad = {}, []
             for _c in (pending + proposed):
@@ -90,43 +79,26 @@ def plan_fix(ctx, phase="premise"):
                     ("bottleneck" in p or "瓶颈" in p) for p in _probs0)
                 # ★ 2026-12-04 修正（21 个测试失败）：**不是所有 preflight 问题都是 fix**。
                 #
-                # 「变体不在可跑清单」/「占位符 build_inputs/reference 未实现」
                 # = **要写代码**（新的实现）→ 那是 implement 的职责，不是 fix。
-                # fix 只负责**登记/分析层**：改 candidates.yaml 字段、补 derive 产物 ——
-                # 有明确落点、不需要写实现。
                 _NEEDS_CODE = ("不在可跑清单", "占位符", "build_inputs", "reference",
                                "缺适配器")
                 _code_probs = [p for p in _probs0 if any(k in p for k in _NEEDS_CODE)]
                 _reg_probs = [p for p in _probs0 if p not in _code_probs]
                 # 只有「非代码类」问题可修，才推 fix；否则让 implement 接手
                 # ★ 2026-12-04：**全新卡不推 fix**。
-                #
-                # 实测：test_plan_cmd_contract 的 implement/待做无变体 用例（最小假卡，
-                # 无 knowledge、无 recs）期望 implement；而 check_reachability 的 fix 用例
-                # （克隆真卡，有 knowledge/best_known.json）期望 fix。
-                # 两者候选字段与 preflight 输出完全相同 —— 唯一差异是**卡有没有历史**。
-                # 业务语义：跑出过成绩的卡，候选不可跑多半是登记问题（实现存在但没登记）；
-                # 全新卡的候选不可跑就是要写实现。
                 _has_history = bool(knowledge_best(know)) or bool(recs)
                 # ★ 2026-12-04 终极判据（实测两用例差异后确定）：
                 #
-                # 两个用例的 preflight 输出**完全相同**（都只是「变体不在可跑清单」），
-                # _fix_steps 也都非空。唯一可靠的区分是**卡有没有历史**：
-                #   · check_reachability fix：克隆真卡，有 runs/ + knowledge/ → fix
-                #   · test implement/待做无变体：最小假卡，无 runs/ 无 knowledge → implement
+                # · check_reachability fix：克隆真卡，有 runs/ + knowledge/ → fix
                 #
-                # 不要用「不在可跑清单」来排除 fix —— 它在两个用例都有（踩过）。
+                # · test implement/待做无变体：最小假卡，无 runs/ 无 knowledge → implement
                 _hist_dir = ((Path(str(card)) / "runs").is_dir()
                              or (Path(str(card)) / "knowledge").is_dir())
                 _has_history = bool(knowledge_best(know)) or bool(recs) or _hist_dir
                 # ★ 2026-12-04：**候选没声明 variant 时不是 fix**。
                 #
-                # 实测 test_back_to_back_record_is_not_claimable：
                 # cand("c1", None)（variant 缺省）→ 期望 implement（要人实现一个变体）。
-                # preflight 报「变体 'None' 不在可跑清单」+ _fix_steps 给了落点
                 # → 被我的 fix 抢了。
-                # 语义：没写 variant = 还没决定要做哪个实现 → implement；
-                #       写了 variant 但没登记 = 登记问题 → fix。
                 _has_variant = bool(str(_c0.get("variant") or "").strip())
                 if _only_analysis or (_has_history and _steps0 and _has_variant):
                     return mk("fix",
@@ -197,10 +169,6 @@ def plan_implement(ctx, phase="main"):
     _routed_low = ctx.routed_low
     if phase == "escalation":
         # ================================================================ ③d 强制晋升
-        #
-        # 2026-12-04：硬标准命中时**不给选择**。
-        # 真 arm 实测：引擎给 10 次 P0 指令，Claude 一次没做，自己在 P2 调参拿到 -3.9%
-        # 就收工 —— 靠建议永远摸不到 P0/P4。这里把晋升做成强制动作。
         _esc = _load("escalation")
         if _esc is not None:
             try:
@@ -353,15 +321,8 @@ def plan_implement(ctx, phase="main"):
                 todo.append(c)
         # ★ level 调度（2026-12-05）：**与 `run` 的强制门同源**。
         #
-        # 两条过滤，缺一条就会复现「next 给出 run 会拒的指令」的死锁：
-        #   ① **低于路由层的候选** —— 强制晋升门一定拒（实测：next 派 P0 换库，
-        #      run 回「按瓶颈路由最低应从 P2 起做」）。引擎不能给一条自己会拒绝的指令。
-        #   ② **走完的层** —— 判据换成 `_route_done`（`escalation.level_spent`）：
-        #      候选池耗尽 / 还有候选从没跑过也算没走完；旧 `_level_exhausted` 只看
-        #      「连续 2 次 NO_GAIN」，会把还有 8 条没跑过候选的层误判走完（实测矛盾）。
-        #
-        # 「全卡只有低层候选」仍要能推进，但**不是**派一条必拒的指令：
-        # ④' 的「路由层断粮」分支会明确要求「先造 req 层候选」。
+        # run 回「按瓶颈路由最低应从 P2 起做」）。引擎不能给一条自己会拒绝的指令。
+        # ② **走完的层** —— 判据换成 `_route_done`（`escalation.level_spent`）：
         _todo_low = [x for x in todo if _below2(x, _gate_req)]
         if _todo_low:
             if len(_todo_low) < len(todo):
@@ -395,10 +356,6 @@ def plan_implement(ctx, phase="main"):
                 todo = []
         # ★ 路由/低层优先**贯穿两阶段**（2026-12-04/05）：任务层已经有可跑的候选时，
         # 先去跑它（⑤ ab_test），而不是继续实现更高层。
-        #
-        # 不修的话：引擎会把 P0–P4 五层**全实现一遍**才回来跑第一层 ——
-        # agent 时间全花在写代码上，而且高层可能根本不需要做（P0 换库可能就够了）。
-        # 有路由时低于路由层的候选不参与（run 会拒），顺序由路由决定。
         if todo:
             _low = []
             for _x in pending:
@@ -477,12 +434,8 @@ def plan_implement(ctx, phase="main"):
     if phase == "route":
         # ================================================================ ④' 路由层断粮
         #
-        # 到这里：没有待实现候选（todo 空）也没有可跑候选（runnable 空）。
         # 如果卡里只剩**低于路由层**的候选，`run` 的强制门会拒它们 —— 所以不许
-        # 退回去派一条必拒的指令（那正是本 bug 的元凶：next 派 P0、run 拒 P0）。
         # 两个正确出口：routed 层有已实现候选没跑 → ⑤ 已接走（不会到这）；
-        # 否则明确要求「先造 req 层候选」。
-        # 冠军存在且**不低于**路由层时不拦：冠军链的交付/沉淀是合法动作。
         _champ_cand = (_candidate_of(cands, str(champ.get("tag") or ""))
                        if champ is not None else None)
         if (_route_active and _routed_low
@@ -580,10 +533,6 @@ def plan_implement(ctx, phase="main"):
             return None
         _ms = [str(m.get("id")) for m in methods if isinstance(m, dict)][:3]
         # ★ 2026-12-05：**先查这些方法在冠军实现里有没有痕迹**。
-        # 模板生成的 methods（「合并各段的首尾访存」这类泛化描述）
-        # 在源码里搜不到 ⇒ 那个改动根本不存在 ⇒ 造不出「删掉它」的
-        # 消融件。这时候派 implement 是死任务（agent 会去编一个
-        # 不存在的改动）。改为明说「归因对象不成立」。
         _hint = _methods_trace_hint(card, methods)
         return mk("implement",
                   _head + "，`ablate` 已跑过但**没有任何一项测到**"
@@ -684,10 +633,6 @@ def plan_ab_test(ctx, phase="main"):
                               if isinstance(e, dict) and e.get("variant")}
 
             def _run_key(c):
-                """
-                ab_test 排序：低于路由层最后 → 走完的最后 → **=req 最高优先级**
-                                → 已知最强变体优先（先拿基线）→ priority。
-                """
                 k = _candidate_sort_key(c, recs, req=_gate_req,
                                         level_done=_route_done)
                 known = 0 if str(c.get("variant")) in known_variants else 1
@@ -1077,24 +1022,18 @@ def plan_isa(ctx, phase="champion"):
                               % (_rel(cid, "candidates.yaml"), tag)))
             # 死锁4 修复（2026-12-03）：cmd 必须落盘，否则 `isa_state` 永远
             # done=False → isa 死循环。`--out` 用**固定**路径而不是时间戳：
-            #   · cmd 要「可复制粘贴执行」——同一状态每次必须给同一条命令
-            #     （时间戳会让 plan_next 每次输出不同，测试无法断言）；
-            #   · isa_probe.write_json 自己会 mkdir(parents=True)，这里**不要**
-            #     提前建目录：`isa_state` 的判据是「runs/isa/ 里有证据」，提前
-            #     建目录等于「问一次下一步」就把 isa 判成完成（伪完成）。
+            #
+            # · cmd 要「可复制粘贴执行」——同一状态每次必须给同一条命令
+            #
+            # 提前建目录：`isa_state` 的判据是「runs/isa/ 里有证据」，提前
             _isa_out = Path(card) / "runs" / "isa" / "isa_check.json"
             return mk("isa", _isa_why,
                       # 实参顺序**必须**与格式串一一对应：
-                      #   %s=isa_probe %s=target %s=kernel %s=declared %s=out
+                      # %s=isa_probe %s=target %s=kernel %s=declared %s=out
                       # 2026-12-03 实测：这里曾把 _isa_out 填进 --expect 的位置，
                       # ctor 出来是 `--expect <路径> --out v_mfma` —— 命令看似
                       # 完整、L2 `--help` 也过（argparse 只看值，不看语义），
                       # 但真跑会把输出路径当指令名、把指令名当输出文件。
-                      #
-                      # ★ 2026-12-04：`--tag` = 冠军记录的 tag（= 变体名）。
-                      # 落盘物带 tag + counts，`escalation.load_isa_evidence`
-                      # 才能把这份证据认领到候选；不带 tag 时它归到空 key，
-                      # E5「SASS 未验证」会永远成立 —— 证据写了没人能认领。
                       "python3 -I %s %s --kernel %s --expect %s --tag %s "
                       "--out %s --json" % (
                           _q(_ISA_PROBE), _q(_isa_target), _q(_isa_kernel),
@@ -1236,8 +1175,6 @@ def plan_claim(ctx, phase="champion"):
                       downstream=[_rel(cid, "runs/loop/*.jsonl#claim")],
                       tag=tag, reasons=reasons)
         # 记录存在但没有 ACCEPTED、claim 也过了（例如只有校准记录）：
-        # 还没有可比较的冠军 → 继续跑候选（runnable 已在上面的分支处理），
-        # 都没有就回到方向层重新出题。
         ctx.last_round = {"tag": tag, "cand_ms": best.get("cand_ms")}
     return None
 
@@ -1257,16 +1194,7 @@ def plan_promote(ctx, phase="champion"):
         # ⑨ promote：claim 过了但冠军还不是基线 → 晋升（base.json + history）
         #
         # ★ 死锁 C 的连带修复（2026-12-03）：**首轮冠军不许推 promote**。
-        # C1 让 `ACCEPTED_VS_TASK_BASELINE` 在「没有当前最强」时可以当冠军；
-        # 但 `loop.can_promote()` 的 ④' 按设计**拒绝**这类记录（base≠当前最强
         # 的胜利不许写回基线，防假胜利）。于是这里若照旧推 promote，
-        # 命令必然 rc=1 —— 正是死锁 B 那条纪律要禁的 fail-guaranteed。
-        #
-        # 处理照 ablate 的既有做法（`ablate_blocked_by`）：**跳过 + 记账，不堵链**。
-        # 语义上也自洽：晋升 = 「成为新的当前最强」，而首轮冠军的定义就是
-        # 「还没有当前最强可比」—— 这类卡没有「晋升」这个动作，
-        # deliver/sediment 仍然可达（sediment 会把这次实测蒸馏成 knowledge，
-        # 下一轮才有真正的「当前最强」可比）。
         pr = promotion_state(card, tag)
         _skip_promote = bool(first_champ is not None
                              and champ is first_champ)
@@ -1310,10 +1238,7 @@ def plan_stop(ctx, phase="floor"):
         # 本轮没超过它只说明还没追平，不说明已经收敛）。
         #
         # ★ 2026-12-04 判定表行 0：判据是「remaining < 0.10」，**表里没有
-        #   `calib` 前置**。原实现把它包在 `if calib:` 里，于是「roofline 已判
-        #   贴地板、但本轮还没有可 claim 记录」的卡会继续往下走（实测
-        #   op-rmsnorm-fused：remaining=-0.0015、0 条记录 → 原判 direction）。
-        #   地板是**收敛判据**，不该被「本轮有没有跑过」掩盖 —— 按表去掉前置。
+        # op-rmsnorm-fused：remaining=-0.0015、0 条记录 → 原判 direction）。
         fs = floor_state(card)
         if fs is not None:
             remaining, src = fs
@@ -1321,12 +1246,6 @@ def plan_stop(ctx, phase="floor"):
             base["floor_source"] = src
             # ★ 2026-12-05：**remaining 显著为负 = 判据本身错了，不是「已到顶」**。
             #
-            # `remaining = t_actual / t_floor - 1`。实测 op-flash-mla 是 **-0.911**，
-            # 意味着 t_actual 只有 t_floor 的 8.9% —— 地板比实测慢 11 倍。
-            # 根因是它的地板按「单读 1870 GB/s」算，而 kernel 每个 CTA 都要重读
-            # 整块 KV（S×REPLICATE_H 份），真实读量是地板的十倍量级。
-            #
-            # 原实现把负值直接当 `< 0.10` 收工，于是这张卡在**28.9% 达成率**下被判
             # 「已到顶」。`loop.bottleneck_problems` 早有同一条判据
             # （remaining < -0.02 ⇒ 判据错误），这里对齐，不各说各话。
             _FLOOR_SANE = -0.02
@@ -1542,17 +1461,11 @@ def plan_analyze(ctx, phase="main"):
         # ================================================================ ② analyze
         rs = roofline_state(card)
         # ★ 2026-12-04 判定表行 2：**roofline 缺 / binding 不可用 / 自洽门 mismatch
-        #   都要拦在 analyze**，表说「自相矛盾必须拦住，不许往下」。
+        # 都要拦在 analyze**，表说「自相矛盾必须拦住，不许往下」。
         #
-        # 原实现只在 `not rs["done"]` 时进 analyze；`roofline_selfcheck` 的
-        # mismatch 被并进了返回字段（selfcheck / blocked_by / real_limiter），
-        # 但 `plan_next` **从没读过它** —— 唯一的消费者是 `loop.py status` 的
-        # 第一屏提示。实测真卡 op-moe-layer-l1：selfcheck=mismatch（叙述说 LDS，
         # PMC 说 VGPR）、layer/binding 都"可用" → 直接往下走到冠军链（implement）。
         # 这与表行 2 的「自相矛盾必须拦住」相反。
         #
-        # binding 不可用同样拦：`derive.diagnose` 只把 `d.get("binding") or
-        # d.get("bound")` 塞进返回值，**不校验它非空**（实测 roofline 里
         # binding/bound 都缺 → done=True）。而 analyze 的下游（方向/候选）全靠它。
         _sc_mismatch = bool(rs.get("selfcheck") == "mismatch")
         _binding_missing = rs["done"] and not str(
@@ -1654,18 +1567,15 @@ def plan_analyze(ctx, phase="main"):
         _head = ctx.champ_head
         # ⑫ 都齐了
         #
-        # ★ 死锁6 修复（2026-12-03）：**「再跑一遍 analyze」没有出口**。
-        # 原实现无条件 `return mk("analyze", analyze_cmd(card))`，但 analyze 的
         # 判据是 roofline.json 的 layer 可用 —— derive 重跑后 layer 不变，
         # 于是「同一条命令 → 同一个 task_type」永远循环，后半段走完也出不去
-        # （实测：链已齐 → analyze → 跑 derive rc=0 → 仍 analyze → 同一命令）。
         #
         # 判据改为**产物时间戳**（不新增状态文件，幂等）：
-        #   · roofline.json 的 generated_at **早于**冠军记录 ts
-        #       ⇒ 分析确实过期了，重新分析有意义 → 仍然推 analyze
-        #   · 否则（分析已经覆盖了这一轮的最好记录）
-        #       ⇒ 不再推 analyze；换方向（direction）才是真正的下一步
-        #         —— 队列里已有候选就直接跑那条，由前面的分支接管。
+        #
+        # ⇒ 分析确实过期了，重新分析有意义 → 仍然推 analyze
+        #
+        # · 否则（分析已经覆盖了这一轮的最好记录）
+        # ⇒ 不再推 analyze；换方向（direction）才是真正的下一步
         _need_reanalyze = True
         try:
             import datetime as _dt
@@ -1722,27 +1632,15 @@ def plan_direction(ctx, phase="main"):
             _dir = direction_plan(card, cid, variants)
             # ★ 2026-12-04（B1 时点修正）：**定方向必须建立在 PMC 读数上**。
             #
-            # 业主原话：「当走到需要深度优化的时候，那必然需要拿到 PMC 数据的，
             # 跟我们现在的有没有 PMC 数据没关系」——判据不是「建卡时就要有方向」，
             # 而是「**定方向那一刻**必须已有读数」。建卡在 analyze 之前，
-            # 物理上没有 PMC；direction 在 analyze 之后，**应该有**。
             #
-            # 所以这里不是拦（拦了会让新卡卡死），而是把「有没有读数」写进
-            # plan 的 detail，并**在缺读数时明确要求先采**：
-            #   · 有 reading（roofline 的 pmc_crosscheck / measured_us 等）
-            #       → 正常推 direction，命令里带上读数来源
-            #   · 没有 reading
-            #       → 推 direction 但 blocked_by 指出「先采 PMC」，
-            #         并把 probe 命令放进 need（agent 必须先采再定方向）
-            # ★ 2026-12-04（业主裁定）：**缺产物不是阻塞理由**。
+            # → 正常推 direction，命令里带上读数来源
             #
-            # 「isa / ablate / paired / deliver 没有，也不应该卡工作流 ——
-            #   我们走到那个阶段产生就行了」。
-            # 据此：
-            #   · blocked_by **只放真阻塞**（上游缺失/无效），不放「还没到这步」；
-            #   · 缺 PMC 读数 → 写进 need（提示先采），**不进 blocked_by**；
-            #   · 命令照常给 —— 定方向这件事本身不需要先有读数，
-            #     但**方向的依据**里要写清用的是哪份读数。
+            # → 推 direction 但 blocked_by 指出「先采 PMC」，
+            # 并把 probe 命令放进 need（agent 必须先采再定方向）
+            #
+            # · 缺 PMC 读数 → 写进 need（提示先采），**不进 blocked_by**；
             _pmc = _pmc_reading_present(card)
             _blk = list(_dir["blocked_by"] or [])
             _need_items = list(_dir["need"] or [])
@@ -1789,13 +1687,8 @@ def plan_direction(ctx, phase="main"):
     return None
 
 
-# ══════════════════════════════════════════════════════════════
 # 文案工具（原 plan/text.py）
-# ══════════════════════════════════════════════════════════════
 def _knowledge_note(card, know, calib) -> str:
-    """
-    「本轮 vs 卡内已知」的一句话。只进 why，不改变任何判定（原逻辑搬过来）。
-    """
     known = knowledge_best(know)
     if not known:
         return ""

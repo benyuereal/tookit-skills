@@ -44,7 +44,6 @@ def _ms(v: Any) -> str:
 
 
 def _num(x) -> bool:
-    """真数字（排除 bool：`isinstance(True, int)` 是 True，会骗过数值判断）。"""
     return isinstance(x, (int, float)) and not isinstance(x, bool)
 
 
@@ -64,7 +63,6 @@ _PERF_VIEW_KEY = "_stage_prompt_perf_targets"
 
 
 def _gpu_window():
-    """加载 engine/gpu_window.py（FIX10）；失败返回 None（不许让任务卡崩）。"""
     try:
         import importlib.util as _ilu
         key = "_ops_engine_gpu_window"
@@ -83,9 +81,6 @@ def _gpu_window():
 
 
 def _roofline_view(card: Path):
-    """
-    `perf_targets.roofline_view(card)` —— gap/可及率的**唯一口径**（ADR-001）。
-    """
     try:
         import importlib.util as _ilu
         pt = sys.modules.get(_PERF_VIEW_KEY)
@@ -166,15 +161,8 @@ def build_fields(
     limiter = route.get("limiter") or "—"
     criterion = bn.get("derive_evidence") or "缺 derive"
     # ★ 2026-12-05 修：`shape` 曾写死成 `"pub-2048"`（那是 op-moe-layer-l1 的档名）。
-    #   换到 flash-mla 就渲染出 `已知最好：hip-glm-maxn32 — ms（pub-2048 档）`——
-    #   档名是**别的卡的**、ms 还是空的。档名必须从卡自己的数据里取。
-    #
-    # 取值顺序（第一个有的用）：
-    #   ① `detail["champion_shape"]`（plan_next 的冠军分支会带）
-    #   ② `champion_ms` 所在档（`detail["shape"]`）
-    #   ③ 卡内 knowledge 的最强档（`best_known.json` 里带数值的最小档）
-    #   ④ 卡的**第一个档位名**（shapes.yaml），都没有就写「—」
-    # 绝不猜一个别的卡的档名。
+    # 换到 flash-mla 就渲染出 `已知最好：hip-glm-maxn32 — ms（pub-2048 档）`——
+    # 档名是**别的卡的**、ms 还是空的。档名必须从卡自己的数据里取。
     best_shape = (str(detail.get("champion_shape") or "")
                   or str(detail.get("shape") or ""))
     if not best_shape or best_ms == "—":
@@ -278,7 +266,6 @@ _V2_HEADER = "## v2 prompt（shadow：OPS_V2=prompt；旧模板为主内容，�
 
 
 def _v2_enabled() -> bool:
-    """只有 ``OPS_V2=prompt`` 才开启；env 读不到/取值非法一律视为未开启。"""
     try:
         return str(os.environ.get(_V2_ENV, "")).strip().lower() == _V2_MODE
     except Exception:                                    # noqa: BLE001
@@ -291,9 +278,6 @@ def _render_v2_segment(
     *,
     max_lines: int = _V2_MAX_LINES,
 ) -> str:
-    """
-    v2 附加段：Blackboard → ``compose.plan_next`` → 整轮 prompt（≤max_lines 行）。
-    """
     try:
         # pipeline 包在 Plugins/ops/ 下（engine/ 的兄弟目录）；惰性 import：
         # 默认路径（OPS_V2 off）不碰 v2 栈，连 import 副作用都没有。

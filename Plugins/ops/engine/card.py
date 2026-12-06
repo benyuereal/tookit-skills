@@ -2,10 +2,6 @@
 # -*- coding: utf-8 -*-
 """
 card —— 读算子卡的**唯一入口**（格式归一化只在这里发生）。
-
-## 为什么收口（这是修 bug，不是洁癖）
-
-## 边界（为什么判定不在这里）
 """
 from __future__ import annotations
 
@@ -32,7 +28,6 @@ _SECTIONS = (("defaults", dict), ("directions", list), ("candidates", list),
 
 
 def _as_path(card):
-    """接受 str / Path，统一成 Path。调用点传参习惯不统一（有 Path 有 str）。"""
     return card if isinstance(card, Path) else Path(str(card))
 
 
@@ -53,12 +48,6 @@ def read_yaml(path, default=None):
     # （ScannerError → MarkedYAMLError → YAMLError → Exception）。
     # 原来只捕 (OSError, ValueError)，于是**任何** YAML 语法错误都会穿透
     # 这个「容错读」函数直接抛出去 —— 契约写的是「解析失败返回 default」。
-    #
-    # 实测代价（op-mqa-logits，contract.yaml 第 31 行 `- **H=32...**` 被
-    # YAML 当成 alias 起始符）：`explore` / `loop.py next` 两条主流程都
-    # ScannerError 崩掉，rc≠0 —— 一张卡的一个笔记行让整条链走不动，而
-    # 这条笔记本来只是给人看的散文。修法是**这里**容错（下游本来就按
-    # 「没有 contract」处理），不靠在每张卡的 YAML 上加引号。
     try:
         d = yaml.safe_load(text)
     except OSError:
@@ -77,9 +66,6 @@ def read_yaml(path, default=None):
 
 
 def _tolerant_yaml(text):
-    """
-    `scripts/opverify.parse_yaml` 的按路径加载；拿不到/解析失败返回 None。
-    """
     import importlib.util
     p = Path(__file__).resolve().parents[3] / "scripts" / "opverify.py"
     if not p.is_file():
@@ -99,9 +85,6 @@ def _tolerant_yaml(text):
 
 
 def _purpose_policy():
-    """
-    `engine/purpose_policy.py` 的按路径加载（读卡层唯一的 purpose schema 判据）。
-    """
     import importlib.util
     p = Path(__file__).resolve().parent / "purpose_policy.py"
     if not p.is_file():
@@ -131,10 +114,7 @@ def read_json(path, default=None):
 
 def normalize_candidates(d, path="<candidates>"):
     """
-    把 candidates.yaml 的两种顶层格式归一成同一套 dict。
-
-        `<path>` 只用于报错信息 —— 定位不到文件的报错等于没报错，
-        实测过一次「必须是 dict 或 list」但不知道是哪张卡。
+        把 candidates.yaml 的两种顶层格式归一成同一套 dict。
     """
     if isinstance(d, list):
         d = {"candidates": d}
@@ -151,13 +131,8 @@ def normalize_candidates(d, path="<candidates>"):
             d[key] = ctor()
     # ---- purpose 白名单 / 豁免登记（P4-B，2026-12-06）----
     #
-    # 这是 **schema 校验**，不是运行判定：purpose 只允许
     # performance/ablation/calibration 三个值；非法值 fail-closed（否则
     # 「随便写个 purpose」就能绕过所有 purpose 相关豁免判据）。
-    # 豁免候选的 exempt_reason 在这一层强制登记（缺就自动补，不空着）。
-    #
-    # 为什么放在读卡层（唯一入口）：purpose 的消费方有 loop/nextstep/claim/
-    # promote/hooks 多处；只在某一处校验 = 其余入口看到的还是没登记的原因。
     _pp = _purpose_policy()
     if _pp is not None:
         try:
@@ -194,7 +169,6 @@ _CANDIDATES_CACHE: dict = {}
 
 
 def _yaml_stamp(p: Path):
-    """(mtime_ns, size) 或 None（文件不存在 / 读不到）。"""
     try:
         st = p.stat()
     except OSError:
@@ -204,12 +178,7 @@ def _yaml_stamp(p: Path):
 
 def load_candidates(card):
     """
-    读卡片的候选队列（归一化后），**并合并 runs/advance/overlay.yaml**。
-
-        每个 overlay 候选会打上 `_origin: advance-overlay`，记录里看得出来源。
-
-        没有 candidates.yaml 时返回**空壳**而不是报错：空白卡是合法状态
-        （bootstrap 刚建出来、或纯知识 skill），`status`/`queue` 要能照常跑。
+        读卡片的候选队列（归一化后），**并合并 runs/advance/overlay.yaml**。
     """
     card = _as_path(card)
     p = card / CANDIDATES
@@ -232,7 +201,6 @@ def load_candidates(card):
 
 
 def _merge_overlay(d, ov):
-    """把 overlay 里的候选追加进 d["candidates"]，冲突即报错。"""
     if not ov.is_file():
         return d
     o = read_yaml(ov, {})
@@ -286,12 +254,7 @@ def contract_tol(contract, default=2e-3):
 
 def e2e_cmd(card) -> str:
     """
-    卡的**端到端质量门命令**（声明式）。没声明返回 ""。
-
-          ① `<卡>/contract.yaml` 的 `e2e:` 字段（推荐 —— 与 gates 同一份契约）
-             写法：
-                 e2e: python3 -I scripts/opcheck.py robustness --contract "$OPS_CARD/contract.yaml" ...
-          ② `<卡>/candidates.yaml` 的 `defaults.e2e`（临时覆盖/逐轮微调）
+        卡的**端到端质量门命令**（声明式）。没声明返回 ""。
     """
     # ① contract.yaml::e2e
     try:

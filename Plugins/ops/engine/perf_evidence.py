@@ -19,12 +19,6 @@ FAILCLOSED_ENV = "OPS_FAILCLOSED"
 
 
 def _failclosed_warn(where: str, why: str) -> bool:
-    """
-    开关开 → stderr 显式告警并返回 True；默认关 → 静默返回 False（旧行为）。
-
-        只负责「可见性」，是否改变返回值由调用点自己决定：C 类里证据链断的点
-        （如 isa_status）会据此返回显式错误；可恢复/会改判停语义的点只告警。
-    """
     if str(os.environ.get(FAILCLOSED_ENV) or "").strip().lower() not in (
             "1", "true", "yes", "on"):
         return False
@@ -163,9 +157,6 @@ def _newest(paths):
 
 
 def _resolve(card: Path, rel: str, absolute: str = ""):
-    """
-    把记录里的 `rel` 解析成真实路径。
-    """
     card = Path(card)
     cands = [card / rel]
     try:
@@ -185,7 +176,6 @@ def _resolve(card: Path, rel: str, absolute: str = ""):
 
 
 def _pmc_freshness(card: Path, rec: Path):
-    """(是否新鲜, 说明)。优先用记录自带的 profiled_files 逐个重算，mtime 兜底。"""
     d = _load(rec)
     if not isinstance(d, dict):
         return False, "记录读不出来（%s 不是合法 JSON）" % rec.name
@@ -236,12 +226,7 @@ def pmc_status(card: Path):
 
 def isa_status(card: Path):
     """
-    最新一份 ISA 是否有效。
-
-        ISA 产物是裸汇编（`runs/isa/<kernel>.ISA`，实测 49KB），**没有配套 JSON 记录**，
-        没有 `profiled_source_sha256`。所以「代码没变可免采集」这条只能靠 mtime：
-        .ISA 比被测源码新 ⇒ 认；源码在它之后改过 ⇒ 过期重采。
-        （给 isa_probe 补一条带源码 hash 的 sidecar 是更稳的做法，见 TODO。）
+        最新一份 ISA 是否有效。
     """
     card = Path(card)
     d = card / "runs" / "isa"
@@ -525,9 +510,7 @@ def isa_histogram(path):
 
 def pmc_records(card, n: int = 3):
     """
-    最近 n 份 PMC 记录，逐份判新鲜度 —— 归因消融要的是**多份对照**，不是只有最新那份。
-
-        返回按 mtime 降序的 `[{"file","ts","kernel","ok","why"}]`。
+        最近 n 份 PMC 记录，逐份判新鲜度 —— 归因消融要的是**多份对照**，不是只有最新那份。
     """
     card = Path(card)
     d = card / "runs" / "pmc"
@@ -589,7 +572,6 @@ def record_isa(card, kernel: str = "", text: str = "", isa_path=None):
 
 
 def _isa_sidecar_for(card: Path, isa: Path):
-    """找这条 ISA 对应的 sidecar：同名优先，其次 `isa_file` 指向它的记录。"""
     same = isa.with_suffix(".json")
     if same.is_file():
         return same

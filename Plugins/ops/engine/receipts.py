@@ -2,31 +2,6 @@
 # -*- coding: utf-8 -*-
 """
 receipts —— 测量收据（receipt）的**唯一实现**：写 / 读 / 校验。
-
-## 它解决什么问题
-
-| 数字 | 来源 | 能否进结论 |
-|---|---|---|
-| **diagnostic** | 任意脚本、任意工具 | ❌ 不计入 |
-| **claimable** | **本模块发的收据** | ✅ |
-
-## 与 PMC 的 `tool_signature` 同构
-
-`hipprof` 那条硬闸门不是"禁止采集"，是"禁止**没有采集痕迹却声称采集过**"。
-收据是同一件事：有收据 = 可信；没收据 = 不可信，但**不禁止采集**。
-
-## 收据长什么样
-
-## 三条不可绕过的性质
-
-## 失败语义（消费方统一用）
-
-| reason | 含义 |
-|---|---|
-| `receipts_missing` | 整条测量链路从没跑过（`runs/receipts/` 不存在或空）|
-| `unbacked_number` | 这个数找不到任何收据（可能来自自建脚本）|
-| `caliber_mismatch` | 找到了收据但 `measure_mode` 不一致 |
-| `receipt_corrupt` | 收据读不出来 / 缺必需字段 |
 """
 from __future__ import annotations
 
@@ -96,9 +71,7 @@ def build(*, issued_by: str, card: str, measure_mode: str,
 
 def write(card, receipt: dict) -> Path:
     """
-    落盘一张收据。**调用者只能是引擎**（guard 的写权边界保证）。
-
-        返回收据路径。写失败抛异常（fail-closed：没有收据就没有 claimable 数）。
+        落盘一张收据。**调用者只能是引擎**（guard 的写权边界保证）。
     """
     missing = [f for f in REQUIRED_FIELDS if f not in receipt]
     if missing:
@@ -122,9 +95,7 @@ def paths(card) -> list:
 
 def load_all(card) -> tuple:
     """
-    读全部收据。返回 (receipts, problems)。
-
-        坏收据**不静默跳过** —— 记进 problems，消费方据此拒绝。
+        读全部收据。返回 (receipts, problems)。
     """
     out, problems = [], []
     for p in paths(card):
@@ -161,10 +132,7 @@ def _close(a, b, tol) -> bool:
 def find_for_number(card, value_ms, *, tol=DEFAULT_TOL,
                     measure_mode=None, issues=None) -> list:
     """
-    找能支撑 `value_ms` 的收据。返回匹配的收据列表（空 = 无支撑）。
-
-        `measure_mode` 给了就**只认同口径**的收据；不一致的收据会被记进 issues
-        （reason=`caliber_mismatch`），从而让消费方区分"没测过"和"测过但口径不同"。
+        找能支撑 `value_ms` 的收据。返回匹配的收据列表（空 = 无支撑）。
     """
     recs, problems = load_all(card)
     if issues is not None:

@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
-"""层级/路由判定：P0-P4 层级、escalation 路由、HIP 脚手架、候选排序。
-
-P3.2b（2026-12-06，P3.2-WIP 轨）：从 `engine/nextstep.py` **机械搬出**，只搬不改。
+"""
+层级/路由判定：P0-P4 层级、escalation 路由、HIP 脚手架、候选排序。
 """
 from __future__ import annotations
 
@@ -16,9 +15,6 @@ from plan.common import (HIP_MAX_RATIO,
 
 
 def _level_of(cand) -> str:
-    """
-    候选的优化层。**没标就返回 ""**，绝不猜。
-    """
     _e = _load("escalation")
     if _e is not None:
         return _e.level_of(cand)
@@ -27,7 +23,6 @@ def _level_of(cand) -> str:
 
 
 def _level_rank(cand) -> int:
-    """P0=0 < P1=1 … < P4=4；**没标层排最后**（不是排最前）。委托 escalation。"""
     _e = _load("escalation")
     if _e is not None:
         return _e.level_rank(cand)
@@ -36,7 +31,6 @@ def _level_rank(cand) -> int:
 
 
 def _level_nogain_streak(recs, level: str) -> int:
-    """委托 escalation。"""
     """该层**最近连续**几条 REJECTED_NO_GAIN（从新到旧数，遇到非 NO_GAIN 就停）。
 
     只数 `REJECTED_NO_GAIN`：`INCONCLUSIVE` 是「没测准」不是「试过没用」，
@@ -65,9 +59,6 @@ def _level_nogain_streak(recs, level: str) -> int:
 
 
 def _level_exhausted(recs, level: str) -> bool:
-    """
-    该层是否已判走完（**旧判据**：同层连续 2 次 NO_GAIN）。
-    """
     _e = _load("escalation")
     if _e is not None:
         return _e.level_exhausted(recs, level)
@@ -75,14 +66,6 @@ def _level_exhausted(recs, level: str) -> bool:
 
 
 def _level_done(card, recs, level: str, doc=None) -> bool:
-    """
-    该层是否**已经没得做**（card-aware，**新判据**）—— 委托 `level_spent`。
-
-        为什么必须换判据：`_level_exhausted` 只看账本（连续 2 次 NO_GAIN），
-        看不到候选池 —— 「该层还有 8 条候选从没跑过」时它会判走完，于是 nextstep
-        跳过整层；而 `run` 的强制门用的是 `level_spent`，认为该层没走完。
-        同一张卡两套结论 = 引擎自相矛盾（本次要收的第二个不一致）。
-    """
     if not level:
         return False
     _e = _load("escalation")
@@ -93,13 +76,6 @@ def _level_done(card, recs, level: str, doc=None) -> bool:
 
 
 def _route_snapshot(card) -> dict:
-    """
-    当前卡的瓶颈路由结论（`escalation.route_level` 的薄包装）。
-
-        **失败不吞**：路由判据全来自卡片自己的机器字段（roofline / candidates /
-        账本），读不出来说明卡坏了 —— 该报错就报错，不许静默退回旧语义
-        （否则「next 讲 P0、run 拒 P0」的死锁会换了「无瓶颈信号」的壳复发）。
-    """
     _e = _load("escalation")
     if _e is None:
         return {}
@@ -107,9 +83,6 @@ def _route_snapshot(card) -> dict:
 
 
 def _route_detail(route) -> dict:
-    """
-    进 `plan.detail.route` 的**稳定快照**（只有对外承诺的五个字段）。
-    """
     if not isinstance(route, dict):
         route = {}
     fallback = []
@@ -125,7 +98,6 @@ def _route_detail(route) -> dict:
 
 
 def _route_kind(route) -> str:
-    """瓶颈种类（`unknown` = 没有可核信号 → **必须完全退化旧行为**）。"""
     if not isinstance(route, dict):
         return "unknown"
     bn = route.get("bottleneck")
@@ -135,7 +107,6 @@ def _route_kind(route) -> str:
 
 
 def _route_level(route) -> str:
-    """路由要求的**最低可做层**（空串 = 没有路由结论，走旧语义）。"""
     if not isinstance(route, dict):
         return ""
     lv = str(route.get("level") or "").strip().upper()
@@ -143,12 +114,6 @@ def _route_level(route) -> str:
 
 
 def _below_route(cand, req: str) -> bool:
-    """
-    候选层**低于**路由层 `req` → `run` 的强制晋升门一定拒。
-
-        `req` 为空（无瓶颈信号 / 路由给不出层）时恒 False —— 兼容旧语义。
-        「没标层」的候选不算低于：`gate_problems` 对空层不做 P 轴拦截。
-    """
     if not req or req not in LEVEL_ORDER:
         return False
     lv = _level_of(cand)
@@ -156,16 +121,12 @@ def _below_route(cand, req: str) -> bool:
 
 
 def _is_p0_swap_cand(cand) -> bool:
-    """P0 换库候选（换实现栈）—— 不按层阶梯/层走完判据过滤。"""
     return (str((cand or {}).get("level") or "").upper() == "P0"
             and (str((cand or {}).get("direction") or "") == "swap-library"
                  or bool(str((cand or {}).get("library") or "").strip())))
 
 
 def _hip_scaffold(card) -> dict:
-    """
-    这张卡**实际**有哪些 HIP 脚手架。缺失的键不返回（不编造路径）。
-    """
     card = Path(str(card))
     out = {}
     # 源码：优先 kernels/*.cpp|*.hip，其次 dev/*.hip
@@ -190,9 +151,6 @@ def _hip_scaffold(card) -> dict:
 
 
 def _hip_delivered(card) -> bool:
-    """
-    卡里是否已有**真 HIP 产物**（HIP 本体源或 impl-hip-native 有效记录）。
-    """
     card = Path(str(card))
     try:
         text = (card / "kernels" / "moe_ops.cpp").read_text(
@@ -251,12 +209,6 @@ def ctx_engine_path() -> str:
 
 def _candidate_sort_key(cand, recs, base_priority=None, req=None,
                         level_done=None):
-    """
-    挑候选的排序键：**低于路由层的排最后** → 该层是否走完 → 层级 → priority。
-
-        `level_done` 传 card-aware 包装（plan_next 里是 `_route_done`）；不传则
-        退回旧判据 `_level_exhausted`（无卡片的调用方/单测）。
-    """
     lv = _level_of(cand)
     if level_done is not None:
         done = level_done(lv) if lv else False
@@ -272,18 +224,6 @@ def _candidate_sort_key(cand, recs, base_priority=None, req=None,
 
 def _skip_level_note(pool, chosen, recs, all_cands=None, req=None,
                      level_done=None, route_note="") -> str:
-    """
-    选了高层候选时，显式说明**跳过了哪些低层、为什么**（业主 B3 判据）。
-
-        为什么必须写：不写的话 agent 看到 P2 候选只会照着做，
-        永远不会知道「P0 换库根本没试」——那是本仓最贵的浪费（最便宜的一层被跳过）。
-
-        理由只写**能从数据读出来的**，不编（按优先级取第一条）：
-          · 有瓶颈路由：该层低于路由层 → **路由有意跳过**（run 会拒，附路由 reason 短摘要）
-          · 该层已走完（新判据 `level_done` = `escalation.level_spent`）→ 走完了
-          · 该层候选已实现（不在待实现池里）→ 会在跑实验时处理
-          · 该层候选被前提拒（`premise_rejected`）→ 不可跑
-    """
     lv = _level_of(chosen)
     if not lv:
         return ""
@@ -325,12 +265,5 @@ def _skip_level_note(pool, chosen, recs, all_cands=None, req=None,
 
 
 def _other_workable(pool, rejected) -> bool:
-    """
-    池子里还有没有**没被前提否决**的候选。
-
-        为什么要这个判据：一条候选撞硬结论不该关停整张卡。
-        实测 op-moe-layer-l1：28 条里 1 条 split-K 被证伪 → 原逻辑直接 stop，
-        27 条候选（含 4 条 P0 换库）全被无视。
-    """
     rid = {id(c) for c, _ in (rejected or [])}
     return any(id(c) not in rid for c in (pool or []))

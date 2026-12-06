@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
-"""预检：可跑变体、smoke adapter、preflight（含缓存与指纹）。
-
-P3.2b（2026-12-06，P3.2-WIP 轨）：从 `engine/nextstep.py` **机械搬出**，只搬不改。
+"""
+预检：可跑变体、smoke adapter、preflight（含缓存与指纹）。
 """
 from __future__ import annotations
 
@@ -45,11 +44,6 @@ def implementable_variants(card: Path) -> set:
         # 不收尾匹配「\n}」：单行字典会漏（实测测试夹具就是单行）。
         # 字典值里不含 }，所以第一个 } 就是收尾。
         #
-        # ★ 2026-12-04 修：**HIP_VARIANTS 的键只是登记，不是实现**。
-        # `_common.py` 自己的注释就写着「注册 ≠ 实现：kernels/<so> 不存在时
-        # 引擎认为还没实现」。原来这里把键直接算成「能跑」，于是 `next` 打
-        # 「✓ 变体 'silu-vec4' 已实现」，`run` 里 ab.py 却报
-        # 「未知变体 'silu-vec4'（可选 ref-heavy）」—— 又一次自检与门禁不一致。
         # 判据：`<卡>/kernels/<so>` 存在才算实现。
         m2 = re.search(r"^HIP_VARIANTS\s*=\s*\{(.*?)\}", src, re.M | re.S)
         if m2:
@@ -73,7 +67,6 @@ _COMMON_MOD_CACHE: dict = {}
 
 
 def _load_common_module(card: Path):
-    """加载卡的 `_common.py`（带缓存）。返回 (module, problems)。"""
     import importlib.util
     import sys as _sys
     common = card / "_common.py"
@@ -81,13 +74,8 @@ def _load_common_module(card: Path):
         return None, ["缺 _common.py"]
     # ★ key 必须是**内容哈希**，不能是 mtime。
     #
-    # 实测（2026-12-04 闭环模拟）：同一秒内改两次 `_common.py`（agent 连续 Edit
     # 或脚本批量改），mtime 相同 → 命中旧缓存 → 读到 VARIANTS=() 的旧模块
     # → preflight 判「变体不可跑」→ 推 fix → 修法又是改 _common.py
-    # → 又同秒 → **死循环**，而且每轮都"在推进"（动作不重复，状态不变）。
-    #
-    # `_common.py` 10-100KB，sha256 微秒级；它决定「哪些变体可跑」，
-    # 错一次就是死锁，不值得省这点时间。
     try:
         _raw = common.read_bytes()
         import hashlib as _hashlib
@@ -161,9 +149,6 @@ def _cands_mtime(card) -> float:
 
 
 def _preflight_fingerprint(card) -> str:
-    """
-    preflight 依赖的全部输入文件的指纹。
-    """
     import hashlib as _h
     parts = []
     for rel in ("candidates.yaml", "_common.py", "contract.yaml", "bench/ab.py"):

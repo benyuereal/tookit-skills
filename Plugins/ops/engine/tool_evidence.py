@@ -49,9 +49,6 @@ def load(attempt_root: Path | str) -> List[dict]:
 
 
 def _render_module():
-    """
-    按路径加载 `instrument/render.py`（严格模板渲染器）。
-    """
     import importlib.util
     p = Path(__file__).resolve().parents[1] / "instrument" / "render.py"
     spec = importlib.util.spec_from_file_location("_ops_prompt_render", str(p))
@@ -62,11 +59,7 @@ def _render_module():
 
 def format_evidence(attempt_root: Path | str, *, max_chars: int = MAX_CHARS) -> str:
     """
-    格式化成 report 的 evidence 段。
-
-        · 每个工具取**最新一条**
-        · 失败结果（以 ✗ 开头）也带上，并标注——失败本身也是证据
-        · 总长超限就截断，并注明
+        格式化成 report 的 evidence 段。
     """
     rows = load(attempt_root)
     if not rows:

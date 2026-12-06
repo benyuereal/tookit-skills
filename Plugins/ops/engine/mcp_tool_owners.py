@@ -1,13 +1,6 @@
 # -*- coding: utf-8 -*-
 """
 MCP 工具归属表 —— **只读兼容 shim**（2026-12-06 P0-B 起）。
-
-## 历史（为什么曾有这张表，保留作背景）
-
-第 3 条的答案现在是 registry 的 `owners` / `owner_gate` 字段；本 shim 只是
-把 registry 的声明转回旧 dict 形状（`name → {executes, owners, note}`）。
-
-## 一致性
 """
 from __future__ import annotations
 
@@ -19,7 +12,6 @@ _REG = None
 
 
 def _registry():
-    """按路径加载单一真源 `Plugins/ops/tools/registry.py`。"""
     global _REG
     if _REG is not None:
         return _REG
@@ -38,7 +30,6 @@ def _registry():
 
 
 def _build():
-    """registry → 旧形状（MCP 注册名作键，含兼容 alias）。"""
     out = {}
     for s in _registry().SPECS:
         if not s.mcp_name:

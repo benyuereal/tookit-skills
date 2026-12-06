@@ -2,15 +2,6 @@
 # -*- coding: utf-8 -*-
 """
 优化策略分情况路由：先看 **baseline 是什么**，再决定要不要换 HIP。
-
-| baseline 后端 | 策略 | 做法 |
-|---|---|---|
-| triton | `hip-rewrite` | Triton 有结构性天花板 → 分段替换/重写为 HIP（本卡） |
-| cuda | `port-then-optimize` | 先 hipify 到 DCU，**保持原算法结构**再按 ISA/PMC 优化 |
-| hip | `native-tune` | 已经是 HIP → 直接 tile/ISA/PMC 调优 |
-| vendor（hipBLASLt/lightop/aiter/rocBLAS…） | `vendor-tune` | 围绕库优化（调用参数/fusion/边界），**不重写 kernel** |
-
-读取顺序：卡 `defaults.strategy`（auto 或显式）→ 性能等级（roofline）→ baseline 实现链推断。
 """
 import json
 import re
@@ -54,7 +45,6 @@ def _read(p: Path) -> str:
 
 
 def _impl_chain(card: Path, tag: str, depth: int = 3) -> list:
-    """baseline 的实现链：`baselines/<tag>.py` 以及它 import/load 的 .py（最多 depth 跳）。"""
     out, seen = [], set()
     cur = [str(tag)]
     while cur and depth >= 0:
@@ -77,9 +67,6 @@ def _impl_chain(card: Path, tag: str, depth: int = 3) -> list:
 
 
 def _backend_of(texts) -> str:
-    """
-    按**代码证据强度**判后端（避免 docstring 里提到 lightop/库名就误判）。
-    """
     t = "\n".join(texts)
     low = t.lower()
     score = {
@@ -105,9 +92,6 @@ _ROOFLINE_VIEW_KEY = "_strategy_perf_targets"
 
 
 def _roofline_view(card):
-    """
-    `perf_targets.roofline_view(card)`（ADR-001 唯一口径）；失败 → None。
-    """
     try:
         import importlib.util as _ilu
         import sys as _sys

@@ -2,67 +2,18 @@
 # -*- coding: utf-8 -*-
 """
 escalation —— P 层与实现语言的**强制晋升**（硬标准 + 硬门，不是建议）。
-
-## 为什么（2026-12-04 真实臂实测）
-
-⇒ 引擎的 P 层调度只是「建议」，agent 可以不理。这样永远摸不到 P0 换库，
-更摸不到 P4 降精度。
-
-## 晋升硬标准（任一命中 → **强制**升级，不受 agent 自由裁量）
-
-判据全部来自**机器可核的数据**，不来自散文：
-
-| 代号 | 判据 | 数据来源 |
-|---|---|---|
-| **E1 同层无进展** | 该层连续 ≥2 条 `REJECTED_NO_GAIN` | 账本 `level`+`decision` |
-| **E2 流水线设计问题** | class=pipeline 无进展，或 SASS 显示 barrier/等待深度异常 | 账本 + `runs/isa/` |
-| **E3 无法精细化排布** | class∈{layout,residency,isa-policy} 无进展，或 SASS 仍是 `ds_read_b32`（未向量化） | 账本 + `runs/isa/` |
-| **E4 实现形态到顶** | 同层已试 ≥3 个变体，最好进展 <0.5% | 账本 `delta_pct` |
-| **E5 SASS 未验证** | 候选声明 `isa_expect` 但 `runs/isa/` 无对应证据 | 候选 + `runs/isa/` |
-| **E6 归因不成立** | `roofline.pmc_crosscheck` 的 limiter 与候选 class 不匹配（攻错方向） | `roofline.json` |
-| **E7 分支未优选** | SASS 热循环里仍有 `s_cbranch`（未展开/未特化） | `runs/isa/` |
-
-## 语言晋升（换语言也是硬标准）
-
-| 天花板 | 对应 class | 换到 |
-|---|---|---|
-| barrier / 流水深度不可控 | pipeline | HIP |
-| LDS swizzle / 寄存器分配不可控 | layout, residency | HIP |
-| 指令选择不可控（矢量宽度/分支特化） | isa-policy | HIP |
-| fp8 细粒度缩放不可控 | precision | HIP |
-
-⇒ 这些类上「同层已判走完」= **必须换 HIP/CUDA 原生实现**。
-但**普通逐元素算子不换**（Triton 足够，换语言没有收益）——判据见 `ELEMENTWISE_OPS`。
-
-## 强制门
-
-`loop.py run` 在六道门之后加 `gate_problems()`：
-· 候选层 < 强制晋升后的最低层 → 拒绝跑
-· 候选语言 < 要求语言 → 拒绝跑
-
-宁可拦住，也不许「规则对某个候选不生效」。
 """
 from __future__ import annotations
 
 # ══════════════════════════════════════════════════════════════════
 # **两条独立轴**（业主 2026-12-04）
 #
-#   ① **P 轴**（方法层）：P0 换库 → P1 融合/布局 → P2 执行配置 → P3 ISA
-#                        → **P4 创新性算法**
-#      P4 的核心思想是「**数据加载与计算重叠**」：
-#        · FlashAttention —— 流式分块，不物化 N×N，边算边归约
-#        · Mega / MegaMoE —— mega-kernel 融合 + 异步拷贝双缓冲 + expert 流水
-#        · mHC —— 混合融进相邻算子 epilogue，消掉一次残差往返
-#      目录：`auto-iteration/references/p4-algorithmic.yaml`
+# ① **P 轴**（方法层）：P0 换库 → P1 融合/布局 → P2 执行配置 → P3 ISA
+# → **P4 创新性算法**
 #
-#   ② **语言轴**（实现层）：triton → tilelang → hip → asm
-#      目录：`skills/op-hip-compile/references/build-recipes.md`
+# ② **语言轴**（实现层）：triton → tilelang → hip → asm
 #
-# **两轴不冲突**（这条是硬约束，别写成耦合）：
-#   · P4 + triton 合法（算法创新不一定要原生语言）
-#   · P2 + hip 合法（结构天花板与 P 层无关）
-#   · 任一轴晋升都不"消耗"另一轴；各自的判据独立计算
-# ══════════════════════════════════════════════════════════════════
+# · 任一轴晋升都不"消耗"另一轴；各自的判据独立计算
 
 import json
 import os
@@ -75,12 +26,6 @@ FAILCLOSED_ENV = "OPS_FAILCLOSED"
 
 
 def _purpose_policy():
-    """
-    P4-B：purpose 豁免判据（engine/purpose_policy.py，唯一实现）。
-
-        本模块不 import engine 兄弟模块（它是被 loop/plan 按路径加载的底层），
-        所以就地按路径加载一次并缓存。缺失返回 None（单文件部署场景）。
-    """
     global _PURPOSE_POLICY_MOD
     try:
         if _PURPOSE_POLICY_MOD is not None:
@@ -103,12 +48,6 @@ _PURPOSE_POLICY_MOD = None
 
 
 def _failclosed_warn(where: str, why: str) -> bool:
-    """
-    开关开 → stderr 显式告警并返回 True；默认关 → 静默返回 False（旧行为）。
-
-        这里只做可见性：escalation 的输出直接喂晋升/判停判据，改返回值会动判停
-        语义（P2-C 明确禁止）—— 所以 C 类 #7/#8 只告警、不改判据。
-    """
     if str(os.environ.get(FAILCLOSED_ENV) or "").strip().lower() not in (
             "1", "true", "yes", "on"):
         return False
@@ -121,28 +60,18 @@ LEVEL_ORDER = ("P0", "P1", "P2", "P3", "P4")
 # ══════════════════════════════════════════════════════════════════
 # **瓶颈 → 层** 的路由表（2026-12-05，业主口径）
 #
-#   业主：「从 P0 到 P4 并不一定是线性的……可以根据一些指标去判断转发到
-#         哪个层次」。
-#
 # 所以 P 层**不按 0→4 顺序遍历**，而是由卡片的瓶颈判据（`roofline.bound` /
-# `roofline.binding` / 已测 achieved vs 目标 / `bandwidth_utilization` /
-# `compute_utilization`）决定先转去哪一层。本表是「**瓶颈相邻性**」的单点定义：
 #
-#   · memory  —— 带宽到顶：只有「少搬字节 / 抬驻留」有意义
-#                → P1（layout / memory-path）→ P2（residency）→ P3/P4 → P0
-#   · compute —— 算力到顶：指令选择或换算法才有意义
-#                → P3（ISA）→ P4（换算法）→ P2/P1 → P0
-#   · mixed   —— 两个地板都没顶到，挡路的是第三样东西（占用率 / 依赖链 /
-#                固定开销）⇒ `bound-to-class.yaml` 的 first_try 是
-#                occupancy / prefetch-depth / grid-tail（**全在 P2**）
-#                → P2 → P1 → P3/P4 → P0
-#   · library —— 库能力不足（换库才是出路）→ P0 → 之后按方法层线性
+# → P1（layout / memory-path）→ P2（residency）→ P3/P4 → P0
 #
-# **P0 不在 `surfaces.yaml` 里**（surfaces 只有 P1×4 / P2×9 / P3×3 / P4×1），
-# 所以任何「用 surfaces 过滤 class」的实现都会把 P0 全灭。P0 是**兜底层**：
-#   · 每条序列的最后一级都是 P0；
-#   · P0 候选池非空时，其它层候选池全空/全终结，P0 仍必须可选（换库）。
-# 「不被永久排除」= 结构上不排除；不是「无视瓶颈永远先做 P0」。
+# → P3（ISA）→ P4（换算法）→ P2/P1 → P0
+#
+# 固定开销）⇒ `bound-to-class.yaml` 的 first_try 是
+# → P2 → P1 → P3/P4 → P0
+#
+# · library —— 库能力不足（换库才是出路）→ P0 → 之后按方法层线性
+#
+# · P0 候选池非空时，其它层候选池全空/全终结，P0 仍必须可选（换库）。
 #
 # **回退链**（返回值 `fallback`）：首选层候选池空/走完 → 按本表**相邻性**取
 # 下一个（**不是按层号**：compute 的回退顺序是 P3→P4→P2→P1→P0）→ 最后兜底 P0。
@@ -268,7 +197,6 @@ TERMINAL_STATUS = (
 
 
 def _cand_terminal(cand) -> tuple:
-    """候选是否已终结。返回 `(bool, 原因)`。**只认明确记录**，不猜。"""
     c = cand or {}
     st = str(c.get("status") or "").strip().lower().replace("_", "-")
     if st in TERMINAL_STATUS:
@@ -298,7 +226,6 @@ def level_pool(card_or_doc, level: str) -> tuple:
 
 
 def _touched_ids(recs, level: str) -> tuple:
-    """该层账本里出现过的 `(tags, directions)` —— 用来判断候选跑没跑过。"""
     tags, dirs = set(), set()
     for r in (recs or []):
         if not isinstance(r, dict):
@@ -315,12 +242,6 @@ def _touched_ids(recs, level: str) -> tuple:
 
 
 def _has_attribution(recs, level: str) -> bool:
-    """
-    该层账本里**至少有一条**记录能归属到具体候选（带 tag 或 direction）。
-
-        没有就说明账本太老（早期记录不带 level/direction），
-        此时「候选跑没跑过」无从判断 —— 不许用「归不上」当成「没跑过」。
-    """
     for r in (recs or []):
         if not isinstance(r, dict):
             continue
@@ -355,9 +276,7 @@ def level_untouched(recs, card_or_doc, level: str) -> list:
 
 def level_pool_exhausted(card_or_doc, level: str) -> tuple:
     """
-    该层候选是否**全部终结**。返回 `(bool, 说明)`。
-
-        **没有候选 != 走完** —— 没候选的层返回 False（由 required_level 跳过）。
+        该层候选是否**全部终结**。返回 `(bool, 说明)`。
     """
     dead, alive = level_pool(card_or_doc, level)
     if not dead and not alive:
@@ -371,15 +290,7 @@ def level_pool_exhausted(card_or_doc, level: str) -> tuple:
 
 def level_spent(recs, card_or_doc, level: str) -> tuple:
     """
-    层是否已经**没得做**（晋升的地基）。返回 `(bool, 原因)`。
-
-        三条判据**任一**成立即算走完 —— 保留原有两条，新增「候选池耗尽」：
-
-        | 判据 | 原/新 | 覆盖的情形 |
-        |---|---|---|
-        | 连续 >=2 次 `REJECTED_NO_GAIN` | 原 | 试了、测出来了、没变快 |
-        | >=3 个变体且最好进展 <0.5% | 原 | 试了很多形态都不行 |
-        | **候选池全部终结** | **新** | **测不出来**（库不支持/编译不过/能力缺失）|
+        层是否已经**没得做**（晋升的地基）。返回 `(bool, 原因)`。
     """
     # ⓪ **没跑过的候选阻止层关闭** —— 不管历史上有多少条 NO_GAIN。
     #    实测：P1 有 4 条候选、账本只覆盖 1 个 direction，却因为 2 条历史
@@ -431,7 +342,6 @@ def pool_reasons(card) -> list:
 
 
 def _load_records(card) -> list:
-    """读账本（卡内 runs/loop）。只做读，不做判定。"""
     card = Path(card)
     out = []
     src = card / "runs" / "loop"
@@ -480,10 +390,7 @@ def _load_roofline(card) -> dict:
 
 def load_isa_evidence(card) -> dict:
     """
-    读 `<卡>/runs/isa/*.json` → `{tag: {patterns: {...}, found: bool}}`。
-
-        格式容错：不同版本写 `patterns` / `counts` / 顶层平铺都认。
-        **没有证据就返回空 dict** —— 不编造 SASS 结论。
+        读 `<卡>/runs/isa/*.json` → `{tag: {patterns: {...}, found: bool}}`。
     """
     card = Path(card)
     out = {}
@@ -534,7 +441,6 @@ def _surfaces() -> list:
 
 
 def _class_of(cand: dict) -> str:
-    """候选的 class。优先显式 `class`，其次按 direction 反查 surfaces。"""
     cls = str((cand or {}).get("class") or "").strip()
     if cls:
         return cls
@@ -554,9 +460,6 @@ _OPT_MATRIX_TRIED = False
 
 
 def _opt_matrix():
-    """
-    懒加载 `opt_matrix`（物理天花板 / 利用率的**单点定义**）。
-    """
     global _OPT_MATRIX_CACHE, _OPT_MATRIX_TRIED
     if _OPT_MATRIX_TRIED:
         return _OPT_MATRIX_CACHE
@@ -578,11 +481,6 @@ _PERF_TARGETS_TRIED = False
 
 
 def _perf_targets():
-    """
-    懒加载 `perf_targets`（冻结口径 `roofline_view` 的唯一入口，ADR-001）。
-
-        和 `_opt_matrix` 一样模块级单次加载、失败返回 None（保持容错语义）。
-    """
     global _PERF_TARGETS_CACHE, _PERF_TARGETS_TRIED
     if _PERF_TARGETS_TRIED:
         return _PERF_TARGETS_CACHE
@@ -600,7 +498,6 @@ def _perf_targets():
 
 
 def _perf_view(roof: dict, card=None):
-    """`roofline_view(card, roof=roof)`；无卡/模块不可用/抛错 → None。"""
     if card is None:
         return None
     pt = _perf_targets()
@@ -616,7 +513,6 @@ _BOUND_TO_CLASS_CACHE = None
 
 
 def _bound_to_class() -> dict:
-    """读 `bound-to-class.yaml`（bound→class、class→direction 的单一真源）。"""
     global _BOUND_TO_CLASS_CACHE
     if _BOUND_TO_CLASS_CACHE is not None:
         return _BOUND_TO_CLASS_CACHE
@@ -632,7 +528,6 @@ def _bound_to_class() -> dict:
 
 
 def _class_members() -> dict:
-    """`class → [direction]`。**值就是候选的 `direction` 字段**（防拼错）。"""
     m = _bound_to_class().get("class_members") or {}
     out = {}
     for k, v in (m.items() if isinstance(m, dict) else []):
@@ -642,19 +537,16 @@ def _class_members() -> dict:
 
 
 def _bound_classes(bound: str) -> list:
-    """某 bound 允许的攻击面 class（`bound_to_class[bound].classes`）。"""
     row = (_bound_to_class().get("bound_to_class") or {}).get(str(bound)) or {}
     return [str(x) for x in (row.get("classes") or [])]
 
 
 def _bound_first_try(bound: str) -> list:
-    """某 bound 的 `first_try`（只用于**排序** allowed_dirs，不删其它方向）。"""
     row = (_bound_to_class().get("bound_to_class") or {}).get(str(bound)) or {}
     return [str(x) for x in (row.get("first_try") or [])]
 
 
 def _surfaces_by_level() -> dict:
-    """`{level: {direction: class}}`（surfaces.yaml 的 level/class 视图）。"""
     out = {}
     for s in _surfaces():
         lv = str(s.get("level") or "").strip().upper()
@@ -665,7 +557,6 @@ def _surfaces_by_level() -> dict:
 
 
 def _num(v):
-    """字段转有限 float；转不了（None / NaN / inf / 类型错）返回 None —— 不猜。"""
     try:
         x = float(v)
     except (TypeError, ValueError):
@@ -676,7 +567,6 @@ def _num(v):
 
 
 def _shape_key(roof: dict) -> str:
-    """roofline 的 shape 名（`bound_by_regime` 的键）。取不到 `""`。"""
     sh = roof.get("shape")
     if isinstance(sh, str):
         return sh.strip()
@@ -688,9 +578,6 @@ def _shape_key(roof: dict) -> str:
 
 
 def _roofline_bound(roof: dict) -> tuple:
-    """
-    取 bound（memory/compute/mixed）→ `(bound, 来源, 证据)`；取不到 `("", "", "")`。
-    """
     b = str(roof.get("bound") or "").strip().lower()
     if b in ("memory", "compute", "mixed"):
         return b, "roofline.bound", "roofline.bound=%s" % b
@@ -715,9 +602,6 @@ def _roofline_bound(roof: dict) -> tuple:
 
 
 def _utilization(roof: dict, card=None) -> dict:
-    """
-    带宽 / 算力利用率与达成率 → `{bw_util, compute_util, achieved_ratio}`。
-    """
     out = {"bw_util": None, "compute_util": None, "achieved_ratio": None}
     om = _opt_matrix()
     if om is not None:
@@ -754,9 +638,6 @@ def _utilization(roof: dict, card=None) -> dict:
 
 
 def _library_gap(roof: dict, doc: dict, bound: str, evidence: list) -> tuple:
-    """
-    库能力不足 → P0 换库是合法首选。返回 `(bool, 为什么)`。
-    """
     blob = " ".join(str(roof.get(k) or "") for k in
                     ("binding", "impl_status", "library_status", "capability",
                      "support", "library")).lower().replace("_", "-")
@@ -781,18 +662,6 @@ def _library_gap(roof: dict, doc: dict, bound: str, evidence: list) -> tuple:
 
 
 def _bottleneck(card, doc=None, recs=None) -> dict:
-    """
-    读卡上的**瓶颈信号**（不猜：没有字段就是 unknown）。
-
-        返回：
-        ```
-        {"kind": "memory|compute|mixed|library|unknown",
-         "source": "...", "bound": "", "evidence": [...],
-         "bw_util": .., "bw_ceiling": .., "compute_util": .., "compute_ceiling": ..,
-         "achieved_ratio": .., "m": ..,
-         "ceiling": bool, "ceiling_why": "", "hints": [...]}
-        ```
-    """
     card = Path(card)
     doc = _load_candidates(card) if doc is None else doc
     recs = _load_records(card) if recs is None else recs
@@ -901,13 +770,6 @@ def _bottleneck(card, doc=None, recs=None) -> dict:
 
 
 def _level_available(recs, doc, level: str) -> bool:
-    """
-    该层现在**有活可干**：池里还有非终态候选，且该层未被判走完。
-
-        两个条件缺一不可：
-          · 池空 → 没候选可跑（选中它只会让 required_level 指一个空层）；
-          · 池非空但已走完（连挂 / 形态到顶）→ 再投它违反晋升铁律。
-    """
     _dead, alive = level_pool(doc, level)
     if not alive:
         return False
@@ -928,10 +790,7 @@ def level_rank(cand) -> int:
 
 def nogain_streak(recs, level: str) -> int:
     """
-    该层**最近连续**几条 REJECTED_NO_GAIN（从新到旧，遇非 NO_GAIN 停）。
-
-        只数 `REJECTED_NO_GAIN`：`INCONCLUSIVE` 是「没测准」不是「试过没用」，
-        `ACCEPTED_*` 说明该层有效。判据写窄是为了不「一层只试了 2 次没测准就被判死」。
+        该层**最近连续**几条 REJECTED_NO_GAIN（从新到旧，遇非 NO_GAIN 停）。
     """
     n = 0
     for r in reversed(list(recs or [])):
@@ -988,17 +847,6 @@ def _direction_class() -> dict:
 
 
 def _attr_of(rec, doc) -> tuple:
-    """
-    一条记录的 `(level, class)` 归属。**三层回退，不猜**。
-
-        ## 为什么需要回退（2026-12-05 真臂 attempt-9 实测）
-
-        归属顺序：
-          ① 候选 id 命中（`tag == candidates[].id`）→ 用候选的 level/class（最硬）；
-          ② 记录自带 `direction` → 查 `bound-to-class.yaml::class_members` 得 class；
-          ③ 记录自带 level 有效 → 直接用。
-        都推不出来就返回 `("", "")` —— **不回退成「算它试过」**。
-    """
     rec = rec or {}
     tag = str(rec.get("tag") or "").strip()
     cand = _cand_of(doc, tag) or {}
@@ -1020,9 +868,6 @@ def _attr_of(rec, doc) -> tuple:
 
 
 def _tried_classes(recs, doc, level: str) -> set:
-    """
-    这些记录在 `level` 层「试过哪些 class」。
-    """
     out = set()
     for r in (recs or []):
         lv, cls = _attr_of(r, doc)
@@ -1163,7 +1008,6 @@ def escalation_reasons(card) -> list:
 
 
 def _lowest_unfinished_level(card) -> str:
-    """最低的、有候选且未走完的层（`""` = 没有）。跳级门用它。"""
     card = Path(card)
     recs = _load_records(card)
     doc = _load_candidates(card)
@@ -1176,9 +1020,6 @@ def _lowest_unfinished_level(card) -> str:
 
 
 def _linear_level(recs, doc) -> str:
-    """
-    **旧语义**：第一个「有候选且未走完」的层；全走完 → 最高层的下一层。
-    """
     lv_cands = [level_of(c) for c in (doc.get("candidates") or [])
                 if isinstance(c, dict) and level_of(c)]
     if not lv_cands:
@@ -1192,9 +1033,6 @@ def _linear_level(recs, doc) -> str:
 
 
 def _route_surfaces(kind: str, level: str, bound: str = "") -> tuple:
-    """
-    该层在该瓶颈下允许的攻击面 → `(allowed_classes, allowed_dirs)`。
-    """
     if level == "P0":
         return [], []
     cls_bound = (kind if kind in ("memory", "compute", "mixed")
@@ -1220,9 +1058,6 @@ def _route_surfaces(kind: str, level: str, bound: str = "") -> tuple:
 
 
 def _route_fallback(chain, chosen_i: int, kind: str, recs, doc) -> list:
-    """
-    三级回退链：首选层池空/走完 → 相邻层 → **最后兜底 P0**。
-    """
     out = []
     base = ROUTE_ADJACENCY.get(kind, "回退")
     for lv in chain[chosen_i + 1:]:
@@ -1245,7 +1080,6 @@ def _route_fallback(chain, chosen_i: int, kind: str, recs, doc) -> list:
 
 
 def _route_why(kind: str, bn: dict, preferred: str, level: str) -> str:
-    """一句话判据（可核：把命中的字段与数值写进 reason）。"""
     ev = "；".join(bn.get("evidence") or [])[:220]
     if kind == "memory":
         why = ("memory bound（%s）→ 首选 %s：带宽到顶时只有「少搬字节 / 抬驻留」"
@@ -1269,16 +1103,6 @@ def _route_why(kind: str, bn: dict, preferred: str, level: str) -> str:
 
 
 def _rec_level(r, doc) -> str:
-    """
-    记录归属层：`record.level` 缺失/unknown 时，经 candidate/variant/direction 反查。
-
-        ## 为什么（2026-12-05 真臂 attempt-16/17 实证）
-
-        forge 生成的 `auto-p2-*` 变体不在 `candidates.yaml` 里，记录 `level` 全写成
-        `unknown` → `level_spent`/`nogain_streak` 按层统计恒为 0 → **P2 永远判不走完**
-        → 路由永远停在 P2，P0/P1/P3/P4 永远排不到队（实测 9 条 NO_GAIN 全落在 P2，
-        却一直重试同一方向）。
-    """
     lv = str((r or {}).get("level") or "").strip().upper()
     if lv in LEVEL_ORDER:
         return lv
@@ -1299,11 +1123,7 @@ def _rec_level(r, doc) -> str:
 
 def sealed_direction_ids(doc) -> set:
     """
-    已封的方向 id 集合（`status=exhausted` 或 `refutes >= MAX_DIRECTION_REFUTES`）。
-
-        ## 为什么（真臂 attempt-26 实测，2026-12-05 08:21）
-
-        判据与 `loop.budget_problems` 同源：status exhausted / refutes≥2。
+        已封的方向 id 集合（`status=exhausted` 或 `refutes >= MAX_DIRECTION_REFUTES`）。
     """
     out = set()
     for d in (doc or {}).get("directions") or []:
@@ -1320,10 +1140,7 @@ def sealed_direction_ids(doc) -> set:
 
 def level_stats(doc, recs) -> dict:
     """
-    每层**数据画像** —— 动态选层的数据源（不读散文，只读账本+候选）。
-
-        字段：`total/alive/attempted/attempts/nogain/accepted/best_delta/no_progress`。
-        `attempted` = 该层候选中有记录的数量（按 id 或 variant 匹配）。
+        每层**数据画像** —— 动态选层的数据源（不读散文，只读账本+候选）。
     """
     doc = doc if isinstance(doc, dict) else {"candidates": doc}
     recs = [r for r in (recs or []) if isinstance(r, dict)]
@@ -1371,16 +1188,6 @@ def _level_coverage(stats) -> str:
 
 
 def _dynamic_level(doc, recs, stats, chain) -> tuple:
-    """
-    **按数据**选层：返回 `(level, reason)`；`(None, "")` = 交给既有回退逻辑。
-
-        规则（业主口径「level 要随试过的方向/采集的数据动态变化」）：
-          ① 首轮（首选层也从未试过）→ 保持 bottleneck 首选，不跳级；
-          ② 已有数据 + 存在**从未试过**且有活候选的层 → 取层号最低的（P0 先，
-             「低位先做」；实测 P2 已被证伪 9 次却仍在重试，P0/P1 一条没跑）；
-          ③ 都试过 → 按证据选：accepted 优先，NO_GAIN 少优先，再按 bottleneck 相邻性；
-          ④ 没有活候选 → `(None, "")`。
-    """
     alive = [lv for lv in LEVEL_ORDER
              if stats[lv]["alive"] > 0 and not level_spent(recs, doc, lv)[0]]
     if not alive:
@@ -1410,7 +1217,6 @@ def _dynamic_level(doc, recs, stats, chain) -> tuple:
 
 
 def _route_level(card, doc=None, recs=None) -> dict:
-    """`route_level` 的实现（可传入已加载的 candidates/records，省一次读盘）。"""
     card = Path(card)
     doc = _load_candidates(card) if doc is None else doc
     if not isinstance(doc, dict):
@@ -1504,57 +1310,14 @@ def _route_level(card, doc=None, recs=None) -> dict:
 
 def route_level(card) -> dict:
     """
-    **按瓶颈指标**决定该转去哪个 P 层（不是按层号 0→4 线性遍历）。
-
-        ## 判据（全部来自卡片自己的机器可核数据，不读散文）
-
-        | 瓶颈信号 | 首选层 | 为什么 |
-        |---|---|---|
-        | `roofline.bound=memory`（或 `bandwidth_utilization` 触顶） | **P1** | 带宽到顶只有「少搬字节 / 抬驻留」有意义（layout/memory-path 在 P1、residency 在 P2） |
-        | `roofline.bound=compute`（或 `compute_utilization` 触顶） | **P3** | 算力到顶要榨指令/矩阵单元（P3/ISA）；P4 换算法降计算量为次选 |
-        | `roofline.bound=mixed` | **P2** | 两个地板都没顶到，挡路的是占用率/流水/依赖链（`bound-to-class` 的 first_try 全在 P2） |
-        | 库能力不足（roofline 声明 unsupported / 非 P0 池全空、只剩换库） | **P0** | 换库是唯一出路；P0 不受 surfaces 类过滤 |
-        | 没有任何瓶颈信号 | **线性** | 退化到旧语义（第一个未走完的层）—— 兼容性关键 |
-        | 物理触顶（`opt_matrix.at_physical_ceiling`） | `""` + `blocked=True` | 到了就停，不再晋级 |
-
-        `bound` 读取顺序：`roofline.bound` → `roofline.bound_by_regime[shape]`
-        → `roofline.binding`（结构性口径）→ `candidates.yaml::bottleneck.bound`。
-        利用率口径复用 `opt_matrix.utilizations()`（阈值不另立）。
-        M 档触顶阈值只用 `opt_matrix.bw_ceiling_for_m(M)`（M=1→95% … M≥160→70%）。
-
-        ## P0 不能被永久排除
-
-        ## 三级回退链
-
-        首选层（候选池非空且未走完）→ 相邻层（按 `ROUTE_ORDERS` 的**瓶颈相邻性**，
-        **不是层号**：compute 的回退顺序是 P3→P4→P2→P1→P0）→ 最后兜底 P0。
-        链写进返回值 `fallback`（元素 `{"level","why"}`，自解释）。
-
-        ## `roofline.gaps` 的定位（已确认语义）
-
-        返回：
-        ```
-        {"level": "P1", "axis": "p"|"language", "reason": "...",
-         "allowed_classes": [...], "allowed_dirs": [...],
-         "blocked": False, "fallback": [{"level","why"}, ...],
-         # 附加（诊断用，不参与判定）："preferred": "P1", "bottleneck": {...}}
-        ```
+        **按瓶颈指标**决定该转去哪个 P 层（不是按层号 0→4 线性遍历）。
     """
     return _route_level(card)
 
 
 def required_level(card, cands=None) -> str:
     """
-    **最低可做层**（对外签名/返回类型不变，内部委托 `route_level`）。
-
-        | 场景 | 返回 | 含义 |
-        |---|---|---|
-        | 有候选的层里第一个未走完的层 | 该层 | 从它起（更低层会被强制门拒） |
-        | 所有有候选的层都走完 | 最高层+1（无则 `""`）| 该造新层候选 / 换语言 |
-        | 没有任何候选 | `""` | 不强制（由换语言/换形态接管） |
-
-        有瓶颈信号时返回**路由结论**（可能高于线性最低层：例如 compute bound 且
-        P3 有候选 → 直接要 P3）。跳级由引擎自己授权，见 `gate_problems`。
+        **最低可做层**（对外签名/返回类型不变，内部委托 `route_level`）。
     """
     card = Path(card)
     if cands is None:
@@ -1563,13 +1326,11 @@ def required_level(card, cands=None) -> str:
     return str(_route_level(card, doc=doc).get("level") or "")
 
 def _is_elementwise(card) -> bool:
-    """普通逐元素算子（Triton 完全够用，换语言没有结构性收益）。"""
     name = Path(card).name.lower()
     return any(op in name for op in ELEMENTWISE_OPS)
 
 
 def _op_blob(card) -> str:
-    """卡名 + `candidates.yaml::op` 的小写拼接（算子类别判据的唯一来源）。"""
     card = Path(card)
     op = ""
     try:
@@ -1580,7 +1341,6 @@ def _op_blob(card) -> str:
 
 
 def _match_tokens(blob: str, tokens) -> str:
-    """在 blob 里找 token。短 token（≤4 字符）按**词边界**匹配。"""
     import re as _re
     for tok in tokens:
         if len(tok) <= 4:
@@ -1605,12 +1365,7 @@ def is_pure_high_perf_op(card) -> tuple:
 
 def contains_gemm(card) -> tuple:
     """
-    是不是**含 GEMM 的复合算子**（MoE / grouped / expert / gating / MLA 类）。
-
-        这类算子的卡点常在 grouped GEMM 的流水线上（launch / tile / 驻留 / combine
-        融合），Triton/tilelang 表达力同样到不了顶 → **允许直接上 hip**。
-
-        返回 `(bool, token)`。
+        是不是**含 GEMM 的复合算子**（MoE / grouped / expert / gating / MLA 类）。
     """
     blob = _op_blob(card)
     tok = _match_tokens(blob, GEMM_COMPOSITE_TOKENS)
@@ -1666,11 +1421,6 @@ def available_languages() -> dict:
 
 
 def _step_up_available(lang: str) -> tuple:
-    """
-    从 lang 起往上找**第一个可用**的档。返回 `(lang, note)`。
-
-        都不可用 → 返回 `("triton", note)`（triton 是底线，理论必装）。
-    """
     i = LANG_ORDER.index(normalize_language(lang))
     skipped = []
     for j in range(i, len(LANG_ORDER)):
@@ -1753,16 +1503,6 @@ def required_language(card, level: str = "") -> tuple:
 
 
 def _required_language_ideal(card, level: str = "") -> tuple:
-    """
-    强制晋升后的**最低实现语言**。返回 `(lang, reason)`。
-
-        判据顺序（**顺序错了会误伤**）：
-          ① **逐元素算子先豁免** —— 业主明确：普通 elementwise 不必换语言，
-             换语言对逐元素没有结构性收益，该换方向/算法。
-          ② E2/E3/E7 命中 → hip（Triton 结构性天花板）
-          ③ 该层已试 class 映射到 hip → hip
-          ④ 全层走完 → 非逐元素强制 hip
-    """
     card = Path(card)
     # ① 逐元素豁免（必须在硬标准之前 —— 否则 elementwise 会被误判要换 HIP）
     if _is_elementwise(card):
@@ -1785,8 +1525,6 @@ def _required_language_ideal(card, level: str = "") -> tuple:
         return "asm", _asm_why
 
     # ③ **纯高性能算子：最低档直接 hip**
-    #    业主：「个别场景可以直接 hip，比如说 gemm 等高性能的场景，
-    #    必须榨干硬件利用率」。GEMM 的天花板在 DSL 表达力之外。
     _hp, _hp_tok = is_pure_high_perf_op(card)
     if _hp:
         return "hip", ("高性能算子（%s）：必须榨干硬件利用率 —— "
@@ -1861,21 +1599,6 @@ def lang_rank(lang: str) -> int:
 # ------------------------------------------------------------------ 强制门
 
 def _language_exempt(card, cand) -> bool:
-    """
-    语言轴豁免：**只给「当前冠军复测」与「calibration 认证」**。
-
-        ## 为什么要收窄（业主指示 2026-12-05：「必须强制 hip」）
-
-        原实现：变体名只要在 `_common.py::VARIANTS` 里出现过就豁免语言轴
-        （为复测 attempt-22 的 impl-kpack 加的口子）。结果 agent 可以：
-        新写一个 Triton 变体 → 注册进 VARIANTS → 自动绕过「强制 hip」门。
-        语言门等于不存在。
-
-        现在只豁免两种**不产生新 Triton 依赖**的复测：
-          · `purpose: calibration` 的候选（认证用途，不声称优化）；
-          · 仓库当前冠军基线（`baselines/base.json::base` 的复测/复核）。
-        其余一律按语言轴判 —— 新实现必须是 hip（或更高档）。
-    """
     # P4-B：判据收口到 purpose_policy（与 ablation 同一条豁免规则，避免
     # 「calibration 只豁免语言轴、ablation 连层轴也豁免」这种两套口径）。
     _pp = _purpose_policy()
@@ -1901,12 +1624,6 @@ _HIP_IMPL_MARKERS = ("hipcc", "#include <hip", "hip/hip_runtime",
 
 
 def _declared_language_mismatch(card, cand) -> bool:
-    """
-    候选声明 hip/asm，但实现体明显还是 Triton → True（骗门要拦）。
-
-        判据：读 `baselines/<变体>.py`（或 `variants/<变体>.json` 的 impl_path）；
-        出现 `triton`（import/装饰器/后端）且找不到任何 HIP 标记。
-    """
     cur = normalize_language((cand or {}).get("language"))
     if lang_rank(cur) < lang_rank("hip"):
         return False
@@ -1941,11 +1658,6 @@ def _declared_language_mismatch(card, cand) -> bool:
 
 
 def _is_p0_swap(cand) -> bool:
-    """
-    P0 换库（换实现栈）—— **不受 P 层晋升/跳级门约束**。
-
-        ## 为什么（业主 2026-12-05：「我们也接受其他路线，比如 cuda→hip、lightop」）
-    """
     if not isinstance(cand, dict):
         return False
     if str(cand.get("level") or "").upper() != "P0":
@@ -1956,10 +1668,7 @@ def _is_p0_swap(cand) -> bool:
 
 def gate_problems(card, tag: str) -> list:
     """
-    `run` 的强制晋升门：返回问题清单（空 = 放行）。
-
-        · 候选层 < `required_level` → 拒（已判走完的层不许再跑）
-        · 候选语言 < `required_language` → 拒（该换语言了）
+        `run` 的强制晋升门：返回问题清单（空 = 放行）。
     """
     card = Path(card)
     doc = _load_candidates(card)
@@ -1993,14 +1702,7 @@ def gate_problems(card, tag: str) -> list:
             % (tag, lv, req, _why))
     # ★ 跳级门（2026-12-04）：不许跳过「未走完的低层」直接做高层。
     #
-    # 真臂实测：P0 换库候选一条没试，Claude 直接在 P2 调参收工 ——
-    # 层晋升门只拦「走完了还回头」，拦不住「跳过没走完的层」。
-    # 逃生口：候选显式写 `skip_level_reason`（理由要可核，不是散文）。
-    # ★ 路由授权（2026-12-05）：有可核瓶颈信号时，**引擎自己**把最低可做层
-    #   抬到 req —— 这正是「按指标路由」的定义，跳级不再要求候选自写
-    #   `skip_level_reason`（那是 agent 自由裁量时的逃生口，和引擎决策无关）。
-    #   没有瓶颈信号（kind=unknown）时 `_low` 保持旧语义 → test_escalation.py
-    #   的 5 条跳级门用例语义不变。
+    # 没有瓶颈信号（kind=unknown）时 `_low` 保持旧语义 → test_escalation.py
     _low = _lowest_unfinished_level(card)
     if _blocked:
         _low = ""             # 物理触顶：不再用跳级门拦，交给收尾分支

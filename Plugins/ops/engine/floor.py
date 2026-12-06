@@ -2,29 +2,6 @@
 # -*- coding: utf-8 -*-
 """
 floor —— 「还能优化多少」只能有一个数，且只由一处算出来。
-
-## 为什么收口：三份实现会给出三个地板
-
-  · `scripts/advance.py::read_roofline()`        —— 只读 `<卡>/roofline.json`
-  · `scripts/floor.py::card_spec()`              —— 只读 `op-atlas/cards/<id>.yaml`
-                                                   的 `floor_inputs`
-  · `scripts/tools/explore.py::derive_floor()` /
-    `floor_via_script()`                         —— 先试 `op-roofline/derive.py`，
-                                                   失败再**起子进程**调 floor.py
-
-同一个算子、同一时刻，三处能给出不同的地板，而三个数都会进报告。
-「能不能再挖」这种判据出现三个数，等于没有判据。
-
-## 取数顺序（唯一）
-
-## 不抛异常，也不猜
-
-取不到就返回一个 `t_floor_us is None` 的 Floor，把缺什么写进 `missing`
-（"缺 roofline.json" / "contract.yaml 的 op=x 没登记模型" / "缺 floor_inputs"……）。
-**故意不返回 None**：返回 None 时 missing 就没地方挂了，而「为什么算不出」
-恰恰是这类工具最需要说清的事。用 `floor.ok` 判有没有数。
-
-## ③ 的算法是搬过来的，不是重写的
 """
 from __future__ import annotations
 
@@ -40,7 +17,6 @@ _ENGINE_DIR = Path(__file__).resolve().parent
 
 
 def _engine(name):
-    """按路径加载 engine/ 下的兄弟模块（见 engine/loop.py::_engine 的说明）。"""
     key = "_ops_engine_" + name
     if key in sys.modules:
         return sys.modules[key]
@@ -181,15 +157,7 @@ DERIVE_ARGS = {
 @dataclass
 class Floor:
     """
-    一个地板的**全部**可回答信息。
-
-        字段刻意分三组，因为它们的**可信度不同**，混在一起就会有人拿
-        `t_actual_us is None` 去当「这个算子没优化空间」：
-
-        `efficiency` = t_floor / t_actual（达成率，1.0 = 贴着地板）。
-        `remaining`  = t_actual / t_floor − 1（还剩多少空间，负数 = 判据错了）。
-        两个数方向相反，历史上被混用过（explore 里就同时用着两处的值），
-        所以这里把名字写全，谁用哪个一看就懂。
+        一个地板的**全部**可回答信息。
     """
     source: str = None                 # "derive" / "roofline" / "atlas" / None
     bound: str = None                  # compute / memory / mixed
@@ -221,16 +189,12 @@ class Floor:
 
 
 def _num(v):
-    """数字或 None。bool 要挡住：YAML 里 `launch_us: false` 会变成 0/1。"""
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         return None
     return float(v)
 
 
 def _fill_accounting(f, t_floor=None, t_actual=None, efficiency=None, remaining=None):
-    """
-    把 t_actual / efficiency / remaining / gate 补齐（能补多少补多少）。
-    """
     if t_floor is not None:
         f.t_floor_us = t_floor
     if t_actual is not None:
@@ -394,10 +358,7 @@ def analyze(spec, ladder):
 
 def atlas_spec(card_id):
     """
-    从 atlas 卡的 `floor_inputs` 里取输入。缺字段就明确说缺什么，不猜。
-
-        返回 (spec, None) 或 (None, 原因)。`floor.py --card` 的 SKIP 行用的就是
-        这个原因串 —— 它是给人看的第一手线索，别改成 "N/A"。
+        从 atlas 卡的 `floor_inputs` 里取输入。缺字段就明确说缺什么，不猜。
     """
     p = ATLAS_CARDS / ("%s.yaml" % card_id)
     if not p.is_file():
@@ -452,18 +413,9 @@ def derive_floor(card, shape, timeout=180):
     params = (shp[shape] or {}).get("params") or {}
     # ★ 2026-12-04 修：**带 `-C <卡>`**，让 derive 能读 `<卡>/roofline_inputs.json`。
     #
-    # 逐卡参数型模型（`grouped_gemm`）的输入不在 shapes.yaml 的 params 里，
-    # 而在卡内的 `roofline_inputs.json`（derive.py 只有 `-C` 路径会读它）。
-    # 原来只拼 `--s/--h/...` 通用开关，于是 grouped_gemm 直接 rc=1：
-    #   「需要显式参数 ['E','H','I','M','TOPK','route_counts','tile',
-    #     'cu_count','achievable_tf','measured_us']；通用 CLI 未提供这些开关」
     # 实测后果：`explore` 出不了题 → 方向生成环节结构性不可达。
     #
-    # 带 `-C` 是无害的：其它模型（sparse_mla/matmul/...）不读这个文件，
-    # 显式开关优先，行为不变。
     # `--shape` 必须传：derive 的 `-C` 路径按 `shapes[<shape>]` 浅合并参数，
-    # 不传 shape 就只拿到公共 kwargs，`M`/`measured_us` 永远缺（实测 rc=1：
-    # 「missing 2 required positional arguments: 'M' and 'measured_us'」）。
     args = [sys.executable, str(DERIVE), model, "--json",
             "-C", str(card), "--shape", str(shape)]
     mapping = DERIVE_ARGS.get(model) or {}
@@ -505,12 +457,6 @@ def _from_derive(card, shape):
     # `ceiling_us`（µs 口径）。两个 schema 从来没对上，于是 explore/floor
     # 对**所有** derive 模型都报「没有 ceiling_us」→ 方向生成结构性不可达。
     #
-    # 换算： µs = flops / (tf × 1e12) × 1e6
-    #   derive 输出里有 `flops`（8.59e9）和
-    #   `ceiling.max_tf_at_current_grid`（90.0），除一下就是 95.4 µs ——
-    #   与卡的 roofline.json 里 `t_floor_us` 一致，说明这个换算是模型的本意。
-    #
-    # 只取 `max_tf_at_current_grid`（当前网格下的上限），**不外推**到
     # 2 CTA/CU —— derive 自己的 `note` 写着「2 CTA/CU 无实测 ⇒ 不发布上限」。
     if t_floor is None:
         _ceil = roof.get("ceiling")
@@ -589,14 +535,7 @@ def _from_atlas(card):
 
 def resolve(card, shape=None, sources=SOURCES):
     """
-    按 `sources` 的顺序取第一个算得出来的地板。返回 Floor（永远有对象）。
-
-        取不到时 `f.ok is False`，`f.missing` 里逐条写着「哪个来源、为什么不行」——
-        这是排查「为什么这张卡算不出地板」的唯一入口，别把它吞掉。
-
-        部分成功（有地板、没实测耗时）**不算失败**：`t_actual_us` 为 None，
-        remaining 也为 None。把「有上限没实测」和「连上限都没有」混成一个
-        `None` 是这类工具最常见的撒谎方式。
+        按 `sources` 的顺序取第一个算得出来的地板。返回 Floor（永远有对象）。
     """
     card = Path(card)
     missing = []
@@ -627,7 +566,6 @@ class CaliberCase:
 
 
 def _fake_ladder():
-    """selftest 用的假阶梯：值固定，避免依赖真实标定。"""
     return {"layers": {
         "2_rw_1to1": {"achievable": 1200, "confidence": "high"},
         "2_read_only": {"achievable": 2000, "confidence": "high"},
@@ -684,7 +622,6 @@ def caliber_cases():
 
 
 def _check_launch_additive(fake) -> None:
-    """launch 地板是加性项：小 kernel 的地板 = 搬运 + 43 µs，不是只算搬运。"""
     no_l = analyze({"bytes_mb": 0.5, "pattern": "rw_1to1", "t_actual_us": 50.0}, fake)
     w_l = analyze({"bytes_mb": 0.5, "pattern": "rw_1to1", "t_actual_us": 50.0,
                    "launch_us": 43.0}, fake)
@@ -695,7 +632,6 @@ def _check_launch_additive(fake) -> None:
 
 
 def _check_below_launch(fake) -> None:
-    """topk 那类「已低于空 kernel 地板」必须老实判 below_floor。"""
     r = analyze({"bytes_mb": 0.05, "pattern": "rw_1to1", "t_actual_us": 34.2,
                  "launch_us": 43.0}, fake)
     assert r["gate"] == "below_floor", r
@@ -703,7 +639,6 @@ def _check_below_launch(fake) -> None:
 
 
 def _check_reduction_discount(fake) -> None:
-    """归约折扣必须真的放宽地板，否则成熟实现会算出 +50% 假空间。"""
     a_no = analyze({"bytes_mb": 268.4, "pattern": "rw_1to1", "t_actual_us": 242.2}, fake)
     a_red = analyze({"bytes_mb": 268.4, "pattern": "rw_1to1", "t_actual_us": 242.2,
                      "is_reduction": True}, fake)

@@ -2,16 +2,6 @@
 # -*- coding: utf-8 -*-
 """
 `runs/ctx.json` + 从**产物**推导当前阶段。
-
-## 为什么这样设计（2026-12-03 真臂实测）
-
-**结论**：状态不能是「独立命令」。它必须是 `status`/`run` 的**自动副作用**，
-agent 不需要知道它的存在。
-
-## 两条铁律
-
-1. **phase 从产物推导，不存 json** —— 存了就会漂移（真臂 4 轮 task_type 不变的现场）
-2. **ctx.json 只存「产物推不出来的事实」** —— 轮次、重试次数、失败方案、当前 expect
 """
 
 from __future__ import annotations
@@ -88,24 +78,6 @@ def save_ctx(card, ctx: dict) -> Path | None:
 
 
 # ─────────────────────────── 工具使用台账（2026-12-05）
-#
-# ## 为什么需要
-#
-# 旧门禁 `_tool_gate` 只查「本轮 transcript 里有没有 mcp__ 调用」，两个硬伤：
-#   ① 「卡里已有数据」识别不了 —— attempt-56 被逼着重调 kernel_trace，
-#      而卡里 runs/pmc/ 已有 478 项、roofline.json 也有 pmc_crosscheck；
-#   ② 「本轮不需要」只能靠重试 marker 绕过 —— 零成本、无痕迹、不可审计。
-#
-# ## 铁律（与 ctx.py 既有两条一致）
-#
-# 台账只存「产物推不出来的事实」：**哪一轮用了什么工具、依据是什么文件、
-# 声明能用到第几轮、为什么够用**。数据本身不存（在 runs/ 里，用 mtime 核）。
-#
-# ## valid_until_iter 会被引擎强制失效
-#
-# agent 可以声明「这个数据能用到第 17 轮」，但引擎在判新鲜度时**额外检查
-# 候选方向是否变了**：方向变了说明改了算法，时间分布必然变，台账直接失效。
-# 这条防止 agent 声明「永久有效」来逃避重测。
 TOOL_LEDGER_KEY = "tool_ledger"
 #: 台账最多留几条（防无限膨胀；最近的在后面）。
 MAX_TOOL_ENTRIES = 30
@@ -118,11 +90,6 @@ KERNEL_SRC_SUFFIXES = (".hip", ".cpp", ".cu", ".cc", ".c")
 
 
 def _kernel_source_snapshot(card):
-    """
-    kernels/ 下源码的 {文件名: sha256} 快照。
-
-        ## 为什么要它（2026-12-05 实测）
-    """
     out = {}
     try:
         kdir = Path(card) / "kernels"
@@ -142,7 +109,6 @@ def _kernel_source_snapshot(card):
 
 
 def _direction_fingerprint(card):
-    """候选方向的指纹（8 位）。读不到就返回 None（不因缺文件失效）。"""
     import hashlib
     try:
         p = Path(card) / "candidates.yaml"
@@ -190,9 +156,7 @@ def record_tool_use(card, *, tool, evidence="", summary="", why="",
 
 def tool_evidence_fresh(card, tool, *, need_why=False) -> tuple:
     """
-    (是否可用, 理由, 条目)。
-
-        返回理由字符串，供门禁直接贴给 agent（说清为什么算/不算够用）。
+        (是否可用, 理由, 条目)。
     """
     import hashlib
     ctx = load_ctx(card)
@@ -296,9 +260,6 @@ def _n_files(d: Path, pat="*") -> int:
 
 
 def _records(card) -> list:
-    """账本记录。**必须走 paths.db_dir** —— 账本在 `.artifacts` 里，
-    直接拼 `card/runs/loop` 会永远读到空（实测：本函数此前恒返回 []，
-    而消费方据此判「本卡没有记录」）。"""
     out = []
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -339,7 +300,6 @@ def _best_ms(recs) -> dict:
 
 
 def _must_beat(card) -> dict:
-    """门槛：题面 definition.json > knowledge/best_known.json 推算。"""
     try:
         for base in (Path(card), Path(card).parent, Path.cwd()):
             for d in [base] + list(base.glob("tasks/*")):
@@ -368,12 +328,6 @@ TASK2PHASE = {
 
 
 def _plan_phase(card) -> dict | None:
-    """
-    调 `nextstep.plan_next` 拿权威判定，映射成 phase。
-
-        **这是 phase 的真源**：引擎说下一步做什么，就是当前处于哪个阶段。
-        失败（import 不到/抛异常）返回 None，由调用方降级。
-    """
     try:
         import importlib.util as _ilu
         p = Path(__file__).resolve().parent / "nextstep.py"
@@ -398,15 +352,7 @@ def _plan_phase(card) -> dict | None:
 
 def derive_phase(card) -> dict:
     """
-    推导当前阶段。
-
-        **真源是 `plan_next`**（12 类 task_type 的权威判定），我做映射：
-          card→BASELINE / analyze→PROFILING / direction→ANALYZING /
-          implement→GENERATING / ab_test→EVALUATING /
-          ablate|isa|paired|claim|promote→ABLATING / deliver|sediment→DELIVER
-
-        `plan_next` 不可用时降级为「从产物推断」（下面的 all_phases）。
-        返回 {"phase", "reason", "evidence", "all_phases", "authority"}
+        推导当前阶段。
     """
     card = Path(card)
     recs = _records(card)

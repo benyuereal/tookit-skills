@@ -42,7 +42,6 @@ class PersistError(RuntimeError):
 
 
 def _repo_root() -> Path:
-    """仓库根：向上找到 `.git` 为止（与 loop.py / toolbox.py 同一策略）。"""
     here = Path(__file__).resolve()
     return next((p for p in here.parents if (p / ".git").exists()),
                 here.parents[4])
@@ -57,13 +56,11 @@ def _sha256(data: bytes) -> str:
 
 
 def _safe_name(name: str) -> str:
-    """把 attempt 目录名变成可做文件名的安全串（读回证据用）。"""
     s = re.sub(r"[^A-Za-z0-9_.-]+", "_", str(name or "")).strip("._")
     return s or "attempt"
 
 
 def _ensure_regular(path: Path, what: str) -> None:
-    """源文件必须是普通文件；拒绝符号链接（防读出沙箱外的运行态）。"""
     if path.is_symlink():
         raise PersistError("%s 是符号链接，拒绝从链接读回：%s" % (what, path))
 
@@ -96,9 +93,6 @@ def _load_json(path: Path, what: str):
 
 
 def _write_bytes(path: Path, data: bytes) -> None:
-    """
-    原子写：同目录临时文件 + fsync + os.replace。
-    """
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".persist-", dir=str(path.parent))
     tmp_path = Path(tmp)
@@ -124,7 +118,6 @@ def _parse_ts(value) -> datetime:
 
 
 def _ts_is_newer(new, old):
-    """`new` 是否**严格晚于** `old`；任一缺失返回 None（无法比较）。"""
     if new is None or old is None:
         return None
     if str(new) == str(old):
@@ -136,9 +129,6 @@ def _ts_is_newer(new, old):
 
 
 def _is_newer(src_ts, tgt_ts, src_mtime: float, tgt_mtime: float) -> bool:
-    """
-    attempt 侧是否严格新于仓库侧。
-    """
     if src_ts is not None and tgt_ts is not None:
         cmp = _ts_is_newer(src_ts, tgt_ts)
         if cmp is not None:
@@ -147,7 +137,6 @@ def _is_newer(src_ts, tgt_ts, src_mtime: float, tgt_mtime: float) -> bool:
 
 
 def _record_impl_sha(rec: dict):
-    """记录里的 `code.impl_sha256`（没有就是 None）。"""
     code = rec.get("code")
     if isinstance(code, dict):
         v = code.get("impl_sha256")
@@ -158,8 +147,7 @@ def _record_impl_sha(rec: dict):
 
 def record_key(rec: dict) -> str:
     """
-    账本记录去重键：`ts + tag + impl_sha256`；没有 impl_sha256 用
-        `ts + tag + cand_ms` 兜底。
+        账本记录去重键：`ts + tag + impl_sha256`；没有 impl_sha256 用
     """
     if not isinstance(rec, dict):
         raise PersistError("账本记录不是 JSON 对象：%r" % (rec,))
@@ -183,17 +171,10 @@ def _find_skill_dir(attempt_root: Path) -> Path:
 
 
 def _card_dir_matches(name: str, card_name: str) -> bool:
-    """`.artifacts/<arm>/<op>_<run>` 的目录名匹配：`<卡>` 或 `<卡>_<cwd名>`。"""
     return name == card_name or name.startswith(card_name + "_")
 
 
 def _artifact_card_dirs(skill: Path, card_name: str):
-    """
-    attempt 内所有属于这张卡的运行态目录（**按 cwd 名分开的各批都收**）。
-
-        目录形态：`<skill>/.artifacts/<arm>/<卡>_<cwd名>/`。不同 cwd 名的账本
-        是不同批实验（OPS_RUN_ID = cwd 目录名），全部要回写、不能只取第一个。
-    """
     root = skill / ".artifacts"
     out = []
     if not root.is_dir():
@@ -220,12 +201,10 @@ def _artifact_card_dirs(skill: Path, card_name: str):
 
 
 def _tag_suffix(tag: str) -> str:
-    """变体 tag → 合法标识符后缀：`impl-b` → `impl_b`（`_load_<suffix>` 用）。"""
     s = re.sub(r"[^0-9A-Za-z_]+", "_", str(tag or "")).strip("_")
     return s or "variant"
 
 
 def _tag_file(tag: str) -> str:
-    """变体 tag → 安全文件名主干（防 `../` 路径穿越；`impl-b` 原样保留）。"""
     s = re.sub(r"[^0-9A-Za-z_.-]+", "_", str(tag or "")).strip("._")
     return s or "variant"
