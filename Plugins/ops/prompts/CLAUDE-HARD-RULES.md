@@ -20,7 +20,7 @@ CLAUDE 模板硬规则段（P4-C，2026-12-06）
 规则**不在 `engine/` 源码里**，在产物里。读源码反推门禁的代价实测过：
 attempt-64 有 48% 工具调用在读代码、10 次在读 `engine/escalation.py` /
 `perf_targets.py` / `loop_run_*.py`，最后拿读到的「例外条款」（`purpose: ablation`
-/ `calibration`、`OPS_GATE_PERF_EVIDENCE=off`）去绕门。
+/ `calibration`）去绕门。
 
 1. **要判据，问引擎**：`loop.py next --json` / `status --json` 的 `blocked[]`
    每条给 `rule_id` / `threshold` / `current` / `how_to_satisfy` / `retry_hint`。
