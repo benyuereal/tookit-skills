@@ -619,6 +619,61 @@ class TestCandidatesFile(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         self.assertIn("1/3 次实现失败", out)
 
+    # ---------------------------------------------- queue --json 的 YAML 日期
+    # C4 实测：真实卡 candidates.yaml 里没加引号的日期被 PyYAML 解析成
+    # datetime.date；`queue --json` 把 refuted/stalled 段原样塞进 json.dumps，
+    # 于是抛 `TypeError: Object of type date is not JSON serializable`（rc=1）。
+    # 修复契约：rc=0、日期值是 ISO-8601 字符串、字段名与结构不变。
+    def _case_test_queue_json_serializes_yaml_dates(self):
+        import json as _json
+        text = (self.card / "candidates.yaml").read_text(encoding="utf-8")
+        text += ("  - id: dated\n"
+                 "    kind: mechanism\n"
+                 "    direction: split-k\n"
+                 "    reason: \"带 YAML 日期\"\n"
+                 "    since: 2026-12-05\n"
+                 "    at: 2026-12-05 10:00:00\n"
+                 "stalled:\n"
+                 "  - id: slow4\n"
+                 "    what_changed: \"加了一级流水\"\n"
+                 "    reason: \"结构变了但变慢\"\n"
+                 "    since: 2026-12-05\n")
+        self._write(text)
+        rc, out = self._quiet(loop.cmd_queue,
+                              SimpleNamespace(card=self.card, json_out=True))
+        self.assertEqual(rc, 0, out[-2000:])
+        payload = _json.loads(out.strip().splitlines()[-1])
+        entry = {r["id"]: r for r in payload["refuted"]}["dated"]
+        # date → %Y-%m-%d；datetime → ISO-8601（T 分隔），都不是对象/数字
+        self.assertEqual(entry["since"], "2026-12-05")
+        self.assertEqual(entry["at"], "2026-12-05T10:00:00")
+        self.assertIsInstance(entry["since"], str)
+        # 字段名/结构不变：原有 key 仍在、refuted 仍是列表
+        self.assertEqual(entry["kind"], "mechanism")
+        self.assertEqual(entry["reason"], "带 YAML 日期")
+        self.assertEqual({r["id"] for r in payload["refuted"]}, {"merge", "dated"})
+        # stalled 段同样原样透传 YAML，也要能序列化
+        self.assertEqual(payload["stalled"][0]["id"], "slow4")
+        self.assertEqual(payload["stalled"][0]["since"], "2026-12-05")
+
+    def _case_test_queue_json_without_dates_unchanged(self):
+        """旧字段兼容：没有 YAML 日期的卡，queue --json 形状与值不变（rc=0）。"""
+        import json as _json
+        rc, out = self._quiet(loop.cmd_queue,
+                              SimpleNamespace(card=self.card, json_out=True))
+        self.assertEqual(rc, 0, out[-2000:])
+        payload = _json.loads(out.strip().splitlines()[-1])
+        self.assertEqual(sorted(payload),
+                         ["candidates", "directions", "refuted", "stalled"])
+        cand = {c["id"]: c for c in payload["candidates"]}["maxn32"]
+        self.assertEqual(sorted(cand),
+                         ["direction", "expect", "fails", "id", "priority",
+                          "ran", "status", "variant"])
+        self.assertEqual(cand["expect"], "-11%")
+        self.assertEqual(payload["directions"]["split-k"]["refutes"], 0)
+        self.assertEqual(payload["stalled"], [])
+        self.assertEqual(payload["refuted"][0]["id"], "merge")
+
     def _case_test_status_reports_best_and_pending(self):
         loop.append_record(self.card, _record(tag="maxn32", cand_ms=0.69))
         loop.append_record(self.card, _record(tag="kv4", cand_ms=0.74, decision="INCONCLUSIVE"))
