@@ -25,7 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import pytest  # noqa: E402
 
-from _fix4_helpers import CARDS, read_fixture  # noqa: E402
+from _fix4_helpers import CARDS, load_tool_registry, read_fixture  # noqa: E402
 
 from pipeline import blackboard as BB  # noqa: E402
 from pipeline import contracts as C  # noqa: E402
@@ -35,7 +35,8 @@ from pipeline import task_registry as TR  # noqa: E402
 if str(PROD.__file__).count("Plugins/ops") == 0:  # pragma: no cover
     pytest.skip("producers 不在仓库树内", allow_module_level=True)
 
-from tools import registry as TOOL_REG  # noqa: E402
+# 按路径加载，不 `from tools import registry`（scripts/tools 同名抢占，见 helper）
+TOOL_REG = load_tool_registry()  # noqa: E402
 
 REG_BY_ID = {spec.id: spec for spec in TOOL_REG.SPECS}
 

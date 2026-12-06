@@ -87,6 +87,8 @@ GROUPS = [
         ("Plugins/ops/engine/task_split.py", "任务拆小：下一个候选 → 一件 20 分钟能做完的事（register/implement/tune/ablate），文本在 instrument/prompts/task.md"),
         ("Plugins/ops/engine/backends.py", "三类 backend：Fake / WorkspaceGit / ClaudeAgent / EngineEvaluator 的组合门面"),
         ("Plugins/ops/engine/iterate.py", "工作流反转的 CLI：agent 只交实现，测量/判定/记账由引擎做"),
+        ("Plugins/ops/engine/purpose_policy.py",
+         "purpose 豁免策略的唯一实现：白名单/加载期校验/自动登记/补登提示队列（ablation/calibration 不参与 claim）"),
         ("scripts/coordinate.py", "进程级协调者：在不依赖模型自觉性时验证引擎能否闭环（非产品主路）"),
     ]),
     ("③ 判「对不对 / 算不算数」", [
@@ -150,6 +152,8 @@ GROUPS = [
         ("scripts/skill_eval.py", "把 `<skill>/evals/evals.json` 里的用例真的跑一遍"),
         ("scripts/run_evals.py", "evals 静态检查器：结构 + 全库 id 唯一性"),
         ("scripts/evalrate.py", "「可靠评估/小时」作为一等指标"),
+        ("scripts/design_metrics.py",
+         "v2 设计验收指标（attempt 级 telemetry，只读）：engine 读占比 / 首次 run 耗时 / 工具分布"),
         ("scripts/review_apply.py", "把人的审阅结果落到卡片 progress —— **人只有降级权，没有提权**"),
     ]),
     ("⑧ 登记 / 检索 / 索引", [
@@ -221,13 +225,22 @@ GROUPS = [
         ("Plugins/ops/engine/perf_targets.py",
          "每张卡的**性能目标**：从该卡 roofline 推达标线（带宽利用率 / 算力利用率 / 达成率），供 nextstep 的收工门当硬判据 —— 跑赢基线不算交付"),
     ]),
-    ("⑩ pipeline/（Blackboard/调度/影子，P0-D/P1/P2 新增）", [
+    ("⑩ pipeline/（Blackboard/契约/调度/影子，P0-D/P1/P2/P5/FIX4 新增）", [
         ("Plugins/ops/pipeline/blackboard.py", "Blackboard 单一状态 + brief/status/stage 三种渲染视图（P0-D 骨架，**不接运行时**）"),
         ("Plugins/ops/pipeline/contracts.py", "Stage/Tool/Artifact/Action 契约的唯一形状与枚举单源（P0-D/P2-A）"),
         ("Plugins/ops/pipeline/scheduler.py", "Blackboard → 下一步 stage 决策（P2-B **影子**；fallback 契约 S4→S2、S1→S0）"),
         ("Plugins/ops/pipeline/shadow.py", "Blackboard 只读影子：构建 / 三种视图渲染 / 与旧渲染对账 diff（P1-B/P2-A）"),
         ("Plugins/ops/pipeline/stage_registry.py", "7 个 StageSpec 的唯一注册表：requires/tools/produces/gate/fallback（P2-B 影子）"),
         ("Plugins/ops/pipeline/stop_policy.py", "停止判定的唯一策略：四来源阈值 + 影子对账（P1-A，**影子模式**）"),
+        ("Plugins/ops/pipeline/task_registry.py", "P5-A：12 条 TaskSpec 的 **loader**（纯新增，不接运行时）"),
+        ("Plugins/ops/pipeline/command.py", "命令模板渲染（FIX4 P1-1）：12 个 task 的 command **唯一**渲染口径"),
+        ("Plugins/ops/pipeline/rules.py", "阻塞规则目录（FIX4 P0-2）：decision / executor / compose / render 的**唯一** blocked 来源"),
+        ("Plugins/ops/pipeline/producers.py", "产物生产者注册表（FIX4 P0-1）：ArtifactKind → 生产者，tools.collects ↔ TaskSpec.upstream 闭合"),
+        ("Plugins/ops/pipeline/decision.py", "P5-B：State signature + 决策表 + ``next_task``（**纯函数、唯一路由、不接运行时**）"),
+        ("Plugins/ops/pipeline/executor.py", "P5-E：统一执行器契约 —— TaskSpec → 可审计 ExecutionPlan + downstream 齐全判定（**不执行**）"),
+        ("Plugins/ops/pipeline/compose.py", "P5-F：组合层 signature → decision → execution → prompt（影子流水线，不接运行时）"),
+        ("Plugins/ops/pipeline/render.py", "P5-C：Prompt 三层组装 + 自动任务卡（纯新增，**不接运行时**）"),
+        ("Plugins/ops/engine/v2_shadow.py", "W1 接线：next --json 的 v2 只读影子块（默认开启，OPS_V2=off 关；不 print 不判停）"),
     ]),
 ]
 
