@@ -451,6 +451,11 @@ def cmd_run(a):
                      % (vmap[_t], _prev, _t, _t), WARN), flush=True)
         _v2c_run[vmap[_t]] = _t
     globals()["_V2C"] = _v2c_run
+    if not _DEGRADED:
+        # P3.3 回归修复：_cid_of 已搬到 loop_base.py，它读的是 loop_base._V2C；
+        # 只写门面 globals() 会让候选反查恒 None（记录 candidate 回落变体名、
+        # deliverable cid 回调失效）。两处都写，保持旧行为。
+        _MODS["base"]._V2C = _v2c_run
     # `--rounds` 只能出现一次。CLI 显式传的赢：摘掉卡里的，再把自己的放前面。
     # 都不传时才回落到 3（和原来 argparse 默认一致）。
     # probe 那条路径早就用 _probe_drop_opt 处理过（2026-11-xx），run 这条漏了。
