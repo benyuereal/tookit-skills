@@ -110,9 +110,31 @@ RULES = {
     },
     "gate.language": {
         "threshold": "卡内 force_language（如 hip）要求新候选声明并实现对应语言",
+        # ★ FIX16：静态文案**保持不变**（非死锁卡输出逐字节不变）。
+        #   HIP 全封时的可执行三选一由 `_language_how_to_satisfy()` 按卡状态
+        #   动态覆盖（见该函数）—— 死锁才有，正常卡不该看到「三条出路」。
         "how_to_satisfy": ("把候选实现成 required_language 的产物并在 candidates.yaml 声明 "
                            "`language: <lang>`；变量表里要有可运行实体（HIP 需 kernels/<so> 存在）"),
         "retry_hint": "补完重跑 `loop.py next`；**purpose: ablation/calibration 只许做诊断，不能当交付**",
+    },
+    "gate.language.diagnostic_optin": {
+        "threshold": ("非 HIP 候选只能在**诊断通道**跑：候选须写 `purpose: calibration` + "
+                      "`diagnostic_only: true`，命令须带 `--diagnostic`（两条缺一不可）"),
+        "how_to_satisfy": ("① 在 candidates.yaml 给该候选加 `purpose: calibration` 与 "
+                           "`diagnostic_only: true` ② `loop.py run <tag> --diagnostic`。"
+                           "判定归一成 CALIBRATION_ONLY：只产诊断数，不进 "
+                           "claim/promote/冠军/bench_std 可 claim 列表，不消耗方向 refute"),
+        "retry_hint": ("要交付就换正常 HIP/新机制候选；诊断数字只能标 [diag]，不能当收益主张。"
+                       "写了 diagnostic_only 却没带 --diagnostic 会被拒（防后门）"),
+    },
+    "gate.direction_reopen": {
+        "threshold": ("`exhausted` 方向不自动重开：必须交**新机制证据**指出旧证伪的前提已不成立"
+                      "（`--evidence` ≥1 条，type 限 pmc/isa/profile/source/cost_account）"),
+        "how_to_satisfy": ("`loop.py direction-reopen --direction <d> --reason '<旧前提为何不成立>' "
+                           "--evidence pmc:<实测数> --evidence isa:<实测>`. 成功后 refutes 归零、"
+                           "status=open；旧 DIRECTION_REFUTED 记录保留在账本里（可审计）"),
+        "retry_hint": ("「再试一次/或许会更快」不是证据，会被拒。重开后按 `loop.py queue` 的方向表"
+                       "跑该方向的分段候选；新证伪从 0 重新累计"),
     },
     "gate.direction_sealed": {
         "threshold": "同一方向证伪 2 次即封（封后该方向候选一律不受理）",
@@ -421,6 +443,8 @@ _PATTERNS = (
     ("ablate.debt", ("消融", "methods 不", "归因欠")),
     ("promote.deadlock", ("promote",)),
     ("champ.weak_baseline", ("冠军链", "弱基线", "WEAK_BASELINE", "赢过")),
+    ("gate.language.diagnostic_optin", ("diagnostic_only", "--diagnostic", "诊断通道")),
+    ("gate.direction_reopen", ("direction-reopen", "方向重开", "重开方向")),
     ("gate.language", ("语言门", "force_language", "换语言")),
     ("gate.direction_sealed", ("方向已封", "已封方向", "方向预算")),
     ("perf.target_not_met", ("性能目标", "达成率", "70%", "不许收工")),
@@ -464,7 +488,13 @@ def from_blocked_by(items, task_type=""):
     return out
 
 
-def _detail_entries(detail, task_type=""):
+def _detail_entries(detail, task_type="", card=None):
+    """`detail` 里的兼容字段（ablate/promote/champ blocked_by / perf_gate / language）。
+
+    `card`（可选）：语言门的 `how_to_satisfy` 要按**卡状态**给可执行出路
+    （FIX16 三段/诊断/重开）。不传则退回本模块的静态文案 —— 行为不退化，
+    但不会按卡算出路。
+    """
     det = detail if isinstance(detail, dict) else {}
     out = []
     for key, rid in (("ablate_blocked_by", "ablate.debt"),
@@ -501,8 +531,85 @@ def _detail_entries(detail, task_type=""):
                                  "；".join(str(x) for x in (_pr.get("problems") or [])[:2]))))
     lang = str(det.get("language") or "").strip()
     if lang:
+        # ★ FIX16（attempt-68 死锁）：`how_to_satisfy` 必须是**可执行出路**，
+        #   不是「去声明 language」。出口判据在 engine/deadlock.py（唯一实现），
+        #   这里只把结构化出口渲染成五字段（next/status/run 三处同一份）。
+        _how = _language_how_to_satisfy(card, lang)
+        # ★ FIX16：**不新增 blocked 条目** —— 出口折叠进既有 `gate.language` 一条。
+        #   为什么（FIX15 首屏行数上限实测）：status 首屏硬上限 60 行，多一条
+        #   blocked（4 行渲染）会把一条方向预算 caveat 挤出首屏 —— agent 反而
+        #   少看到一条真实约束。出口信息全在 how_to_satisfy/retry_hint 里，
+        #   折叠后信息不丢、首屏不变长。
         out.append(entry(
-            "gate.language", current="要求实现语言 %s；队列里需声明 language: %s 的可实现候选" % (lang, lang)))
+            "gate.language",
+            current="要求实现语言 %s；队列里需声明 language: %s 的可实现候选"
+                    % (lang, lang),
+            how_to_satisfy=_how.get("how_to_satisfy"),
+            retry_hint=_how.get("retry_hint"),
+            threshold=_how.get("threshold")))
+    return out
+
+
+def _language_how_to_satisfy(card, lang) -> dict:
+    """语言门的结构化出路（FIX16）。deadlock 缺失时退回本模块的静态文案。
+
+    返回 `{how_to_satisfy, retry_hint, threshold, branch, diagnostic}`。
+    `diagnostic` 只在出口分支为「诊断」时给（把 rule_id + CLI 一起暴露）。
+    """
+    spec = dict(RULES.get("gate.language") or {})
+    out = {"how_to_satisfy": spec.get("how_to_satisfy"),
+           "retry_hint": spec.get("retry_hint"),
+           "threshold": spec.get("threshold"), "branch": "",
+           "diagnostic": None}
+    try:
+        import importlib.util as _ilu
+        import sys as _sys
+        _key = "_ops_engine_deadlock"
+        _m = _sys.modules.get(_key)
+        if _m is None:
+            _p = Path(__file__).resolve().parents[1] / "deadlock.py"
+            if not _p.is_file():
+                return out
+            _spec = _ilu.spec_from_file_location(_key, str(_p))
+            _m = _ilu.module_from_spec(_spec)
+            _sys.modules[_key] = _m
+            _spec.loader.exec_module(_m)
+        _exit = _m.language_exit(card, "")
+    except Exception:                                    # noqa: BLE001
+        return out                                 # 判据缺失 → 旧文案（不退化）
+    if not _exit:
+        return out
+    out["branch"] = str(_exit.get("branch") or "")
+    # ★ FIX16：**只在真死锁时换掉静态文案**。
+    #   - `diagnostic`：HIP 方向全封（attempt-68 的卡态）→ 必须给三选一，旧文案
+    #     「去声明 language: hip」在这里是一条死路（HIP 路已经全封了）。
+    #   - `segment`：还有可跑的 HIP 分段 → 点名它比「去声明 language」具体得多。
+    #   - `swap_library`：HIP 侧还有 open 方向、只是本卡没登记 hip 候选 →
+    #     旧文案（实现成 hip 并声明 language）**就是正确答案**，不改。
+    #   这样做同时守住 FIX15 的首屏行数上限：没有死锁的卡输出逐字节不变。
+    if out["branch"] not in ("diagnostic", "segment"):
+        return out
+    out["how_to_satisfy"] = _exit.get("how_to_satisfy") or out["how_to_satisfy"]
+    out["retry_hint"] = _exit.get("retry_hint") or out["retry_hint"]
+    if out["branch"] == "diagnostic":
+        opts = (_exit.get("options") or {}).get("diagnostic") or {}
+        out["diagnostic"] = {
+            "rule_id": _exit.get("rule_id") or "gate.language.diagnostic_optin",
+            "current": ("HIP 方向全 exhausted（%s）—— 非 HIP 候选只能走诊断通道"
+                        % "/".join(str(d.get("id"))
+                                   for d in (_exit.get("hip_directions") or [])[:4])),
+            "how_to_satisfy": ("候选写 `purpose: calibration` + `diagnostic_only: true` "
+                               "→ `%s`。只产诊断数：不进 claim/bench_std/best，"
+                               "不消耗方向 refute" % (opts.get("cli") or "run <tag> --diagnostic")),
+            "retry_hint": ("要交付就换成正常的 HIP/新机制候选；诊断数字只能标 [diag]，"
+                           "不能当收益主张"),
+        }
+        # 未试但方向已封的分段：单独一条阻塞（它要先重开方向）
+        for _seg in (_exit.get("blocked_segments") or [])[:2]:
+            out.setdefault("blocked_segment", []).append({
+                "direction": _seg.get("direction"),
+                "tag": _seg.get("tag"),
+            })
     return out
 
 
@@ -528,15 +635,75 @@ def merge(*groups):
     return out
 
 
-def attach(plan):
-    """给 plan 挂 `blocked`（幂等；返回同一个 dict）。"""
+def language_exit_detail(card) -> dict:
+    """FIX16：给 `plan["detail"]["language_exit"]` 用的结构化出口（幂等、纯读）。
+
+    只在**强制语言生效**时非空（卡没有 force_language / 没有 hip 候选 → 空 dict）：
+    否则每张卡都会挂一段与它无关的「三条出路」，agent 会以为处处是死锁。
+    """
+    try:
+        from pathlib import Path as _P
+        import importlib.util as _ilu
+        import sys as _sys
+        _key = "_ops_engine_deadlock"
+        _m = _sys.modules.get(_key)
+        if _m is None:
+            _p = _P(__file__).resolve().parents[1] / "deadlock.py"
+            if not _p.is_file():
+                return {}
+            _spec = _ilu.spec_from_file_location(_key, str(_p))
+            _m = _ilu.module_from_spec(_spec)
+            _sys.modules[_key] = _m
+            _spec.loader.exec_module(_m)
+        _exit = _m.language_exit(card, "")
+    except Exception:                                    # noqa: BLE001
+        return {}
+    if not _exit:
+        return {}
+    # 不是死锁场景 ⇒ 不挂：否则每张强制语言卡都多一段与它无关的「三条出路」，
+    # agent 会以为处处是死锁，且 FIX15 的首屏/JSON 体积都被无谓放大。
+    if not _exit.get("hip_directions"):
+        return {}
+    if str(_exit.get("branch") or "") not in ("diagnostic", "segment"):
+        return {}
+    return {
+        "branch": _exit.get("branch"),
+        "rule_id": _exit.get("rule_id"),
+        "how_to_satisfy": _exit.get("how_to_satisfy"),
+        "retry_hint": _exit.get("retry_hint"),
+        "hip_exhausted": _exit.get("hip_exhausted"),
+        "hip_directions": [
+            {"id": d.get("id"), "exhausted": d.get("exhausted"),
+             "refutes": d.get("refutes"), "status": d.get("status")}
+            for d in (_exit.get("hip_directions") or [])],
+        "untried_segments": [s.get("tag") for s in (_exit.get("untried_segments") or [])],
+        "blocked_segments": [
+            {"tag": s.get("tag"), "direction": s.get("direction")}
+            for s in (_exit.get("blocked_segments") or [])],
+        "diagnostic_cli": (((_exit.get("options") or {}).get("diagnostic") or {})
+                           .get("cli")),
+        "reopen_cli": (((_exit.get("options") or {}).get("reopen") or {}).get("cli")),
+        "segment_cli": (((_exit.get("options") or {}).get("segment") or {})
+                        .get("tag")),
+    }
+
+
+def attach(plan, card=None):
+    """给 plan 挂 `blocked`（幂等；返回同一个 dict）。
+
+    `card`（可选，FIX16）：语言门出口要按卡状态算（三段/诊断/重开）。
+    `next --json` / `status --json` 都从 `plan["card"]` 拿得到卡，调用方
+    不传也能工作（只是语言门文案退回静态版）。
+    """
     if not isinstance(plan, dict):
         return plan
     task_type = str(plan.get("task_type") or plan.get("action") or "")
     detail = plan.get("detail") or {}
+    if card is None:
+        card = plan.get("card") or detail.get("card")
     items = merge(plan.get("blocked"),
                   from_blocked_by(plan.get("blocked_by"), task_type),
-                  _detail_entries(detail, task_type))
+                  _detail_entries(detail, task_type, card))
     plan["blocked"] = items
     return plan
 

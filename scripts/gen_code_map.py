@@ -209,6 +209,8 @@ GROUPS = [
         ("scripts/gen_level_candidates.py", "按 P1/P2/P3/P4 层级从 surfaces.yaml 生成候选"),
         ("scripts/send_report_email.py", "定时进展邮件发送器：把巡检结论发到配置的收件人；缺授权码时落盘到 claude-session/reports/"),
         ("Plugins/ops/engine/escalation.py", "P 层与实现语言的强制晋升规则（硬标准 E1-E7 + 强制门）"),
+        ("Plugins/ops/engine/deadlock.py",
+         "FIX16 死锁出口：gate.language 拒绝时的三段（分段 HIP/诊断通道/方向重开）+ 诊断准入判据 + 重开证据判据"),
         ("Plugins/ops/skills/op-hip-compile/references/build-recipes.md", "HIP/CUDA 编译配方（含 hbird-gemm 高端 flag）"),
         ("Plugins/ops/engine/opt_matrix.py", "传统优化手段阶梯 P0-P3 的可执行决策矩阵（打满即停 + 海光 P2 跳过）"),
         ("Plugins/ops/engine/attribution.py",

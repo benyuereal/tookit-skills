@@ -44,7 +44,7 @@
 | 看硬件还能榨多少 | `scripts/pmc.py` / `probe_pattern.py` / `isa_probe.py` | PMC / 访存上限 / 汇编 |
 | 查「这个操作以前谁做过」 | `scripts/recall.py` | 跨卡检索 |
 
-## 四、全量清单（按角色分组，共 129 个文件）
+## 四、全量清单（按角色分组，共 130 个文件）
 
 ### ① 驱动一次优化（入口）
 
@@ -197,6 +197,7 @@
 | `scripts/check_reachability.py` | 可达性检查：构造最小状态问 plan_next，替代「真臂碰不碰得到」 |
 | `scripts/scaffold_p0_variant.py` | P0 换库脚手架：给换库候选生成可填的实现文件 + 两处注册说明 |
 | `Plugins/ops/engine/escalation.py` | P 层与实现语言的强制晋升规则（硬标准 E1-E7 + 强制门） |
+| `Plugins/ops/engine/deadlock.py` | FIX16 死锁出口：gate.language 拒绝时的三段（分段 HIP/诊断通道/方向重开）+ 诊断准入判据 + 重开证据判据 |
 | `Plugins/ops/skills/op-hip-compile/references/build-recipes.md` | HIP/CUDA 编译配方（含 hbird-gemm 高端 flag） |
 | `Plugins/ops/engine/opt_matrix.py` | 传统优化手段阶梯 P0-P3 的可执行决策矩阵（打满即停 + 海光 P2 跳过） |
 | `Plugins/ops/engine/constants.py` | 口径常量单源：CU/WAVE、VGPR/LDS 预算、带宽四档（引用 constants.yaml/bw-ladder） |
