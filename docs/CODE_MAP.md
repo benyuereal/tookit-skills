@@ -44,7 +44,7 @@
 | 查「这个操作以前谁做过」 | `scripts/atlas_query.py` / `scripts/recall.py` | 图谱查询 / 跨卡检索 |
 | 算分：深度/覆盖/质量 | `scripts/scorecard.py` / `scripts/depth.py` | 三维可机检 |
 
-## 四、全量清单（按角色分组，共 180 个文件）
+## 四、全量清单（按角色分组，共 181 个文件）
 
 ### ① 驱动一次优化（入口）
 
@@ -253,6 +253,7 @@
 | `Plugins/ops/engine/opt_matrix.py` | 传统优化手段阶梯 P0-P3 的可执行决策矩阵（打满即停 + 海光 P2 跳过） |
 | `Plugins/ops/engine/attribution.py` | 消融与归因的结构化账本：6 个算子族的分段/消融轴 + 「加总对得上 / 显著才算结论 / 缺数据显式记」三条机器判据 |
 | `Plugins/ops/engine/constants.py` | 口径常量单源：CU/WAVE、VGPR/LDS 预算、带宽四档（引用 constants.yaml/bw-ladder） |
+| `Plugins/ops/engine/gpu_window.py` | GPU 测量窗口前置检查（FIX10）：被占则快速拒测，给 rule_id/retry_hint/retry_after_s |
 | `Plugins/ops/engine/perf_evidence.py` | 性能证据门：按 direction 要求 PMC/ISA/trace 产物 + isa_expect 对账（有证据≠证据支持做法） |
 | `Plugins/ops/engine/mcp_tool_owners.py` | MCP 工具归属表：20 条工具 → 门/简报/提示的消费方（防漏登） |
 | `Plugins/ops/engine/perf_targets.py` | 每张卡的**性能目标**：从该卡 roofline 推达标线（带宽利用率 / 算力利用率 / 达成率），供 nextstep 的收工门当硬判据 —— 跑赢基线不算交付 |

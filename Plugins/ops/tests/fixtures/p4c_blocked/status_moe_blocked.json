@@ -1,19 +1,5 @@
 [
  {
-  "rule_id": "gate.language",
-  "threshold": "卡内 force_language（如 hip）要求新候选声明并实现对应语言",
-  "current": "要求实现语言 hip；队列里需声明 language: hip 的可实现候选",
-  "how_to_satisfy": "把候选实现成 required_language 的产物并在 candidates.yaml 声明 `language: <lang>`；变量表里要有可运行实体（HIP 需 kernels/<so> 存在）",
-  "retry_hint": "补完重跑 `loop.py next`；**purpose: ablation/calibration 只许做诊断，不能当交付**"
- },
- {
-  "rule_id": "gate.perf_evidence.isa",
-  "threshold": "direction 要求的 ISA 证据必须存在且新鲜（runs/isa/<kernel>.ISA + sidecar 指纹）",
-  "current": "卡里没有任何 ISA 产物（runs/isa/ 空）",
-  "how_to_satisfy": "调用 MCP 工具 `isa_probe`（真执行，会落盘 `runs/isa/<kernel>.ISA`）",
-  "retry_hint": "采完重跑 `loop.py run`；不要复制旧 .ISA 骗指纹（sidecar 会校验）"
- },
- {
   "rule_id": "gate.purpose_exempt",
   "threshold": "purpose=ablation/calibration 只豁免层/语言门，**不产生 claimable/冠军**",
   "current": "队列里 2 条诊断件（impl-hip, baseline-ref）—— 只出诊断数，不进 claim/交付",

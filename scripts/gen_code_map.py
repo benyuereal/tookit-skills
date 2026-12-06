@@ -218,6 +218,8 @@ GROUPS = [
          "消融与归因的结构化账本：6 个算子族的分段/消融轴 + 「加总对得上 / 显著才算结论 / 缺数据显式记」三条机器判据"),
         ("Plugins/ops/engine/constants.py",
          "口径常量单源：CU/WAVE、VGPR/LDS 预算、带宽四档（引用 constants.yaml/bw-ladder）"),
+        ("Plugins/ops/engine/gpu_window.py",
+         "GPU 测量窗口前置检查（FIX10）：被占则快速拒测，给 rule_id/retry_hint/retry_after_s"),
         ("Plugins/ops/engine/perf_evidence.py",
          "性能证据门：按 direction 要求 PMC/ISA/trace 产物 + isa_expect 对账（有证据≠证据支持做法）"),
         ("Plugins/ops/engine/mcp_tool_owners.py",
