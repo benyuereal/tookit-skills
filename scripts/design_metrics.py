@@ -234,24 +234,54 @@ def _attempt_bases():
     return _expand_roots(_env_list(_ENV_BASES, ATTEMPT_BASES))
 
 
-def _resolve_attempt_dir(ref):
-    """把 attempt 引用（路径 / attempt 名）解析成 attempt 目录；解析不了返回 None。"""
+def _attempt_dir_names(ref):
+    """attempt 引用 → 候选目录名列表（纯数字自动补 `attempt-` 前缀）。
+
+    FIX14（attempt-67 实测）：`--attempt 67` 解析不出目录 → `attempt_dir_present=false`
+    → own_records=0 / bench_std missing / accuracy null → **claimable_all 假 FAIL、
+    records 假 0**。根因是这里只按字面名找，而真臂目录名恒为 `attempt-<N>`。
+    两种写法（`67` / `attempt-67`）必须等价，不能让用户靠猜命令行格式。
+    """
+    name = str(ref).strip()
+    if not name:
+        return []
+    names = [name]
+    m = re.fullmatch(r"(\d+)", name)
+    if m is not None:
+        prefixed = "attempt-%s" % m.group(1)
+        if prefixed not in names:
+            names.append(prefixed)
+    return names
+
+
+def _resolve_attempt_dir(ref, tried=None):
+    """把 attempt 引用（路径 / attempt 名 / 纯数字）解析成 attempt 目录；解析不了返回 None。
+
+    `tried` 非 None 时追加所有尝试过的候选路径（解析失败时给 WARN 用：**不许
+    静默把「找不到」当成「没有 attempt 目录」**，那是把用户输入错误算成被测
+    对象空转）。
+    """
     p = Path(os.path.expanduser(str(ref)))
     if p.is_dir():
         return p
     if p.is_file():
         return None
-    name = str(ref).strip()
-    if not name:
+    names = _attempt_dir_names(ref)
+    if not names:
         return None
-    # attempt-N → 在已知 base 下找同名目录
+    # attempt-N → 在已知 base 下找同名目录（纯数字还试 attempt-N）
     for base in _attempt_bases():
-        cand = Path(base) / name
-        if cand.is_dir():
-            return cand
-        for hit in sorted(glob.glob(str(Path(base) / "*" / name))):
-            if os.path.isdir(hit):
-                return Path(hit)
+        for name in names:
+            cand = Path(base) / name
+            if tried is not None:
+                tried.append(str(cand))
+            if cand.is_dir():
+                return cand
+            for hit in sorted(glob.glob(str(Path(base) / "*" / name))):
+                if tried is not None:
+                    tried.append(hit)
+                if os.path.isdir(hit):
+                    return Path(hit)
     return None
 
 
@@ -980,8 +1010,17 @@ def _compute_archaeology(evs):
 # ---------------------------------------------------------------------------
 
 def compute_metrics(ref, transcript=None, attempt_dir=None):
+    _tried = []
     attempt_dir = (Path(attempt_dir) if attempt_dir
-                   else _resolve_attempt_dir(ref))
+                   else _resolve_attempt_dir(ref, tried=_tried))
+    _resolve = {"ref": str(ref), "found": bool(attempt_dir), "tried": _tried[:20]}
+    if attempt_dir is None and _tried:
+        # 明确 WARN，不静默：下游（own_records/bench_std/accuracy）全都会变成
+        # 「缺数据」，那是**解析失败**的后果，不是被测对象真的空转。
+        _resolve["warn"] = ("WARN attempt 目录解析失败：ref=%r 在 %d 个候选路径里都没找到"
+                            "（尝试过：%s）；自己的账本/bench_std/accuracy 会全部缺失，"
+                            "结论不可当作空 attempt。"
+                            % (ref, len(_tried), "；".join(_tried[:8])))
     files, source = _resolve_transcripts(ref, attempt_dir, explicit=transcript)
     meta = _load_meta(attempt_dir)
     evs = list(_iter_transcript(files))
@@ -1030,6 +1069,7 @@ def compute_metrics(ref, transcript=None, attempt_dir=None):
         "attempt": att_name,
         "attempt_number": _attempt_number(attempt_dir.name if attempt_dir else ref),
         "attempt_dir": str(attempt_dir) if attempt_dir else None,
+        "attempt_dir_resolve": _resolve,
         "transcript": {
             "source": source,
             "files": [os.path.basename(f) for f in files],
@@ -1153,7 +1193,17 @@ def compare_metrics(base, cand):
             "status": status,
         })
     cand_no = cand.get("attempt_number")
-    scope = "attempt-66-vs-baseline"
+    # FIX14 B：标签写死过 "attempt-66-vs-baseline"，attempt-67 的报告也印 66，
+    # 谁基线段也看不出来。改成按实际 attempt 动态生成（有编号用 attempt-N，
+    # 没有编号退回 attempt 名，两者都缺才写 unknown）。
+    def _label(doc):
+        no = doc.get("attempt_number")
+        if isinstance(no, int):
+            return "attempt-%d" % no
+        name = str(doc.get("attempt") or "").strip()
+        return name or "unknown"
+
+    scope = "%s-vs-%s" % (_label(cand), _label(base))
     na = sum(1 for e in entries if e["status"] == "N/A")
     cand_empty = bool(cand.get("empty_attempt"))
     base_empty = bool(base.get("empty_attempt"))
@@ -1218,6 +1268,11 @@ def _fmt_cmp(v):
 def render_md(m):
     tr = m["transcript"]
     L = ["# 设计验收指标：%s" % m["attempt"], ""]
+    _res = m.get("attempt_dir_resolve") or {}
+    if _res.get("warn"):
+        L.append("- **%s**" % _res["warn"])
+    elif _res.get("found") is False and _res.get("tried"):
+        L.append("- attempt 目录：未找到（解析过 %d 个候选路径）" % len(_res["tried"]))
     L.append("- transcript：%s（source=%s）" %
              ("、".join(tr["files"]) or "未找到", tr["source"]))
     L.append("- 工具调用 %d · thinking %d 块 · tool_errors %d · wall %ss · turns %s"
@@ -1395,9 +1450,18 @@ def main(argv=None):
             base = compute_metrics(a.compare[1],
                                    transcript=a.baseline_transcript or None,
                                    attempt_dir=a.baseline_attempt_dir or None)
+            # FIX14 C：解析失败必须**显式 WARN**（stderr，--quiet 也不吞）——
+            # 静默会让人把「路径写错」读成「本轮空转」。
+            for _d in (cand, base):
+                _w = ((_d.get("attempt_dir_resolve") or {}).get("warn") or "").strip()
+                if _w:
+                    sys.stderr.write("design_metrics: %s\n" % _w)
             doc = compare_metrics(base, cand)
             md = render_compare_md(doc)
         else:
+            _w = ((cand.get("attempt_dir_resolve") or {}).get("warn") or "").strip()
+            if _w:
+                sys.stderr.write("design_metrics: %s\n" % _w)
             doc = cand
             md = render_md(doc)
         payload = json.dumps(doc, ensure_ascii=False, indent=1, allow_nan=False) + "\n"
