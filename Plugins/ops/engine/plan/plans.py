@@ -10,7 +10,7 @@ from plan.blocked import (language_exit_detail as _language_exit_detail)
 from plan.actions import _known_best_variant, _pending_segment_tag, _route_eval_hint
 from plan.common import CARD_FILES, FLOOR_STOP, MAX_LISTED, _LOOP_PY, _REPO, _command, _exists, _need, _q, _rel
 from plan.common import LEVEL_ORDER, MAX_LISTED, _ENGINE_DIR, _LOOP_PY, _command, _decisions, _fix_steps, _load, _load_candidates, _loop_cmd, _manual, _need, _q, _rel, _slug
-from plan.common import _DISTILL, _ISA_PROBE, _LOOP_PY, _command, _decisions, _load, _loop_cmd, _need, _q, _rel
+from plan.common import _DISTILL, _ISA_PROBE, _LOOP_PY, _command, _decisions, _load, _loop_cmd, _need, _q, _rel, _playbooks
 from plan.preflight import implementable_variants, premise_hard_problems
 from plan.roofline import _pmc_reading_present, analyze_cmd, analyze_need, direction_plan, roofline_state
 from plan.roofline import analyze_cmd
@@ -22,6 +22,18 @@ from plan.state import deliverable_state, floor_state, knowledge_best
 from plan.tasks import _candidate_of, _methods_trace_hint
 from plan.tasks import _pdump, card_problems, need_current_best, task_definition_dir
 from plan.tasks import claim_state, isa_state, paired_control_problem, paired_state, promotion_state
+
+
+def _distill_cmd(card) -> str:
+    """`distill_knowledge` 的可复制命令（C 类：命令模板在 playbooks/commands.yaml）。
+
+    为什么抽：这句拼装原来在 sediment 的 4 条分支里各抄了一遍
+    （budget / ceiling / champion / closing）。抄 4 遍的代价是真出现过不一致 ——
+    改一处忘了另三处，同一条命令在不同分支下不同形。现在模板只有一份，
+    参数由这里传绝对路径（调用者 cwd 不一定是仓库根）。
+    """
+    return _playbooks().command("distill_card", distill=str(_DISTILL),
+                                card=str(card))
 import json
 import os
 import sys
@@ -897,7 +909,7 @@ def plan_sediment(ctx, phase="budget"):
                 return mk("sediment",
                           "预算告急（剩 %ds）+ 交付物已齐 —— 先沉淀再收工"
                           % int(_left_s),
-                          "python3 -I %s --card %s" % (_q(_DISTILL), _q(card)),
+                          _distill_cmd(card),
                           upstream=[_rel(cid, "runs/loop/*.jsonl")],
                           downstream=[_rel(cid, "knowledge/best_known.json")],
                           tag=_tpA, budget_left_s=int(_left_s))
@@ -910,7 +922,7 @@ def plan_sediment(ctx, phase="budget"):
             return mk("sediment",
                       "预算告急（剩 %ds）且没有冠军 —— 把已有记录沉淀再收工"
                       % int(_left_s),
-                      "python3 -I %s --card %s" % (_q(_DISTILL), _q(card)),
+                      _distill_cmd(card),
                       upstream=[_rel(cid, "runs/loop/*.jsonl")],
                       downstream=[_rel(cid, "knowledge/best_known.json")],
                       budget_left_s=int(_left_s))
@@ -943,7 +955,7 @@ def plan_sediment(ctx, phase="budget"):
             return mk("sediment",
                       _head + " 且交付物齐了，但 knowledge/best_known.json 还没沉淀 —— "
                       "下一轮/下一臂看不到这张卡的历史最好成绩（会从零建基线）",
-                      "python3 -I %s --card %s" % (_q(_DISTILL), _q(card)),
+                      _distill_cmd(card),
                       upstream=[_rel(cid, "runs/loop/*.jsonl")],
                       downstream=[_rel(cid, "knowledge/best_known.json")],
                       tag=tag)
@@ -956,7 +968,7 @@ def plan_sediment(ctx, phase="budget"):
                   "队列空（待做 0 / 拟做 0）且没有冠军，但**还没有知识沉淀** —— "
                   "把已跑出来的成果先落到 knowledge/best_known.json，"
                   "否则下一轮/下一臂看不到这张卡的历史最好成绩",
-                  "python3 -I %s --card %s" % (_q(_DISTILL), _q(card)),
+                  _distill_cmd(card),
                   upstream=[_rel(cid, "runs/loop/*.jsonl")],
                   downstream=[_rel(cid, "knowledge/best_known.json")],
                   n_records=len(recs))

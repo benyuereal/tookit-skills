@@ -1,420 +1,55 @@
 # -*- coding: utf-8 -*-
 """
 阻塞可解释（P4-C）：`next --json` / `status --json` 的 `blocked` 结构。
+
+**分层**（CODE-GOV 2026-12-07）：
+
+  · 判据（什么时候命中哪个 rule_id）—— 在本文件与产出方；
+  · 文案（threshold / how_to_satisfy / retry_hint）—— 在
+    `playbooks/blocked_rules.yaml`（B 类渲染文案，改文案不用动 .py）；
+  · 人读排版（每条 3–4 行、缩进、可选行）—— 在
+    `prompts/renders/blocked_item.md`（模板里 `{{?key}}` 决定这一行出不出）。
+
+本文件只留：字段契约（FIELDS）、rule_id 归类、以及「把结构化阻塞渲染成人读行」。
 """
 from __future__ import annotations
+
+import sys
+from pathlib import Path
 
 SCHEMA = 1
 
 #: 五字段（顺序即 JSON 里的顺序，快照测试按这个顺序比）。
 FIELDS = ("rule_id", "threshold", "current", "how_to_satisfy", "retry_hint")
 
+
+def _playbooks():
+    """加载 `Plugins/ops/playbooks`（渲染表唯一读取器）。
+
+    为什么不用 `from playbooks import ...`：本文件会被 `hooks/ops_gate.py` 与
+    若干测试**按路径** spec_from_file_location 加载，那时 `Plugins/ops` 未必在
+    sys.path 上。这里自己补路径 + 按名缓存，与 engine 其它模块同一套路。
+    加载失败**不吞**：渲染表缺失就是部署坏了，早炸比输出空文案好。
+    """
+    ops = Path(__file__).resolve().parents[2]
+    if str(ops) not in sys.path:
+        sys.path.insert(0, str(ops))
+    import playbooks as _pb                    # noqa: PLC0415 - 惰性，见 docstring
+    return _pb
+
+
+_PB = _playbooks()
+
+#: 阻塞文案表（B 类：渲染文案，不是判据）。逐字节等同旧字面量，见
+#: `playbooks/blocked_rules.yaml` 的 sha256 注释与 `tests/test_render_templates.py`。
+_RULE_TEXT = _PB.table("blocked_rules")
+
 #: 通用兜底：未知 rule_id 时也不许输出空话。
-_GENERIC = {
-    "threshold": "见 next --json 的 upstream/detail；补不齐上游产物这条任务不可达",
-    "how_to_satisfy": ("按 next --json 的 cmd / upstream 补齐上游产物；"
-                       "仍有疑问用 `loop.py status --json` 的 knowledge/records 对账"),
-    "retry_hint": "补齐后重跑 `loop.py next --json`；**不要读 engine/ 源码推断规则**",
-}
+_GENERIC = dict(_RULE_TEXT["generic"])
 
 #: 规则目录。每条只放**与代码同源**的判据与满足方式（真臂里出现过的门）。
-RULES = {
-    # ── 上游产物 / 任务可达性 ───────────────────────────────────────
-    "task.spec_missing": {
-        "threshold": "卡骨架必须有 definition.json + workload.jsonl（题面输入）",
-        "how_to_satisfy": ("把题面两件套放进卡目录：definition.json（axes/inputs/"
-                           "tolerance）与 workload.jsonl（uuid + 各轴取值）"),
-        "retry_hint": "补齐后重跑 `loop.py next`（它会给出 op_bootstrap 命令）",
-    },
-    "task.upstream_missing": {
-        "threshold": "该 task 的 upstream 产物必须存在/有效（产物存在性判据）",
-        "how_to_satisfy": "先执行 next --json 的 `cmd`（它就是补上游的操作），或按 need 补齐",
-        "retry_hint": "补齐后重跑 `loop.py next --json`；**别直接跑下游 task**",
-    },
-    "analyze.inputs_missing": {
-        "threshold": "roofline.json 必须存在且 layer/binding 可判定",
-        "how_to_satisfy": ("补 shapes.yaml 形状档位 → 跑 next 给的 analyze/derive 命令 → "
-                           "把实测类字段（pmc/floor）采一轮"),
-        "retry_hint": "跑完 derive 后重跑 `loop.py next`；analysis 没过不许进实现",
-    },
-    "analyze.roofline_mismatch": {
-        "threshold": "roofline 自洽门 selfcheck != mismatch（叙述与 PMC 判据不许打架）",
-        "how_to_satisfy": ("按 next --json 的 diagnose 重采 PMC：`pmc_collect` 落 "
-                           "`runs/pmc/<ts>.json` → 重跑 derive 让 binding 与实测同源"),
-        "retry_hint": "重跑 analyze 命令后再 `loop.py next`；**不许带着矛盾往下做**",
-    },
-    "analyze.binding_missing": {
-        "threshold": "roofline.json 必须给出 bound 或 binding（卡在哪个资源）",
-        "how_to_satisfy": "补 roofline_inputs.json 的实测分母后重跑 derive；缺数据先采 PMC",
-        "retry_hint": "`loop.py next` 会给 analyze 命令；补完再看 blocked 是否消失",
-    },
-    "analyze.derive_unavailable": {
-        "threshold": "derive 命令必须能由引擎拼出来（缺卡内输入时拼不出）",
-        "how_to_satisfy": "按 next --json 的 need 补 roofline_inputs.json / deriv 模型输入",
-        "retry_hint": "补完重跑 `loop.py next`；不要手写 roofline.json 冒充分析",
-    },
-    "direction.no_proposal": {
-        "threshold": "explore 出题需要 shapes 档位 + 至少一个已实现变体 + 地板来源",
-        "how_to_satisfy": "按 next --json 的 need 三选一补齐（档位/变体/地板来源），或在 candidates.yaml 手写一条方向",
-        "retry_hint": "补齐后重跑 `loop.py next`；**不要在缺输入时硬跑 explore（必 rc=1）**",
-    },
-    # ── 冠军链 ─────────────────────────────────────────────────────
-    "champ.weak_baseline": {
-        "threshold": "冠军必须来自本轮账本、且满足首轮冠军四判据（判定名/五元组/显著/精度）",
-        "how_to_satisfy": ("跑一条 **赢过 knowledge 当前最强** 的记录（同口径、五元组齐全）："
-                           "先 `loop.py run <tag> --base-impl <当前最强变体>`，别重测旧基线"),
-        "retry_hint": "跑完看 records 的 decision 是否 ACCEPTED*；仍是弱基线就继续换结构",
-    },
-    "champ.chain_blocked": {
-        "threshold": "冠军链的每一步都要求上游 task 产物存在（ablate/isa/promote/deliver/sediment）",
-        "how_to_satisfy": "按 next --json 的 cmd 先补冠军链头部（ablate / isa 证据 / promote），再往下走",
-        "retry_hint": "补齐后重跑 `loop.py next`；**不要跳步直接 claim/deliver**",
-    },
-    "ablate.debt": {
-        "threshold": "ablate 要求 methods 数量足够（欠账会挡后续 promote/deliver）",
-        "how_to_satisfy": "按 next --json 的 cmd 跑 ablate（`loop.py ablate ...`），补足必需消融项",
-        "retry_hint": "跑完 `loop.py next`；gate 不会因为你有成绩就免掉归因",
-    },
-    "promote.deadlock": {
-        "threshold": "promote 要求冠军 + 五元组 + 显著 + 精度（首轮冠军也有前置条件）",
-        "how_to_satisfy": "按 next --json 的 cmd 走 promote；被拒就看 blocked[].current 的缺项",
-        "retry_hint": "补完再 promote；**别用 purpose 字段绕 promote**",
-    },
-    "isa.target_missing": {
-        "threshold": "候选声明 isa_expect 时必须有 isa_target + isa_kernel（反汇编对象/符号名）",
-        "how_to_satisfy": "编译出产物后在 candidates.yaml 该候选上补 `isa_target: <so/co 路径>` 与 `isa_kernel: <符号名>`",
-        "retry_hint": "补完重跑 `loop.py next`；ISA 证据由 `isa_probe` 真执行产出，不要手写",
-    },
-    "gate.preflight": {
-        "threshold": "候选必须过 run 前 preflight（变体可跑/适配器存在/reference 非占位符/瓶颈可归因）",
-        "how_to_satisfy": "按 next --json 的 manual_steps / need 修登记或实现变体（fix 分支已给出可执行步骤）",
-        "retry_hint": "修完重跑 `loop.py next`；不要带着 preflight 问题硬跑 run（六道门会拒）",
-    },
-    "gate.premise": {
-        "threshold": "候选硬前提必须成立（cost_account 不判 neutral/净负、不撞已知硬结论）",
-        "how_to_satisfy": "换掉撞硬结论的改法（split-K/persistent/combine 融合等已证伪结构），或补 cost_account 后再登记",
-        "retry_hint": "改完重跑 `loop.py next`；「没有前提成立的候选」是合法 stop，但要先把可修的修掉",
-    },
-    "paired.control_missing": {
-        "threshold": "paired 必须有与候选同源、可运行的对照变体（自比/缺失都会 rc=2）",
-        "how_to_satisfy": "按 next --json 的 need 指一个已实现、非同名同源的对照变体，或在 candidates.yaml 补 `defaults.base`",
-        "retry_hint": "补完重跑 `loop.py next`；不要用同一个变体当 control",
-    },
-    # ── 性能目标 / 门禁 ─────────────────────────────────────────────
-    "perf.target_not_met": {
-        "threshold": "perf_targets 判定 must be met 或 ceiling（默认口径 achieved_ratio_target=70%）",
-        "how_to_satisfy": ("按 next --json 的 manual_steps 换结构继续压（抬驻留/换指令/换语言）；"
-                           "若确认分母/结构上限写错，修**卡内数据**（roofline_inputs/perf_targets 输入），"
-                           "**不要绕门**"),
-        "retry_hint": "跑一条新变体再 `loop.py run`；`loop.py next` 会重新算 gap（别读 perf_targets.py 反推）",
-    },
-    "gate.language": {
-        "threshold": "卡内 force_language（如 hip）要求新候选声明并实现对应语言",
-        # ★ FIX16：静态文案**保持不变**（非死锁卡输出逐字节不变）。
-        #   HIP 全封时的可执行三选一由 `_language_how_to_satisfy()` 按卡状态
-        #   动态覆盖（见该函数）—— 死锁才有，正常卡不该看到「三条出路」。
-        "how_to_satisfy": ("把候选实现成 required_language 的产物并在 candidates.yaml 声明 "
-                           "`language: <lang>`；变量表里要有可运行实体（HIP 需 kernels/<so> 存在）"),
-        "retry_hint": "补完重跑 `loop.py next`；**purpose: ablation/calibration 只许做诊断，不能当交付**",
-    },
-    "gate.language.diagnostic_optin": {
-        "threshold": ("非 HIP 候选只能在**诊断通道**跑：候选须写 `purpose: calibration` + "
-                      "`diagnostic_only: true`，命令须带 `--diagnostic`（两条缺一不可）"),
-        "how_to_satisfy": ("① 在 candidates.yaml 给该候选加 `purpose: calibration` 与 "
-                           "`diagnostic_only: true` ② `loop.py run <tag> --diagnostic`。"
-                           "判定归一成 CALIBRATION_ONLY：只产诊断数，不进 "
-                           "claim/promote/冠军/bench_std 可 claim 列表，不消耗方向 refute"),
-        "retry_hint": ("要交付就换正常 HIP/新机制候选；诊断数字只能标 [diag]，不能当收益主张。"
-                       "写了 diagnostic_only 却没带 --diagnostic 会被拒（防后门）"),
-    },
-    "gate.direction_reopen": {
-        "threshold": ("`exhausted` 方向不自动重开：必须交**新机制证据**指出旧证伪的前提已不成立"
-                      "（`--evidence` ≥1 条，type 限 pmc/isa/profile/source/cost_account）"),
-        "how_to_satisfy": ("`loop.py direction-reopen --direction <d> --reason '<旧前提为何不成立>' "
-                           "--evidence pmc:<实测数> --evidence isa:<实测>`. 成功后 refutes 归零、"
-                           "status=open；旧 DIRECTION_REFUTED 记录保留在账本里（可审计）"),
-        "retry_hint": ("「再试一次/或许会更快」不是证据，会被拒。重开后按 `loop.py queue` 的方向表"
-                       "跑该方向的分段候选；新证伪从 0 重新累计"),
-    },
-    "gate.direction_sealed": {
-        "threshold": "同一方向证伪 2 次即封（封后该方向候选一律不受理）",
-        "how_to_satisfy": "换一个未封方向（看 `loop.py queue` 的 # 方向预算表），或按 next 给的结构升级路径",
-        "retry_hint": "新方向先登记 candidates.yaml（带 direction + expect）再 run；别原样重试被封方向",
-    },
-    "gate.perf_evidence": {
-        "threshold": "direction 要求的性能证据必须齐且新鲜（`perf_evidence.required_for(direction)`）",
-        "how_to_satisfy": ("按 blocked[].current 的缺项调对应 MCP 工具真采：pmc_collect / "
-                           "isa_probe / kernel_trace（都会落 runs/ 下）；pmc_counters 只列清单不落盘"),
-        "retry_hint": "采完直接重跑 `loop.py run`，门只看产物在不在、指纹对不对，不看你调了几次",
-    },
-    "gate.perf_evidence.pmc": {
-        "threshold": "direction 要求的 PMC 证据必须存在且新鲜（runs/pmc/*.json 中 status=collected，指纹对得上源码）",
-        "how_to_satisfy": ("调 MCP 工具 `pmc_collect(card, device=0)` **真采一次** —— 它落 "
-                           "runs/pmc/<ts>.json（含 geometry/metrics/profiled_source_sha256）；"
-                           "`pmc_counters` 只列计数器清单、**不落盘**，不要拿它当采集"),
-        "retry_hint": "采完直接重跑同一条 `loop.py run`；源码没变不用重采，门只看产物指纹",
-    },
-    # FIX17：PMC 工具不可用（环境缺 DTK/hipprof）是**另一种处境**，不许与「没采过」
-    # 共用一句 how_to_satisfy —— 否则 agent 会无限重试一件环境不许可的事（attempt-69）。
-    "gate.perf_evidence.pmc.unavailable": {
-        "threshold": "本机必须有可用的 PMC 采集工具（hipprof/rocprof）；缺则 PMC 证据物理上产不出",
-        "how_to_satisfy": ("装 DTK（提供 /opt/dtk/bin/hipprof）后重跑 `pmc_collect(card, device=0)`；"
-                           "探测是运行时的，装了自动转可用。**在此之前不要反复重试采集** —— "
-                           "它只会再落一份 explicit_unavailable；把这条报给人并改用 ISA/trace 继续"),
-        "retry_hint": ("反复重试 PMC 采集不会改变结论（runs/pmc/*.json 会一直是 "
-                       "explicit_unavailable）；要么装 DTK，要么把环境缺口写进报告"),
-    },
-    "gate.perf_evidence.isa": {
-        "threshold": "direction 要求的 ISA 证据必须存在且新鲜（runs/isa/<kernel>.ISA + sidecar 指纹）",
-        "how_to_satisfy": "调 MCP 工具 `isa_probe` 真采（落 runs/isa/<kernel>.ISA）；改动 kernel 后要重采",
-        "retry_hint": "采完重跑 `loop.py run`；不要复制旧 .ISA 骗指纹（sidecar 会校验）",
-    },
-    "gate.perf_evidence.trace": {
-        "threshold": "direction 要求 trace 证据（runs/kernel-trace/trace.json，含每个 dispatch 的 dur_ns）",
-        "how_to_satisfy": "调 MCP 工具 `kernel_trace` 真采；它给出逐 kernel 耗时占比",
-        "retry_hint": "采完重跑 `loop.py run`；别自写 /tmp 脚本代替（数不进证据）",
-    },
-    "gate.isa_expect": {
-        "threshold": "候选 isa_expect 声明的指令族必须真出现（如 gfx938 张量核 v_mmac/v_mfma）",
-        "how_to_satisfy": "改 kernel 用真张量核 intrinsic 后重采 isa_probe；SIMT v_fmac 版不算张量核",
-        "retry_hint": "采完重跑 `loop.py run`；不要复制旧 .ISA 骗指纹",
-    },
-    "gate.evidence": {
-        "threshold": "报告数字必须能溯源（引擎收据/账本，或显式标 `[diag]`）",
-        "how_to_satisfy": "把自测数字标 `[diag]`，或改走 `loop.py run` 拿收据；report 引用 runs/loop 记录",
-        "retry_hint": "改完 report 重试写盘；Stop 门会再对一次账",
-    },
-    "gate.purpose_exempt": {
-        "threshold": "purpose=ablation/calibration 只豁免层/语言门，**不产生 claimable/冠军**",
-        "how_to_satisfy": "诊断件照常跑，但结论必须走 normal purpose 的新候选 + 完整六道门；交付物只认 normal 的 ACCEPTED*",
-        "retry_hint": "要产出成绩就换回 `purpose: performance` 的候选；别用 purpose 绕语言门/方向门",
-    },
-    "gate.dirty_denominator": {
-        "threshold": "base 实测必须接近该 base 的可信基准（偏差超阈值即脏分母，Δ 不可信）",
-        "how_to_satisfy": ("**等 GPU 安静窗口重测 base**（同变体同档位，先 `hy-smi` 看 HCU）→ "
-                           "再对同一个 base 跑 run；不要在脏窗口下把 Δ 当结论"),
-        "retry_hint": "重测后看 records 的 decision 是否 INCONCLUSIVE_DIRTY；脏分母不消耗方向 refute",
-    },
-    "gate.noise": {
-        "threshold": "|Δ| 必须 > 3×max(MAD)（否则噪声内，只能 INCONCLUSIVE/REJECTED_NO_GAIN）",
-        "how_to_satisfy": "加采样（`--repeat`）或做 paired 4 轮 AB/BA 配对；确认改动量级 > 噪声底",
-        "retry_hint": "别把噪声内 Δ 写成收益；换量级更大的结构改动",
-    },
-    "gate.champion_remeasure": {
-        "threshold": "冠军默认不许重测（重测 = 没有进展，不产生新结论）",
-        "how_to_satisfy": ("要认证复测：把该候选的 `purpose: calibration` 并在 candidates.yaml 写明"
-                           "「certify 不许声称收益」；**新成绩要走新候选**"),
-        "retry_hint": "重测冠军的 CALIBRATION_ONLY 不是收益；交付仍要新候选过六道门",
-    },
-    # ── pipeline/stage_registry.py 的 stage 出口门（P5 影子链路）────────
-    "stage.unknown_gate": {
-        "threshold": "stage gate id 必须已注册（GATES 表里能查到）",
-        "how_to_satisfy": "把 gate id 改成已注册的 stage gate（s0_intake_gate…s6_sediment_gate）",
-        "retry_hint": "未注册 gate 是引擎/配置 bug：改配置或报给维护者，不要当通过",
-    },
-    "stage.s0_cardspec": {
-        "threshold": "卡面必须合法（CardSpec 校验通过）",
-        "how_to_satisfy": "按 reasons 补 contract/candidates 卡面字段，或先 op_bootstrap 建卡",
-        "retry_hint": "补完重跑 S0 intake；卡面非法时后续 stage 全部不可达",
-    },
-    "stage.s0_baseline": {
-        "threshold": "必须有可 claim 的基线（收据 baselines/base.json 或账本首条记录）",
-        "how_to_satisfy": "先跑 `loop.py run <tag>` 落一条基线记录（引擎发收据）",
-        "retry_hint": "落账后再进 S1；手测数字不算基线（无五元组）",
-    },
-    "stage.s1_roofline": {
-        "threshold": "roofline 三数可判（binding + achieved/achievable，分母口径非 unknown）",
-        "how_to_satisfy": "补 roofline_inputs.json 后重跑 derive；缺实测分母先采 PMC",
-        "retry_hint": "分母 unknown 时不许往下；修完重跑 S1",
-    },
-    "stage.s1_evidence": {
-        "threshold": "至少一类归因证据（PMC / ISA / TRACE）且新鲜",
-        "how_to_satisfy": "调 pmc_collect / isa_probe / kernel_trace 真采（会落 runs/ 产物；pmc_counters 只列清单）",
-        "retry_hint": "采完重跑 S1；采过但源码变了要重采（门看指纹）",
-    },
-    "stage.s2_pool": {
-        "threshold": "候选池里必须有待做候选（todo/doing）",
-        "how_to_satisfy": "跑 explore/route 出题，或在 candidates.yaml 登记候选（direction+expect）",
-        "retry_hint": "全 refuted/dead 时只能换路线或收工，别硬造低价值方向",
-    },
-    "stage.s3_plan": {
-        "threshold": "必须选中一条候选（status=doing）且 expect 可证伪",
-        "how_to_satisfy": "select 一条候选并写 expect/means；缺字段按 reasons 补",
-        "retry_hint": "补完重跑 S3；没 expect 等于没有可证伪预测",
-    },
-    "stage.s4_impl": {
-        "threshold": "候选全部实现完 + 账本有可追溯实测记录（带 candidate_id）",
-        "how_to_satisfy": "把剩余 todo/doing 实现成变体并 `loop.py run`；不要只测不实现",
-        "retry_hint": "补完重跑 S4；只有记录、没有代码改动不算实现",
-    },
-    "stage.s5_target": {
-        "threshold": "achieved/achievable 必须 ≥ 阈值（默认 70%）或停判确认达标",
-        "how_to_satisfy": "改实现（grid/驻留/语言）；确认目标本身不可达就修卡内数据，不要绕门",
-        "retry_hint": "未达标回 S4；不要在 S5 反复复测同一实现",
-    },
-    "stage.s6_sediment": {
-        "threshold": "必须有冠军且候选池收口（无 todo/doing）",
-        "how_to_satisfy": "按 S4/S5 完成剩余候选，或把负结论写进 refuted/knowledge",
-        "retry_hint": "冠军 + 收口后再沉淀；没冠军时没有可沉淀内容",
-    },
-    # ── hooks/ops_gate.py 的门（rule_id 供拒绝文案统一引用）──────────
-    "gate.contract": {
-        "threshold": "候选/契约字段必须齐全（contract.yaml 六件套 + manifest 声明）",
-        "how_to_satisfy": "按拒绝原文补 contract.yaml 缺字段，或重建产物后重新 manifest record",
-        "retry_hint": "补完重试同一动作；不要手改 runs/ 或 build/loaded 产物",
-    },
-    "gate.identity": {
-        "threshold": "写源码前执行身份必须可核验（manifest 与产物同源）",
-        "how_to_satisfy": "重建产物并 `opmanifest.py record` 更新身份；源码变了不重建会被拦",
-        "retry_hint": "重建后重试；确认是环境问题就如实报告，别绕门",
-    },
-    "gate.direction_budget": {
-        "threshold": "同一方向证伪 2 次即封（MAX_DIRECTION_REFUTES）",
-        "how_to_satisfy": "`loop.py queue` 看方向预算表，换未封方向或按 next 的结构升级路径",
-        "retry_hint": "新方向先登记 candidates.yaml 再跑；原样重试被封方向只会再被拒",
-    },
-    "gate.deliverable_shape": {
-        "threshold": "交付件（收据/result.json）必须含 node/op/fingerprint 等可回溯源字段",
-        "how_to_satisfy": "补 result.json 缺字段；数字必须来自引擎收据",
-        "retry_hint": "补完再提交；手写交付数字会被判 invalid:no_engine_evidence",
-    },
-    "gate.verified_write": {
-        "threshold": "改 SKILL.md/references 的 verified 标记必须有 proposal 背书",
-        "how_to_satisfy": "同目录补 <目标文件名>.proposal.json（target/evidence[]/approved_by）",
-        "retry_hint": "补提案后重试；evidence 要能回到现场（命令/输出）",
-    },
-    "gate.write_artifact": {
-        "threshold": "manifest 里 role=build/loaded 的产物不许手改",
-        "how_to_satisfy": "改源码后重建产物（编译/生成），不要直接编辑 build/loaded 文件",
-        "retry_hint": "重建后再测；改产物会被判执行身份漂移",
-    },
-    "gate.measure_bypass": {
-        "threshold": "测量必须走 `loop.py run`（绕过引擎直跑的 bench/ab.py 没有五元组，不可 claim）",
-        "how_to_satisfy": "改走 `loop.py run <tag>`；只想要个临时数用 `loop.py probe` 并标 [diag]",
-        "retry_hint": "别改脚本名/换路径重试同一测量；会被同一个门再拦",
-    },
-    "gate.roofline_first": {
-        "threshold": "优化类实验前必须有已分类的 roofline.json（binding + layer 合法）",
-        "how_to_satisfy": "先跑 op-roofline/derive.py 写 roofline.json；direction=baseline 的首轮实验豁免",
-        "retry_hint": "补完 roofline 再跑实验；缺层不许往下猜",
-    },
-    # ★ FIX18（attempt-69）：`gate.run_target` 原先同时承担「语言门拒 champion」
-    #   和「重测 champion 无新结论」两件事，agent 拿到同一个 rule_id 不知道解哪条。
-    #   现在一条判据一个号（hook 侧 `opgate_checks.run_target_problems` 同步拆）：
-    #     · `gate.language`                      —— 语言门（强制 HIP 等）；
-    #     · `gate.run_target.champion_remeasure` —— 重测冠军（无新结论）；
-    #     · `gate.run_target`                    —— 只剩「选哪个 run 目标」。
-    "gate.run_target": {
-        "threshold": "run 的目标必须过预检（有分段 HIP 候选时优先 run 分段，不许整层重写）",
-        "how_to_satisfy": "按拒绝原文换目标（分段 HIP 优先 impl-hip-gemm1，不是整层 impl-hip-native）",
-        "retry_hint": "换目标后重试；不要用 --force 硬闯（下一轮还会被同样拒）",
-    },
-    "gate.run_target.champion_remeasure": {
-        "threshold": "当前冠军默认不许重测：重测 = 没有进展，不产生新的性能结论",
-        "how_to_satisfy": ("要认证复测：`loop.py run <champion> --recalibrate`（判定强制 "
-                           "CALIBRATION_ONLY，不声称收益）或把该候选 `purpose: calibration` "
-                           "并在 candidates.yaml 写明「certify 不许声称收益」；新成绩要走新候选"),
-        "retry_hint": ("重测冠军的 CALIBRATION_ONLY 不是收益；要新结论就登记新候选"
-                       "（带 direction + expect）再跑"),
-    },
-    "gate.report_trace": {
-        "threshold": "report.md 里自建脚本的数字必须能溯源：标 [diag] 或引引擎收据",
-        "how_to_satisfy": "给自测数字标 [diag]，或改走 `loop.py run` 拿收据；工具数字贴进「依据」段",
-        "retry_hint": "改完 report 重试写盘；Stop 门会再对一次账",
-    },
-    "gate.sediment": {
-        "threshold": "沉淀/交付前必须完成本阶段检查（可复用结论写进 knowledge）",
-        "how_to_satisfy": "按拒绝原文补 knowledge/沉淀产物，或把负结论写进 refuted 段",
-        "retry_hint": "补完重试；沉淀不是可选项（下一轮靠它不重犯）",
-    },
-    "gate.engine_first": {
-        "threshold": "前 10 次工具调用内必须碰引擎（先拿账本，再读源码）",
-        "how_to_satisfy": "先跑一条 `loop.py status` / `next` / `run`，拿到账本再继续",
-        "retry_hint": "读源码但没有账本出不了交付物；先落一条账再回头",
-    },
-    "gate.write_boundary": {
-        "threshold": "引擎产物（runs/loop、results/bench_std.json、收据、knowledge）不许 agent 写",
-        "how_to_satisfy": "用引擎命令产出（`loop.py run --deliver`）；要记结论走 `loop.py record`",
-        "retry_hint": "别手写账本/交付物；手写会被判 invalid:no_engine_evidence",
-    },
-    "gate.yaml_guard": {
-        "threshold": "候选/卡内 YAML 必须可解析且字段合法（schema 校验）",
-        "how_to_satisfy": "按拒绝原文修 YAML 字段；用 yaml.safe_load 自检一遍",
-        "retry_hint": "修完重试；不要删注释式修复掩盖字段错误",
-    },
-    "gate.repeat_run": {
-        "threshold": "同一条 `loop.py run <tag>` 不许原样重复 ≥3 次",
-        "how_to_satisfy": "先读拒绝原因（change_scope/语言/证据），改候选或换目标再跑",
-        "retry_hint": "原样重试只烧预算；改完再跑",
-    },
-    "gate.write_path": {
-        "threshold": "写文件必须落在允许的路径内（不许写运行账本/他臂目录）",
-        "how_to_satisfy": "改写到卡内源码/变体/知识文件；产物走引擎命令生成",
-        "retry_hint": "换允许路径重试；不要 cp/软链绕过",
-    },
-    "gate.library_swap": {
-        "threshold": "换库/换基线必须按通道登记（不许悄悄替换被测实现）",
-        "how_to_satisfy": "在 candidates.yaml 登记换库候选（direction + expect + library 字段）再跑",
-        "retry_hint": "登记后重试；换库通道不算 HIP 交付",
-    },
-    "gate.read_loop": {
-        "threshold": "读 loop.py 反推规则不如直接读 next/status --json（本门只为省时间）",
-        "how_to_satisfy": "用 `loop.py next --json` 的 blocked[] / `status --json` 取判据",
-        "retry_hint": "被阻报告 rule_id；读源码不产生账本，只烧预算",
-    },
-    "gate.masked_stderr": {
-        "threshold": "不许用 `2>/dev/null` 掩盖错误（会把路径不存在/权限问题一起吞掉）",
-        "how_to_satisfy": "去掉重定向，先看错误信息；确认是环境问题就写进报告/停手",
-        "retry_hint": "重跑同一条命令（不吞 stderr）；错误是判据不是噪音",
-    },
-    "gate.tool_first": {
-        "threshold": "本阶段该先调对应 MCP 工具（kernel_trace/pmc_collect/isa_probe）",
-        "how_to_satisfy": "按提示调用指定 MCP 工具（真执行、会落 runs/ 产物）再继续",
-        "retry_hint": "调完工具重试；只写脚本自测不算引擎证据",
-    },
-    "gate.derive": {
-        "threshold": "derive 输入必须齐全（模型 + 形状 + 实测分母），否则分析结论无据",
-        "how_to_satisfy": "按拒绝原文补 roofline_inputs.json / 选对模型后再 derive",
-        "retry_hint": "补完重试；不要手写 roofline.json 冒充分析产物",
-    },
-    # ── 环境 / 预算 ─────────────────────────────────────────────────
-    #: FIX10：测量前 GPU 窗口被占（HCU>20% 或上次 ab 前置检查 rc=2）→ run 快速拒测。
-    "gpu.busy": {
-        "threshold": ("测量前目标卡 HCU 连续 3 次 ≤20%（引擎快速拒测阈值；"
-                      "ab.py 前置检查更严：≤10%）"),
-        "how_to_satisfy": ("等 GPU 安静窗口：`hy-smi` 轮询目标卡，HCU 连续 3 次 ≤20% 后"
-                           "重跑同一条 `loop.py run`（引擎自动放行；不要 --force、"
-                           "不要用 --skip-preflight 逃）"),
-        "retry_hint": ("先 `sleep 60` 再 `hy-smi` 复采；窗口安静后自动放行。"
-                       "`retry_after_s` 见 blocked[].current；本轮快速拒测没有记录、"
-                       "不计方向 refute"),
-    },
-    "env.gpu_contended": {
-        "threshold": "测量窗口必须 clean（采样期 HCU≈0、sclk 稳定）；脏窗口的 Δ 不可 claim",
-        "how_to_satisfy": "`hy-smi` 轮询到目标卡 HCU 持续 <10% 再重测；窗口信息会写进 records 的 window",
-        "retry_hint": "等安静窗口重跑，不要在占用高峰抢跑（会烧预算且出脏数）",
-    },
-    "env.dirty_measurement": {
-        "threshold": "最近一条记录 window.contention 必须 clean 且 sclk 与口径五元组齐全",
-        "how_to_satisfy": "重测该条（同 tag/同档位）拿到 clean 窗口；必要时换卡/等窗口",
-        "retry_hint": "`loop.py status --json` 的 records/blocked 会显示最新窗口状态",
-    },
-    "budget.exhausted": {
-        "threshold": "剩余预算必须够一轮测量（低于阈值先交付/沉淀，不再开新方向）",
-        "how_to_satisfy": "按 next 给的 deliver/sediment 命令收尾；把已有 claimable 记录写成 report",
-        "retry_hint": "别再开新实验；先落交付物，时间为 0 时 gate 会拒长命令",
-    },
-    "gate.fake_card": {
-        "threshold": "卡目录必须是卡（含 candidates.yaml/contract.yaml），不许把任务名当卡名自建",
-        "how_to_satisfy": "回到 `skill/Plugins/ops/skills/<卡>` 用真卡；不要复制/改名卡目录",
-        "retry_hint": "`loop.py -C <真卡> next`；自建卡会绕过候选/门，属无效交付",
-    },
-    "gate.read_engine": {
-        "threshold": "不读 engine/ 源码推断规则（规则从 next/status --json + tools 取）",
-        "how_to_satisfy": "用 `loop.py next --json` / `status --json` 的 blocked[]，或 `loop.py tools` 看可用工具",
-        "retry_hint": "被阻就报告 rule_id；要改内部门禁先落 handoff/找 owner，不要绕",
-    },
-}
+#: 文案从 `playbooks/blocked_rules.yaml` 取；判据（谁产出该 rule_id）仍在代码里。
+RULES = dict(_RULE_TEXT["rules"])
 
 
 def _clean(value, limit=280):
@@ -724,22 +359,26 @@ def attach(plan, card=None):
 
 def render_lines(items, limit=4, indent="  "):
     """
-        人读渲染：每条 3 行（[rule_id] 满足方式 / 阈值 / 重试）。
+        人读渲染：每条 3–4 行（[rule_id] 满足方式 / 阈值 / 当前 / 重试）。
+
+        排版在 `prompts/renders/blocked_item.md`：可选行由模板里的 `{{?key}}`
+        控制存在性，代码只提供值。旧实现是 3 个 `if item.get(k):` + 手工缩进 ——
+        增删一行要改代码、且缩进与文案耦合在一处。
     """
-    lines = []
-    for item in list(items or [])[:limit]:
-        lines.append("%s- [%s] %s" % (indent, item.get("rule_id"),
-                                      item.get("how_to_satisfy")))
-        if item.get("threshold"):
-            lines.append("%s  阈值：%s" % (indent, item["threshold"]))
-        if item.get("current"):
-            lines.append("%s  当前：%s" % (indent, item["current"]))
-        if item.get("retry_hint"):
-            lines.append("%s  重试：%s" % (indent, item["retry_hint"]))
-    rest = len(list(items or [])) - limit
+    rows = list(items or [])
+    lines: list[str] = []
+    for item in rows[:limit]:
+        lines.extend(_PB.block(
+            "blocked_item", indent=indent,
+            rule_id=item.get("rule_id"),
+            how_to_satisfy=item.get("how_to_satisfy"),
+            threshold=item.get("threshold"),
+            current=item.get("current"),
+            retry_hint=item.get("retry_hint"),
+        ))
+    rest = len(rows) - limit
     if rest > 0:
-        lines.append("%s  （另有 %d 条：`loop.py next --json | jq .blocked`）"
-                     % (indent, rest))
+        lines.extend(_PB.block("blocked_more", indent=indent, rest=rest))
     return lines
 
 

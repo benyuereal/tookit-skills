@@ -1,0 +1,14 @@
+# 命令模板（C 类 playbook）：可复制粘贴执行的命令只在这里拼。
+#
+# 变量语法：`{{k}}` → shlex 转义后插入；`{{k:raw}}` → 原样插入。
+# 缺键 → `playbooks.PlaybookError`（绝不静默变空串，避免拼出半条命令）。
+#
+# 为什么单独抽：`python3 -I %s --card %s` 这种拼装在 `engine/plan/plans.py`
+# 抄了 4 遍（budget/ceiling/champion/closing 四条 sediment 分支）。抄 4 遍的
+# 后果是真出现过分叉 —— 改一处忘了另三处，同一条命令在不同分支下不一致。
+#
+# `{{distill}}` / `{{card}}` 由调用方传**绝对路径**（调用者 cwd 不一定是仓库根）。
+# sha256: f7dead68b2d4b45d5c1162426910f9111dc567809fdc628762b58e55a67bcf99
+
+schema: 1
+distill_card: python3 -I {{distill}} --card {{card}}

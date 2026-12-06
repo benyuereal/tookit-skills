@@ -1,0 +1,73 @@
+# 预检 problems →「怎么修」的渲染表（B 类：渲染文案，表驱动）。
+#
+# 原来 `engine/plan/common.py::_fix_steps` 是 11 分支的 if/elif 链：每个分支
+# `elif "某个中文字串" in t: steps.append("一句硬编码修复指引")`。判定顺序和
+# 文案都是隐式契约（先命中先返回、结果去重保序），改一句措辞要翻代码。
+#
+# 现在：**匹配面**与**文案**都在本表；代码只做
+#     for rule in rules: if any(k in problem for k in rule.match_any): 命中
+# 语义与旧链逐字节一致：按 `rules` 顺序、首个命中即停、结果去重保序，
+# 全不命中用 `default`。
+#
+# 加一条新修法 = 加一条 rule（不用改 .py）。顺序敏感（先具体后泛化）。
+# 由 `tests/test_render_templates.py` 锁死：22 条语料的输出快照 + sha256。
+# sha256: 827a23cd778ea05068a7ca00e502aaddf6f7f73f76509c0925beaeacc1c9a09b
+
+schema: 1
+default:
+- 按下面 problems 逐条修（改代码或改 candidates.yaml），修完重跑 next
+rules:
+- id: placeholder
+  match_any:
+  - '[占位符]'
+  - build_inputs
+  when: problems 里出现「[占位符]」或 build_inputs（缺 build_inputs 实现）
+  step: 在 `_common.py` 里实现 build_inputs()（按 shapes.yaml 造输入）
+- id: reference
+  match_any:
+  - reference
+  when: problems 里出现 reference（缺 reference 实现）
+  step: 在 `_common.py` 里实现 reference()（真实数学，正确性的唯一锚）
+- id: not_runnable
+  match_any:
+  - 不在可跑清单
+  when: 变体不在卡的可跑清单
+  step: 把该变体登记进 `_common.py` 的 VARIANTS（或 HIP_VARIANTS）
+- id: adapter
+  match_any:
+  - 缺适配器
+  when: 缺 bench/ab.py 适配器（没有测量入口）
+  step: 补该卡的 `bench/ab.py` 适配器（缺它没有测量入口）
+- id: direction
+  match_any:
+  - direction
+  - 方向
+  when: 候选 direction 非法 / 方向段缺失 / 方向不在 surfaced 清单
+  step: 修 `candidates.yaml`：候选的 direction 必须是 directions 段里的 id
+- id: done_when
+  match_any:
+  - done_when
+  when: 已 adopted 候选缺 done_when
+  step: 给已 adopted 的候选补 `done_when`（一条能裁决的命令）
+- id: bottleneck
+  match_any:
+  - bottleneck
+  - 瓶颈
+  when: 分析层缺 bottleneck 记录
+  step: 先补齐分析层的 bottleneck 记录（roofline.json 的 bound/evidence）
+- id: cost_account
+  match_any:
+  - cost_account
+  when: 候选缺 cost_account 五键
+  step: 在 `candidates.yaml` 该候选下补 `cost_account`（五个键，缺一不可）：`saves`（省了什么：字节/kernel 数）、`adds`（新增什么开销）、`fits`（LDS/VGPR/驻留放不放得下）、`verdict`（net_positive / neutral / net_negative / unknown）、`basis`（**依据**，不能只写结论）。判 neutral/net_negative 的候选会被直接判 refuted、不消耗实验轮次
+- id: change_scope
+  match_any:
+  - change_scope
+  when: 候选缺 change_scope（一次只改一处）
+  step: 补 `change_scope`：一句话说清**这一条改动的范围**（一次只改一处）。同一条候选里合并了多个改动时，必须拆成多条候选，否则 ablate 分不出是哪个改动带来的收益
+- id: expected_evidence
+  match_any:
+  - expected_evidence
+  - precise_target_evidence
+  when: 候选缺 expected_evidence / precise_target_evidence
+  step: 补 `expected_evidence` 与 `precise_target_evidence`：**预期看到什么证据**（精确到哪个指标、哪一行输出）。写「预期快 10%」不算证据 —— 证据是 `runs/loop/*.jsonl 里 tag=X 的 cand_ms 低于 base` 这种可核的句子
