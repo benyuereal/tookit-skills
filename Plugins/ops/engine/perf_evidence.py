@@ -508,7 +508,8 @@ def block_message(tag: str, direction: str, problems) -> str:
         "已经采集过、且被测源码没变的话**不用重采** —— 门只看产物在不在、指纹对不对，",
         "不看你调了几次工具。归因消融需要多份对照时尽管多采，门不会因为「已经有一份」拦你。",
         "",
-        "（测试/调试可 `OPS_GATE_PERF_EVIDENCE=off` 关掉本门。）",
+        "（本门没有运行时开关：证据不齐就不该产出结论。测试专用开关仅供 pytest；"
+        "arm 内出现会被记录并忽略。）",
     ]
     return "\n".join(lines)
 

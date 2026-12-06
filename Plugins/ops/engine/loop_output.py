@@ -271,6 +271,38 @@ def _json_child_stdio():
 load_candidates = _CARD.load_candidates
 
 
+# ---- purpose 豁免策略：实现在 engine/purpose_policy.py（P4-B，唯一判据源）----
+#
+# 为什么在这里 re-export：loop 各层（gates/base/actions/promote/ledger）都从
+# `loop_output` 取公共设施，这样「谁判 purpose」只有一个入口；测试也可以直接
+# `loop.PURPOSE_WHITELIST` 取白名单，不用自己再抄一份。
+_PURPOSE_POLICY = _sibling("purpose_policy")
+
+if _PURPOSE_POLICY is not None:
+    NORMAL_PURPOSE = _PURPOSE_POLICY.NORMAL_PURPOSE
+    PURPOSE_WHITELIST = _PURPOSE_POLICY.PURPOSE_WHITELIST
+    EXEMPT_PURPOSES = _PURPOSE_POLICY.EXEMPT_PURPOSES
+    ABLATION_ONLY = _PURPOSE_POLICY.ABLATION_ONLY
+    CALIBRATION_ONLY = _PURPOSE_POLICY.CALIBRATION_ONLY
+    DELIVERY_ARGS = _PURPOSE_POLICY.DELIVERY_ARGS
+    PurposePolicyError = _PURPOSE_POLICY.PurposePolicyError
+    purpose_of = _PURPOSE_POLICY.purpose_of
+    raw_purpose = _PURPOSE_POLICY.raw_purpose
+    is_exempt_purpose = _PURPOSE_POLICY.is_exempt_purpose
+    is_normal_purpose = _PURPOSE_POLICY.is_normal_purpose
+    exempt_reason_of = _PURPOSE_POLICY.exempt_reason_of
+    exempt_decision = _PURPOSE_POLICY.exempt_decision
+    candidate_by_tag = _PURPOSE_POLICY.candidate_by_tag
+    candidate_for_record = _PURPOSE_POLICY.candidate_for_record
+    purpose_problem = _PURPOSE_POLICY.purpose_problem
+    document_problems = _PURPOSE_POLICY.document_problems
+    normalize_purposes = _PURPOSE_POLICY.normalize_document
+    annotate_record_purpose = _PURPOSE_POLICY.annotate_record
+    purpose_claim_block_reason = _PURPOSE_POLICY.claim_block_reason
+    purpose_delivery_block_reason = _PURPOSE_POLICY.delivery_block_reason
+    purpose_run_exempt_notice = _PURPOSE_POLICY.run_exempt_notice
+
+
 
 
 

@@ -36,6 +36,8 @@ def _sibling(name):
 
 _OUTPUT = _sibling("loop_output")
 _LEDGER = _sibling("loop_ledger")
+#: P4-B：purpose 豁免记录不可 claim 的唯一判据（实现在 engine/purpose_policy.py）
+_POLICY = _sibling("purpose_policy")
 
 # ---- 跨模块名字（纯搬运：定义仍在原模块，这里只做名字引用）----
 _CARD = _OUTPUT._CARD
@@ -553,6 +555,13 @@ def claim_gate(rec):
       accuracy_missing    封「快了但算错了」
     """
     reasons = []
+    # ★ P4-B（2026-12-06）：**豁免 purpose 的记录一律不可 claim**。
+    # 豁免只发生在语言/层级两轴；消融对照/校准复测的数字不是「主张」，
+    # 进了 claim 就会污染冠军链与交付（attempt-64 后门：用 purpose=ablation
+    # 的 ACCEPTED 记录做 claim/promote）。判据只在 purpose_policy 里。
+    if _POLICY is not None and str(
+            getattr(_POLICY, "purpose_of")(rec) or "") in _POLICY.EXEMPT_PURPOSES:
+        reasons.append("purpose_exempt")
     cal = _record_caliber(rec)
     missing = [k for k in CALIBER_KEYS
                if _caliber_get(cal, k) in (None, "", "unstated")]

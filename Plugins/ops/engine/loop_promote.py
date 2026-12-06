@@ -38,6 +38,7 @@ _OUTPUT = _sibling("loop_output")
 _LEDGER = _sibling("loop_ledger")
 _GATES = _sibling("loop_gates")
 _BASE = _sibling("loop_base")
+_POLICY = _sibling("purpose_policy")   # P4-B：purpose 豁免的唯一判据源
 _engine = _sibling  # loop.py::_engine 的同实现（按路径加载）
 
 # ---- 跨模块名字（纯搬运：定义仍在原模块，这里只做名字引用）----
@@ -400,9 +401,31 @@ def _append_history(card, info, ts):
 
 
 def cmd_promote(a):
-    """`loop.py promote`：把更快、可 claim 的实现变成新基线（DISPATCH-24）。"""
+    """`loop.py promote`：把更快、可 claim 的实现变成新基线（DISPATCH-24）。
+
+    ★ P4-B（2026-12-06）：`purpose=ablation/calibration` 豁免件**硬拒晋升**。
+    晋升 = 写 best/冠军链，而豁免用途只允许语言/层级门放行、不参与主张面。
+    这里先按候选查一次（记录可能在旧账本里没有 purpose 字段，不能只靠记录）。
+    """
     card = a.card
     tag = a.tag
+    if _POLICY is not None:
+        try:
+            _cand = _POLICY.candidate_by_tag(load_candidates(card), tag)
+        except Exception:                                # noqa: BLE001
+            _cand = None
+        if _cand is not None and _POLICY.is_exempt_purpose(_cand):
+            _why = _POLICY.claim_block_reason(_cand)
+            _out = {"ok": False, "action": "promote",
+                    "from": {"variant": None, "ms": None},
+                    "to": {"variant": tag, "ms": None},
+                    "delta_pct": None, "wrote": [], "reason": _why,
+                    "purpose": _POLICY.purpose_of(_cand)}
+            if getattr(a, "json_out", False):
+                _json_line(json.dumps(_out, ensure_ascii=False))
+            else:
+                print("✗ 不晋升：%s" % _why, flush=True)
+            return 1
     ok, why, info = can_promote(card, tag)
     out = {"ok": bool(ok), "action": "promote",
            "from": {"variant": info.get("from"), "ms": info.get("from_ms")},

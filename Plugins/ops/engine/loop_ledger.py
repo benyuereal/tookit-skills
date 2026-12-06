@@ -44,6 +44,10 @@ _c = _OUTPUT._c
 _json_child_stdio = _OUTPUT._json_child_stdio
 db_dir = _OUTPUT.db_dir
 load_candidates = _OUTPUT.load_candidates
+#: P4-B：账本记录的 purpose 标注（实现在 engine/purpose_policy.py，唯一判据源）。
+#: 记录是所有下游（claim/promote/next/finalize）的共同输入，因此**必须**在
+#: 唯一写入口（append_record）落字段；不能指望每个消费方各自去查卡。
+annotate_record_purpose = getattr(_OUTPUT, "annotate_record_purpose", None)
 
 
 
@@ -474,7 +478,21 @@ def append_record(card, rec):
     """写流水。噪声记录进 `runs/loop/noise/`，不进权威流（`runs/loop/*.jsonl`）。
 
     隔离而不是丢弃：证据要留，但它不能参与 D4 轮次 / calibrate / recall 的统计。
+
+    ★ P4-B（2026-12-06）：落盘前**强制标注 purpose / exempt_reason**。
+    `purpose=ablation/calibration` 的记录只允许跳过语言/层级门执行，其判定在
+    这里被归一成不可主张的判定名（`ABLATION_ONLY` / `CALIBRATION_ONLY`），
+    不参与冠军链、晋升、方向证伪、层统计与可 claim 交付物。
+    判定归一的理由：改「消费者」要改 plan/claim/promote/atlas 十几处且彼此易
+    漂移；记录是所有消费者的共同输入，在**唯一写入口**归一一处生效。
     """
+    if annotate_record_purpose is not None:
+        try:
+            annotate_record_purpose(rec, load_candidates(card))
+        except Exception as _pe:                 # noqa: BLE001
+            # 标注失败不许让实验白跑：降级为不带 purpose 的旧记录，但留告警。
+            print("[purpose] 记录标注失败（不影响本轮落盘）：%s: %s"
+                  % (type(_pe).__name__, _pe), file=sys.stderr)
     d = db_dir(card)
     if is_noise_record(rec):
         d = d / NOISE_DIR

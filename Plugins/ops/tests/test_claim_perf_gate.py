@@ -103,11 +103,11 @@ class TestClaimPerfGate(unittest.TestCase):
     def setUpClass(cls):
         cls.loop = _load_loop()
 
-    def _claim(self, card, **kw):
+    def _claim(self, card, tag="impl-hip", **kw):
         kw.setdefault("json", True)
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            rc = self.loop.cmd_claim(SimpleNamespace(card=card, tag="impl-hip", **kw))
+            rc = self.loop.cmd_claim(SimpleNamespace(card=card, tag=tag, **kw))
         out = json.loads(buf.getvalue().strip().splitlines()[-1])
         return rc, out
 
@@ -125,11 +125,16 @@ class TestClaimPerfGate(unittest.TestCase):
             (card / "roofline.json").write_text(json.dumps(SHORT_ROOF),
                                                 encoding="utf-8")
             (card / "runs" / "loop").mkdir(parents=True, exist_ok=True)
+            # ★ P4-B（2026-12-06）：真卡里的 `impl-hip` 是 purpose=calibration
+            # 的豁免件 —— claim 现在会被 purpose 硬拒（豁免件不参与主张面）。
+            # 本用例测的是**性能门**，不是 purpose，所以换一条 performance 候选
+            # 的 tag（`impl-fastmath`），让五项照旧全过、FAIL 只能来自性能门。
             (card / "runs" / "loop" / "20261205.jsonl").write_text(
-                json.dumps(_record(), ensure_ascii=False) + "\n", encoding="utf-8")
+                json.dumps(_record(tag="impl-fastmath"), ensure_ascii=False) + "\n",
+                encoding="utf-8")
             ev = self.loop._engine("perf_targets").evaluate(card)
             self.assertEqual(ev["verdict"], "short", ev)     # 前置：真是 short
-            rc, out = self._claim(card)
+            rc, out = self._claim(card, tag="impl-fastmath")
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

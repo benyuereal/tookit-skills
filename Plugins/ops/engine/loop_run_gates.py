@@ -28,6 +28,7 @@ _IMPL = _sibling("loop_impl")
 _PROMOTE = _sibling("loop_promote")
 _VIEWS = _sibling("loop_views")
 _ACTIONS = _sibling("loop_actions")
+_POLICY = _sibling("purpose_policy")   # P4-B：purpose 豁免的唯一判据源
 _engine = _sibling  # loop.py::_engine 的同实现（按路径加载）
 
 # ---- 跨模块名字（纯搬运：定义仍在原模块，这里只做名字引用）----
@@ -101,6 +102,43 @@ def precheck(a, ctx):
     if _bf:
         print("[calibration] 已为老条目补 class（归因门需要）：%s" % "、".join(_bf),
               flush=True)
+    # ---- P4-B（2026-12-06）：purpose 豁免的**显式登记 + 交付硬拒** ----
+    #
+    # 背景（attempt-64）：agent 发现「消融件不受层/语言门约束」，随后把想做的
+    # 实现挂到 purpose=ablation/calibration 上绕门，还让这些记录进 claim/promote
+    # /冠军链。豁免只允许发生在**语言/层级**两轴；证据与主张面一个口子都没有。
+    #
+    # 这里做两件事（判据全部来自 engine/purpose_policy.py，不在这里重写）：
+    #   ① 把 purpose/exempt_reason **强制打给 agent**（它必须知道这次记录不可主张）；
+    #   ② 带交付类参数（--bench-std/--deliver/--report/--e2e/--promote-to-card）
+    #      一律拒跑 —— 豁免件不进 bench_std 可 claim 列表、不写 best。
+    _exempt_tags = []
+    if _POLICY is not None:
+        for _t in list(a.tags or ()):
+            _cc = _POLICY.candidate_by_tag(cands, _t)
+            if _cc is None:
+                continue
+            if _POLICY.is_exempt_purpose(_cc):
+                _exempt_tags.append(str(_t))
+                print(_POLICY.run_exempt_notice(str(_t), _cc), flush=True)
+        if _exempt_tags:
+            _deliv = [k for k in _POLICY.DELIVERY_ARGS
+                      if getattr(a, k, None) not in (None, False, "", [])]
+            _denied = _POLICY.delivery_denied(_exempt_tags, declared, _deliv)
+            if _denied:
+                _why = _POLICY.delivery_block_reason(_exempt_tags, declared)
+                if not _why:
+                    _why = ("purpose=calibration 的认证复测不允许这些交付参数："
+                            "它们会写 best/主张（report/e2e/promote-to-card）；"
+                            "认证数字只能走 bench_std 且会被对账成不可 claim")
+                print(_c("拒绝跑：" + _why + "（本次带了 %s）"
+                         % "、".join("--" + k.replace("_", "-") for k in _denied),
+                         WARN))
+                return 2
+            if _deliv:
+                _note = _POLICY.delivery_notice(_exempt_tags, declared)
+                if _note:
+                    print(_note, flush=True)
     forced = set()
     for tag in a.tags:
         if tag in refuted:
@@ -226,6 +264,7 @@ def precheck(a, ctx):
         'declared': declared,
         'forced': forced,
         'bound': bound,
+        'exempt_tags': _exempt_tags,
     })
     return None
 

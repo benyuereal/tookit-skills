@@ -21,6 +21,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))       # engine/
 from _loader import REPO_ROOT, sibling  # noqa: E402
 
+
+def _purpose_policy():
+    """P4-B：purpose 豁免的判据源（engine/purpose_policy.py）。缺失返回 None。"""
+    try:
+        return sibling("purpose_policy")
+    except Exception:                                    # noqa: BLE001
+        return None
+
 #: C 类静默吞错的 fail-closed 开关（P2-C，2026-12-06）。默认关 = 旧行为；
 #: `OPS_FAILCLOSED=1/true/yes/on` 时把「静默吞错」变成 stderr 显式告警（必要时拒/记问题）。
 FAILCLOSED_ENV = "OPS_FAILCLOSED"
@@ -1220,7 +1228,7 @@ def finalize_bench_std(out_path, records=None):
     if not p.is_absolute():
         p = Path.cwd() / p
     res = {"path": str(p), "kept": [], "dropped": [], "unmatched": [],
-           "removed": False, "audit_path": None}
+           "removed": False, "audit_path": None, "purpose_blocked": False}
     if not p.is_file():
         res["missing"] = True
         return res
@@ -1242,14 +1250,32 @@ def finalize_bench_std(out_path, records=None):
             continue
         decision = rec.get("decision")
         ok, why = is_claimable_decision(decision)
+        # ★ P4-B（2026-12-06）：purpose 豁免记录**不进 bench_std 可 claim 列表**。
+        # 判据只认记录上落盘的 purpose（loop_ledger.append_record 强制标注）；
+        # 就算判定碰巧是可 claim 的名字（CALIBRATION_ONLY），豁免用途的数字
+        # 也不是收益主张 —— 在交付对账这一层再收一次口。
+        _pp = _purpose_policy()
+        _purpose_drop = False
+        if _pp is not None:
+            _pblock = _pp.claim_block_reason(rec)
+            if _pblock:
+                # 记录本身已经是豁免用途：不管判定名是否「可 claim」，
+                # 都按 purpose 对账成不可 claim（ablation 的判定已被归一，
+                # 这里主要是 calibration 的 CALIBRATION_ONLY）。
+                _purpose_drop = True
+                if ok:
+                    ok, why = False, _pblock
         verdicts[uuid] = {"decision": decision, "claimable": bool(ok),
                           "why": why}
         if ok:
             kept.append(row)
         else:
-            dropped.append({"uuid": uuid,
-                            "median_ms": (row or {}).get("median_ms"),
-                            "decision": decision, "why": why})
+            _drop = {"uuid": uuid,
+                     "median_ms": (row or {}).get("median_ms"),
+                     "decision": decision, "why": why}
+            if _purpose_drop:
+                _drop["purpose_exempt"] = True
+            dropped.append(_drop)
     res["kept"] = [str((r or {}).get("uuid") or "") for r in kept]
     res["dropped"] = dropped
     res["unmatched"] = unmatched
@@ -1274,7 +1300,27 @@ def finalize_bench_std(out_path, records=None):
         det["verdicts"] = verdicts
     text = json.dumps(doc, ensure_ascii=False, indent=2)
     if not kept:
-        # 没有可 claim 的形状：交付物改名（保留审计，harness 不再读数）
+        # 没有可 claim 的形状。
+        #
+        # ★ P4-B（2026-12-06）：若**全部**是非 claim 的原因为 purpose 豁免
+        #   （ablation/calibration），保留文件（shapes 清空 + claimable=false）：
+        #   校准认证链需要交付物里的五元组块做审计，但数字一个都不在可 claim
+        #   列表里；改名会丢掉认证链需要的那份「按什么口径量的」记录。
+        #   其它情况（算错/没收益/脏分母）仍按 P1-C 改名，harness 不再读数。
+        _only_purpose = bool(dropped) and all(
+            d.get("purpose_exempt") for d in dropped)
+        if _only_purpose:
+            doc["shapes"] = []
+            doc["claimable"] = False
+            det = doc.setdefault("detail", {})
+            det["delivery_blocked_by_purpose"] = True
+            det["claim_policy"] = ("purpose=ablation/calibration 的豁免测量不进"
+                                   "可 claim 交付列表（shapes 已清空，数字仅作审计）")
+            p.write_text(json.dumps(doc, ensure_ascii=False, indent=2),
+                         encoding="utf-8")
+            res["purpose_blocked"] = True
+            return res
+        # 其他非 claim 形状：交付物改名（保留审计，harness 不再读数）
         audit = p.with_name("bench_std.rejected.json")
         audit.write_text(text, encoding="utf-8")
         try:

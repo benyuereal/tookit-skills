@@ -37,6 +37,7 @@ def _sibling(name):
 _OUTPUT = _sibling("loop_output")
 _LEDGER = _sibling("loop_ledger")
 _GATES = _sibling("loop_gates")
+_POLICY = _sibling("purpose_policy")   # P4-B：purpose 豁免的唯一判据源
 _engine = _sibling  # loop.py::_engine 的同实现（按路径加载）
 
 # ---- 跨模块名字（纯搬运：定义仍在原模块，这里只做名字引用）----
@@ -66,6 +67,29 @@ def promote_base(card, best_tag, best_ms, rec, to_card=False, allow_worse=False)
     """
     if not best_tag:
         return
+    # ---- P4-B：豁免 purpose 一律不晋升 ----
+    #
+    # `purpose=ablation/calibration` 的记录只允许跳过语言/层级门执行，
+    # **不参与 claim/promote、不写 best/冠军**。这里不只靠 claim_gate 的
+    # `purpose_exempt`（那是第二道），在晋升入口先硬拒一次：
+    # 真臂 attempt-64 就是把 ACCEPTED 挂到 ablation 候选上让引擎自己晋升的。
+    # 判据以账本记录上落盘的 purpose 为准（loop_ledger.append_record 强制写），
+    # 记录缺字段时回落查候选（best_tag 可能是变体名）。
+    _purpose = ""
+    if _POLICY is not None:
+        _purpose = _POLICY.purpose_of(rec) if isinstance(rec, dict) else ""
+        if _purpose in _POLICY.EXEMPT_PURPOSES:
+            print(_c("不晋升 %s：%s" % (best_tag,
+                                      _POLICY.claim_block_reason(rec)), WARN))
+            return
+        try:
+            _cand = _POLICY.candidate_by_tag(load_candidates(card), best_tag)
+        except Exception:                                # noqa: BLE001
+            _cand = None
+        if _cand is not None and _POLICY.is_exempt_purpose(_cand):
+            print(_c("不晋升 %s：%s" % (best_tag,
+                                      _POLICY.claim_block_reason(_cand)), WARN))
+            return
     if os.environ.get("OPS_NO_PROMOTE") == "1":
         print(_c("不晋升 %s：本轮没有 agent 改动（OPS_NO_PROMOTE=1）" % best_tag, WARN))
         return
@@ -345,6 +369,9 @@ def _synth_calibration_candidate(card, cands, tag) -> dict:
         "class": cls,
         "action_class": action,
         "purpose": "calibration",
+        # P4-B：豁免原因**强制记录**（判据见 engine/purpose_policy.py）。
+        "exempt_reason": ("engine:known-variant-certify —— 复测已注册变体/冠军，"
+                          "只做校准认证，不声称收益、不参与 claim/promote/冠军"),
         "source": "engine:known-variant-certify",
         "counts_as_optimization": False,
         "expect": "certify：复测已持久化的冠军变体（不声称新收益）",
@@ -475,6 +502,14 @@ def _bump_direction_refutes(card, cands, declared, recs_by_tag, tags) -> list:
     for tag in _walk:
         recs = [r for r in (recs_by_tag or {}).get(str(tag), []) if r]
         if not recs:
+            continue
+        # ★ P4-B（2026-12-06）：**豁免 purpose 不消耗方向证伪**。
+        # 消融件 / 校准复测不探索新方向 —— 把它们测出来的 REJECTED_NO_GAIN
+        # 记到方向预算上，等于让对照实验替真候选吃 refute（attempt-64 的后门
+        # 之一：用 ablation 把想封的方向「试」掉）。判据只认记录上落盘的
+        # purpose（loop_ledger.append_record 强制写），不在这里猜比例。
+        if _POLICY is not None and any(
+                _POLICY.is_exempt_purpose(r) for r in recs):
             continue
         decs = [str(r.get("decision") or "") for r in recs]
         if not decs or any(d not in _REFUTING_DECISIONS for d in decs):

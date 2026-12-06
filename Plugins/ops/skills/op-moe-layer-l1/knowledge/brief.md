@@ -118,6 +118,12 @@ persistent kernel、split-K、combine 融进 gemm2、A 侧 gather 压缩 ⇒ **�
 **该往哪走**：`roofline.json` 的 `not_accounted` 里 `issue_stall` / `lds_conflict` 还没进模型，
 别把它们当 0；`ceiling.upgrade_path` 是**方向估计、明确未实测**，不能当结论。
 
+**purpose 纪律**（2026-12-06）：`purpose: performance`（缺省）才参与 claim/promote/冠军；
+`ablation`/`calibration` 只豁免语言/层级门（消融对照 / 认证复测），记录会强制落
+`purpose`+`exempt_reason`，且 **不参与 claim/promote/冠军/交付**，`claim`/`promote`/`report`
+会对它硬拒。不要把想做的实现挂到豁免 purpose 上绕门——省下的门禁时间会用
+「记录不可 claim」还回来。
+
 **口径**：`defaults.bench_args` 用 `event_batched`（`candidates.yaml:14-15`，与 opbench/harness 同协议）；
 `best_known.json` 的 0.1824 是旧口径 `event_isolated`，**两者不可混比**（`strategy_memory.json:95`）。
 跨轮比较必须带 `sclk_mhz`（`SKILL.md:26` 实测见过 600/1200 MHz）。

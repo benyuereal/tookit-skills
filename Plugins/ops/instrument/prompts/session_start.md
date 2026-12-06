@@ -31,6 +31,7 @@
        python3 -I {{loop_py}} -C <卡> run <tag> --bench-std results/bench_std.json
 
 3. `report.md` 里每个耗时数字都要指到上面两个来源之一。
+4. **禁止用 `purpose` 绕门**：purpose 不是门禁开关：`performance`（缺省）才参与 claim/promote/冠军；`ablation`/`calibration` 只豁免语言/层级门，记录会带 purpose+exempt_reason 落账，**不参与 claim/promote/冠军/交付**，claim/promote/report 会对它硬拒。想主张收益就把它登记成 purpose: performance 的候选。
 
 ## 不知道用哪张卡时
 

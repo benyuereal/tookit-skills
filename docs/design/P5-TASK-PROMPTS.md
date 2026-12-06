@@ -158,6 +158,6 @@
 
 1. `test_task_registry.py`：12 task 的 instrument 字段非空、command 非空、upstream/downstream 合法；
 2. `test_prompts.py`：global/states/tasks 文件存在；渲染总行数 ≤100；任务卡字段齐全；
-3. `test_prompt_rules.py`：禁止词检测（`2>/dev/null`、`绕过`、`OPS_GATE_PERF_EVIDENCE=off` 不得出现在指引里）；
+3. `test_prompt_rules.py`：禁止词检测（`2>/dev/null`、`绕过`、证据门测试开关（仅 pytest 生效；arm 内出现记 WARN） 不得出现在指引里）；
 4. 命令静态校验：`python3 -I` 前缀、`-C` 出现、脚本路径存在；
 5. prompt 快照：mock Blackboard 下渲染结果逐字节快照（5 状态 × 12 task 抽样）。
