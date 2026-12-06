@@ -20,10 +20,13 @@
    `Plugins/ops/skills/*/SKILL.md` 的路径/链接全部可解析（`test_doc_links` 5/5 绿）。
 4. **测试与门禁**：`test_doc_links` / `test_card_index` / `test_card_index_gen` /
    `test_surfaces` / `test_entry_contract` / `test_isa_surfaces` 全绿（26 passed）；
-   `run_evals` PASS；`doc_cmd_check --baseline` 新增 0；`sanitize`、`check_skill_names`、
-   `op-atlas sync_index --check` OK；`skill_lint --baseline` **相对 base 新增 0 条**。
-   `op-atlas validate`（1E/12W）与 `gen_gaps --check`（不同步）为 **base 存量红**，
-   与本次改动无关（base 克隆实测同样输出，见 §6）。
+   `run_evals` PASS；`doc_cmd_check --baseline` 新增 0；`check_skill_names`、`op-atlas sync_index --check` OK；
+   `skill_lint --baseline` **相对 base 克隆新增 0 条**；`sanitize.py --selftest` OK。
+   全量 `pytest -q`（`-x` 到首败即停）：**338 passed + 1 failed**——失败项是 `test_baseline_ref` 断言
+   `op-atlas validate` 0 错误，而 base `41ca65b` 上 validate 本身就是 **1E/12W**（base 克隆同失败，
+   单文件复测两边同为 `1 failed in 6.2s`）；
+   `gen_gaps --check`（不同步）与 `sanitize.py .` 的 rc=1 同样是 **base 存量**（base 克隆复测同，见 §5/§6），
+   与本次改动无关。
 5. **agent 可发现性**：卡级 `INDEX.md`（17 个，从卡数据生成的「只读这一页」）**全部保留**；
    删的是**方法学 skill** 的 9 个 `INDEX.md`——它们由 `gen_card_index.py` 的 fallback 分支生成，
    内容是「口径 event_isolated / 地板未标定」这类**对方法学 skill 不成立的卡判据**，
@@ -178,7 +181,9 @@ dcu-env 73 / dcu-troubleshooting 37 / dcu-core 22 / dcu-engineering 17）。
 | evals | `python3 -I scripts/run_evals.py --root .` | EVALS: PASS |
 | 结构 lint | `python3 skill_lint.py --root . --baseline lint-baseline.json` | 相对 base 克隆：**新增 0**（`git diff` 级比对：SK003 −4，SK008 换文件 0 增） |
 | 文档命令死链 | `python3 -I scripts/doc_cmd_check.py --baseline docs/deadlink-baseline.json` | 新增 0（基线内 12） |
-| 脱敏 | `python3 sanitize.py --selftest && python3 sanitize.py .` | OK（exit 0） |
+| 脱敏 selftest | `python3 sanitize.py --selftest` | OK |
+| 脱敏全仓扫描 | `python3 sanitize.py .` | base 与分支**均 rc=1**，命中**同为 28 处**；唯一差异是一份原样归档文件的路径（内容未改、扫描口径未变） |
+| 全量单测 | `python3 -m pytest -q`（`-x`） | **338 passed + 1 failed**；失败项 `test_baseline_ref::test_cases_matrix` 根因是 base 存量 `op-atlas validate` 1E/12W（`clean4-base` 单文件复测同样 `1 failed`）⇒ **0 新增失败**；其后 `--deselect` 该条续跑（容器 CPU 被其它轨道占用、未在时间窗内跑完，期间无新增失败） |
 | 三方一致 | `check_skill_names.py` / `op-atlas/sync_index.py --check` | OK / 59 卡一致 |
 | 预存红（base 同） | `op-atlas validate` / `gen_gaps --check` | 1 错误 12 警告 / gaps 不同步 —— **在 `41ca65b` base 克隆上复测同样输出**，非本分支引入 |
 
