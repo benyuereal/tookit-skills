@@ -3889,6 +3889,96 @@ def _next_v2_block(card):
         if (os.environ.get("OPS_V2") or "").strip().lower() == "off":
             return None, ""
         return {"ok": False, "error": "%s: %s" % (type(_exc).__name__, _exc)}, ""
+#: 名字/取值与 ``stage_prompt._V2_ENV`` / ``_V2_MODE`` 同源（那边是唯一权威）；
+#: 这里只做「开没开」的判断，真正的渲染/截断/降级仍在 ``stage_prompt``。
+_V2_PROMPT_ENV = "OPS_V2"
+_V2_PROMPT_MODE = "prompt"
+
+
+def _v2_prompt_enabled() -> bool:
+    """只有显式 ``OPS_V2=prompt`` 才让 `next` 追加 v2 prompt 段（与 `status` 同一个开关）。
+
+    attempt-67 实测：v2 prompt 只接在 `status`，而 agent 全程 0 次 status / 7 次
+    next → v2 段从未进入上下文。默认取任何非 ``prompt`` 值都**不追加**（输出逐字节
+    不变）；env 读不到也视为未开启。
+    """
+    try:
+        return (os.environ.get(_V2_PROMPT_ENV) or "").strip().lower() == _V2_PROMPT_MODE
+    except Exception:                                    # noqa: BLE001
+        return False
+
+
+def _next_stage_tool(plan, card):
+    """`next` 的 stage 工具映射 —— 与 `cmd_status` 的 ``_stg_map`` 取同一套值。
+
+    两处必须一致：同一个 action 在 status 和 next 里出现时，「工具/参数」行
+    不许出现两个版本（agent 会两个都读，看到不一致就自己猜）。
+    """
+    try:
+        _act = str((plan or {}).get("action") or "")
+        _st = ("no_candidate" if _act in ("explore", "card") else
+               "has_champion" if _act in ("ablate", "claim", "promote", "stop") else
+               "has_candidate")
+        _tid, _ta = {
+            "no_candidate":  ("toolbox_list", {}),
+            "has_candidate": ("kernel_trace", None),
+            "has_champion":  ("pmc_counters", None),
+        }.get(_st, ("", {}))
+        if _tid and _ta is None:
+            try:
+                _ta = {"card": str(Path(str(card)).resolve())}
+                if _tid == "kernel_trace":
+                    _ta.update({"kernel_filter": "", "iters": 1})
+            except OSError:
+                _ta = {}
+        return _tid, _ta
+    except Exception:                                    # noqa: BLE001
+        return "", {}
+
+
+def _next_v2_prompt_segment(card, plan):
+    """FIX11：`next` 非 JSON 输出末尾要追加的 v2 prompt 段 → ``str``。
+
+    **只在** ``OPS_V2=prompt`` 时被调用（调用方先判 ``_v2_prompt_enabled()``）；
+    默认路径连 `stage_prompt` 都不加载，输出逐字节不变。
+
+    复用 `status` 的同一条渲染链（``stage_prompt.render_stage_block`` → Blackboard →
+    ``compose.plan_next`` → 整轮 prompt），但**只取 v2 段**（段首 =
+    ``stage_prompt._V2_HEADER``）：`next` 已有自己的首屏（决策 + 阻塞 + 性能目标），
+    再打一遍 v1 模板块只会重复；v2 段本身的 ≤100 行截断由 `stage_prompt` 负责。
+
+    降级纪律：模块缺失 / 模板缺失 / 渲染异常 / 段没出现 → 返回空串（调用方原样
+    输出旧内容），**不抛、不 print、不改 rc**。
+    """
+    try:
+        _sp = _engine("stage_prompt")
+        if _sp is None:
+            return ""
+        _bl = _budget_left_s()
+        if _bl is None:
+            try:
+                _bl = _budget_from_records(card, _status_records(card))
+            except Exception:                            # noqa: BLE001
+                _bl = None
+        _tid, _ta = _next_stage_tool(plan, card)
+        _blk = _sp.render_stage_block(
+            Path(str(card)), plan, budget_left=_bl, tool_id=_tid, tool_args=_ta)
+        if not _blk:
+            return ""
+        _hdr = str(getattr(_sp, "_V2_HEADER", "") or "")
+        if not _hdr:
+            return ""
+        # 段首定位：只认整行相等，避免正文里引用 header 文案的误判。
+        _lines = _blk.splitlines()
+        for _i, _ln in enumerate(_lines):
+            if _ln == _hdr:
+                return "\n".join(_lines[_i:]).rstrip("\n")
+        return ""
+    except Exception:                                    # noqa: BLE001
+        # 降级纪律：任何异常都退回旧输出（不抛、不 print、不改 rc）。
+        return ""
+
+
 def cmd_next(a):
     """打印「下一步做什么」—— 给 agent 和人都只用读这几行。"""
     ns = _nextstep()
@@ -4040,6 +4130,11 @@ def cmd_next(a):
         print("\n多轮编排  想一次跑完整多轮（含队列空时自动 forge）→ "
               + _agent_cmd("scripts/advance.py",
                            "--card %s --max-rounds 3" % a.card))
+        if _v2_prompt_enabled():
+            _v2_seg = _next_v2_prompt_segment(a.card, plan)
+            if _v2_seg:
+                print()
+                print(_v2_seg)
     # 退出码：能推进=0，已收敛/需收尾=1。脚本化调用靠它判断是否继续。
     return 0 if plan.get("action") in ("run", "baseline", "implement", "explore") else 1
 _ONE_SHOT_SUBCMDS = ("status", "queue", "report", "enumerate", "resume", "record",
