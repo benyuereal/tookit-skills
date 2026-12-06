@@ -32,16 +32,11 @@
 </context>
 
 <next>
-工具：kernel_trace   参数：{"card": "<TMP>/repo/Plugins/ops/skills/op-flash-mla", "kernel_filter": "", "iters": 1}
 命令：python3 -I <REPO>/Plugins/ops/engine/loop.py -C <TMP>/repo/Plugins/ops/skills/op-flash-mla run hip-glm-as-ablation
 做完判据：见 status 的「下一步」
 注：先调工具拿时间分布，再按分布挑候选；不许跳过工具直接 run。
 </next>
 
-工具      mcp__ops-toolbox__toolbox_list —— 本卡**没有 baselines/impl.py**，照不出真实 kernel —— 先看工具清单/补实现，别调 kernel_trace（会 rc=1）
-参数      {}
-          ★ 跑上面的命令之前，先调用这个工具（**照上面的参数原样传**）；
-            把返回的关键数字（如 kernel 名 + 耗时占比）贴进报告的 evidence
 多轮编排（推荐）
   单轮实验之外，还有多轮自动编排：计划 → 前提门 → 批量跑 top-K → 复规划 → 停
   命令  python3 -I <REPO>/scripts/advance.py --card <TMP>/repo/Plugins/ops/skills/op-flash-mla --max-rounds 3
@@ -64,10 +59,4 @@
 口径      roofline: binding=memory limiter=-
           (roofline 无 pmc_crosscheck，无法自洽校验)
 
-可用工具（当前状态：有候选待跑 —— 我要跑候选，但还没确认它可不可跑）
-  · check_means       手工候选先写清算理再开跑      python3 -I <REPO>/scripts/tools/check_means.py <TMP>/repo/Plugins/ops/skills/op-flash-mla
-  · check_expect      候选的 expect 必须是数值      python3 -I <REPO>/scripts/tools/check_expect.py --skill <TMP>/repo/Plugins/ops/skills/op-flash-mla
-  · isa_probe         反汇编：看 kernel 编成了什么  python3 -I <REPO>/scripts/tools/isa_probe.py /opt/dtk/lib/hipblaslt/library/extop_gfx928.co
-  · kernel_trace      每次 launch 的 grid/耗时/占用 python3 -I <REPO>/scripts/tools/rocprof_trace.py --mode kernel-trace --out /tmp/kernel-trace -- python3 -I <REPO>/scripts/pmc_kernel_driver.py --card <TMP>/repo/Plugins/ops/skills/op-flash-mla --iters 1 --warmup 1
-  · pmc_counters      本卡可用 PMC 计数器清单       python3 -I <REPO>/scripts/tools/pmc_counters.py --list --filter SQ
-  另有 15 个工具按状态另显（全部清单 + 何时用：python3 -I <REPO>/Plugins/ops/engine/loop.py -C <卡> toolbox --all）
+…（已省 12 行明细：`loop.py status --json` / `queue` / `toolbox --all`）
