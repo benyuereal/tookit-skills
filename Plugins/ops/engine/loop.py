@@ -3416,12 +3416,29 @@ def _v2_prompt_enabled() -> bool:
         return False
 
 
+#: `action` → stage 名（`toolbox`/`stage_prompt` 的唯一映射）。
+#:
+#: **单一真源**（CODE-GOV 2026-12-07）：这条映射原来在 status 的两个段里和 v2
+#: prompt 段里各写了一份三元表达式。三份必须永远一致，但它们是三份独立字面量 ——
+#: 改一处忘两处就会出现「工具行推 ablate、模板段推 has_candidate」这类自相矛盾
+#: （A1 修复记录过同类现象）。现在只在这里定义。
+#:
+#: 语义与旧三份逐字等价：explore/card → no_candidate；ablate/claim/promote/stop →
+#: has_champion；其余（含空 action）→ has_candidate。
+_STAGE_BY_ACTION = {
+    **{a: "no_candidate" for a in ("explore", "card")},
+    **{a: "has_champion" for a in ("ablate", "claim", "promote", "stop")},
+}
+
+
+def _stage_of_action(action) -> str:
+    """`plan.action` → stage（`no_candidate` / `has_candidate` / `has_champion`）。"""
+    return _STAGE_BY_ACTION.get(str(action or ""), "has_candidate")
+
+
 def _next_stage_tool(plan, card):
     try:
-        _act = str((plan or {}).get("action") or "")
-        _st = ("no_candidate" if _act in ("explore", "card") else
-               "has_champion" if _act in ("ablate", "claim", "promote", "stop") else
-               "has_candidate")
+        _st = _stage_of_action((plan or {}).get("action"))
         _tid, _ta = {
             "no_candidate":  ("toolbox_list", {}),
             "has_candidate": ("kernel_trace", None),
@@ -4075,10 +4092,7 @@ def _cmd_status_impl(a):
                     "has_candidate": ("kernel_trace", None),
                     "has_champion":  ("pmc_collect", None),
                 }
-                _act0 = str((_plan or {}).get("action") or "")
-                _st0 = ("no_candidate" if _act0 in ("explore", "card") else
-                        "has_champion" if _act0 in ("ablate", "claim", "promote", "stop") else
-                        "has_candidate")
+                _st0 = _stage_of_action((_plan or {}).get("action"))
                 _tid0, _ta0 = _stg_map.get(_st0, ("", {}))
                 if _tid0 and _ta0 is None:
                     try:
@@ -4103,10 +4117,7 @@ def _cmd_status_impl(a):
             "has_candidate": ("kernel_trace",  "先看时间花在哪个 kernel 上，再决定改哪里"),
             "has_champion":  ("pmc_collect",   "先真采一次 PMC（带宽/算力/延迟/寄存器），再决定下一步"),
         }
-        _act = str(_plan.get("action") or "")
-        _st = ("no_candidate" if _act in ("explore", "card") else
-               "has_champion" if _act in ("ablate", "claim", "promote", "stop") else
-               "has_candidate")
+        _st = _stage_of_action(_plan.get("action"))
         if _st in _stage_tool:
             _tid, _twhy = _stage_tool[_st]
             # 2026-12-03 attempt-17 实测：工具选对了，但**目标卡跑不了** ——

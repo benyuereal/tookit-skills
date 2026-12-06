@@ -157,46 +157,31 @@ def _manual(*steps) -> list:
     return [str(x) for x in steps if str(x).strip()]
 
 
+def _playbooks():
+    """加载 `Plugins/ops/playbooks`（渲染表唯一读取器；路径已在模块头入 sys.path）。"""
+    import playbooks as _pb                    # noqa: PLC0415 - 与 _command 同层的惰性依赖
+    return _pb
+
+
+#: problems → 修法表（B 类：渲染文案，表驱动）。顺序 = 命中优先级（先具体后泛化），
+#: 与旧 if/elif 链的顺序逐条对应；无命中用 `default`。
+_FIX_TABLE = _playbooks().table("fix_steps")
+
+
 def _fix_steps(problems) -> list:
+    """把预检 problems 渲染成「怎么修」的指引（去重保序）。
+
+    旧实现是 11 分支的 `if "中文字串" in t: append("一句硬编码文案")`；
+    现在匹配面与文案都在 `playbooks/fix_steps.yaml`，本函数只做遍历。
+    语义逐字节不变：按表序首个命中即停、结果去重保序、全不命中用 default。
+    """
     steps = []
     for p in (problems or []):
         t = str(p)
-        if "[占位符]" in t or "build_inputs" in t:
-            steps.append("在 `_common.py` 里实现 build_inputs()（按 shapes.yaml 造输入）")
-        elif "reference" in t:
-            steps.append("在 `_common.py` 里实现 reference()（真实数学，正确性的唯一锚）")
-        elif "不在可跑清单" in t:
-            steps.append("把该变体登记进 `_common.py` 的 VARIANTS（或 HIP_VARIANTS）")
-        elif "缺适配器" in t:
-            steps.append("补该卡的 `bench/ab.py` 适配器（缺它没有测量入口）")
-        elif "direction" in t or "方向" in t:
-            steps.append("修 `candidates.yaml`：候选的 direction 必须是 directions 段里的 id")
-        elif "done_when" in t:
-            steps.append("给已 adopted 的候选补 `done_when`（一条能裁决的命令）")
-        elif "bottleneck" in t or "瓶颈" in t:
-            steps.append("先补齐分析层的 bottleneck 记录（roofline.json 的 bound/evidence）")
-        # ★ 2026-12-04：`run` 的四项纪律字段。原来被拒时只打印「缺 X」，
-        # 不告诉人该怎么填 —— 实测每张新卡第一次 run 都卡在这里，
-        # 而这四个字段的形状在 `selfdev.derive_forge_disciplines()` 里有现成样例。
-        elif "cost_account" in t:
-            steps.append(
-                "在 `candidates.yaml` 该候选下补 `cost_account`（五个键，缺一不可）："
-                "`saves`（省了什么：字节/kernel 数）、`adds`（新增什么开销）、"
-                "`fits`（LDS/VGPR/驻留放不放得下）、"
-                "`verdict`（net_positive / neutral / net_negative / unknown）、"
-                "`basis`（**依据**，不能只写结论）。"
-                "判 neutral/net_negative 的候选会被直接判 refuted、不消耗实验轮次")
-        elif "change_scope" in t:
-            steps.append(
-                "补 `change_scope`：一句话说清**这一条改动的范围**（一次只改一处）。"
-                "同一条候选里合并了多个改动时，必须拆成多条候选，"
-                "否则 ablate 分不出是哪个改动带来的收益")
-        elif "expected_evidence" in t or "precise_target_evidence" in t:
-            steps.append(
-                "补 `expected_evidence` 与 `precise_target_evidence`："
-                "**预期看到什么证据**（精确到哪个指标、哪一行输出）。"
-                "写「预期快 10%」不算证据 —— 证据是 "
-                "`runs/loop/*.jsonl 里 tag=X 的 cand_ms 低于 base` 这种可核的句子")
+        for rule in _FIX_TABLE["rules"]:
+            if any(key in t for key in rule["match_any"]):
+                steps.append(rule["step"])
+                break
     # 去重保序：两条问题常常落在同一个落点上（例如 direction 拼错会同时
     # 触发「不在 surfaces.yaml」和「不在 directions 段」），重复的行只会
     # 让 agent 以为要改两处。
@@ -205,7 +190,7 @@ def _fix_steps(problems) -> list:
         if s not in seen:
             seen.add(s)
             uniq.append(s)
-    return uniq or ["按下面 problems 逐条修（改代码或改 candidates.yaml），修完重跑 next"]
+    return uniq or list(_FIX_TABLE["default"])
 
 
 def _exists(p) -> bool:
