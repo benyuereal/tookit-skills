@@ -61,7 +61,7 @@
   },
   "S1 topk=1": {
     "flash_mla": {
-      "error": "RuntimeError: Assertion error (/builds/dcutoolkit/deeplearing/flashmla/csrc/gfx93/prefill/sparse/instantiations/../phase1_hip.cuh:1413): Assertion `params.topk % (2*B_TOPK) == 0` failed."
+      "error": "RuntimeError: Assertion error (/builds/<internal-group>/flashmla/csrc/gfx93/prefill/sparse/instantiations/../phase1_hip.cuh:1413): Assertion `params.topk % (2*B_TOPK) == 0` failed."
     },
     "boltops": {
       "max_abs": 0.0,
