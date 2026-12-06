@@ -1,36 +1,23 @@
-"""impl-hip: impl-q + 手写 HIP combine kernel（替换 Triton _combine）。
-
-combine 段：y[m,n] = sum_k c3[m*TOPK+k, n]（fp32 累加，输出 bf16），
-并把路由计数器 counts 清零。HIP kernel 直接跑在 HIP 上，不经 Triton codegen。
-"""
 import os
 import sys
 
 import torch
 import triton
-
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import importlib.util as _ilu
-
 _B = os.path.dirname(os.path.abspath(__file__))
-
-
 def _load(name):
     sp = _ilu.spec_from_file_location("_hipmod_" + name, os.path.join(_B, name + ".py"))
     m = _ilu.module_from_spec(sp)
     sp.loader.exec_module(m)
     return m
-
-
 Q = _load("impl-q")
 K = Q.A.K
-
 _CPP = "torch::Tensor moe_combine(torch::Tensor c3, torch::Tensor y, torch::Tensor counts, int64_t topk);"
 _CU = r'''
 #include <torch/extension.h>
 #include <c10/util/BFloat16.h>
 #include <hip/hip_runtime.h>
-
 __global__ void moe_combine_k(const at::BFloat16* __restrict__ c3,
                               at::BFloat16* __restrict__ y,
                               int* __restrict__ counts,
@@ -45,7 +32,6 @@ __global__ void moe_combine_k(const at::BFloat16* __restrict__ c3,
         acc += static_cast<float>(c3[(m * TOPK + k) * H + n]);
     y[i] = at::BFloat16(acc);
 }
-
 torch::Tensor moe_combine(torch::Tensor c3, torch::Tensor y, torch::Tensor counts, int64_t topk) {
     long M = y.size(0), H = y.size(1);
     long total = M * H;
@@ -57,10 +43,7 @@ torch::Tensor moe_combine(torch::Tensor c3, torch::Tensor y, torch::Tensor count
     return y;
 }
 '''
-
 _mod = None
-
-
 def _hip():
     global _mod
     if _mod is None:
@@ -69,13 +52,10 @@ def _hip():
                            cuda_sources=_CU, functions=["moe_combine"],
                            extra_cuda_cflags=["-O3"], verbose=False)
     return _mod
-
-
 class _Layer(Q._Layer):
     def __init__(self):
         super().__init__({"BM": 16})
         self._h = _hip()
-
     def _eager(self, x, gw, w13, w2, M, b, out):
         c = self.cfg
         g = c["gate"]
@@ -99,11 +79,7 @@ class _Layer(Q._Layer):
             BM=g2["BM"], BN=g2["BN"], BK=g2["BK"],
             num_warps=g2["num_warps"], num_stages=g2["num_stages"])
         self._h.moe_combine(b["c3"], out, b["counts"], Q.A.TOPK)
-
-
 _DEFAULT = None
-
-
 def moe_layer(x, gate_w, w1, w3, w2, y=None):
     global _DEFAULT
     if _DEFAULT is None:

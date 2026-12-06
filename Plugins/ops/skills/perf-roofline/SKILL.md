@@ -20,7 +20,7 @@ kind: knowledge
 
 ## 二、预测侧（原 `op-roofline`）
 
-三层流水，每层产物必须带来源：`constants.yaml`（物理常数，实测标定 + provenance/status）→ `rules/`（可计算、带反例、带校准点）→ `models/<op>.py`（shape + 设计 → 预测耗时 + 绑定约束）→ 实测（只做一件事：给模型打分；残差 = 模型健康度）。
+三层流水，每层产物必须带来源：`constants.yaml`（物理常数，实测标定 + provenance/status）→ `rules/`（可计算、带反例、带校准点）→ `models/<op>`（shape + 设计 → 预测耗时 + 绑定约束）→ 实测（只做一件事：给模型打分；残差 = 模型健康度）。
 
 **绑定约束**是输出核心：不是「预测 0.69 ms」，而是「预测 0.69 ms，绑定 = X，另一侧还有 N× 富余」——只有后者能告诉你下一刀切哪。
 
@@ -34,7 +34,7 @@ kind: knowledge
 | R6 LDS 预算 | 单 CTA shared 需求 > 64KB×85% ⇒「减块省开销」预测作废（buffer 挤进 VGPR/scratch，双崩） |
 | R7 更快通路先查编译期前置条件 | 例：MLS 要求 `kPack=1`，bf16 gather 必须 kpack=2 ⇒ 换写法也没用 |
 
-**binding 判定表**（以 `models/grouped_gemm.py` 为准；结构性判据，不许凭感觉）：
+**binding 判定表**（以 `models/grouped_gemm` 为准；结构性判据，不许凭感觉）：
 
 | binding | 判据 |
 |---|---|
@@ -45,7 +45,7 @@ kind: knowledge
 | `gather` | **只能**由「连续 A vs 间接 A」对照实测给出；实测只差 0.84% 时它就不是主因 |
 | `unknown` | 分母缺失 / 缺实测 / 其它都不成立 ⇒ `withheld_bound: true`，消费方只许补证据 |
 
-工具：`derive.py`（出预测与绑定）、`op-roofline/tools/hipbudget.py`（R1 可执行版，作用域感知）、`op-roofline/tools/probe_peak.py` / `scripts/probe_pattern.py`（常数与访问模式 ceiling）。**天花板只有一个权威点：`op-roofline/derive.py`**；别处写的达成率必须引用它。
+工具：`derive.py`（出预测与绑定）、`已归档的 hipbudget（updates/archive）`（R1 可执行版，作用域感知）、`已归档的 probe_peak（updates/archive）` / `scripts/probe_pattern.py`（常数与访问模式 ceiling）。**天花板只有一个权威点：`op-roofline/derive.py`**；别处写的达成率必须引用它。
 
 ## 三、读数侧（原 `op-profiling`）
 
@@ -114,5 +114,5 @@ python3 -I scripts/pmc.py <csv> --json                     # 唯一权威解析�
 |---|---|
 | 预测侧全文、规则细节与校准点 | [op-roofline/SKILL.md](../op-roofline/SKILL.md)、[rules.md](../op-roofline/references/rules.md)、[pipeline.md](../op-roofline/references/pipeline.md)（流水线四问） |
 | 读数侧全文、归因方法、口径细节 | [op-profiling/SKILL.md](../op-profiling/SKILL.md)、[counters.md](../op-profiling/references/counters.md)（含附 A 归因表模板、附 B PMC 解析说明） |
-| 唯一权威解析器 / 采集入口；天花板权威 / 常数 / 模型 | `scripts/pmc.py`、`scripts/pmc_tools.py`、`scripts/pmc_probe.py`；`op-roofline/derive.py`、`op-roofline/constants.yaml`、`op-roofline/models/*.py` |
+| 唯一权威解析器 / 采集入口；天花板权威 / 常数 / 模型 | `scripts/pmc.py`、`scripts/pmc_tools.py`、`scripts/pmc_probe.py`；`op-roofline/derive.py`、`op-roofline/constants.yaml`、`op-roofline/models 目录` |
 | 知识卡（物理常数与相对倍数） | [op-roofline cards](../op-roofline/references/cards.md)、[op-profiling cards](../op-profiling/references/cards.md) |

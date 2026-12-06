@@ -1,32 +1,3 @@
-#!/usr/bin/env python3
-"""把「下一块 gather 提前到本次 GEMM 之前」的预取改写做成可复跑脚本。
-
-为什么需要它：`sparse_mla` 是访存受限（算术强度 ≈30 FLOP/B，交叉点 ≈143），
-但 gather 已经打到流式峰值的 94~97%（`bench/bench.py --mode workset` 的 mem-only
-变体），整 kernel 却只有 ~55%。根因不是带宽也不是向量化，是**每 CU 只驻 1 个 CTA**
-（vgpr_count=217 × 256 线程 = 55552，两个 CTA 超 64K 寄存器堆），线程在等 gather
-时没有任何其他工作可填。于是把下一块的 gather 提前发出去，用寄存器做预取缓冲。
-
-改写内容（对每个 `T.Pipelined(valid_NI[0], ...)` 主循环各做一遍）：
-  1. 循环体开头：把上一轮预取到的寄存器内容 `T.copy(..._local -> ..._shared)`；
-  2. 原位：gather 的索引从 `i_i * BI` 换成 `min(i_i + 1, valid_NI[0] - 1) * BI`
-     （最后一块重复取一次，无害且不会越界）；spilt0~3 与 tail 全部纳入；
-  3. 循环前加 prologue：block 0 先取到寄存器。
-
-**只预取 spilt0~2**。把 spilt3 / tail 也搬进 shared 加预取（另一个版本，pf2）会慢 1.7×：
-spilt3 现在直接从寄存器喂 MMA，搬进 shared 后多出 12KB 的 local->shared 写 + shared 读，
-LDS 流水立刻成为新的瓶颈（VGPR 217->231，未 spill，纯 LDS 代价）。这条否掉了，别再试。
-
-实测（2026-10-27，gfx938，单卡独占，ctx=320k，ns=1）：整 kernel 快 5~6%，**输出逐位一致**。
-
-用法：
-    # 只导出改写后的源码（人工阅读 / 打补丁）
-    python3 bench/prefetch.py --vendor /path/to/tilelang-hygon --emit prefetch_fwd.py
-
-    # 直接跟原版 A/B（同进程交替，比值才有意义）
-    python3 bench/prefetch.py --vendor /path/to/tilelang-hygon --shape decode-s128 --json prefetch.json
-"""
-
 import argparse
 import importlib.util
 import json
@@ -35,13 +6,9 @@ import re
 import sys
 import tempfile
 from pathlib import Path
-
 CARD_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CARD_DIR))
-
 LOOP_RE = re.compile(r"^(?P<ind>[ \t]*)for i_i in T\.Pipelined\(valid_NI\[0\], num_stages=num_stages\):\n", re.M)
-
-
 def _body_span(src, m):
     """返回 (body_start, body_end, indent)：循环体在源码里 [start, end) 的跨度与语句缩进。"""
     head_end = m.end()
@@ -60,27 +27,17 @@ def _body_span(src, m):
                 break
         pos += len(line)
     return head_end, end, (body_ind if body_ind is not None else ind + 4)
-
-
 def _dedent(text, n):
     return "".join(l[n:] if l[:n].strip() == "" else l for l in text.splitlines(keepends=True))
-
-
 def _reindent(text, n):
     pad = " " * n
     return "".join(pad + l if l.strip() else l for l in text.splitlines(keepends=True))
-
-
-# 两种块索引写法：no-split 内核用 `i_i * BI`，split 内核先算 `idx_in_split = i_i * split_stride + split_idx * BI`。
-# 认不出的写法一律跳过（宁可不动，也不能把 copy 挪到循环开头而 gather 还用旧索引——那会静默算错）。
 FORMS = (
     dict(cur="i_i * BI + bi_i", first="bi_i",
          nxt="T.min(i_i + 1, valid_NI[0] - 1) * BI + bi_i"),
     dict(cur="idx_in_split + bi_i", first="split_idx * BI + bi_i",
          nxt="T.min(i_i + 1, valid_NI[0] - 1) * split_stride + split_idx * BI + bi_i"),
 )
-
-
 def _transform_body(body):
     """body 已 dedent 到语句 0 缩进。返回 (改写后的 body, prologue 的块 0 索引) 或 None。"""
     copy0 = ("T.copy(KV_spilt0_local, KV_spilt0_shared)\n"
@@ -96,15 +53,9 @@ def _transform_body(body):
     form = next((f for f in FORMS if f["cur"] in seg), None)
     if form is None:
         return None
-    # 1) 只改写 spilt0~2 的 gather 索引；mask 初始化、spilt3/tail 仍用当前块
-    #    （spilt3/tail 是寄存器直喂 MMA，搬 shared 会慢 1.7×）
-    #    先改这一段再搬 copy —— copy0 在前面插入会挪动所有偏移
     body = body[:seg_beg] + seg.replace(form["cur"], form["nxt"]) + body[nxt_beg:]
-    # 2) 原来在全部 gather 之后的三个 copy 挪到循环体开头（读上一轮预取到的寄存器）
     body = copy0 + body.replace(copy0, "", 1)
     return body, form["first"]
-
-
 def _prologue(indent, first):
     """循环前把 block 0 取到寄存器（缩进 = 主循环头缩进）。"""
     pad = " " * indent
@@ -115,8 +66,6 @@ def _prologue(indent, first):
         out += pad + "        Indices[b_i, s_i, g_i, %s] >= 0, KV[b_i, Indices[b_i, s_i, g_i, %s], g_i, %s], 0\n" % (first, first, off)
         out += pad + "    )\n"
     return out
-
-
 def transform(src):
     """对源码里所有主循环做预取改写；返回 (新源码, 改写个数)。"""
     n = 0
@@ -134,15 +83,11 @@ def transform(src):
             + _reindent(new_body, bi) + src[e:]
         n += 1
     return src, n
-
-
 def _load(path, name):
     spec = importlib.util.spec_from_file_location(name, path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
-
-
 def main(argv=None):
     p = argparse.ArgumentParser(description="sparse-mla gather 预取改写 + A/B")
     p.add_argument("--vendor", required=True, help="tilelang-hygon 仓库根目录")
@@ -151,7 +96,6 @@ def main(argv=None):
     p.add_argument("--json", default=None)
     p.add_argument("--device", default=None)
     a = p.parse_args(argv)
-
     vendor = Path(a.vendor).resolve()
     src_path = vendor / "perf/sparse_mla/sparse_mla_fwd.py"
     sys.path.insert(0, str(vendor))
@@ -166,18 +110,14 @@ def main(argv=None):
         print("# wrote %s" % a.emit)
     if not a.shape:
         return 0
-
-    # 只在需要跑数值时导入 torch / 卡片工具
     import torch  # noqa: F401
     from _common import DV, SM_SCALE, build_inputs, compare, load_shape, _load_tilelang_module  # noqa: E402
     from opbench import bench_fn  # noqa: E402
-
     base = _load_tilelang_module(str(vendor))
     tmp = tempfile.mkdtemp(prefix="sparse_mla_prefetch_")
     patched_path = os.path.join(tmp, "sparse_mla_prefetch_fwd.py")
     Path(patched_path).write_text(new_src, encoding="utf-8")
     patched = _load(patched_path, "sparse_mla_prefetch_fwd")
-
     shape = load_shape(a.shape)
     params = dict(shape.get("params") or {})
     q, kv, idx, meta = build_inputs(params, seed=0, device=a.device)
@@ -204,7 +144,5 @@ def main(argv=None):
                                            ensure_ascii=False, indent=2), encoding="utf-8")
         print("# wrote %s" % a.json)
     return 0
-
-
 if __name__ == "__main__":
     sys.exit(main())

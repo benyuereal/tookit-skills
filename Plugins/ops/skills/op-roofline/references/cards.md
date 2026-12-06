@@ -28,7 +28,7 @@ status: verified
 - 编译产物读数：`vgpr_count`、`vgpr_spill_count`、每 CU 驻留 CTA 数；相对倍数与口径（同卡同进程、median + MAD）。
 ### 参考
 - Plugins/ops/skills/op-roofline/SKILL.md（规则 R1 寄存器活集合、R6 LDS 预算、硬规则 4）；Plugins/ops/skills/op-roofline/references/rules.md（规则细则、反例与校准点）
-- Plugins/ops/skills/op-roofline/tools/hipbudget.py（R1 的可执行版，`--live`）；Plugins/ops/skills/auto-iteration/SKILL.md（§五 反直觉清单：合并 buffer 的死法）；Plugins/ops/skills/op-flash-mla/ledger.md（结构结论与已证伪记录）
+- Plugins/ops/skills/已归档的 hipbudget（updates/archive）（R1 的可执行版，`--live`）；Plugins/ops/skills/auto-iteration/SKILL.md（§五 反直觉清单：合并 buffer 的死法）；Plugins/ops/skills/op-flash-mla/ledger.md（结构结论与已证伪记录）
 
 ## OP-ROOFLINE-002 · packed 布局逼出窄向量化：尾部非对齐让访存效率掉到峰值零头
 
@@ -124,7 +124,7 @@ ceiling = `min(block 打包上界, 1 CTA/CU 占空上界)`。本卡：block 打�
 - binding/layer 判定链与一致性检查输出；tile 扫描表（最好成绩 vs 当前）以及扫描发生时的 grid/驻留档位；roofline.json 路径与内容。
 ### 参考
 - Plugins/ops/skills/op-roofline/models/grouped_gemm.py（模型 + roofline.json 落盘）
-- Plugins/ops/skills/op-roofline/models/_calibrate_grouped_gemm.py（校准脚本，8 项验收）
+- Plugins/ops/skills/op-roofline/已归档的 _calibrate_grouped_gemm（updates/archive）（校准脚本，8 项验收）
 - Plugins/ops/skills/op-roofline/derive.py（-C / --shape / --out 契约）
 - Plugins/ops/skills/op-roofline/SKILL.md（知识卡索引）
 - Plugins/ops/skills/op-roofline/references/pipeline.md（Q1-Q4 流水线判据）

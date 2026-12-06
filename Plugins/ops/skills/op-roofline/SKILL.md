@@ -42,15 +42,15 @@ constants.yaml（物理常数，实测标定，带 provenance/status）→ rules
 | **R6 LDS 预算** | 单 CTA 的 shared 需求 > 64 KB×85%（gfx938 实测）⇒ 「块数减少省固定开销」这类预测**作废**：编译器会把 buffer 挤进 VGPR/scratch，并发与向量化同时崩 | 已校准（修正了一次 −18.6% 的错判） |
 | **R7 更快的数据通路先查编译期前置条件** | 某条通路/指令报「前置条件不满足」时，先查它写死的编译期约束（dtype / kPack / arch），**不要先怀疑调用方式**。例：MLS 要求 `kPack=1`，bf16 因 gather 向量化宽度必须 `kpack=2` ⇒ bf16 用不了 MLS，换写法也没用 | 已校准（编译期直接拒，见 `references/rules.md` R7） |
 
-细则、反例、校准数据见 `references/rules.md`。工具：`tools/hipbudget.py`（R1 的可执行版，**作用域感知**：兄弟块/分支取 max，不把不同作用域的声明平铺求和）、`tools/probe_peak.py`（从 rocminfo / hy-smi 反推 CU/wave/HBM/峰值，与 `constants.yaml` 逐项对账，偏差 > 2% 报警）。
+细则、反例、校准数据见 `references/rules.md`。工具：`已归档的 hipbudget`（R1 的可执行版，**作用域感知**：兄弟块/分支取 max，不把不同作用域的声明平铺求和）、`已归档的 probe_peak`（从 rocminfo / hy-smi 反推 CU/wave/HBM/峰值，与 `constants.yaml` 逐项对账，偏差 > 2% 报警）。
 
 ## 五、怎么用
 
 ```bash
 python3 derive.py sparse-mla --s 128 --h 64 --topk 2048 --nvalid 2000 --bm 32 --thr 256      # ① 出预测与绑定约束（不用卡、不用编译）
 python3 derive.py sparse-mla ... --measured-ms 0.7799                                         # ② 有实测后对账：残差 > 30% 回去修模型
-python3 tools/hipbudget.py path/to/generated.hip --live acc_o,Q_spilt,KV_spilt --threads 256   # ③ R1：会不会溢出
-python3 tools/probe_peak.py --check                                                           # ④ 常数是否漂了
+python3 已归档的 hipbudget path/to/generated.hip --live acc_o,Q_spilt,KV_spilt --threads 256   # ③ R1：会不会溢出
+python3 已归档的 probe_peak --check                                                           # ④ 常数是否漂了
 python3 scripts/probe_stream.py --check                                                       # ⑤ 流式峰值实测（read/copy/write 三口径）
 python3 scripts/probe_pattern.py --runs 128 256 512 linear                                    # ⑥ 访问模式自己的 ceiling
 ```
@@ -73,7 +73,7 @@ python3 scripts/probe_pattern.py --runs 128 256 512 linear                      
 |---|---|---|
 | `models/sparse_mla.py` | 稀疏 MLA 前向：内存/算力地板、每块分解、LDS 预算（R6） | 4 个历史点对账，其中 1 次错误预测已由 R6 修正 |
 | `models/mqa_logits.py` | DSA indexer 打分：算术强度、logits 物化代价 | **仅预测，未实测打分**（见 kb/op-opt/mqa-logits-model-20261027.md） |
-| `models/grouped_gemm.py` | MoE grouped GEMM（gate/up）：路由直方图 + tile → padding / grid / 算力地板、binding + layer + ceiling；可写 `<卡>/roofline.json` | **已校准**：2026-12-02 真机实测 8 项验收（binding/layer/ceiling 与实测一致），见 `models/_calibrate_grouped_gemm.py` |
+| `models/grouped_gemm.py` | MoE grouped GEMM（gate/up）：路由直方图 + tile → padding / grid / 算力地板、binding + layer + ceiling；可写 `<卡>/roofline.json` | **已校准**：2026-12-02 真机实测 8 项验收（binding/layer/ceiling 与实测一致），见 `已归档的 _calibrate_grouped_gemm（updates/archive）` |
 
 ## 六、模型健康度
 
