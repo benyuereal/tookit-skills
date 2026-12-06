@@ -91,7 +91,8 @@ def _blackboard(key: str = "no_candidate", *, evidence="all", card="op-demo", sh
     else:
         evidence_map = dict(evidence)
     bb = NS(
-        spec=NS(card=card, shapes=(shape,)),
+        spec=NS(card=card, shapes=(shape,),
+                path="Plugins/ops/skills/%s" % card),
         evidence=evidence_map,
         candidates=[],
         best=None,
@@ -217,10 +218,14 @@ def test_five_states_x_twelve_tasks(key, task):
 
 
 def test_task_card_upstream_gap_has_rule_id():
+    """FIX4 P0-2：缺口 rule_id 用统一命名 ``upstream.<签名谓词>``（无 .missing 后缀）。
+
+    implement 的 upstream=(route_decision, plan) 两个 kind 都映射同一签名谓词
+    ``has_pending_candidates`` ⇒ 只报一条（同一缺口不许按 kind 重复计数）。
+    """
     spec = TASK_SPECS["implement"]
     card = render.render_task_card(_blackboard(evidence=None), spec)
-    assert "rule_id=upstream.route_decision.missing" in card
-    assert "rule_id=upstream.plan.missing" in card
+    assert "rule_id=upstream.has_pending_candidates" in card
     assert "how_to_satisfy" in card
     # plan 的产出工具来自 TaskSpec.tools（collects 对齐）
     assert "derive_hip_plan" in card
@@ -290,11 +295,13 @@ def test_card_task_card_shows_external_inputs_when_upstream_empty():
 
 
 def test_task_card_command_uses_blackboard_vars():
+    """FIX4 P1-1：{card} 渲染成**绝对路径**（与 decision/executor 同一口径）。"""
     spec = TASK_SPECS["ab_test"]
     card = render.render_task_card(_blackboard(evidence=None, card="op-moe-layer-l1"), spec)
     assert "loop.py" in card
-    assert "op-moe-layer-l1" in card  # -C <card> 的 {card}/<card> 已由 Blackboard 填充
-    assert "<card>" not in card
+    assert "op-moe-layer-l1" in card  # {card} 已由 Blackboard.spec.path 填充
+    assert "{card}" not in card
+    assert "run {tag}" in card or "run <tag>" in card, "运行期占位（tag）应保留由调用方填"
 
 
 # ---------------------------------------------------------------------------

@@ -46,7 +46,7 @@ SPEC = TaskSpec(
         "_tool_gate",
         "_perf_evidence_gate",
     ),
-    command="MCP `isa_probe(so_path, kernel)`",
+    command="MCP isa_probe(so_path, kernel)",
     executor=Executor.MCP,
     fallback=C.Fallback(retry_max=2, mark_refuted=True),
     retryable=True,

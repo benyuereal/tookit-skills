@@ -50,7 +50,7 @@ SPEC = TaskSpec(
         "_fake_card_gate",
         "_read_loop_gate",
     ),
-    command="python3 -I scripts/op_bootstrap.py -C <card> --from-task <task>",
+    command="python3 -I scripts/op_bootstrap.py --from-task {card}",
     executor=Executor.AUTO,
     fallback=C.Fallback(retry_max=1, stop=True),
     retryable=True,

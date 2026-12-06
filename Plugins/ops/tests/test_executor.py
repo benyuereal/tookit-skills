@@ -124,22 +124,29 @@ def test_upstream_missing_is_blocked_with_actionable_problem():
     assert plan.executable is False
     assert len(plan.blocked) == 1
     problem = plan.blocked[0]
-    assert problem.rule_id == "executor.upstream.missing.plan"
+    # FIX4 P0-1/P1-9：rule_id 与 decision 完全一致（upstream.<签名谓词>），
+    # route_decision 与 plan 映射同一谓词 has_pending_candidates ⇒ 只报一条。
+    assert problem.rule_id == "upstream.has_pending_candidates"
     assert problem.severity == "block"
+    assert problem.threshold.strip()
+    assert problem.current.strip()
     assert problem.how_to_satisfy.strip()
     assert problem.retry_hint.strip()
     assert problem.retryable is True
-    assert "plan" in problem.how_to_satisfy
+    assert "候选" in problem.how_to_satisfy
+    # 对外五字段（P4-C 契约）：to_dict 只输出这五个键
+    assert tuple(problem.to_dict()) == C.GATE_PROBLEM_FIELDS
 
 
 def test_upstream_missing_reports_each_kind_in_declared_order():
-    spec = _spec(upstream=(C.ArtifactKind.ROUTE_DECISION, C.ArtifactKind.PLAN))
+    # 两个 kind 映射**不同**谓词时才各报一条（同谓词去重，见上一条用例）
+    spec = _spec(upstream=(C.ArtifactKind.IMPL_CODE, C.ArtifactKind.PLAN))
 
     plan = E.plan_execution(SimpleNamespace(evidence={}), spec)
 
     assert [problem.rule_id for problem in plan.blocked] == [
-        "executor.upstream.missing.route_decision",
-        "executor.upstream.missing.plan",
+        "upstream.has_impl",
+        "upstream.has_pending_candidates",
     ]
 
 
@@ -172,7 +179,7 @@ def test_evidence_value_none_counts_as_missing():
     )
     plan = E.plan_execution(bb, _spec())
     assert [problem.rule_id for problem in plan.blocked] == [
-        "executor.upstream.missing.route_decision"
+        "upstream.has_pending_candidates"
     ]
 
 
@@ -318,7 +325,7 @@ def _ab_test_spec(**over):
         downstream=(C.ArtifactKind.RECEIPTS, C.ArtifactKind.BENCH, C.ArtifactKind.VERDICT),
         tools=(SimpleNamespace(tool="compare_bench", collects=C.ArtifactKind.BENCH, required=True),),
         gate="s5_verify_gate",
-        command="python3 -I Plugins/ops/engine/loop.py -C <card> run <tag>",
+        command="python3 -I Plugins/ops/engine/loop.py -C {card} run {tag}",
         executor="auto",
         instrument=_instrument(objective="用引擎口径测出可 claim 的数字"),
     )
@@ -332,10 +339,10 @@ def test_auto_plan_fields_and_placeholders_note():
     assert plan.kind == "auto"
     assert plan.prompt == ""
     assert plan.tool is None
-    assert plan.command == "python3 -I Plugins/ops/engine/loop.py -C <card> run <tag>"
+    assert plan.command == "python3 -I Plugins/ops/engine/loop.py -C {card} run {tag}"
     assert plan.expected_downstream == ("receipts", "bench", "verdict")
     assert any(note.startswith("subprocess_plan_only") for note in plan.notes)
-    assert any("<card>" in note and "<tag>" in note for note in plan.notes)
+    assert any("{card}" in note and "{tag}" in note for note in plan.notes)
 
 
 def test_auto_plan_without_command_is_blocked():
@@ -456,13 +463,15 @@ def test_plan_to_json_is_json_serializable_with_stable_keys():
 
 
 def test_blocked_plan_to_json_carries_actionable_fields():
+    """FIX4 P0-2：blocked JSON = P4-C 五字段（severity/message 是内部字段不进 JSON）。"""
     plan = E.plan_execution(SimpleNamespace(evidence={}), _spec())
     payload = plan.to_json()
     assert payload["executable"] is False
     problem = payload["blocked"][0]
-    for key in ("rule_id", "severity", "message", "how_to_satisfy", "retry_hint"):
-        assert problem[key]
-    assert problem["retryable"] is True
+    assert tuple(problem) == C.GATE_PROBLEM_FIELDS
+    for key in C.GATE_PROBLEM_FIELDS:
+        assert problem[key], (key, problem)
+    assert "severity" not in problem and "message" not in problem
 
 
 def test_mcp_plan_to_json_tool_shape():
@@ -620,16 +629,20 @@ def test_module_static_contract_has_no_side_effect_imports():
         "decision",
         "render",
     }
+    # FIX4：executor 允许 import 三个**纯契约**兄弟模块（无 I/O、无引擎依赖）：
+    #   contracts（GateProblem/ArtifactKind）、producers（生产者映射/upstream 判据）、
+    #   rules（rule_id 目录）、command（命令渲染，纯字符串函数）。
+    allowed_siblings = {"contracts", "producers", "rules", "command"}
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 assert alias.name.split(".")[0] not in forbidden, alias.name
         elif isinstance(node, ast.ImportFrom):
             if node.level:
-                # 只允许 `from . import contracts`（相对导入 main 已有的契约层）
+                # 只允许相对导入纯契约兄弟模块（见 allowed_siblings）
                 names = [alias.name for alias in node.names]
-                assert (node.module or "") in ("", "contracts"), node.module
-                assert all(name == "contracts" for name in names), names
+                assert (node.module or "") in allowed_siblings | {""}, node.module
+                assert all(name in allowed_siblings for name in names), names
             else:
                 root = (node.module or "").split(".")[0]
                 assert root not in forbidden, node.module

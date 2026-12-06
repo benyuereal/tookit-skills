@@ -47,7 +47,7 @@ SPEC = TaskSpec(
         "_t4_report_gate",
         "_evidence_gate",
     ),
-    command="python3 -I Plugins/ops/engine/loop.py -C <card> ablate",
+    command="python3 -I Plugins/ops/engine/loop.py -C {card} ablate --champion {tag}",
     executor=Executor.AUTO,
     fallback=C.Fallback(retry_max=1, mark_refuted=True),
     retryable=True,

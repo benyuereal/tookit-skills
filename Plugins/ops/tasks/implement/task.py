@@ -49,7 +49,7 @@ SPEC = TaskSpec(
         "_tool_gate",
         "_perf_evidence_gate",
     ),
-    command="写 impl/注册 variant → `bash kernels/build.sh` → `loop.py run <tag>`",
+    command="写 impl 并注册 variant → python3 -I Plugins/ops/engine/loop.py -C {card} run {tag}",
     executor=Executor.AGENT,
     fallback=C.Fallback(retry_max=2, mark_refuted=True),
     retryable=True,

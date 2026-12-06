@@ -64,6 +64,7 @@ from typing import Any
 from . import contracts as C
 from . import decision as D
 from . import executor as EX
+from . import rules
 
 __all__ = [
     "POLICY_ID",
@@ -171,54 +172,22 @@ class _DecisionBlackboard(Mapping):
 # ComposeProblem / ComposeResult
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
-class ComposeProblem:
+class ComposeProblem(C.GateProblem):
     """组合层自己发现的阻塞项（目前只有「agent 缺 prompt」一类）。
 
-    与 P5-B ``decision.GateProblem`` / P5-E ``executor.GateProblem`` 字段对齐
-    （``rule_id/severity/message/threshold/current/how_to_satisfy/retryable``），
-    但不混用它们的类型：``ComposeResult.blocked`` 统一加 ``source`` 标注。
+    FIX4 P0-2：**是** :class:`contracts.GateProblem` 的子类（同一个 dataclass
+    家族，不是第四套字段）；多一个 ``source`` 字段仅用于 ``ComposeResult.blocked``
+    汇总时标明来源。对外 JSON = 五字段 + source。
     """
 
-    rule_id: str
-    severity: str = "block"
-    message: str = ""
-    threshold: str = ""
-    current: str = ""
-    how_to_satisfy: str = ""
-    retryable: bool = True
     source: str = "compose"
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.rule_id, str) or not self.rule_id.strip():
-            raise ValueError("ComposeProblem.rule_id 不能为空")
-        if self.severity not in ("block", "warn"):
-            raise ValueError("ComposeProblem.severity 只允许 block/warn")
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "source": self.source,
-            "rule_id": self.rule_id,
-            "severity": self.severity,
-            "message": self.message,
-            "threshold": self.threshold,
-            "current": self.current,
-            "how_to_satisfy": self.how_to_satisfy,
-            "retryable": self.retryable,
-        }
 
 
 def _problem_dict(source: str, problem: Any) -> dict[str, Any]:
-    """把 decision/executor/compose 的 GateProblem 投影成带来源的 JSON 条目。"""
-    return {
-        "source": source,
-        "rule_id": str(getattr(problem, "rule_id", "") or ""),
-        "severity": str(getattr(problem, "severity", "block") or "block"),
-        "message": str(getattr(problem, "message", "") or ""),
-        "threshold": str(getattr(problem, "threshold", "") or ""),
-        "current": str(getattr(problem, "current", "") or ""),
-        "how_to_satisfy": str(getattr(problem, "how_to_satisfy", "") or ""),
-        "retryable": bool(getattr(problem, "retryable", True)),
-    }
+    """把 decision/executor/compose 的 GateProblem 投影成「五字段 + source」。"""
+    row: dict[str, Any] = {"source": source}
+    row.update(problem.to_dict())
+    return row
 
 
 def _spec_summary(spec: Any) -> dict[str, Any] | None:
@@ -425,7 +394,8 @@ def _resolve_spec(decision: D.Decision, tasks: Any) -> tuple[Any, list[str]]:
     if overlap:
         notes.append(
             "upstream_overlap=%s:%s（同一 artifact 既入口又出口：修复/审计类语义；"
-            "组合层只记录不修复）"
+            "组合层只记录不修复；FIX1 已把 card 的入口材料移到 external_inputs"
+            "（task.md/reference），FIX4 的 producers.EXTERNAL_INPUTS 也登记了 SPEC）"
             % (task_type, ",".join(_task_key(kind) for kind in overlap))
         )
     return spec, notes
@@ -550,13 +520,17 @@ def plan_next(
     # ⑥ 执行契约（P5-E；不执行）
     card = card_renderer if card_renderer is not None else _card_renderer(render_module)
     try:
-        execution = EX.plan_execution(view, spec, renderer=card, tasks=tasks_mapping, tools=tools)
+        execution = EX.plan_execution(
+            view, spec, renderer=card, tasks=tasks_mapping, tools=tools, signature=sig
+        )
     except EX.ExecutorError as exc:
         # 任务卡渲染器坏了不阻断执行契约：退回 instrument+command 回退文本
         if card is None:
             raise
         notes.append("card_renderer_fallback: %s" % exc)
-        execution = EX.plan_execution(view, spec, renderer=None, tasks=tasks_mapping, tools=tools)
+        execution = EX.plan_execution(
+            view, spec, renderer=None, tasks=tasks_mapping, tools=tools, signature=sig
+        )
 
     # ⑦ 整轮 prompt（P5-C；渲染失败降级为空串，不抛）
     prompt, prompt_key, prompt_source, render_error = _render_prompt(
@@ -568,17 +542,13 @@ def plan_next(
     # ⑧ 组合层自己的阻塞项：只有 agent 类 task 缺 prompt 才算真阻塞
     problems: list[ComposeProblem] = []
     if not prompt.strip() and getattr(execution, "kind", "") == EX.KIND_AGENT:
+        data = rules.defaults(RULE_PROMPT_MISSING)
         problems.append(
             ComposeProblem(
+                **data,
                 rule_id=RULE_PROMPT_MISSING,
                 message="executor=agent 但整轮 prompt 为空（缺模板或渲染失败）",
-                threshold="agent 类 task 的 prompt 非空",
                 current="empty",
-                how_to_satisfy=(
-                    "补 Plugins/ops/prompts/{global.md,states/<key>.md,tasks/<task>.md}，"
-                    "或注入 renderer=...；空 prompt 不许派给 agent"
-                ),
-                retryable=True,
             )
         )
         notes.append("blocked_by_compose=%s" % RULE_PROMPT_MISSING)

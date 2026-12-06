@@ -25,7 +25,7 @@
 2. **不要读 engine 源码推断规则**：用 `loop.py next --json` / `status --json` 获取判据。
 3. 被门拒绝时报告 `rule_id` 与 `how_to_satisfy`，**不要绕门**（purpose 豁免/证据门 off 已封）。
 4. 不伪造数据：不手写 bench_std，不拿陈旧/contended 采样当结论。
-5. 命令统一 `python3 -I ... -C <card>`；禁止 `2>/dev/null`、禁止 `git` 绕过。
+5. 命令统一 `python3 -I ... -C {card}`（占位符一律 `{name}`，见 `pipeline/command.py`）；禁止 `2>/dev/null`、禁止 `git` 绕过。
 6. 每步完成后落账本/收据；无记录=没做。
 7. GPU 争用窗口（contended）只做分析/写代码，不 claim 数字。
 
@@ -50,7 +50,7 @@
 - **acceptance**：`SPEC`（contract/shapes/bench/baselines）齐全；baseline receipt 可 claim；无占位残留。
 - **prohibited**：不写实现/不改题面；不跳过卡检查。
 - **output_contract**：`SPEC` + `BASELINE_RECEIPT`（账本记录 + base 文件）。
-- **command**：`python3 -I scripts/op_bootstrap.py -C <card> --from-task <task>`
+- **command**：`python3 -I scripts/op_bootstrap.py --from-task {card}`
 
 ### 3.2 analyze
 - **objective**：把“为什么慢”变成可复核画像（binding/ceiling/证据）。
@@ -58,7 +58,7 @@
 - **acceptance**：roofline binding 与 PMC 一致；ISA 与源码指纹一致；`achieved ≤ ceiling ≤ achievable`。
 - **prohibited**：不采旧代码的证据；不在 contended 窗口把 PMC 当结论。
 - **output_contract**：`ROOFLINE_SNAPSHOT` + `PMC`/`TRACE`/`ISA`（带 freshness）。
-- **command**：`python3 -I Plugins/ops/skills/op-roofline/derive.py <model> -C <card> --shape <shape>`
+- **command**：`python3 -I Plugins/ops/skills/op-roofline/derive.py -C {card} --shape {shape}`
 
 ### 3.3 direction
 - **objective**：在已证伪/候选池/瓶颈里选下一方向，并登记 1–3 条可测候选。
@@ -66,7 +66,7 @@
 - **acceptance**：候选已登记且 direction 未封；单 change_scope；cost_account 非 net_negative；跳级需 skip_level 证据。
 - **prohibited**：不对已封方向重试；不登记“整层换库/多趟 HBM/贪心多变量”候选。
 - **output_contract**：`DESIGN` + `ROUTE_DECISION`（candidates.yaml pending 条目）。
-- **command**：编辑 `candidates.yaml` 后 `python3 -I Plugins/ops/engine/loop.py -C <card> next`
+- **command**：编辑 `candidates.yaml` 后 `python3 -I Plugins/ops/engine/loop.py -C {card} next`
 
 ### 3.4 implement
 - **objective**：按 plan 落地最小改动，并证明声明的指令真的出现。
@@ -74,7 +74,7 @@
 - **acceptance**：可编译；语言与策略一致；ISA 期望满足（如 `mfma>=1`，gfx938 为 `v_mmac`）；单一 change_scope。
 - **prohibited**：不整层重写（除非候选声明）、不用 VGPR 暂存替代 async copy、不重复 run 同一命令。
 - **output_contract**：`IMPL_CODE` + `BUILD` + `ISA_SIDECAR`。
-- **command**：写 impl/注册 variant → `bash kernels/build.sh` → `python3 -I Plugins/ops/engine/loop.py -C <card> run <tag>`
+- **command**：写 impl/注册 variant → `bash kernels/build.sh` → `python3 -I Plugins/ops/engine/loop.py -C {card} run {tag}`
 
 ### 3.5 ab_test
 - **objective**：用引擎口径测出可 claim 的数字。
@@ -82,7 +82,7 @@
 - **acceptance**：五元组齐全；精度过门；显著性够；decision ∈ ACCEPTED*/CALIBRATION_ONLY；bench_std 只含 claimable。
 - **prohibited**：不在脏分母/contended 时 claim；不手写 bench_std；不把 INCONCLUSIVE 当结论。
 - **output_contract**：`RECEIPTS` + `BENCH` + `VERDICT`（账本记录）。
-- **command**：`python3 -I Plugins/ops/engine/loop.py -C <card> run <tag>`
+- **command**：`python3 -I Plugins/ops/engine/loop.py -C {card} run {tag}`
 
 ### 3.6 ablate
 - **objective**：回答“哪个改动真有效”，产出归因。
@@ -90,7 +90,7 @@
 - **acceptance**：每个改动有 attribution；残差 >30% 先修模型；结论可进 `CLOSED_LOOP` 前置。
 - **prohibited**：不用未复测的单次数据当归因；不改候选/YAML。
 - **output_contract**：`ABLATION`（attribution）。
-- **command**：`python3 -I Plugins/ops/engine/loop.py -C <card> ablate`
+- **command**：`python3 -I Plugins/ops/engine/loop.py -C {card} ablate --champion {tag}`
 
 ### 3.7 isa
 - **objective**：证明实现里声明的指令/结构真的出现，且与源码指纹一致。
@@ -98,7 +98,7 @@
 - **acceptance**：ISA 与源码 sha 一致；期望指令在符号块内命中；新 `.ISA` 落卡内。
 - **prohibited**：不拿旧 ISA/工具 JSON 当证据；不采整文件扫描回退。
 - **output_contract**：`ISA` + `ISA_SIDECAR`。
-- **command**：MCP `isa_probe(so_path=<build>/ship.so, kernel=<kernel>, expect="v_mmac")`
+- **command**：MCP `isa_probe(so_path, kernel)`（说明非可执行；实际参数由 MCP client 填）
 
 ### 3.8 paired
 - **objective**：差异在噪声内时，用配对四轮确认是否真实收益。
@@ -106,7 +106,7 @@
 - **acceptance**：四轮结论一致；噪声内不下结论（INCONCLUSIVE 可接受）。
 - **prohibited**：不把单轮噪声当收益；不改口径重跑凑结论。
 - **output_contract**：`VERDICT`（paired 记录）。
-- **command**：`python3 -I Plugins/ops/engine/loop.py -C <card> paired`
+- **command**：`python3 -I Plugins/ops/engine/loop.py -C {card} paired --control {control} --candidate {candidate}`
 
 ### 3.9 claim
 - **objective**：用五元组/闭环检查 claim 结论，决定能否晋升。
@@ -114,7 +114,7 @@
 - **acceptance**：五元组齐全；证据链闭合；claim PASS。
 - **prohibited**：不跳过闭环检查；不用口述“端到端没问题”代替证据。
 - **output_contract**：claim PASS/FAIL 记录。
-- **command**：`python3 -I Plugins/ops/engine/loop.py -C <card> claim`
+- **command**：`python3 -I Plugins/ops/engine/loop.py -C {card} claim --tag {tag}`
 
 ### 3.10 promote
 - **objective**：把已验证冠军写回 `base`，供后续比较。
@@ -122,15 +122,15 @@
 - **acceptance**：`BASELINE_RECEIPT` 落地；base 来源/指纹可回溯。
 - **prohibited**：不晋升未 claim 的数字；不覆盖更优历史 base。
 - **output_contract**：`BASELINE_RECEIPT`（base.json）。
-- **command**：`python3 -I Plugins/ops/engine/loop.py -C <card> promote`
+- **command**：`python3 -I Plugins/ops/engine/loop.py -C {card} promote --tag {tag}`
 
 ### 3.11 deliver
 - **objective**：产出可复现、可 claim 的交付物（数字+报告+收据）。
-- **steps**：`measure_mode` 核对口径 → `loop.py run <tag> --bench-std --report` → 校验 claimable/accuracy。
+- **steps**：`measure_mode` 核对口径 → `python3 -I Plugins/ops/engine/loop.py -C {card} run {tag} --bench-std {card}/results/bench_std.json --report {card}/report.md` → 校验 claimable/accuracy。
 - **acceptance**：`BENCH` 只含 claimable；accuracy.ok；报告引用工具证据；impl 路径可解析。
 - **prohibited**：不交非 ACCEPTED 数字；不手写报告/数字；不省略收据。
 - **output_contract**：`BENCH`（claimable）+ report + receipts。
-- **command**：`python3 -I Plugins/ops/engine/loop.py -C <card> run <tag> --bench-std --report`
+- **command**：`python3 -I Plugins/ops/engine/loop.py -C {card} run {tag} --bench-std {card}/results/bench_std.json --report {card}/report.md`
 
 ### 3.12 sediment
 - **objective**：把结论变成机制/知识，供下一轮复用。
@@ -138,7 +138,7 @@
 - **acceptance**：新 refute 带 mechanism/PMC 引用；knowledge 与账本不分叉；observation 可检索。
 - **prohibited**：不只写“试过、慢”；不复制未经验证的猜测。
 - **output_contract**：`CLOSED_LOOP`（knowledge 更新）。
-- **command**：MCP `distill_knowledge(card=<card>)`
+- **command**：MCP `distill_knowledge(card={card})`
 
 ## 4. 任务卡渲染示例（≤40 行）
 

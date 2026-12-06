@@ -1,0 +1,956 @@
+{
+ "schema": 1,
+ "env": "live",
+ "card": "op-flash-mla",
+ "source": "/workspace/tookit-skills/Plugins/ops/skills/op-flash-mla",
+ "blackboard": {
+  "schema": 1,
+  "kind": "blackboard",
+  "spec": {
+   "card": "op-flash-mla",
+   "shapes": [
+    "decode-glm53",
+    "decode-v41",
+    "decode-m1",
+    "decode-m32",
+    "decode-s128",
+    "prefill-320k",
+    "prefill-8k",
+    "prefill-glm53",
+    "prefill-glm53-8k"
+   ],
+   "sha256": "7fa1ca6a0bfe70f9a701041813a2dd127434ae2ea490f657200e3587ca516a4f",
+   "path": "/workspace/tookit-skills/Plugins/ops/skills/op-flash-mla"
+  },
+  "stage": "s5_verify",
+  "iteration": 57,
+  "roofline": {
+   "binding": "memory",
+   "denominator_policy": "legacy_roofline",
+   "achieved_tf": 38.13,
+   "achievable_tf": 119.67999999999999,
+   "ceiling_tf": null,
+   "measured_ms": null,
+   "artifact": {
+    "kind": "roofline_snapshot",
+    "path": "/workspace/tookit-skills/Plugins/ops/skills/op-flash-mla/roofline.json",
+    "sha256": "393c0177ee4c66f1dec819354582984040f5d8832bb48dc827b90ea80af049a6",
+    "ts": "2026-12-05T20:43:15+08:00",
+    "producer": "derive_roofline"
+   }
+  },
+  "evidence": {
+   "roofline_snapshot": {
+    "kind": "roofline_snapshot",
+    "path": "/workspace/tookit-skills/Plugins/ops/skills/op-flash-mla/roofline.json",
+    "sha256": "393c0177ee4c66f1dec819354582984040f5d8832bb48dc827b90ea80af049a6",
+    "ts": "2026-12-05T20:43:15+08:00",
+    "producer": "derive_roofline"
+   },
+   "pmc": {
+    "kind": "pmc",
+    "path": "/workspace/tookit-skills/Plugins/ops/skills/op-flash-mla/runs/pmc/20261205T175742.json",
+    "sha256": "d0f0f95c7f63396b8db2b2d8c82a3152937b73dfba89bb914e43d7caa45453e4",
+    "ts": "20261205T175742",
+    "producer": "pmc_counters"
+   },
+   "baseline_receipt": {
+    "kind": "baseline_receipt",
+    "path": "/workspace/tookit-skills/Plugins/ops/skills/op-flash-mla/baselines/base.json",
+    "sha256": "39cb245184ecf15ed0c794555158ddba11cb809d57eed7651875150c7bdb64c5",
+    "ts": "2026-12-05T07:38:09",
+    "producer": "persist"
+   },
+   "bench": {
+    "kind": "bench",
+    "path": "/workspace/tookit-skills/Plugins/ops/skills/op-flash-mla/results/bench_std.json",
+    "sha256": "7ff18357dcb02723cfc2e948cdceca26bc260d46e5f446b169defb018c2014ab",
+    "ts": "",
+    "producer": "loop_run"
+   },
+   "impl_code": {
+    "kind": "impl_code",
+    "path": "Plugins/ops/skills/op-flash-mla/_common.py",
+    "sha256": "c64db2632acb55e6003e5b015546b5622544249c551c35a79bf2f91762f51cd5",
+    "ts": "",
+    "producer": "loop_run"
+   }
+  },
+  "candidates": [
+   {
+    "id": "hip-glm-as-ablation",
+    "level": "P2",
+    "direction": "shorten-max-chain",
+    "status": "todo",
+    "expect": "未实测：消融对照",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "ablation"
+   },
+   {
+    "id": "mainloop_restage",
+    "level": "unknown",
+    "direction": "bypass-tilelang-codegen",
+    "status": "refuted",
+    "expect": "若编译器的流水能吃掉循环携带依赖，耗时应回到基线以下； 若 LDS 预算挡住 num_stages>=1，则证明 handwrite_mainloop 是唯一出路。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "maxn32",
+    "level": "P2",
+    "direction": "shorten-max-chain",
+    "status": "accepted",
+    "expect": "三个 SKV 档位一致 −11.7~−11.9%；非逐位一致",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "handwrite_mainloop",
+    "level": "unknown",
+    "direction": "bypass-tilelang-codegen",
+    "status": "refuted",
+    "expect": "未知；先做一个只读 gather+GEMM 的最小骨架验证指令数能否接近 fm",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "hcu_buffer_load_gather",
+    "level": "unknown",
+    "direction": "bypass-tilelang-codegen",
+    "status": "accepted",
+    "expect": "位级一致（已满足），-1 哨兵由硬件 OOB clamp 自动 0-fill，免分支",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "aicc_mllvm_compile",
+    "level": "unknown",
+    "direction": "bypass-tilelang-codegen",
+    "status": "accepted",
+    "expect": "位级一致 + 相对 hipcc/无 flag 路径快 ~1.12×/CTA；漏条件 flag 再多慢 ~1.16×/CTA",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "kernel_body_bytecopy_needs_flag_mirror",
+    "level": "unknown",
+    "direction": "bypass-tilelang-codegen",
+    "status": "accepted",
+    "expect": "body 一致 + flag 镜像 + host 参数一致 → 同体同速（实测对齐后反超 tilelang 1~3.5%，差异来自 host 路径微差）",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "large_s_ceiling_structure",
+    "level": "unknown",
+    "direction": "cross-head-kv-reuse",
+    "status": "accepted",
+    "expect": "小 S（≤32）split 路径领先（1.57-2.88×）；大 S 天花板 ~1.17×；要破需跨 token KV 共享或换 tiling 降 LDS/寄存器占用",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "maxn32_e2e",
+    "level": "P2",
+    "direction": "shorten-max-chain",
+    "status": "stalled",
+    "expect": "HumanEval ≥ 162/164 且 GPQA 不低于基线（同温度同采样）",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "prefill_fp8_bh64",
+    "level": "unknown",
+    "direction": "prefill-fp8-kv-bh64",
+    "status": "stalled",
+    "expect": "该算子 0.4~0.6×；prefill 段整体 −8~10%（prefill 占 TTFT 的 ~1/2、占 TPOT 的 ~1/6）",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "prefill_fp8kv_qbf16",
+    "level": "unknown",
+    "direction": "fp8-kv-direct-read-qbf16",
+    "status": "stalled",
+    "expect": "1.3x",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "prefill_gather_floor",
+    "level": "unknown",
+    "direction": "prefill-gather-coalesce",
+    "status": "stalled",
+    "expect": "判据型（两种结果各自给出下一步），不预设百分比",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "maxn32_registered",
+    "level": "P2",
+    "direction": "shorten-max-chain",
+    "status": "accepted",
+    "expect": "-11%",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "grid-tail",
+    "level": "unknown",
+    "direction": "grid-tail",
+    "status": "todo",
+    "expect": "grid 是否为 CU 数的整数倍；尾波占比多少（本卡实测 grid 均 %64==0，无尾波 → 已证伪）",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "raise-heads-per-wave",
+    "level": "unknown",
+    "direction": "raise-heads-per-wave",
+    "status": "todo",
+    "expect": "抬 heads/wave 到 16（bm64）稀释「每 wave 重读整块 KV」，只被 VGPR 预算挡住",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "bypass-tilelang-codegen",
+    "level": "unknown",
+    "direction": "bypass-tilelang-codegen",
+    "status": "todo",
+    "expect": "绕开 tilelang 的布局转换与调度：手写主循环 HIP",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "shorten-max-chain",
+    "level": "P2",
+    "direction": "shorten-max-chain",
+    "status": "todo",
+    "expect": "缩短 online-softmax 的 max 链（maxn N 块求一次）",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "raise-occupancy",
+    "level": "unknown",
+    "direction": "raise-occupancy",
+    "status": "todo",
+    "expect": "抬每 CU 驻留的 CTA 数。基线是 2（LDS 28672 决定），3 需 LDS ≤21845",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "prefill-fp8-kv-bh64",
+    "level": "unknown",
+    "direction": "prefill-fp8-kv-bh64",
+    "status": "todo",
+    "expect": "prefill 稀疏 MLA 改 fp8 KV 直读 + B_H=64（一行 KV 被 64 个 head 复用）， 把算术强度从 32 FLOP/B 抬到 ~128，同时每 token 的 KV 字节从 1152 降到 528",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "prefill-gather-coalesce",
+    "level": "unknown",
+    "direction": "prefill-gather-coalesce",
+    "status": "todo",
+    "expect": "提 prefill 的 top-k gather 有效带宽（实测 306 GB/s = 15.6% 峰值）： 按 KV block 分桶、合并连续行、提前预取",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "fp8-kv-direct-read-qbf16",
+    "level": "unknown",
+    "direction": "fp8-kv-direct-read-qbf16",
+    "status": "todo",
+    "expect": "KV cache 存 fp8（行内 per-128 scale），attention 直接读 fp8 并在 kernel 内反量化成 bf16；Q 保持 bf16、MMA 仍走 bf16。目标是省 HBM 字节（每 token KV 1024→528 B），不是换 MMA 精度",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "bm64_vgpr_squeeze",
+    "level": "unknown",
+    "direction": "raise-heads-per-wave",
+    "status": "refuted",
+    "expect": "bm64 的可行性已被同卡 refuted:cross_head_kv_reuse_g64 用三条硬约束互斥证明不可行；本条要压的 ~128 VGPR 几乎全是 Q_spilt，而把 Q 搬出寄存器在 bm32 上已实测 +3.0x（refuted:q_in_shared）。更根本的是本条判据自身不可满足：heads/wave=16 且 m=64 要求 thr=256；而 thr=256 下放得下要求 2*bm*512/thr + 临时量(~128) <= 256 ⇒ bm <= 32。判据同时要求 heads/wave==16 与 scratch==0，二者互斥。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "gemm_is_bottleneck",
+    "level": "unknown",
+    "direction": "gemm_is_bottleneck",
+    "status": "refuted",
+    "expect": "否：热工作集下同一份 kernel 的 GEMM 路径达 135~138 TF（≈55% 峰值），GEMM 只占总时间约 21%（0.067/0.327）。瓶颈是 gather 带宽，不是 GEMM 效率。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "l2_table_wrong_scale",
+    "level": "unknown",
+    "direction": "l2_table_wrong_scale",
+    "status": "refuted",
+    "expect": "否（我中途的错误结论）：当初拿 4.6 MB 的表当「L2 常驻」，那不是缓存尺度；真正进缓存（72 KB / 576 KB）时快 4.9×/3.7×。⇒「缓存常驻」必须按设备实际缓存容量取值，不能用 MB 级表想当然。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "skv_scale",
+    "level": "unknown",
+    "direction": "skv_scale",
+    "status": "refuted",
+    "expect": "否，SKV 8k→64k 无影响（差异在噪声内）。后面 bm64 战役的复测也印证：三档台面 0.7816→0.8004（+2.4%），涨的是 fm（+81%）。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "precision_artifact",
+    "level": "unknown",
+    "direction": "precision_artifact",
+    "status": "refuted",
+    "expect": "否，两者精度等价（对 fp32 稠密参考 max_abs 同量级）。慢不是精度/参考实现的问题，别往这个方向查。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "prefetch_split3_too",
+    "level": "unknown",
+    "direction": "prefetch_split3_too",
+    "status": "refuted",
+    "expect": "慢 1.7×（输出仍逐位一致）。spilt3 原本直接从寄存器喂 MMA，搬进 shared 后多出 12 KB 的 local->shared 写 + shared 读；VGPR 217→231 未 spill，纯粹是 LDS 流水被压满 ⇒ LDS 带宽也是这条链路的共存瓶颈，不能拿它换寄存器。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "merge",
+    "level": "unknown",
+    "direction": "merge",
+    "status": "refuted",
+    "expect": "慢 2.12×，VGPR 256 / spill 30。4 路切分是「寄存器生命周期分段」：4 个小 buffer 顺序复用同一批 VGPR，合成 1 个 [32,512] 大 buffer 后生命周期全程重叠，直接顶爆 256 硬上限。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "kv4",
+    "level": "unknown",
+    "direction": "kv4",
+    "status": "refuted",
+    "expect": "慢 1.73×，spill 10。与 merge 同一个死法（把多个 fragment 合成一个更大的）。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "g2s",
+    "level": "unknown",
+    "direction": "g2s",
+    "status": "refuted",
+    "expect": "慢 2.09×，逐位一致。gather 直写 shared 本身中性（bm32 上测过），这里同时把 split3 分片也换成独立 buffer，等价于 kv4 超集。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "imask",
+    "level": "unknown",
+    "direction": "imask",
+    "status": "refuted",
+    "expect": "layout 推断拒绝：Fragment((32,) -> (4,), replicate: 32) 与 gather 的 [BI, D_spilt] 行映射不兼容。绕法要再垫 shared+barrier，而那 8 条读全 L1 命中，净收益≈0。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "kpack1",
+    "level": "unknown",
+    "direction": "kpack1",
+    "status": "refuted",
+    "expect": "慢 28% 且算错（maxdiff 4.57e-01）。block_I=32 的 gemm2 依赖 kpack=2 的 k 打包。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "reord",
+    "level": "unknown",
+    "direction": "reord",
+    "status": "refuted",
+    "expect": "慢 1.1%。那条 16 标量 LDS 拷贝实际是 prefetch：删掉它 gemm0 的 B 操作数变冷启动。⇒「某段指令值 7.5%」不能读成「删掉它能省 7.5%」。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "nomax",
+    "level": "unknown",
+    "direction": "nomax",
+    "status": "refuted",
+    "expect": "快 12.4% 但 logit std≈20 时 38269 个元素 nonfinite（exp2 越过 2^127）。被 maxn 支配。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "max1",
+    "level": "unknown",
+    "direction": "max1",
+    "status": "refuted",
+    "expect": "比 maxn 慢且更不准：把 exp2 基准钉在最不准的第 0 块，std≈10 档 max_abs 是 maxn32 的 2.5×。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "swizzle_layout",
+    "level": "unknown",
+    "direction": "swizzle_layout",
+    "status": "refuted",
+    "expect": "9 种 annotate_layout 全扫，最好的 major_pack=2 是 −0.1%（噪声内），linear +13.9%。默认注入的就是那条 XOR swizzle，8.72M 次冲突不是布局可修的。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "policy_swap",
+    "level": "unknown",
+    "direction": "policy_swap",
+    "status": "refuted",
+    "expect": "FullRow/FullCol/Square 三档都出 NaN；FullColK 是唯一既快又对的。K 切分是这套布局的前提。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "bm64_any",
+    "level": "unknown",
+    "direction": "bm64_any",
+    "status": "refuted",
+    "expect": "bm64 必然溢出，与写法无关：Q_spilt0..3_shared[64]=128 VGPR + acc_o0..3[32]=128 VGPR = 256 恰好等于硬上限，还没算 KV 片段 32 + A/B 临时 40 + acc_s 16。thr512 能缓解寄存器但名义带宽塌到 198 GB/s。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "thr128",
+    "level": "unknown",
+    "direction": "thr128",
+    "status": "refuted",
+    "expect": "慢 6.7×。block_I=32 的 tile 分片被写死成 256 线程布局，降到 128 后每线程工作量翻倍，寄存器压力反而不降。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "q_in_shared",
+    "level": "unknown",
+    "direction": "q_in_shared",
+    "status": "refuted",
+    "expect": "慢 3.0×。Q 跨全部 64 个 KV 块只读且不变，在寄存器里是一次性成本；搬进 shared 变成每次 MMA 都要读 LDS，把 VGPR 压力换成 LDS 流量，方向相反。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "bi64",
+    "level": "unknown",
+    "direction": "bi64",
+    "status": "refuted",
+    "expect": "慢 3.2~3.4×。KV_shared 的 LDS 随之翻倍，把并发和向量化一起打崩；BI=128 直接 LDS 超限。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "bi16",
+    "level": "unknown",
+    "direction": "bi16",
+    "status": "refuted",
+    "expect": "归约确实归零（纯 shfl、0 barrier），但块数翻倍 + MMA 的 n 掉到 16，净亏 27%。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "num_stages",
+    "level": "unknown",
+    "direction": "num_stages",
+    "status": "refuted",
+    "expect": "ns=1 零效果（差异在噪声内）⇒ 内核里根本没有实质流水重叠，这是「计算侧慢 2.2×」的最可能方向。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "prefetch_on_bm32",
+    "level": "unknown",
+    "direction": "prefetch_on_bm32",
+    "status": "refuted",
+    "expect": "bm16 时代快 5~6% 的预取，在 bm32 上反而慢 20%。REPLICATE_H 4→2 后 CTA 数减半、寄存器已顶到 256，在途缓冲没有第二组 CTA 兜底。⇒ 任何优化都要在 bm32 基线上重测。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "gather_direct_shared_bm32",
+    "level": "unknown",
+    "direction": "gather_direct_shared_bm32",
+    "status": "refuted",
+    "expect": "中性（0.8117 vs 0.8107，噪声内），VGPR 没降。那 24 个 VGPR 本来就是短命临时，不是压力来源。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "splitkv_larger",
+    "level": "unknown",
+    "direction": "splitkv_larger",
+    "status": "refuted",
+    "expect": "S≥128 单调变差：每 CTA 工作量变小 + combine 开销。S=128 最优就是 ns=1。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "transpose_lds",
+    "level": "unknown",
+    "direction": "transpose_lds",
+    "status": "refuted",
+    "expect": "硬件没有这条指令。gfx938/gfx942 不支持 ds_read_b64_tr_b16（gfx90a/gfx950 支持），7 种拼写与 LLVM 内建都不存在。⇒ 任何「对标 aiter PV 写法」的方案不用试。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "single_layout_for_both_gemms",
+    "level": "unknown",
+    "direction": "single_layout_for_both_gemms",
+    "status": "refuted",
+    "expect": "数学上不可能：QK 要 8 个连续 d、PV 要 8 个连续 k，两者在 [k][d] 上正交，任何双射布局都无法同时成立。必有一侧付标量代价，且总量与哪一侧付无关 ⇒ 转置 tile 的净收益恒等于 0。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "pv_register_operand",
+    "level": "unknown",
+    "direction": "pv_register_operand",
+    "status": "refuted",
+    "expect": "编译期否决：LayoutInference FATAL 'Get different layout for KV_spilt3_local'。跨 lane 换布局在 tilelang 里只能走 shared，那 64 条标量 LDS 是结构强制的。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "index_sorting_for_dram",
+    "level": "unknown",
+    "direction": "index_sorting_for_dram",
+    "status": "refuted",
+    "expect": "降级未验证。我们的 DRAM 读字节已经和 fm 相等，池缩 64× 也只快 1.05% ⇒ 排序省的是我们本来就不缺的东西。只有「排序能同时减少片上复读（LDS/TA 指令）」这一形态才值得验。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "lds_bank_conflict",
+    "level": "unknown",
+    "direction": "lds_bank_conflict",
+    "status": "refuted",
+    "expect": "不是区分项：厂商调优 matmul（88% MFMA 峰值）自己就有 12.6% 冲突占用率，我们 bm32 只有 9.8%。真区分项是 LDS 指令条数（3.14× fm）与非 MFMA 向量指令条数（4.25×）。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "reduce_valu_count",
+    "level": "unknown",
+    "direction": "reduce_valu_count",
+    "status": "refuted",
+    "expect": "VALU 指令数是症状不是病因。删掉最大的一块（acc_o *= alpha 重缩放，每块每线程 32 条 mul）只换回 1.1%。⇒ 别以「减少指令」为目标，除非先证明它落在关键路径上。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "remove_leading_barrier",
+    "level": "unknown",
+    "direction": "remove_leading_barrier",
+    "status": "refuted",
+    "expect": "去掉前导 Barrier::sync() 快 2.9% 但 2.6M/4.2M 元素改变、max_rel≈1.0。它保护的是「同一 slot 被下一轮寄存器覆写」的 WAR。正解是 batch=4 合并，不是删 barrier。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "occupancy_2cta",
+    "level": "unknown",
+    "direction": "occupancy_2cta",
+    "status": "refuted",
+    "expect": "做不到：bm32/thr256 显式局部数组已占 ≈168 VGPR，编译器实测 256；要到 128 以下需砍掉一半以上，且要把寄存器搬到 LDS，而 LDS 指令正是要砍的东西。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "lds_pitch_swizzle_handhip",
+    "level": "unknown",
+    "direction": "lds_pitch_swizzle_handhip",
+    "status": "refuted",
+    "expect": "手写 HIP 版上改 LDS 行 pitch（256B→280B 奇数 bank）+ GEMM2 标量 B 读改 128-bit + S_shared pitch：PMC bank 冲突 8.72M→8.72M（0 变化）、墙钟 1.000×。那 12%「等 LDS」在 gfx938 上被流水吸收，不是串行瓶颈。与旧 swizzle_layout（tilelang annotate_layout 9 种）同结论：冲突数消不掉也换不来墙钟。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "launch_bounds_force_2cta",
+    "level": "unknown",
+    "direction": "launch_bounds_force_2cta",
+    "status": "refuted",
+    "expect": "手写 HIP 版 `__launch_bounds__(256,2)` 强压 VGPR 换 2 CTA/CU：aicc 忽略 minBlocks 请求，VGPR 252 纹丝不动（读 GPU ELF notes 验证），性能/输出 1.000× 一致。occupancy 墙对这套编译器只能靠 kernel 重分片破，launch_bounds 不是 lever。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "thr512_bm32",
+    "level": "unknown",
+    "direction": "thr512_bm32",
+    "status": "refuted",
+    "expect": "threads=512 + block_m=32（H=64 no-split，tilelang 直接生成）：S=128/320k 0.9425 vs 0.8102 ms（+16.4%）。M=32 摊到 8 个 wave、每 wave M=4，MFMA 吃不满——坐实 ledger #16 对 thr512 的推断（之前只和 bm64 配过）。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "wdra_flag",
+    "level": "unknown",
+    "direction": "wdra_flag",
+    "status": "refuted",
+    "expect": "WDRA（-mllvm=-vgpr-greedy-alloc-mode=local-wave，tilelang TL_ENABLE_HCU_WDRA 的对应项）在同体 kernel 上 +1.2% 更慢（逐位一致）。mllvm 延迟模型扫描（mmac/ds-latency 全组合）也是 0%。调度 flag 对本 kernel 已是局部最优。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "prefetch_on_h64_bm32",
+    "level": "unknown",
+    "direction": "prefetch_on_h64_bm32",
+    "status": "refuted",
+    "expect": "prefetch 在 H=64/bm32（GLM 生产形状）上 +21.3% 更慢（逐位一致，320k 真池实测）——与旧 prefetch_on_bm32 的「慢 20%」吻合。该 lever 只对 H=16/bm16（REPLICATE_H=1）成立，H=64 档别试。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "lds_cut_to_3cta",
+    "level": "unknown",
+    "direction": "lds_cut_to_3cta",
+    "status": "refuted",
+    "expect": "想把动态 LDS 从 28672 压到 ≤21845 换 3 CTA/CU（VGPR 侧允许 3，LDS 是唯一约束）。**结构上不可达，不是调参问题**：① QK 阶段的 acc_s 必须凑齐整个 d=512 才能做 online-softmax，所以列切片 0/1/2 必须同时在 LDS（3×8192=24576），切片 3 不进 LDS（QK 直接读 KV_spilt3_local 寄存器）；② PV 阶段切片 3 复用 buf0，前提是 PV0 已经消费完切片 0——现有顺序 QK0,1,2 → (softmax) → PV0 → 写切片3→buf0 → QK3 → PV1,2,3 已",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "lds_occupancy_probe",
+    "level": "unknown",
+    "direction": "lds_occupancy_probe",
+    "status": "refuted",
+    "expect": "**这不是失败的候选，是校准数据**（放在 refuted 里是因为它不是待跑项）。把 SMLA_GLM_SHARED_BYTES 28672→40960（kernel 只读前 28672，输出逐值 bit-identical）强制成 1 CTA/CU：S=64 0.3975→0.6644 ms、S=128 0.7865→1.3276 ms，ABBA 四轮可复现 ⇒ **基线是 2 CTA/CU，且 1 CTA/CU 慢 67~69%**。这条同时证伪了旧结论「occupancy=1 CTA/CU，等 gather 时无 CTA 可切」——那是 VF_LIMIT 常数错（65536，应为 76",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "cross_head_kv_reuse_g64",
+    "level": "unknown",
+    "direction": "raise-heads-per-wave",
+    "status": "refuted",
+    "expect": "**在 gfx938 上不可行，且不是实现问题，是三条硬约束互斥（先算后写，没动代码）。** ① **复用维度只能是 head**：topk 索引按 (token, kv_group=1) 共享，同一 token 的 64 个 head 读同一份 2048 行 KV ⇒「一份 KV 只读一次」⇔ 一个 CTA 覆盖全部 heads ⇔ bm=64 / REPLICATE_H=1。② **寄存器按 head 数线性膨胀，且 acc_o 与 Q_spilt 同阶**：两者各需 `bm·512/thr` VGPR/线程（bm32/thr256 = 64+64 = 128，实测声明段 120、编译器 ",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "s128_gap_is_card_dependent",
+    "level": "unknown",
+    "direction": "s128_gap_is_card_dependent",
+    "status": "refuted",
+    "expect": "**「S=128 落后 flash_mla 1.07×」不是通用事实，是卡 0 的现象**（2026-11-13 同进程 ABBA 四轮、组内 MAD <0.1% 的干净测量）：卡 0 fm 0.6464 ms / hip 0.6931 ms ⇒ 1.073×；卡 4 fm 0.7074 / hip 0.6927 ⇒ 0.979×；卡 6 fm 0.7140 / hip 0.6933 ⇒ 0.971×。**我们的实现三张卡一致（0.6927~0.6933，漂移 0.1%），变的是 flash_mla（0.6464~0.7140，10.5%）** ⇒ 跨实现比值不是卡不变量。S=64 无此问题（",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "bf16_mls_matrix_load",
+    "level": "unknown",
+    "direction": "bf16_mls_matrix_load",
+    "status": "refuted",
+    "expect": "**bf16 走不了 MLS（硬件矩阵 LDS 读），这是编译期硬约束**。给 Q 的 global→shared `T.copy` 加 `prefer_instruction=\"matrix_load\"` 后编译失败：`MatrixLoad dst Gemm consumer must have kPack=1, got 2`。我们的 `kpack = min((kv_vectorized+3)//4, 2) = 2`（由 gather 向量化宽度推出，mmac_k=32），而 MLS 要求 k_pack=1；把 kpack 降到 1 等于把 gather 宽度砍半，伤访存，不划算。⇒ **",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "prefetch_1slice",
+    "level": "unknown",
+    "direction": "bypass-tilelang-codegen",
+    "status": "stalled",
+    "expect": "**预取方向彻底关闭（第 3 次独立复现）**。只预取切片 0（把 `T.copy(KV_spilt0_local→shared)` 提到循环体最前，切片0 的 gather 索引改成 `min(i_i+1, valid_NI-1)`，循环前加 prologue）——S=128 base 0.9071 → 1.0839（**+19.5%**）、S=64 0.4153 → 0.5763（**+38.8%**），输出**逐位一致**。加上此前的 3 片预取（+33%）与 2 片（+21%），与在途片数正相关但仍单调为负。**机制（推测，未单独坐实）**：`KV_spilt0_local` 变成循环",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   }
+  ],
+  "history": [
+   {
+    "tag": "hip-glm",
+    "decision": "REJECTED",
+    "strategy": "shorten-max-chain",
+    "cand_ms": 0.24352000653743744,
+    "base_ms": 0.23136000335216522,
+    "delta_ratio": 0.05255879585531842,
+    "shape": "",
+    "ts": "2026-12-05T14:30:56",
+    "candidate_id": "hip-glm-as-ablation"
+   },
+   {
+    "tag": "hip-glm-maxn32",
+    "decision": "INCONCLUSIVE",
+    "strategy": "shorten-max-chain",
+    "cand_ms": 0.22976000607013702,
+    "base_ms": 0.23071999847888947,
+    "delta_ratio": -0.004160854781040002,
+    "shape": "",
+    "ts": "2026-12-05T15:14:08",
+    "candidate_id": "maxn32"
+   },
+   {
+    "tag": "hip-glm-maxn32",
+    "decision": "INCONCLUSIVE",
+    "strategy": "shorten-max-chain",
+    "cand_ms": 0.22863900661468506,
+    "base_ms": 0.2287999987602234,
+    "delta_ratio": -0.000703637003543145,
+    "shape": "",
+    "ts": "2026-12-05T15:28:39",
+    "candidate_id": "maxn32"
+   },
+   {
+    "tag": "hip-glm-maxn32",
+    "decision": "ACCEPTED",
+    "strategy": "shorten-max-chain",
+    "cand_ms": 0.22991999983787537,
+    "base_ms": 0.244159996509552,
+    "delta_ratio": -0.05832239873545186,
+    "shape": "",
+    "ts": "2026-12-05T16:13:07",
+    "candidate_id": "maxn32"
+   },
+   {
+    "tag": "hip-glm-maxn32",
+    "decision": "ACCEPTED",
+    "strategy": "shorten-max-chain",
+    "cand_ms": 0.22655899822711945,
+    "base_ms": 0.24031899869441986,
+    "delta_ratio": -0.05725723118877123,
+    "shape": "",
+    "ts": "2026-12-05T16:22:37",
+    "candidate_id": "maxn32"
+   }
+  ],
+  "best": {
+   "tag": "hip-glm-maxn32",
+   "shape": "decode-glm53",
+   "ms": 0.22528,
+   "iters": 100,
+   "sha256": "c64db2632acb55e6003e5b015546b5622544249c551c35a79bf2f91762f51cd5",
+   "source": "card-knowledge",
+   "ts": "2026-12-05T07:29:35",
+   "runnable": true
+  },
+  "stop": {
+   "should_stop": false,
+   "reason": "none",
+   "action": "continue",
+   "detail": "",
+   "directive": "",
+   "directives": [],
+   "target_level": "",
+   "target_language": ""
+  },
+  "next_action": null,
+  "warnings": [
+   "分母用 rank-3（roofline.achievable_tf 旧 schema，quality='unknown'）→ 承载为 legacy_roofline，质量不提升",
+   "achieved_tf 有值但 measured_us 缺失（stored 口径）→ measured_ms=None，不拿账本 ms 冒充",
+   "runs/isa 无可读 .ISA → 无 ISA 证据",
+   "账本共 24 条：Blackboard.history 只载最近 5 条（全量统计见 ledger 字段）",
+   "预算余量缺失：OPBENCH_DEADLINE_TS / OPBENCH_BUDGET_S 都没注入 → budget=None（旧 status 同样只能显示「—」）",
+   "60 条候选/方向缺 level → 承载为 level=unknown（不编级别；卡侧补齐后消失）",
+   "已承载 45 条 refuted 记录（含 refuted 段 + knowledge 已封方向）",
+   "已承载 5 条 stalled 记录（状态词表 stalled）",
+   "methods 段 3 条不进 Blackboard.candidates（无 level/方向；旧 brief 也不计数）",
+   "冠军多源不一致：knowledge/best_known.json 0.22528 ms（hip-glm-maxn32） / runs/loop/*.jsonl 0.23024 ms（hip-glm-maxn32） → 取最小者 0.22528 ms；P2 需定优先级（知识/证据分离）",
+   "stage 为影子推断 s5_verify（真实流转归 P2 scheduler；三视图渲染已满足契约）",
+   "next_action=None / stop=continue：planner 结果未注入（P2 由 loop.py 把 plan_next / stop_policy.decide() 传给 build_blackboard）"
+  ],
+  "ledger": {
+   "total": 24,
+   "rounds": 8,
+   "accepted": 13,
+   "rejected": 1,
+   "inconclusive": 6,
+   "other": 4,
+   "round_best_ms": 0.23024000227451324,
+   "last_ts": "2026-12-05T16:22:37",
+   "path": "/workspace/tookit-skills/Plugins/ops/skills/op-flash-mla/runs/loop"
+  },
+  "budget": null,
+  "freshness": {
+   "pmc": {
+    "kind": "pmc",
+    "stale": false,
+    "why": "记录比被测源码新（老记录无指纹，按 mtime 判）",
+    "record": "runs/pmc/20261205T175742.json",
+    "n_records": 1
+   }
+  },
+  "stage_spec": {
+   "id": "s5_verify",
+   "purpose": "验证：复测口径一致、性能目标达标、证据链闭合，产出 verdict",
+   "requires": [
+    "baseline_receipt",
+    "roofline_snapshot"
+   ],
+   "tools": [
+    "check_means",
+    "check_expect",
+    "measure_mode",
+    "ablate",
+    "check_diagnosis",
+    "check_closed_loop",
+    "compare_bench",
+    "kernel_trace",
+    "pmc_counters"
+   ],
+   "produces": [
+    "receipts",
+    "verdict"
+   ],
+   "gate": "s5_verify_gate",
+   "fallback": {
+    "retry_max": 1,
+    "goto": null,
+    "mark_refuted": false,
+    "stop": false
+   },
+   "prompt_template": "Plugins/ops/prompts/stages/has_champion.md"
+  },
+  "stage_spec_source": "Plugins/ops/pipeline/stage_registry.py"
+ },
+ "nextstep_plan": {
+  "task_type": "deliver",
+  "action": "report",
+  "blocked_by": [],
+  "reason": "冠军 'hip-glm-maxn32' 已定（0.2302 ms，ACCEPTED_BITEXACT），但交付物缺 report.md —— 报告和数字并列是硬交付物，缺它按未完成。先补，别开新一轮"
+ },
+ "expected": {
+  "decision_task": "deliver",
+  "decision_blocked": [],
+  "compose_task": "deliver",
+  "compose_kind": "auto",
+  "compose_blocked": [],
+  "compose_executable": true
+ }
+}

@@ -298,6 +298,26 @@ plan_next 单卡 2–6s）：
 
 ---
 
+## 6.1 FIX4 更新（2026-12-06，wip/review-fixes）
+
+> 上一节是 P5-F 的历史验收（干净 clone）。FIX4 按 R1 P0-5/R1 P1-1/P1-9 之后：
+
+1. 真实卡对账改为**固定 fixture**（`tests/fixtures/live_cards/`）：clean 保持
+   5 match / 1 explained；live（有 runs）blocked 维 3/3 match —— 三卡
+   `ComposeResult.blocked` 全空（旧行为：decision `state.records_without_impl` +
+   execution `executor.upstream.missing.*` 三套并存）。
+2. `ComposeResult.blocked` 每行 = **五字段 + source**（`contracts.GateProblem` 唯一
+   形状）；execution 的 upstream rule_id 与 decision 相同（不再有
+   `executor.upstream.missing.<kind>` 第二套名字），`plan_execution` 由组合层注入
+   `signature` 以便与决策同源。
+3. 12 条 command 统一由 `pipeline.command.render_command` 渲染（card=绝对路径），
+   与 decision/render 逐字节一致；`test_command_contract.py` 用真实 argparse 校验。
+4. `ComposeProblem` 改为 `contracts.GateProblem` 子类（多 source 字段）。
+
+详见 `docs/design/REVIEW-FIXES.md`。
+
+---
+
 ## 7. 测试与验收
 
 ```sh

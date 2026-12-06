@@ -46,7 +46,7 @@ SPEC = TaskSpec(
         "_t4_report_gate",
         "_evidence_gate",
     ),
-    command="python3 -I Plugins/ops/engine/loop.py -C <card> paired",
+    command="python3 -I Plugins/ops/engine/loop.py -C {card} paired --control {control} --candidate {candidate}",
     executor=Executor.AUTO,
     fallback=C.Fallback(retry_max=2, mark_refuted=True),
     retryable=True,

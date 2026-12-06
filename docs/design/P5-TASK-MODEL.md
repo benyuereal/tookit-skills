@@ -87,7 +87,7 @@ SPEC = TaskSpec(
     tools=(ToolBinding("card_doctor", None), ToolBinding("measure_mode", C.ArtifactKind.CALIB)),
     gate="s0_intake_gate",
     hook_gates=("_fake_card_gate", "_read_loop_gate"),
-    command="python3 -I scripts/op_bootstrap.py -C <card> --from-task <task>",
+    command="python3 -I scripts/op_bootstrap.py --from-task {card}",
     executor=Executor.AUTO,
     fallback=C.Fallback(retry_max=1, stop=True),
     retryable=True,
@@ -105,7 +105,7 @@ SPEC = TaskSpec(
 ---
 objective: 建/修复卡面（SPEC），使 contract/shapes/bench/baselines 可复核并产出可 claim 基线
 steps:
-- 用 `python3 -I scripts/op_bootstrap.py -C <card> --from-task <task>` 生成 6 件套骨架
+- 用 `python3 -I scripts/op_bootstrap.py --from-task {card}` 生成 6 件套骨架
 - ...
 acceptance:
 - SPEC 六件套齐全且 CardSpec.validate() 无问题
@@ -148,18 +148,18 @@ output_contract: 卡目录 6 件套 + 首条 baseline 记录（runs/loop/*.jsonl
 
 | task | command |
 |---|---|
-| card | `python3 -I scripts/op_bootstrap.py -C <card> --from-task <task>` |
-| analyze | `python3 -I Plugins/ops/skills/op-roofline/derive.py <model> -C <card> --shape <shape>` |
-| direction | 编辑 `candidates.yaml` 后 `python3 -I Plugins/ops/engine/loop.py -C <card> next` |
-| implement | 写 impl/注册 variant → `bash kernels/build.sh` → `loop.py run <tag>` |
-| ab_test | `python3 -I Plugins/ops/engine/loop.py -C <card> run <tag>` |
-| ablate | `python3 -I Plugins/ops/engine/loop.py -C <card> ablate` |
+| card | `python3 -I scripts/op_bootstrap.py --from-task {card}` |
+| analyze | `python3 -I Plugins/ops/skills/op-roofline/derive.py -C {card} --shape {shape}` |
+| direction | 编辑 `candidates.yaml` 后 `python3 -I Plugins/ops/engine/loop.py -C {card} next` |
+| implement | 写 impl 并注册 variant → `python3 -I Plugins/ops/engine/loop.py -C {card} run {tag}` |
+| ab_test | `python3 -I Plugins/ops/engine/loop.py -C {card} run {tag}` |
+| ablate | `python3 -I Plugins/ops/engine/loop.py -C {card} ablate --champion {tag}` |
 | isa | MCP `isa_probe(so_path, kernel)` |
-| paired | `python3 -I Plugins/ops/engine/loop.py -C <card> paired` |
-| claim | `python3 -I Plugins/ops/engine/loop.py -C <card> claim` |
-| promote | `python3 -I Plugins/ops/engine/loop.py -C <card> promote` |
-| deliver | `loop.py run <tag> --bench-std --report` |
-| sediment | MCP `distill_knowledge(card=<card>)` |
+| paired | `python3 -I Plugins/ops/engine/loop.py -C {card} paired --control {control} --candidate {candidate}` |
+| claim | `python3 -I Plugins/ops/engine/loop.py -C {card} claim --tag {tag}` |
+| promote | `python3 -I Plugins/ops/engine/loop.py -C {card} promote --tag {tag}` |
+| deliver | `python3 -I Plugins/ops/engine/loop.py -C {card} run {tag} --bench-std {card}/results/bench_std.json --report {card}/report.md` |
+| sediment | MCP `distill_knowledge(card={card})` |
 
 **ArtifactKind TODO（Q1：不新增枚举，先用最接近值）**
 

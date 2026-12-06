@@ -33,7 +33,10 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, Mapping
 
+from . import command as CMD
+from . import producers as PROD
 from . import task_registry as TR
+from .contracts import ArtifactKind
 
 #: prompt 总行数上限（设计 v2 §5.1）。
 MAX_PROMPT_LINES = 100
@@ -240,13 +243,14 @@ def _producer_tool(task_spec: Any, kind: str) -> str:
 
 
 def _blocked_problems(bb: Any) -> list[dict[str, str]]:
-    """``bb.next_action.blocked`` 的 GateProblem 投影（rule_id 必填，其余可空）。
+    """``bb.next_action.blocked`` 的**五字段**投影（FIX4 P0-2：与 P4-C 同契约）。
 
-    FIX1：``blocked`` 已是 ``contracts.Action`` 的契约字段（由
-    ``decision.Decision.to_action()`` 填充），本函数按字段名读取，不 import
-    decision/executor（render 保持只依赖 task_registry）。兼容 P5-B
-    ``Decision.blocked`` / P4-C ``GateProblem`` 的字段名；不猜、不补阈值——
-    没有的字段渲染成空串，由任务卡决定是否展示。
+    FIX1 + FIX4 合并后的语义：``blocked`` 已是 :class:`contracts.Action` 的契约
+    字段（由 ``decision.Decision.to_action()`` 填充；FIX1/P5-F S2），元素是
+    :class:`contracts.GateProblem`（FIX4/P4-C 五字段：rule_id/threshold/current/
+    how_to_satisfy/retry_hint）。本函数按字段名读取，不 import decision/executor
+    （render 保持只依赖 task_registry 的鸭子类型纪律），不猜、不补阈值——没有的
+    字段渲染成空串，由任务卡决定是否展示。
     """
     decision = _field(bb, "next_action", None)
     problems: list[dict[str, str]] = []
@@ -260,13 +264,23 @@ def _blocked_problems(bb: Any) -> list[dict[str, str]]:
                 "threshold": _value(_field(item, "threshold", "")),
                 "current": _value(_field(item, "current", "")),
                 "how_to_satisfy": _value(_field(item, "how_to_satisfy", "")),
+                "retry_hint": _value(_field(item, "retry_hint", "")),
             }
         )
     return problems
 
 
+def _blocked_rule_ids(bb: Any) -> set[str]:
+    """本轮 Decision.blocked 的 rule_id 集合（判「upstream 是否真缺」用）。"""
+    return {problem["rule_id"] for problem in _blocked_problems(bb)}
+
+
 def _action_is_blocked(bb: Any) -> bool:
-    """``next_action`` 是否被标 blocked（有明细，或 ``kind=blocked`` 的旧形态）。"""
+    """``next_action`` 是否被标 blocked（有明细，或 ``kind=blocked`` 的旧形态；FIX1）。
+
+    旧形态（引擎既有 Action 只有 ``kind=blocked``、没有明细）也要显示「被阻塞」，
+    不许退化成「无 blocked」。
+    """
     action = _field(bb, "next_action", None)
     if _items(_field(action, "blocked", None)):
         return True
@@ -274,37 +288,26 @@ def _action_is_blocked(bb: Any) -> bool:
 
 
 def _command_vars(bb: Any, task_spec: Any) -> dict[str, str]:
-    """命令模板可用变量：card / shape / tag / task / phase（缺的留占位符）。"""
-    card_spec = _field(bb, "spec", None)
-    shapes = _items(_field(card_spec, "shapes", ()))
-    shape = _value(shapes[0]) if shapes else _value(_field(bb, "shape", ""))
-    best = _field(bb, "best", None)
-    return {
-        "card": _value(_field(card_spec, "card", "")) or _value(_field(bb, "card", "")),
-        "shape": shape,
-        "tag": _value(_field(bb, "tag", "")) or _value(_field(best, "tag", "")),
-        "task": _value(_field(task_spec, "task_type", "")),
-        "phase": _value(_field(task_spec, "phase", "")),
-    }
+    """命令模板可用变量（FIX1 的公开助手；**唯一口径**在 ``pipeline.command``）。
+
+    FIX1 原实现在 render 里自算 card/shape/tag；FIX4 统一到
+    :func:`pipeline.command.command_vars`（card=绝对路径、tag 不拿历史冠军顶）。
+    保留本函数名只为老调用方/测试兼容，内容委托，不给第二份判据。
+    """
+    return CMD.command_vars(bb, task_spec)
 
 
 def _render_command(command: str, bb: Any, task_spec: Any) -> str:
-    """把仓库内命令模板里的已知变量填上；未知 ``{x}`` / ``<x>`` 原样保留。"""
+    """渲染命令模板（FIX1 命令变量渲染 + FIX4 单源：`pipeline.command`）。
+
+    历史缺陷：旧实现把 ``<card>`` 换成**卡名**、``<tag>`` 换成历史冠军 tag，与
+    decision 的绝对路径不一致。现在唯一口径见 :func:`pipeline.command.render_command`
+    （card=绝对路径，运行期占位保留）；空模板返回原提示语（FIX1 行为保留）。
+    """
     text = _value(command)
     if not text:
         return "（TaskSpec.command 为空；用 `loop.py next --json` 取命令）"
-    variables = _command_vars(bb, task_spec)
-
-    def _substitute(match: re.Match[str]) -> str:
-        name = match.group(1)
-        return variables.get(name) or match.group(0)
-
-    text = _VAR_RE.sub(_substitute, text)
-    for name in ("card", "shape", "tag"):
-        value = variables.get(name, "")
-        if value:
-            text = text.replace("<%s>" % name, value)
-    return text
+    return CMD.render_command(text, bb, task_spec)
 
 
 def _render_retry_hint(bb: Any, task_spec: Any) -> str:
@@ -323,6 +326,16 @@ def _render_retry_hint(bb: Any, task_spec: Any) -> str:
         parts.append("失败即判停")
     parts.append("被拒先解 rule_id，不要换方向")
     return "；".join(parts)
+
+
+def _render_command(command: str, bb: Any, task_spec: Any) -> str:
+    """渲染命令模板（FIX4 P1-1：与 decision/executor 共用 ``pipeline.command``）。
+
+    历史缺陷：本函数把 ``<card>`` 换成**卡名**、把 ``<tag>`` 换成历史冠军 tag，
+    而 decision 换成**绝对路径** → 同一任务两份命令。现在唯一口径见
+    :func:`pipeline.command.render_command`（card=绝对路径，运行期占位保留）。
+    """
+    return CMD.render_command(command, bb, task_spec)
 
 
 # ---------------------------------------------------------------------------
@@ -360,23 +373,50 @@ def render_task_card(bb: Any, task_spec: Any) -> str:
     if purpose:
         lines.append("目标：%s" % purpose)
 
+    blocked_rules = _blocked_rule_ids(bb)
+
+    has_decision = _field(bb, "next_action", None) is not None
+
+    def _upstream_gap(kind: str) -> bool:
+        """该 upstream 是否**真缺**（FIX4 P0-1：外部输入/签名已满足的不算缺口）。
+
+        有本轮 Decision（组合层视图）时以它的 blocked[] 为准（渲染与决策同源）；
+        没有 Decision 的裸 Blackboard（老调用方/单测）退回「evidence 存在性」判。
+        """
+        if kind in evidence:
+            return False
+        artifact = ArtifactKind.parse(kind)
+        if PROD.is_external(artifact):
+            return False
+        if has_decision:
+            predicate = PROD.ARTIFACT_PREDICATE.get(artifact)
+            if predicate is not None and ("upstream." + predicate) not in blocked_rules:
+                # decision 没报这个 upstream ⇒ 签名事实已满足
+                return False
+            return True
+        return True
+
     if upstream:
-        marks = ["%s %s" % (kind, "✅" if kind in evidence else "❌") for kind in upstream]
+        marks = [
+            "%s %s" % (kind, "❌" if _upstream_gap(kind) else "✅")
+            for kind in upstream
+        ]
         lines.append("上游：%s" % "  ".join(marks))
     elif external:
         # card：不消费已入库 artifact，入口材料是外部输入（不参与 evidence 校验）。
         lines.append("上游：（无 artifact；外部输入：%s）" % ", ".join(external))
     for kind in upstream:
-        if kind in evidence:
+        if not _upstream_gap(kind):
             continue
         producer = _producer_tool(task_spec, kind)
         how = (
             "用 `%s` 产出 %s" % (producer, kind)
             if producer
-            else "补齐 %s 证据（用本 task 的 required 工具）" % kind
+            else "补齐 %s 证据（生产者见 pipeline.producers）" % kind
         )
         lines.append(
-            "  缺口：%s（rule_id=upstream.%s.missing；how_to_satisfy：%s）" % (kind, kind, how)
+            "  缺口：%s（rule_id=upstream.%s；how_to_satisfy：%s）"
+            % (kind, PROD.ARTIFACT_PREDICATE.get(ArtifactKind.parse(kind), "?"), how)
         )
 
     if downstream:
@@ -410,6 +450,8 @@ def render_task_card(bb: Any, task_spec: Any) -> str:
             lines.append("- " + "；".join(detail))
             if problem["how_to_satisfy"]:
                 lines.append("  how_to_satisfy：%s" % problem["how_to_satisfy"])
+            if problem["retry_hint"]:
+                lines.append("  retry_hint：%s" % problem["retry_hint"])
         if len(problems) > _MAX_PROBLEMS:
             lines.append("…（另有 %d 条，见 `loop.py next --json`）" % (len(problems) - _MAX_PROBLEMS))
     elif _action_is_blocked(bb):

@@ -300,9 +300,12 @@ def test_twelve_taskspec_full_chain(task, flags, want_kind):
     assert payload["prompt"]["available"] is True
     assert payload["prompt"]["lines"] == result.prompt_lines
 
-    # FIX1（P5-F 报告 S3）：card 的 upstream 已按设计附录 A 改为空（SPEC 是产物不是
-    # 前置，task.md/reference 登记为不参与 evidence 校验的 external_inputs）——
-    # 无卡状态不再被自己的产物卡死，12/12 在构造状态下都必须完全无阻塞。
+    # FIX1（P5-F 报告 S3）+ FIX4（R1 P0-1）：card 不再自锁，两条修法已合并 ——
+    #   · FIX1：card.upstream=() + external_inputs=("task.md","reference")（材料不参与
+    #     evidence 校验；SPEC 是产物不是前置）；
+    #   · FIX4：SPEC 仍登记为 producers.EXTERNAL_INPUTS（外部输入语义，供其它 task/
+    #     校验复用），upstream 校验对 external 放行。
+    # 12/12 task 在构造状态下必须完全无阻塞。
     assert result.decision.blocked == (), (task, result.blocked_rule_ids)
     assert result.execution.blocked == (), (task, result.blocked_rule_ids)
     assert result.executable is True
@@ -347,15 +350,18 @@ def test_blocked_missing_upstream_has_rule_ids_in_all_layers():
     assert "upstream.has_pending_candidates" in [p.rule_id for p in decision_rows]
     assert result.decision.command == ""
 
-    # ② execution 层：入口 upstream 缺口同样带 rule_id
+    # ② execution 层：**与 decision 同一 rule_id**（FIX4 P1-9：不再各造一套
+    #    executor.upstream.missing.<kind>；同一缺口三层一个名字）
     execution_rows = list(result.execution.blocked)
     assert execution_rows and all(p.rule_id and p.how_to_satisfy for p in execution_rows)
-    assert all(row.rule_id.startswith("executor.upstream.missing.") for row in execution_rows)
+    assert [row.rule_id for row in execution_rows] == [
+        p.rule_id for p in decision_rows
+    ], (decision_rows, execution_rows)
+    assert all(row.rule_id.startswith("upstream.") for row in execution_rows)
 
-    # ③ prompt 层：决策层 rule_id 经视图桥接进任务卡；渲染层自己的缺口 rule_id 也在
+    # ③ prompt 层：决策层 rule_id 经视图桥接进任务卡
     for row in decision_rows:
         assert "rule_id=%s" % row.rule_id in result.prompt
-    assert "rule_id=upstream.plan.missing" in result.prompt
 
     # 汇总 blocked 带 source（decision/execution 分得清，不混成一种）
     sources = {row["source"] for row in result.blocked}
@@ -658,125 +664,8 @@ def test_compose_result_dataclass_is_frozen():
 
 
 # ---------------------------------------------------------------------------
-# 6. 与 nextstep.plan_next 对账（3 卡 × 2 维 = 6 条；≥4 match / ≤2 explained）
+# 6. 与 nextstep.plan_next 对账（FIX4 P0-5 / T5：改为**固定 Blackboard fixture**）
 # ---------------------------------------------------------------------------
-_BUILT: dict[str, dict] = {}
-_PLAN: dict[str, dict] = {}
-
-
-def _card(name: str) -> Path:
-    return OPS / "skills" / name
-
-
-def _engine(name: str):
-    """按路径加载 engine 兄弟模块（与 test_decision_table.py 同一口径，只读）。"""
-    if "_loader" not in sys.modules:
-        spec = importlib.util.spec_from_file_location("_loader", str(ENGINE / "_loader.py"))
-        module = importlib.util.module_from_spec(spec)
-        sys.modules["_loader"] = module
-        spec.loader.exec_module(module)
-    return sys.modules["_loader"].sibling(name)
-
-
-def _fixture(card_name: str) -> dict:
-    if card_name not in _BUILT:
-        card = _card(card_name)
-        if not (card / "roofline.json").is_file() or not (card / "candidates.yaml").is_file():
-            pytest.skip("卡不完整：%s" % card)
-        bb = shadow.build_blackboard(card)
-        _BUILT[card_name] = {"card": card, "bb": bb, "result": CP.plan_next(bb)}
-    return _BUILT[card_name]
-
-
-def _plan(card_name: str) -> dict:
-    if card_name not in _PLAN:
-        _PLAN[card_name] = _engine("nextstep").plan_next(_card(card_name))
-    return _PLAN[card_name]
-
-
-#: 期望（task_type 维；blocked 维三卡都应为 match —— 两边都无阻塞）。
-EXPECTED_TASK_DIFF: dict[str, tuple[str, str, str]] = {
-    "op-moe-layer-l1": ("implement", "implement", "match"),
-    "op-flash-mla": ("implement", "implement", "match"),
-    "op-silu-mul": (
-        "implement",
-        "fix",
-        "explained：nextstep 的 fix 是「预检可修」异常分支，v2 的 12 类 TaskSpec "
-        "没有 fix；该问题在 v2 由 GateProblem/blocked 表达（P4-C 接真实问题后由 "
-        "next_task 的 blocked[] 返回），11 个签名字段里看不到预检细节，所以按主链给 implement。",
-    ),
-}
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize("name", CARDS)
-def test_reconcile_with_nextstep(name):
-    item = _fixture(name)
-    result = item["result"]
-    plan = _plan(name)
-    plan_task = str(plan.get("task_type") or plan.get("action") or "")
-    expected, plan_expected, status = EXPECTED_TASK_DIFF[name]
-
-    assert result.decision.task_type == expected, (
-        "%s 的组合层决策变了：ours=%r expected=%r" % (name, result.decision.task_type, expected)
-    )
-    assert plan_task == plan_expected, (
-        "%s 的 nextstep.plan_next 变了：plan=%r expected=%r（卡数据被改动？）"
-        % (name, plan_task, plan_expected)
-    )
-    if status == "match":
-        assert result.decision.task_type == plan_task
-    else:
-        assert status.startswith("explained") and len(status) > len("explained")
-        assert result.decision.task_type != plan_task
-    # 组合层对真实卡也必须产出可读 prompt（≤100 行）
-    assert result.prompt.strip() and result.prompt_lines <= CP.MAX_PROMPT_LINES
-
-
-@pytest.mark.slow
-def test_reconcile_six_comparisons_counts():
-    """6 条比较（3 卡 × task_type/blocked）：≥4 match，其余必须 explained 且写清原因。"""
-    rows: list[dict] = []
-    for name in CARDS:
-        item = _fixture(name)
-        result = item["result"]
-        plan = _plan(name)
-        plan_task = str(plan.get("task_type") or plan.get("action") or "")
-        ours_blocked = [problem.rule_id for problem in result.decision.blocked]
-        plan_blocked = [str(entry) for entry in (plan.get("blocked_by") or [])]
-        rows.append(
-            {
-                "card": name,
-                "key": "task_type",
-                "ours": result.decision.task_type,
-                "plan": plan_task,
-                "status": "match" if result.decision.task_type == plan_task else "explained",
-                "explain": ""
-                if result.decision.task_type == plan_task
-                else EXPECTED_TASK_DIFF[name][2],
-            }
-        )
-        rows.append(
-            {
-                "card": name,
-                "key": "blocked",
-                "ours": ours_blocked,
-                "plan": plan_blocked,
-                "status": "match" if (not ours_blocked) == (not plan_blocked) else "explained",
-                "explain": ""
-                if (not ours_blocked) == (not plan_blocked)
-                else "blocked 口径不同：nextstep 的 blocked_by 是任务不可达的补上游操作，"
-                "Decision.blocked 是 GateProblem(rule_id/how_to_satisfy)",
-            }
-        )
-
-    assert len(rows) == 6, "对账必须 6 条（3 卡 × 2 维）"
-    matched = [row for row in rows if row["status"] == "match"]
-    explained = [row for row in rows if row["status"] == "explained"]
-    assert len(matched) >= 4, "match 少于 4 条（task-76 门槛）：%r" % (rows,)
-    assert len(explained) <= 2, "explained 多于 2 条：%r" % (rows,)
-    assert len(matched) + len(explained) == 6
-    for row in explained:
-        assert row["explain"].strip(), "不一致但没解释：%r" % (row,)
-    # 当前基线：5 match / 1 explained（silu 的 fix vs implement），优于 4/2 门槛
-    assert len(matched) == 5 and len(explained) == 1, rows
+# 旧实现直接读真实卡目录 + 未跟踪的 runs/：干净树过、运行态红（R1 实测 compose
+# 2 failed）。现在对账数据固化到 tests/fixtures/live_cards/*.json（含 runs 快照），
+# 断言集中在 tests/test_reconcile_fixtures.py；本文件不再依赖工作树里的 runs/。

@@ -48,7 +48,7 @@ SPEC = TaskSpec(
         "_derive_gate",
         "_library_swap_gate",
     ),
-    command="编辑 candidates.yaml 后 `python3 -I Plugins/ops/engine/loop.py -C <card> next`",
+    command="python3 -I Plugins/ops/engine/loop.py -C {card} next（先编辑 candidates.yaml 登记方向）",
     executor=Executor.AGENT,
     fallback=C.Fallback(retry_max=2, mark_refuted=True),
     retryable=True,

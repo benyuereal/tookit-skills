@@ -56,7 +56,10 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import command as CMD
 from . import contracts as C
+from . import producers as PROD
+from . import rules
 
 __all__ = [
     "POLICY_ID",
@@ -221,7 +224,8 @@ def evidence_of(bb: Any) -> dict[str, Any]:
             "bb.evidence 必须是 Mapping[ArtifactKind, ArtifactRef]，收到 %s"
             % type(raw).__name__
         )
-    return {evidence_kind(key): ref for key, ref in raw.items()}
+    # FIX4 P0-1：None 值 = 未产出（P5-E 旧契约），上游判据里等同「不在 evidence」
+    return {evidence_kind(key): ref for key, ref in raw.items() if ref is not None}
 
 
 def _coerce_kind(raw: Any, where: str = "executor") -> str:
@@ -282,43 +286,10 @@ def resolve_executor_mode(task_spec: Any) -> str:
 # ---------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class GateProblem:
-    """一条阻塞项（``GateProblem`` 简版；字段对齐 P5-B ``pipeline.decision.GateProblem``）。
-
-    与 P5-B 的差别只有一处：executor 额外带 ``retry_hint``（可执行的重试提示），
-    因为 executor 的 blocked 直接面向「下一步怎么重试」，而 gate 的 blocked 面向
-    「规则为什么不过」。合入 P5-B 后可无损收窄（多出的字段是增量）。
-    """
-
-    rule_id: str
-    severity: str = "block"
-    message: str = ""
-    threshold: str = ""
-    current: str = ""
-    how_to_satisfy: str = ""
-    retryable: bool = True
-    retry_hint: str = ""
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.rule_id, str) or not self.rule_id.strip():
-            raise ExecutorError("GateProblem.rule_id 不能为空（阻塞必须可报告）")
-        if self.severity not in ("block", "warn"):
-            raise ExecutorError("GateProblem.severity 只允许 block/warn：%r" % (self.severity,))
-        if not isinstance(self.retryable, bool):
-            raise ExecutorError("GateProblem.retryable 必须是布尔")
-
-    def to_json(self) -> dict[str, Any]:
-        return {
-            "rule_id": self.rule_id,
-            "severity": self.severity,
-            "message": self.message,
-            "threshold": self.threshold,
-            "current": self.current,
-            "how_to_satisfy": self.how_to_satisfy,
-            "retryable": self.retryable,
-            "retry_hint": self.retry_hint,
-        }
+#: blocked 条目统一用 :class:`contracts.GateProblem`（FIX4 P0-2 / R1 P1-1）：
+#: 以前 executor 自带 8 字段版本、decision 7 字段、compose 8 字段，三套互不兼容。
+#: 现在同一个类；对外 JSON 只有 P4-C 五字段（``to_dict()``）。
+GateProblem = C.GateProblem
 
 
 @dataclass(frozen=True)
@@ -412,7 +383,7 @@ class ExecutionPlan:
             "command": self.command,
             "tool": self.tool.to_json() if self.tool is not None else None,
             "expected_downstream": list(self.expected_downstream),
-            "blocked": [problem.to_json() for problem in self.blocked],
+            "blocked": [problem.to_dict() for problem in self.blocked],
             "executable": self.executable,
             "retryable": self.retryable,
             "notes": list(self.notes),
@@ -457,7 +428,7 @@ class ExecutionResult:
             "produced": list(self.produced),
             "missing": list(self.missing),
             "unexpected": list(self.unexpected),
-            "blocked": [problem.to_json() for problem in self.blocked],
+            "blocked": [problem.to_dict() for problem in self.blocked],
             "notes": list(self.notes),
         }
 
@@ -680,43 +651,43 @@ def _planned_tool(binding: Any, tool_index: Mapping[str, str]) -> PlannedTool:
 
 
 def _placeholders(command: str) -> tuple[str, ...]:
-    """列出 command 里未渲染的 ``<tag>`` / ``{card}`` 占位（只提示，不填）。"""
-    found: list[str] = []
-    for match in _PLACEHOLDER_RE.finditer(command):
-        token = "<%s>" % (match.group(1) or match.group(2))
-        if token not in found:
-            found.append(token)
-    return tuple(found)
+    """列出 command 里未渲染的 ``{x}`` 占位（FIX4 P1-1：统一单花括号，不再认尖括号）。"""
+    return CMD.unfilled_placeholders(command)
 
 
 # ---------------------------------------------------------------------------
 # 入口校验
 # ---------------------------------------------------------------------------
+#
+# FIX4 P0-1 / P1-9：以前 executor 与 decision 各自校验 upstream（executor 只查
+# evidence 存在性、decision 查签名谓词）→ 同一缺口两套 rule_id（同一件事三份
+# 补齐指引）。现在两边共用 ``producers.upstream_problem``：
+#
+#   · 满足条件 = 签名谓词为真 / 外部输入（SPEC）/ evidence 里已有；
+#   · rule_id 与 decision 完全一致（``upstream.<谓词>``），compose 汇总时只加 source；
+#   · how_to_satisfy 带生产者（tool/task/engine），不要求 agent 读 tools/registry。
 
 
 def _upstream_problems(
-    upstream: tuple[str, ...], evidence: Mapping[str, Any]
+    upstream: tuple[str, ...],
+    evidence: Mapping[str, Any],
+    signature: Any = None,
 ) -> tuple[GateProblem, ...]:
-    """``task_spec.upstream ⊆ bb.evidence``；每一项缺失各报一条（可一次补齐）。"""
+    """``task_spec.upstream`` 缺口；与 decision 同一判据（见上）。
+
+    ``signature`` 由 compose 注入（P5-B 的 11 布尔）；缺省时只按 evidence +
+    外部输入判定（P5-E 单独用也能工作）。
+    """
     problems: list[GateProblem] = []
+    seen: set[str] = set()
     for kind in upstream:
-        if kind in evidence and evidence[kind] is not None:
+        problem = PROD.upstream_problem(kind, evidence=evidence, signature=signature)
+        if problem is None:
             continue
-        problems.append(
-            GateProblem(
-                rule_id="executor.upstream.missing.%s" % kind,
-                severity="block",
-                message="task_spec.upstream 缺证据：%s 不在 bb.evidence" % kind,
-                threshold="task_spec.upstream ⊆ bb.evidence",
-                current="missing",
-                how_to_satisfy=(
-                    "先产出 %s 并把 ArtifactRef 写入 Blackboard.evidence[%s]"
-                    "（工具取 tools/registry.py 里 collects=%s 的 ToolSpec）" % (kind, kind, kind)
-                ),
-                retryable=True,
-                retry_hint="补齐 %s 后重新 plan_execution；缺上游的动作不许派发（不绕门）" % kind,
-            )
-        )
+        if problem.rule_id in seen:
+            continue
+        seen.add(problem.rule_id)
+        problems.append(problem)
     return tuple(problems)
 
 
@@ -726,7 +697,12 @@ def _dispatch_agent(
     """agent 派发：prompt（renderer 或 instrument+command 回退）+ command。"""
     notes: list[str] = ["requires_agent_execution: 由 agent 执行，executor 不代跑"]
     problems: list[GateProblem] = []
-    command = _text(getattr(task_spec, "command", ""))
+    command = CMD.render_command(_text(getattr(task_spec, "command", "")), bb, task_spec)
+    if command:
+        notes.append("spec_command_is_guidance: agent 类 command 是执行提示，不保证单条可跑")
+        unfilled = _placeholders(command)
+        if unfilled:
+            notes.append("unfilled_placeholders=%s" % ",".join(unfilled))
     addendum = _text(getattr(task_spec, "prompt_addendum", ""))
     if addendum:
         notes.append("prompt_addendum=%s" % addendum)
@@ -739,18 +715,10 @@ def _dispatch_agent(
         notes.append("renderer_not_injected: 注入 pipeline.render.render_task_card 可获得完整任务卡")
     if not prompt.strip():
         problems.append(
-            GateProblem(
-                rule_id="executor.agent.no_prompt",
-                severity="block",
+            rules.make(
+                "executor.agent.no_prompt",
                 message="executor=agent 但既没有注入 renderer，也没有 instrument/command 可下发",
-                threshold="prompt 非空（renderer 或 instrument 或 command）",
                 current="empty",
-                how_to_satisfy=(
-                    "给该 task 写 prompts/tasks/<task>.md（instrument 六字段），"
-                    "或在 plan_execution(..., renderer=pipeline.render.render_task_card) 注入渲染器"
-                ),
-                retryable=True,
-                retry_hint="补 instrument/renderer 后重新 plan_execution；空 prompt 不许派给 agent",
             )
         )
     return prompt, command, tuple(problems), notes
@@ -765,15 +733,10 @@ def _dispatch_mcp(
     binding = _select_binding(task_spec, tool_index)
     if binding is None:
         problems.append(
-            GateProblem(
-                rule_id="executor.mcp.no_tool",
-                severity="block",
+            rules.make(
+                "executor.mcp.no_tool",
                 message="executor=mcp 但 task_spec.tools 为空：没有可派发的工具",
-                threshold="tools 至少 1 条 ToolBinding",
                 current="0",
-                how_to_satisfy="在 task 契约里声明 ToolBinding(tool=<id>, collects=<ArtifactKind>)",
-                retryable=True,
-                retry_hint="补工具绑定后重新 plan_execution；mcp 模式必须有 tool",
             )
         )
         return None, tuple(problems), notes
@@ -791,32 +754,27 @@ def _dispatch_mcp(
 
 
 def _dispatch_auto(
-    task_spec: Any,
+    bb: Any, task_spec: Any,
 ) -> tuple[str, tuple[GateProblem, ...], list[str]]:
-    """auto 派发：只给出 command 模板；**不起子进程**。"""
+    """auto 派发：渲染命令模板；**不起子进程**。"""
     notes: list[str] = [
         "subprocess_plan_only: executor 不 import subprocess、不执行命令",
-        "caller_executes_command: 由引擎/调用方负责渲染占位并执行",
+        "caller_executes_command: 命令已按 pipeline.command 渲染，运行期占位由调用方填",
     ]
     problems: list[GateProblem] = []
-    command = _text(getattr(task_spec, "command", ""))
+    command = CMD.render_command(_text(getattr(task_spec, "command", "")), bb, task_spec)
     if not command:
         problems.append(
-            GateProblem(
-                rule_id="executor.auto.no_command",
-                severity="block",
+            rules.make(
+                "executor.auto.no_command",
                 message="executor=auto 但 task_spec.command 为空：没有可执行的命令模板",
-                threshold="command 非空",
                 current="empty",
-                how_to_satisfy="在 task 契约里写 command 模板（含 python3 -I ... -C <card> 形式）",
-                retryable=True,
-                retry_hint="补 command 后重新 plan_execution；auto 模式必须给命令",
             )
         )
         return "", tuple(problems), notes
     placeholders = _placeholders(command)
     if placeholders:
-        notes.append("unfilled_placeholders=%s（由调用方/引擎渲染）" % ",".join(placeholders))
+        notes.append("unfilled_placeholders=%s（运行期才知道，由调用方填）" % ",".join(placeholders))
     return command, tuple(problems), notes
 
 
@@ -831,6 +789,7 @@ def plan_execution(
     renderer: Any = None,
     tasks: Any = None,
     tools: Any = None,
+    signature: Any = None,
 ) -> ExecutionPlan:
     """把 ``TaskSpec`` 翻译成 :class:`ExecutionPlan`（**纯函数、不执行**）。
 
@@ -840,6 +799,8 @@ def plan_execution(
         未注入时 agent prompt 走 instrument+command 回退；
     :param tasks: 可选 task 注册表（Mapping / 序列 / 带 ``spec_for`` 的对象）；
     :param tools: 可选工具注册表（Mapping / ToolSpec 序列），用于解析 MCP 名。
+    :param signature: 可选 P5-B :class:`decision.StateSignature`；注入后 upstream 校验
+        与 decision 完全同源（签名谓词为真即视为满足），否则只按 evidence + 外部输入判。
 
     返回值：``ExecutionPlan``；``blocked`` 非空 → ``executable=False``。
     任何非法入参（未知 executor / 非法 kind / renderer 非 str）都抛
@@ -853,7 +814,7 @@ def plan_execution(
     downstream = _kind_list(getattr(spec, "downstream", ()), "TaskSpec.downstream")
     evidence = evidence_of(bb)
 
-    blocked: list[GateProblem] = list(_upstream_problems(upstream, evidence))
+    blocked: list[GateProblem] = list(_upstream_problems(upstream, evidence, signature))
     notes: list[str] = []
     if not explicit_mode:
         notes.append("executor_inferred=%s（TaskSpec 未声明 executor）" % kind)
@@ -876,7 +837,7 @@ def plan_execution(
         blocked.extend(problems)
         notes.extend(dispatch_notes)
     else:  # KIND_AUTO
-        command, problems, dispatch_notes = _dispatch_auto(spec)
+        command, problems, dispatch_notes = _dispatch_auto(bb, spec)
         blocked.extend(problems)
         notes.extend(dispatch_notes)
 

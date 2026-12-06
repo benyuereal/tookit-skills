@@ -49,7 +49,7 @@ SPEC = TaskSpec(
         "_perf_evidence_gate",
         "_evidence_gate",
     ),
-    command="python3 -I Plugins/ops/skills/op-roofline/derive.py <model> -C <card> --shape <shape>",
+    command="python3 -I Plugins/ops/skills/op-roofline/derive.py -C {card} --shape {shape}",
     executor=Executor.AUTO,
     fallback=C.Fallback(retry_max=1, mark_refuted=True),
     retryable=True,

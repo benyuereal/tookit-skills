@@ -43,14 +43,18 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any
 
+from . import command as CMD
+from . import producers as PROD
+from . import rules
 from .blackboard import Blackboard
 from .contracts import (
     Action,
     ActionKind,
     ArtifactKind,
     ContractError,
-    GateProblem,
+    GateProblem,  # FIX4 P0-2 + FIX1：唯一 blocked dataclass（五字段；Action.blocked 元素）
     action_kind_for_task,
+    is_exempt_purpose,
 )
 
 __all__ = [
@@ -58,6 +62,7 @@ __all__ = [
     "TASK_PHASES",
     "PENDING_CANDIDATE_STATUSES",
     "SIGNATURE_FIELDS",
+    "INCONSISTENCY_CHECKS",
     "StateSignature",
     "GateProblem",
     "Task",
@@ -208,12 +213,14 @@ class StateSignature:
 
 
 # ---------------------------------------------------------------------------
-# GateProblem：唯一真源在 contracts（FIX1 从 decision 上移；本模块 re-export）
+# GateProblem：**唯一真源在 contracts**（FIX1 上移 + FIX4 五字段收敛）
 # ---------------------------------------------------------------------------
-# ``contracts.GateProblem`` 是 ``Action.blocked`` 的元素类型。上移原因：P5-F 报告
-# S2 —— ``render_task_card`` 要从 ``next_action.blocked`` 渲染明细，而契约层
-# ``Action`` 不能反向 import 决策层。本模块保留 ``GateProblem`` 导出，
-# ``from pipeline.decision import GateProblem`` 的历史用法不变。
+# ``contracts.GateProblem`` 既是 ``Action.blocked`` 的元素类型（FIX1：P5-F 报告 S2，
+# 契约层不能反向 import 决策层），也是 decision/executor/compose/render 共用的
+# blocked 形状（FIX4：R1 P1-1，对外五字段 rule_id/threshold/current/how_to_satisfy/
+# retry_hint；severity/message/retryable 为内部审计字段）。
+# 本模块保留 ``GateProblem`` 名字只为兼容老调用方（== contracts 的同一个类）；
+# 规则目录/补齐文案在 ``pipeline.rules.RULES``（未登记 rule_id 直接报错）。
 
 
 # ---------------------------------------------------------------------------
@@ -326,23 +333,31 @@ def _make_task(task_type: str, purpose: str, *, upstream: Iterable[Any] = (),
     )
 
 
-#: 12 条 task 的默认契约（附录 A 的 upstream/downstream/command 模板）。
-#: **临时真源**：P5-A 的 ``pipeline/task_registry.py::TASKS`` 落地后由调用方
-#: 通过 ``next_task(bb, tasks=...)`` 注入替换，本表退化为兜底。
+#: 12 条 task 的默认契约（**与 P5-A ``pipeline/task_registry.TASKS`` 逐字段一致**）。
+#:
+#: R1 P0-6：以前这是「临时真源」，与真实 TaskSpec 漂移 5/12 且没有注入测试；
+#: 现在本表按 `tasks/<task>/task.py` 的值维护，``test_design_consistency`` 做
+#: 双向门禁（upstream/downstream/command/purpose/phase 全等），漂移即红。
+#: 注意：**机器契约的真源仍是 task_registry**；本表只服务「未注入 tasks= 的
+#: 兜底调用方」，接线代码必须显式注入 ``tasks=TASKS``（P0-6）。
 DEFAULT_TASKS: Mapping[str, Task] = MappingProxyType(
     {
         task.task_type: task
         for task in (
             _make_task(
                 "card",
-                "建/补卡面契约，使 SPEC 完整、BASELINE_RECEIPT 可 claim",
+                "建/修复卡面：题面、形状、基准、基线可复核且可 claim",
+                # FIX1（P5-F S3）：card 不消费已入库 artifact（SPEC 是产物）。
+                # 材料 task.md/reference 在 TaskSpec.external_inputs（不参与 evidence
+                # 校验）；FIX4 仍把 SPEC 登记为 producers.EXTERNAL_INPUTS。
+                upstream=(),
                 downstream=(ArtifactKind.SPEC, ArtifactKind.BASELINE_RECEIPT),
-                command="python3 -I scripts/op_bootstrap.py -C {card} --from-task {task}",
+                command="python3 -I scripts/op_bootstrap.py --from-task {card}",
                 retry_hint="先跑 card_doctor 查卡；卡面契约/基线不可测时不要往下走",
             ),
             _make_task(
                 "analyze",
-                "把“为什么慢”变成可复核画像（binding/ceiling/证据）",
+                "把「为什么慢」变成可复核画像：roofline 三数 + binding + 归因证据",
                 upstream=(ArtifactKind.SPEC,),
                 downstream=(
                     ArtifactKind.ROOFLINE_SNAPSHOT,
@@ -351,99 +366,116 @@ DEFAULT_TASKS: Mapping[str, Task] = MappingProxyType(
                     ArtifactKind.ISA,
                 ),
                 command=(
-                    "python3 -I Plugins/ops/skills/op-roofline/derive.py <model> "
-                    "-C {card} --shape <shape>"
+                    "python3 -I Plugins/ops/skills/op-roofline/derive.py "
+                    "-C {card} --shape {shape}"
                 ),
                 retry_hint="先 kernel_trace 看分段占比，再 pmc_counters 定瓶颈轴",
             ),
             _make_task(
                 "direction",
-                "在已证伪方向/候选池里选下一方向并登记 1–3 条可测候选",
-                upstream=(ArtifactKind.ROOFLINE_SNAPSHOT,),
+                "在已证伪方向与候选池约束下选下一方向，并登记可执行候选",
+                upstream=(ArtifactKind.ROOFLINE_SNAPSHOT, ArtifactKind.PMC),
                 downstream=(ArtifactKind.DESIGN, ArtifactKind.ROUTE_DECISION),
-                command="python3 -I Plugins/ops/engine/loop.py -C {card} next",
+                command=(
+                    "python3 -I Plugins/ops/engine/loop.py -C {card} next"
+                    "（先编辑 candidates.yaml 登记方向）"
+                ),
                 retry_hint="编辑 candidates.yaml 后重新 next；不对已封方向重试",
             ),
             _make_task(
                 "implement",
-                "按 plan 落地最小改动，并证明声明的指令真的出现",
+                "按 plan 落地最小改动实现，注册 variant，并自证 ISA 期望",
                 upstream=(ArtifactKind.ROUTE_DECISION, ArtifactKind.PLAN),
                 downstream=(
                     ArtifactKind.IMPL_CODE,
                     ArtifactKind.BUILD,
                     ArtifactKind.ISA_SIDECAR,
                 ),
-                command="python3 -I Plugins/ops/engine/loop.py -C {card} run <tag>",
+                command=(
+                    "写 impl 并注册 variant → python3 -I Plugins/ops/engine/loop.py "
+                    "-C {card} run {tag}"
+                ),
                 retry_hint="编译失败先读 build 日志；GPU 争用窗口不要 run",
             ),
             _make_task(
                 "ab_test",
-                "用引擎口径测出可 claim 的数字（五元组齐全）",
+                "用引擎口径测出可 claim 的数字并落账本（对照基线，不重复跑同一命令）",
                 upstream=(ArtifactKind.IMPL_CODE, ArtifactKind.PLAN),
                 downstream=(ArtifactKind.RECEIPTS, ArtifactKind.BENCH, ArtifactKind.VERDICT),
-                command="python3 -I Plugins/ops/engine/loop.py -C {card} run <tag>",
+                command="python3 -I Plugins/ops/engine/loop.py -C {card} run {tag}",
                 retry_hint="先 measure_mode 核对口径；contended 采样重测，不要 claim",
             ),
             _make_task(
                 "ablate",
-                "回答“哪个改动真有效”，产出归因",
+                "回答「冠军的哪个改动真有效」：逐项消融并落 runs/ablate 记录",
                 upstream=(ArtifactKind.RECEIPTS, ArtifactKind.IMPL_CODE),
                 downstream=(ArtifactKind.ABLATION,),
-                command="python3 -I Plugins/ops/engine/loop.py -C {card} ablate",
+                command=(
+                    "python3 -I Plugins/ops/engine/loop.py -C {card} ablate "
+                    "--champion {tag}"
+                ),
                 retry_hint="残差 >30% 先修模型，不要换招",
             ),
             _make_task(
                 "isa",
-                "证明实现里声明的指令/结构真的出现，且与源码指纹一致",
+                "证明声明的 low-level 优化真的进了指令流（ISA 对账）",
                 upstream=(ArtifactKind.IMPL_CODE, ArtifactKind.BUILD),
                 downstream=(ArtifactKind.ISA, ArtifactKind.ISA_SIDECAR),
-                command="mcp isa_probe so_path=<so> kernel=<kernel> expect=<expect>",
+                command="MCP isa_probe(so_path, kernel)",
                 retry_hint="ISA 必须与源码 sha 一致；旧 .ISA/整文件扫描不算证据",
             ),
             _make_task(
                 "paired",
-                "差异在噪声内时，用配对四轮确认是否真实收益",
+                "冠军与上代差异落在噪声内时，用四轮配对复测确认是否真差异",
                 upstream=(ArtifactKind.RECEIPTS,),
                 downstream=(ArtifactKind.VERDICT,),
-                command="python3 -I Plugins/ops/engine/loop.py -C {card} paired",
+                command=(
+                    "python3 -I Plugins/ops/engine/loop.py -C {card} paired "
+                    "--control {control} --candidate {candidate}"
+                ),
                 retry_hint="四轮结论一致才下结论；噪声内可接受 INCONCLUSIVE",
             ),
             _make_task(
                 "claim",
-                "用五元组/闭环检查 claim 结论，决定能否晋升",
+                "用五元组与闭环检查裁决冠军是否可 claim（PASS/FAIL）",
                 upstream=(ArtifactKind.RECEIPTS, ArtifactKind.VERDICT),
-                downstream=(ArtifactKind.DIAGNOSIS,),
-                command="python3 -I Plugins/ops/engine/loop.py -C {card} claim",
-                retry_hint="不跳过闭环检查；口述“端到端没问题”不算证据",
+                downstream=(ArtifactKind.VERDICT,),
+                command=(
+                    "python3 -I Plugins/ops/engine/loop.py -C {card} claim "
+                    "--tag {tag}"
+                ),
+                retry_hint="不跳过闭环检查；口述「端到端没问题」不算证据",
             ),
             _make_task(
                 "promote",
-                "把已验证冠军写回 base，供后续比较",
-                upstream=(ArtifactKind.VERDICT, ArtifactKind.RECEIPTS),
+                "把已验证冠军写回 base：base.json / baseline_history / defaults.base 三处一致",
+                upstream=(ArtifactKind.VERDICT,),
                 downstream=(ArtifactKind.BASELINE_RECEIPT,),
                 requires=("has_champion",),
-                command="python3 -I Plugins/ops/engine/loop.py -C {card} promote",
+                command=(
+                    "python3 -I Plugins/ops/engine/loop.py -C {card} promote "
+                    "--tag {tag}"
+                ),
                 retry_hint="只晋升 claim PASS 的数字；不覆盖更优历史 base",
             ),
             _make_task(
                 "deliver",
-                "产出可复现、可 claim 的交付物（数字+报告+收据）",
+                "产出可复现、可 claim 的交付物（bench_std + report）",
                 upstream=(ArtifactKind.VERDICT, ArtifactKind.BENCH),
                 downstream=(ArtifactKind.BENCH,),
                 command=(
-                    "python3 -I Plugins/ops/engine/loop.py -C {card} run <tag> "
-                    "--bench-std --report"
+                    "python3 -I Plugins/ops/engine/loop.py -C {card} run {tag} "
+                    "--bench-std {card}/results/bench_std.json --report {card}/report.md"
                 ),
                 retry_hint="bench_std 只含 claimable；accuracy.ok 才交付",
             ),
             _make_task(
                 "sediment",
-                "把结论变成机制/知识，供下一轮复用",
+                "把本轮结论变成可用知识：mechanism/refuted/brief 更新，方向计数回写",
                 upstream=(ArtifactKind.VERDICT, ArtifactKind.RECEIPTS),
-                downstream=(ArtifactKind.CLOSED_LOOP, ArtifactKind.KNOWLEDGE_UPDATE,
-                            ArtifactKind.SEDIMENT),
-                command="mcp distill_knowledge card={card}",
-                retry_hint="新 refute 必须带 mechanism/PMC 引用；不写“试过、慢”",
+                downstream=(ArtifactKind.CLOSED_LOOP,),
+                command="MCP distill_knowledge(card={card})",
+                retry_hint="新 refute 必须带 mechanism/PMC 引用；不写「试过、慢」",
             ),
         )
     }
@@ -456,46 +488,13 @@ DEFAULT_TASKS: Mapping[str, Task] = MappingProxyType(
 
 #: task 的 upstream ArtifactKind → StateSignature 谓词。
 #:
-#: 说明（简化映射，P5-A/P4-C 接真实 TaskSpec/GateProblem 后由门谓词取代）：
-#: - ``DESIGN``/``ROUTE_DECISION``/``PLAN`` 视为「候选已登记」：v2 里 PLAN 由
-#:   implement 现场生成（设计 §4.2 第 6 行“implement（plan+实现）”），不是
-#:   独立产物；
-#: - ``PMC``/``TRACE``/``ISA``（analyze 产出的原始证据）都归 profile 段，
-#:   用 ``has_roofline`` 代理：避免对每张卡强制所有分析工具都跑过；
-#: - ``ABLATION``/``CLOSED_LOOP``/``DIAGNOSIS`` 都是「已有裁决之后」的产物。
-_ARTIFACT_PREDICATE: dict[ArtifactKind, str] = {
-    ArtifactKind.SPEC: "has_spec",
-    ArtifactKind.BASELINE_RECEIPT: "has_baseline",
-    ArtifactKind.ROOFLINE_SNAPSHOT: "has_roofline",
-    ArtifactKind.PMC: "has_roofline",
-    ArtifactKind.TRACE: "has_roofline",
-    ArtifactKind.ISA: "has_roofline",
-    ArtifactKind.DESIGN: "has_pending_candidates",
-    ArtifactKind.ROUTE_DECISION: "has_pending_candidates",
-    ArtifactKind.PLAN: "has_pending_candidates",
-    ArtifactKind.IMPL_CODE: "has_impl",
-    ArtifactKind.BUILD: "has_impl",
-    ArtifactKind.ISA_SIDECAR: "has_isa",
-    ArtifactKind.RECEIPTS: "has_records",
-    ArtifactKind.BENCH: "has_records",
-    ArtifactKind.VERDICT: "has_verdict",
-    ArtifactKind.ABLATION: "has_verdict",
-    ArtifactKind.CLOSED_LOOP: "has_verdict",
-    ArtifactKind.DIAGNOSIS: "has_verdict",
-}
+#: **唯一真源已迁到 ``pipeline.producers.ARTIFACT_PREDICATE``**（FIX4 P0-1：
+#: executor 以前用「证据存在性」、decision 用「签名谓词」，同一缺口两套判据）。
+#: 这里保留同名别名只为兼容老调用方/老测试（是同一个 Mapping，不是副本）。
+_ARTIFACT_PREDICATE = PROD.ARTIFACT_PREDICATE
 
-#: upstream 谓词不成立时的可执行补齐动作（``how_to_satisfy``，不许空话）。
-_UPSTREAM_HOW: dict[str, str] = {
-    "has_spec": "先补卡面契约（task=card：contract/shapes/bench/baselines）",
-    "has_baseline": "先写回 base 收据（task=promote，产出 BASELINE_RECEIPT）",
-    "has_roofline": "先做 profile（task=analyze：derive.py 产出 roofline_snapshot）",
-    "has_pending_candidates": "先登记待做候选（task=direction：编辑 candidates.yaml）",
-    "has_impl": "先写实现并构建（task=implement：产出 IMPL_CODE/BUILD）",
-    "has_isa": "先做 ISA 对账（task=isa：isa_probe 落 ISA_SIDECAR）",
-    "has_records": "先跑一次测量（task=ab_test：产出 runs/loop 记录/收据）",
-    "has_verdict": "先拿可 claim 的裁决（task=ab_test/paired：ACCEPTED*/CALIBRATION_ONLY）",
-    "has_champion": "先定冠军（task=claim：knowledge/base/账本三源最小值）",
-}
+#: upstream 谓词不成立时的可执行补齐动作（迁到 producers.UPSTREAM_HOW；别名兼容）。
+_UPSTREAM_HOW = PROD.UPSTREAM_HOW
 
 #: 每行决策的 reason（单行；写进 Decision.reasons，便于 agent 不读源码也知道为什么）。
 _ROUTE_REASON: dict[str, str] = {
@@ -612,44 +611,15 @@ def _raw_signature(bb: Blackboard) -> StateSignature:
     )
 
 
-_INCONSISTENCIES: tuple[tuple[str, str, str, str], ...] = (
-    # (rule_id, message, 依赖字段对（前者真、后者假即矛盾）, how_to_satisfy)
-    (
-        "state.roofline_without_spec",
-        "有 roofline 画像但卡面契约不完整/无指纹（roofline 不能脱离 SPEC）",
-        "has_roofline",
-        "先补卡面契约（task=card），再重新 profile",
-    ),
-    (
-        "state.impl_without_spec",
-        "有实现证据但卡面契约不完整（实现来源不可追溯）",
-        "has_impl",
-        "先补卡面契约（task=card），再重跑实现/构建",
-    ),
-    (
-        "state.records_without_impl",
-        "本轮有账本记录但没有实现证据（陈旧/外来记录，不能当本轮证据）",
-        "has_records",
-        "先实现并登记变体（task=implement），再重跑测量",
-    ),
-    (
-        "state.verdict_without_records",
-        "有 ACCEPTED 裁决但没有本轮记录（裁决不可追溯）",
-        "has_verdict",
-        "先重跑测量落记录（task=ab_test），再 claim",
-    ),
-    (
-        "state.champion_without_spec",
-        "有冠军但卡面契约不完整（冠军口径不可追溯）",
-        "has_champion",
-        "先补卡面契约（task=card），再重新选冠军",
-    ),
-    (
-        "state.baseline_without_spec",
-        "有 BASELINE_RECEIPT 但卡面契约不完整（基线来源不可追溯）",
-        "has_baseline",
-        "先补卡面契约（task=card），再重跑基线",
-    ),
+#: 状态自相矛盾的判据对（rule_id, 左事实, 右事实）。**测试与代码共用这一份**
+#: （R1 P1-3：以前测试的 LEGAL_IMPLIES 与 _inconsistencies 不是同一组）。
+INCONSISTENCY_CHECKS: tuple[tuple[str, str, str], ...] = (
+    ("state.roofline_without_spec", "has_roofline", "has_spec"),
+    ("state.impl_without_spec", "has_impl", "has_spec"),
+    ("state.records_without_impl", "has_records", "has_impl"),
+    ("state.verdict_without_records", "has_verdict", "has_records"),
+    ("state.champion_without_spec", "has_champion", "has_spec"),
+    ("state.baseline_without_spec", "has_baseline", "has_spec"),
 )
 
 
@@ -658,26 +628,16 @@ def _inconsistencies(sig: StateSignature) -> tuple[GateProblem, ...]:
 
     只收**硬矛盾**（前者为真、后者为假且语义上不可能），不把「证据不足」
     误判成矛盾（证据不足按决策表往下走，缺 upstream 时才 blocked）。
+    补齐文案统一从 ``pipeline.rules.RULES`` 取（五字段 blocked 契约）。
     """
     out: list[GateProblem] = []
-    checks = (
-        ("state.roofline_without_spec", "has_roofline", "has_spec"),
-        ("state.impl_without_spec", "has_impl", "has_spec"),
-        ("state.records_without_impl", "has_records", "has_impl"),
-        ("state.verdict_without_records", "has_verdict", "has_records"),
-        ("state.champion_without_spec", "has_champion", "has_spec"),
-        ("state.baseline_without_spec", "has_baseline", "has_spec"),
-    )
-    how = {rule: how_to for rule, _msg, _a, how_to in _INCONSISTENCIES}
-    for rule_id, left, right in checks:
+    for rule_id, left, right in INCONSISTENCY_CHECKS:
         if getattr(sig, left) and not getattr(sig, right):
             out.append(
-                GateProblem(
-                    rule_id=rule_id,
-                    severity="block",
+                rules.make(
+                    rule_id,
                     message="%s=true 但 %s=false（状态自相矛盾）" % (left, right),
                     current="%s=%r, %s=%r" % (left, True, right, False),
-                    how_to_satisfy=how[rule_id],
                     retryable=True,
                 )
             )
@@ -691,14 +651,10 @@ def _stop_blockers(stop: Any) -> tuple[GateProblem, ...]:
     reason = str(getattr(stop, "reason", "") or "blocked")
     detail = str(getattr(stop, "detail", "") or "")
     return (
-        GateProblem(
-            rule_id="state.blocked",
-            severity="block",
+        rules.make(
+            "state.blocked",
             message=detail or ("stop_policy 判为 blocked（reason=%s）" % reason),
-            threshold="stop.action != blocked",
             current="stop.action=blocked, reason=%s" % reason,
-            how_to_satisfy=_BLOCKED_RETRY,
-            retryable=True,
         ),
     )
 
@@ -802,30 +758,27 @@ def _task_index(tasks: Any) -> Mapping[str, Task]:
 
 
 def _missing_upstream(task: Task, sig: StateSignature) -> tuple[GateProblem, ...]:
-    """task.upstream 对应签名谓词不成立 ⇒ upstream 缺口（必 blocked）。"""
+    """task.upstream 对应签名谓词不成立 ⇒ upstream 缺口（必 blocked）。
+
+    FIX4 P0-1：
+    - 判据统一走 ``producers.upstream_problem``（与 executor 同一份）；
+    - **外部输入**（SPEC/definition.json）不要求本会话产出 → 放行（修 card 自锁）；
+    - ``how_to_satisfy`` 带生产者（工具/task/引擎），agent 不用读源码反推。
+    """
     out: list[GateProblem] = []
     seen: set[str] = set()
     for kind in task.upstream:
-        predicate = _ARTIFACT_PREDICATE.get(kind)
-        if predicate is None or getattr(sig, predicate):
-            continue
+        predicate = PROD.predicate_for(kind)
         if predicate in seen:
             continue
         seen.add(predicate)
-        out.append(
-            GateProblem(
-                rule_id="upstream." + predicate,
-                severity="block",
-                message="task=%s 需要 upstream=%s，但 %s=false"
-                % (task.task_type, kind.value, predicate),
-                threshold="%s=true" % predicate,
-                current="%s=false" % predicate,
-                how_to_satisfy=_UPSTREAM_HOW.get(
-                    predicate, "先补齐 %s 对应的上游产物" % predicate
-                ),
-                retryable=task.retryable,
-            )
+        problem = PROD.upstream_problem(
+            kind, signature=sig, retryable=task.retryable
         )
+        if problem is not None:
+            out.append(problem)
+    # Task.requires 不是 ArtifactKind（如 has_champion），单独判：规则目录里
+    # 只有 upstream.<谓词> 的条目，复用同一批文案。
     for predicate in task.requires:
         if getattr(sig, predicate):
             continue
@@ -833,13 +786,12 @@ def _missing_upstream(task: Task, sig: StateSignature) -> tuple[GateProblem, ...
             continue
         seen.add(predicate)
         out.append(
-            GateProblem(
-                rule_id="upstream." + predicate,
-                severity="block",
+            rules.make(
+                "upstream." + predicate,
                 message="task=%s 还要求 %s=true" % (task.task_type, predicate),
                 threshold="%s=true" % predicate,
                 current="%s=false" % predicate,
-                how_to_satisfy=_UPSTREAM_HOW.get(
+                how_to_satisfy=PROD.UPSTREAM_HOW.get(
                     predicate, "先补齐 %s 对应的上游产物" % predicate
                 ),
                 retryable=task.retryable,
@@ -849,15 +801,14 @@ def _missing_upstream(task: Task, sig: StateSignature) -> tuple[GateProblem, ...
 
 
 def _render_command(task: Task, target: Any) -> str:
-    """渲染命令模板（只替换 ``{card}``/``{task}``；<tag> 等由执行器填）。"""
-    template = task.command or ""
-    if not template:
-        return ""
-    if isinstance(target, Blackboard):
-        card = target.spec.path or ("<card:%s>" % target.spec.card)
-    else:
-        card = "<card>"
-    return template.replace("{card}", card).replace("{task}", task.task_type)
+    """渲染命令模板（FIX4 P1-1：与 render/executor 共用 ``pipeline.command``）。
+
+    card 统一渲染成**绝对路径**（``Blackboard.spec.path``）；没有卡路径时保留
+    ``{card}`` 占位而不是编一个卡名（R1 P0-4：decision 与 render 曾一个路径一个卡名）。
+    """
+    task_spec = task
+    bb = target if isinstance(target, Blackboard) else None
+    return CMD.render_command(task.command or "", bb, task_spec)
 
 
 # ---------------------------------------------------------------------------
@@ -885,17 +836,56 @@ def _stop_policy_overlay(
         str(result.get("reason") or ("stop" if should_stop else "none"))
     ]
     if should_stop and action == "blocked":
-        problem = GateProblem(
-            rule_id="stop.blocked",
-            severity="block",
+        problem = rules.make(
+            "stop.blocked",
             message="stop_policy 判为 blocked：%s" % "；".join(reasons),
-            how_to_satisfy=_BLOCKED_RETRY,
-            retryable=True,
         )
         return dataclasses.replace(sig, stopped=False, blocked=True), (problem,)
     if should_stop:
         return dataclasses.replace(sig, stopped=True, blocked=False), ()
     return dataclasses.replace(sig, stopped=False, blocked=False), ()
+
+
+#: 会「主张收益」的 task（P4-B：豁免用途候选不得成为这些动作的目标）。
+_PURPOSE_GUARDED_TASKS: tuple[str, ...] = ("implement", "claim", "promote")
+
+
+def _purpose_guard(bb: Any, task_type: str) -> tuple[GateProblem, ...]:
+    """P4-B 承接：只剩豁免用途（ablation/calibration）候选时阻塞主张类 task。
+
+    只在 ``bb`` 是真实 :class:`Blackboard`（能读 candidates[].purpose）时生效；
+    纯签名输入没有候选信息，不做假推断。返回**最多一条**问题（同一条如何补）。
+    """
+    if task_type not in _PURPOSE_GUARDED_TASKS or not isinstance(bb, Blackboard):
+        return ()
+    pending = [
+        candidate
+        for candidate in bb.candidates
+        if candidate.status in PENDING_CANDIDATE_STATUSES
+    ]
+    if not pending:
+        return ()
+    exempt = [
+        candidate for candidate in pending
+        if is_exempt_purpose(getattr(candidate, "purpose", ""))
+    ]
+    normal = [
+        candidate for candidate in pending
+        if not is_exempt_purpose(getattr(candidate, "purpose", ""))
+    ]
+    if exempt and not normal:
+        names = ", ".join("%s(purpose=%s)" % (item.id, item.purpose) for item in exempt[:3])
+        return (
+            rules.make(
+                "purpose.exempt_candidates",
+                message=(
+                    "task=%s 面向主张收益，但待做候选只有豁免用途：%s"
+                    % (task_type, names)
+                ),
+                current="performance 候选 0 条 / 豁免候选 %d 条" % len(exempt),
+            ),
+        )
+    return ()
 
 
 def next_task(
@@ -927,13 +917,10 @@ def next_task(
             problems.extend(policy_problems)
         if sig.blocked and not problems:
             problems.append(
-                GateProblem(
-                    rule_id="state.blocked",
-                    severity="block",
+                rules.make(
+                    "state.blocked",
                     message="状态被标记为 blocked（调用方未提供 GateProblem 详情）",
                     current="blocked=true",
-                    how_to_satisfy=_BLOCKED_RETRY,
-                    retryable=True,
                 )
             )
         problems.extend(_inconsistencies(sig))
@@ -971,6 +958,10 @@ def next_task(
         problems = []
     else:
         problems.extend(_missing_upstream(task, sig))
+        # P4-B 承接（FIX4 P1-2）：豁免用途（ablation/calibration）候选不得被推荐去
+        # implement/claim/promote。P4-B 的 next 守卫在 engine 侧（未合入本分支），
+        # 这里在决策层补同一语义：只剩豁免候选 ⇒ 阻塞并指向「登记正常候选」。
+        problems.extend(_purpose_guard(bb, task_type))
     if problems:
         rule_ids = [problem.rule_id for problem in problems]
         reasons.append(

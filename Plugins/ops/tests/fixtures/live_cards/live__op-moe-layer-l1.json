@@ -1,0 +1,975 @@
+{
+ "schema": 1,
+ "env": "live",
+ "card": "op-moe-layer-l1",
+ "source": "/workspace/tookit-skills/Plugins/ops/skills/op-moe-layer-l1",
+ "blackboard": {
+  "schema": 1,
+  "kind": "blackboard",
+  "spec": {
+   "card": "op-moe-layer-l1",
+   "shapes": [
+    "pub-2048",
+    "pub-4096"
+   ],
+   "sha256": "6b27db5dba11a14aede0396b0d8bcda4f1d235473a9449c65b639df7823724fb",
+   "path": "/workspace/tookit-skills/Plugins/ops/skills/op-moe-layer-l1"
+  },
+  "stage": "s5_verify",
+  "iteration": 14,
+  "roofline": {
+   "binding": "occupancy",
+   "denominator_policy": "same_shape_measured",
+   "achieved_tf": 89.66528801670145,
+   "achievable_tf": 213.9,
+   "ceiling_tf": 90.0,
+   "measured_ms": 0.0958,
+   "artifact": {
+    "kind": "roofline_snapshot",
+    "path": "/workspace/tookit-skills/Plugins/ops/skills/op-moe-layer-l1/roofline.json",
+    "sha256": "437d99f5cc3f94aca7a698cab05e2ee9eff413390de1a9925bd8ec21bc75cca1",
+    "ts": "2026-12-02T19:33:36+08:00",
+    "producer": "derive_roofline"
+   }
+  },
+  "evidence": {
+   "roofline_snapshot": {
+    "kind": "roofline_snapshot",
+    "path": "/workspace/tookit-skills/Plugins/ops/skills/op-moe-layer-l1/roofline.json",
+    "sha256": "437d99f5cc3f94aca7a698cab05e2ee9eff413390de1a9925bd8ec21bc75cca1",
+    "ts": "2026-12-02T19:33:36+08:00",
+    "producer": "derive_roofline"
+   },
+   "pmc": {
+    "kind": "pmc",
+    "path": "/workspace/tookit-skills/Plugins/ops/skills/op-moe-layer-l1/runs/pmc/20261206T092723.json",
+    "sha256": "9736545f3aaab0262075c736c297843f86b32ce38c300f67098750d33d473bb6",
+    "ts": "20261206T092723",
+    "producer": "pmc_counters"
+   },
+   "isa": {
+    "kind": "isa",
+    "path": "/workspace/tookit-skills/Plugins/ops/skills/op-moe-layer-l1/runs/isa/gemm1_swiglu.ISA",
+    "sha256": "3817b085cedf730d270645d1ca367b34a764b2ace524c464e3be8f28437fbc15",
+    "ts": "",
+    "producer": "isa_probe"
+   },
+   "trace": {
+    "kind": "trace",
+    "path": "/workspace/tookit-skills/Plugins/ops/skills/op-moe-layer-l1/runs/kernel-trace/trace.json",
+    "sha256": "918df0e9594ab270ec5b068a3897913026e72d3877b48a86b3f89ec2794dfbc5",
+    "ts": "2026-12-03T22:47:47+08:00",
+    "producer": "kernel_trace"
+   },
+   "receipts": {
+    "kind": "receipts",
+    "path": "/workspace/tookit-skills/Plugins/ops/skills/op-moe-layer-l1/runs/receipts/20261206T020140-0a07f0.json",
+    "sha256": "502cc952a321779cd0f8e1d5697f77a9ff1ed6e6fd484eb0c032d734d7fde382",
+    "ts": "2026-12-06T02:01:40",
+    "producer": "loop_run"
+   },
+   "baseline_receipt": {
+    "kind": "baseline_receipt",
+    "path": "/workspace/tookit-skills/Plugins/ops/skills/op-moe-layer-l1/baselines/base.json",
+    "sha256": "e9c8bb409826eecb68b00b033f38c47af8d0c3d21766c26b40c9caa692568f3a",
+    "ts": "2026-12-05T03:56:53",
+    "producer": "persist"
+   },
+   "impl_code": {
+    "kind": "impl_code",
+    "path": "/workspace/tookit-skills/Plugins/ops/skills/op-moe-layer-l1/baselines/impl-kpack.py",
+    "sha256": "eae89a9970ab341b59da607e270088ed34087b27436c624afd91e77879093b7f",
+    "ts": "2026-12-05T03:56:53",
+    "producer": "persist"
+   },
+   "isa_sidecar": {
+    "kind": "isa_sidecar",
+    "path": "/workspace/tookit-skills/Plugins/ops/skills/op-moe-layer-l1/runs/isa/gemm1_swiglu.ISA",
+    "sha256": "3817b085cedf730d270645d1ca367b34a764b2ace524c464e3be8f28437fbc15",
+    "ts": "",
+    "producer": "isa_probe"
+   }
+  },
+  "candidates": [
+   {
+    "id": "impl-hip-gemm1-lds",
+    "level": "P3",
+    "direction": "native-kernel-segment",
+    "status": "todo",
+    "expect": "-30%",
+    "cost": "mid",
+    "isa_expect": [
+     "mfma>=1"
+    ],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "impl-hip-gemm1",
+    "level": "P3",
+    "direction": "native-kernel-segment",
+    "status": "todo",
+    "expect": "-20%",
+    "cost": "mid",
+    "isa_expect": [
+     "mfma>=1"
+    ],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "impl-hip-native",
+    "level": "P3",
+    "direction": "native-kernel",
+    "status": "todo",
+    "expect": "-25%",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "impl-w16",
+    "level": "P3",
+    "direction": "structure-residency",
+    "status": "todo",
+    "expect": "-2~-5%",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "impl-bm64",
+    "level": "P3",
+    "direction": "structure-residency",
+    "status": "todo",
+    "expect": "-1~-4%",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "impl-stg3",
+    "level": "P3",
+    "direction": "barrier-width",
+    "status": "todo",
+    "expect": "-2~-6%",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "impl-kpack",
+    "level": "unknown",
+    "direction": "baseline",
+    "status": "todo",
+    "expect": "certify：persist 回写的冠军变体（不声称新收益）",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "impl-fastmath",
+    "level": "P3",
+    "direction": "lds-read-form",
+    "status": "todo",
+    "expect": "-2~-4%",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "impl-hip",
+    "level": "unknown",
+    "direction": "baseline",
+    "status": "todo",
+    "expect": "certify：persist 回写的冠军变体（不声称新收益）",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "calibration"
+   },
+   {
+    "id": "baseline-ref",
+    "level": "unknown",
+    "direction": "baseline",
+    "status": "todo",
+    "expect": "仅取基线；不声称收益",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "calibration"
+   },
+   {
+    "id": "impl-a",
+    "level": "unknown",
+    "direction": "baseline",
+    "status": "todo",
+    "expect": "比 lightop 原生链快",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "lightop-persist",
+    "level": "unknown",
+    "direction": "baseline",
+    "status": "todo",
+    "expect": "比 impl-a 慢（用于验证拒绝路径）",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "lightop-577-64",
+    "level": "unknown",
+    "direction": "baseline",
+    "status": "todo",
+    "expect": "比 impl-a 慢（用于验证拒绝路径）",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "lightop-568-32",
+    "level": "unknown",
+    "direction": "baseline",
+    "status": "todo",
+    "expect": "更慢",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "lightop-500-16",
+    "level": "unknown",
+    "direction": "baseline",
+    "status": "todo",
+    "expect": "更慢（lightop 回落档）",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "fused-gate",
+    "level": "unknown",
+    "direction": "baseline",
+    "status": "todo",
+    "expect": "待测",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "p0-swap-aiter-ck-moe",
+    "level": "P0",
+    "direction": "swap-library",
+    "status": "todo",
+    "expect": "-3%",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "p0-swap-aiter-ck-grouped-gemm-moe",
+    "level": "P0",
+    "direction": "swap-library",
+    "status": "refuted",
+    "expect": "-3%",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "p0-swap-lightop-moe-chain",
+    "level": "P0",
+    "direction": "swap-library",
+    "status": "todo",
+    "expect": "-3%",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "p0-swap-hipblaslt",
+    "level": "P0",
+    "direction": "swap-library",
+    "status": "todo",
+    "expect": "-3%",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "p1-fusion-boundary",
+    "level": "P1",
+    "direction": "fusion-boundary",
+    "status": "stalled",
+    "expect": "-200%",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "p4-precision-drop",
+    "level": "P4",
+    "direction": "precision-drop",
+    "status": "todo",
+    "expect": "-200%",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "gemm-call-fusion",
+    "level": "P3",
+    "direction": "gemm-call-fusion",
+    "status": "dead",
+    "expect": "把 per-expert 小 GEMM 合并成批量大 GEMM、per-expert 累加合并成单趟 combine，降低 HAL 派发开销与中间张量流量",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 2,
+    "purpose": "performance"
+   },
+   {
+    "id": "native-kernel-segment",
+    "level": "P3",
+    "direction": "native-kernel-segment",
+    "status": "dead",
+    "expect": "用 HIP 原生 kernel **只替换冠军链里的某一段**（gemm1/gemm2），其余段保持 Triton/已有 HIP；按 kernel_trace 占比优先 gemm1（~42.6%）。attempt-52 的两条 REJECTED（1.53x/1.57x）对应的是整层/结构走偏实现（reason 自述 dense-N×/多趟 HBM），**不是 async-copy 分段版**——该方法已由 refuted 机制条目覆盖，不封方向。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 2,
+    "purpose": "performance"
+   },
+   {
+    "id": "native-kernel",
+    "level": "P3",
+    "direction": "native-kernel",
+    "status": "dead",
+    "expect": "HIP 原生 kernel 重写：参数（VGPR 预算/tile/warps）由 kernels/derive_hip_plan.py 从硬件公式与实测数据推导，agent 按模板实现；不预置优化答案",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 2,
+    "purpose": "performance"
+   },
+   {
+    "id": "structure-residency",
+    "level": "P3",
+    "direction": "structure-residency",
+    "status": "dead",
+    "expect": "结构性降每线程累加器寄存器（num_warps / BM）以提高 CTA/CU 驻留；与 occupancy 方向历史上的 tile/LDS 扫描不同 —— 本次不改权重流量",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 2,
+    "purpose": "performance"
+   },
+   {
+    "id": "baseline",
+    "level": "unknown",
+    "direction": "baseline",
+    "status": "todo",
+    "expect": "先量参考实现/现成实现的基线，作为后续改动的比较口径",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "swap-library",
+    "level": "P0",
+    "direction": "swap-library",
+    "status": "dead",
+    "expect": "换实现栈：判断该 shape 是否命中新库的调优表，未命中往往是最大收益",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 2,
+    "purpose": "performance"
+   },
+   {
+    "id": "occupancy",
+    "level": "P2",
+    "direction": "occupancy",
+    "status": "dead",
+    "expect": "CTA/CU 驻留数是否被 LDS 或寄存器打到更低档",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 2,
+    "purpose": "performance"
+   },
+   {
+    "id": "grid-tail",
+    "level": "P2",
+    "direction": "grid-tail",
+    "status": "todo",
+    "expect": "grid 是否为 CU 数的整数倍；尾波占比多少",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "prefetch-depth",
+    "level": "P2",
+    "direction": "prefetch-depth",
+    "status": "dead",
+    "expect": "预取/流水深度是否真的是延迟杠杆（多半不是）",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 2,
+    "purpose": "performance"
+   },
+   {
+    "id": "barrier-width",
+    "level": "P2",
+    "direction": "barrier-width",
+    "status": "dead",
+    "expect": "每个 barrier 之间摊了多少工作；barrier 是否过密",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 2,
+    "purpose": "performance"
+   },
+   {
+    "id": "layout-pack",
+    "level": "P1",
+    "direction": "layout-pack",
+    "status": "dead",
+    "expect": "是否每一步都付一次 pack/shuffle/转置",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 2,
+    "purpose": "performance"
+   },
+   {
+    "id": "table-miss",
+    "level": "P1",
+    "direction": "table-miss",
+    "status": "todo",
+    "expect": "该 shape 是否落在库的调优表里（未命中往往是最大收益）",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "fusion-boundary",
+    "level": "P1",
+    "direction": "fusion-boundary",
+    "status": "todo",
+    "expect": "融合是否真的减少了 HBM 往返（同时警惕把并行 kernel 串成依赖链）",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "precision-drop",
+    "level": "P4",
+    "direction": "precision-drop",
+    "status": "todo",
+    "expect": "能否降到 fp8/int8 且仍过契约容差",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "split-k",
+    "level": "P2",
+    "direction": "split-k",
+    "status": "todo",
+    "expect": "split-K 切片数是否按 shape 单独搜过",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "gather-path",
+    "level": "P2",
+    "direction": "gather-path",
+    "status": "todo",
+    "expect": "数据搬运（gather/scatter）是否在关键路径且串行",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "cross-lane-fold",
+    "level": "P3",
+    "direction": "cross-lane-fold",
+    "status": "todo",
+    "expect": "跨 lane 归约是否用了更长指令序列（如 shfl 而非 bpermute）",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "slc-policy",
+    "level": "P2",
+    "direction": "slc-policy",
+    "status": "todo",
+    "expect": "全局访存加 SLC/流式缓存提示（buffer_load ... slc）能否提速",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "prefetch-depth-isa",
+    "level": "P3",
+    "direction": "prefetch-depth-isa",
+    "status": "todo",
+    "expect": "源码写几段预取/多少 lookahead，能否控制实际 waitcnt 深度",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "vmem-vector-width",
+    "level": "P3",
+    "direction": "vmem-vector-width",
+    "status": "todo",
+    "expect": "读/写的向量宽度是否用满（buffer_load/store 的 dwordxN）",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "mls-path",
+    "level": "P2",
+    "direction": "mls-path",
+    "status": "todo",
+    "expect": "LDS 读走矩阵通路（ds_read_matrix_trans_format）还是标量 ds_read_b32",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "lds-read-form",
+    "level": "P2",
+    "direction": "lds-read-form",
+    "status": "todo",
+    "expect": "ds_read_b128 与 ds_read_b32 的比例（LDS 读是否已向量化）",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "epilogue-expansion",
+    "level": "P1",
+    "direction": "epilogue-expansion",
+    "status": "todo",
+    "expect": "收尾段是否完全展开（热循环内无 s_cbranch 回跳）",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "p3-vmem-vector-width",
+    "level": "P3",
+    "direction": "vmem-vector-width",
+    "status": "refuted",
+    "expect": "全局访存宽度已经拉满：ISA 实测 gemm1_swiglu 的 buffer_load 里 **12 条 buffer_load_dwordx4（128 位 = 16 字节，是单条访存的硬件上限）**、只有 3 条 dword 标量；store 2 条 dwordx4。dwordx4 之上没有更宽的指令。剩下那 3 条标量读量级极小（3/15），且它们读的是 indices 这类非连续数据，本来就不可能向量化。⇒ 这条方向要做的事已经做完了。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "p3-prefetch-depth-isa",
+    "level": "P3",
+    "direction": "prefetch-depth-isa",
+    "status": "refuted",
+    "expect": "源码控制不了实际 waitcnt 深度，这条已在参考仓用反汇编实测证伪：开/关 -hcu-update-wait-by-reverse-search 后，vmcnt 的分布**完全相同（差值 0）**，说明 wait 深度由调度器决定而不由源码里的预取段数决定。本卡连预取段都没有（Triton 的 num_stages 编译期展开），更没有源码级着手点。同时本卡 s_waitcnt 只 45 条 / 792 条指令（5.7%），没有等待过密的迹象。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "p3-cross-lane-fold",
+    "level": "P3",
+    "direction": "cross-lane-fold",
+    "status": "refuted",
+    "expect": "跨 lane 归约已经用的是最短形式：ISA 实测 gemm1_swiglu 里跨 lane 指令只有 16 条 v_mov_b32_dpp，**shfl 0 条、bpermute 0 条**。DPP（data parallel primitive）本身就是 gfx9 上比 bpermute 更省的形式——bpermute 要额外算 lane 索引，DPP 直接利用 ALU 内部的 lane 通路。所以『把 shfl 换成 bpermute』这个 transform 没有对象，已经比它更优了。相对规模也说明它不重要：16 条 DPP 对 96 条 MMA，比例 1:6。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "p2-lds-read-form",
+    "level": "P2",
+    "direction": "lds-read-form",
+    "status": "refuted",
+    "expect": "LDS 读形式已经向量化到底，ISA 实测无残留标量读：runs/isa/gemm1_swiglu.ISA 里 ds_read 只有 38 条 ds_read2st64_b64（一次读两个 64 位，且带 st64 跨步编码），**ds_read_b32 标量读 0 条、ds_read_b128 0 条**。b128 之所以是 0 不是遗漏：本卡的 LDS 访问宽由 kpack=2 与 mmac_k=32 决定，单条 128 位读需要更宽的连续布局，而 gemm1 的 B 侧要从 shared 的 swizzle 布局里取，48 位跨步（st64）正好匹配。⇒ 这条方向要做的事已经做完了。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "p2-mls-path",
+    "level": "P2",
+    "direction": "mls-path",
+    "status": "refuted",
+    "expect": "MLS（LDS 矩阵读通路）在 bf16 上是编译期硬约束，不是可选项：tilelang/HIP 后端要求 MLS 的 kPack=1，而本卡 kernel 由 gather 向量化宽度推得 kpack=2（mmac_k=32）。把 kpack 降到 1 等于把访存宽度砍半。同族实测（/workspace/tilelang-hygon 的 sparse_mla 卡）：加 prefer_instruction='matrix_load' 直接编译失败，报 'MatrixLoad dst Gemm consumer must have kPack=1, got 2'。⇒ 本卡要 MLS 就得先牺牲",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "p2-slc-policy",
+    "level": "P2",
+    "direction": "slc-policy",
+    "status": "refuted",
+    "expect": "两个前提都验过，均不成立： (1) **指令级 slc 在本仓不可用**：Triton 的 cache_modifier/eviction_policy 是 NVIDIA PTX 专用（tl.load 文档明说），hcu 后端不认；要加 SLC 必须写 HIP kernel。 (2) **『改 grid 映射提高 L2 复用』这条替代路径不存在**：baselines/kernels.py 的 _block_map 用 cumsum(nb) 把 block 按 expert 压实（blk_off = cumsum(nb)-nb），同一 expert 的块**默认就连续发射**。写了 impl-",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "p2-gather-path",
+    "level": "P2",
+    "direction": "gather-path",
+    "status": "refuted",
+    "expect": "本卡没有 gather 段：两条 grouped GEMM 的 A 操作数通过 sorted_tok 间接寻址，但那是**每行一次**的行索引（BM=128 行一次），不是逐元素 gather；B 侧是连续权重读。『gather 在关键路径且串行』的前提不存在。而且实测 gemm 合计 67.6% 且已贴该档 90 TF 上限，没有留下被 gather 卡住的空隙。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "p2-barrier-width",
+    "level": "P2",
+    "direction": "barrier-width",
+    "status": "refuted",
+    "expect": "barrier 密度不是本卡的短板：ISA 实测 gemm1_swiglu 全量 792 条指令里只有 7 条 s_barrier，平均每 113 条指令一个 —— 而且 gemm1 已贴该档 90 TF 上限（实测 89.67 TF，残差 -0.4%），说明流水没有在等 barrier。若 barrier 过密，表现会是「等 LDS 的时间占大头」而不是「算力打到上限」。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "p2-prefetch-depth",
+    "level": "P2",
+    "direction": "prefetch-depth",
+    "status": "refuted",
+    "expect": "本卡的 grouped GEMM 在 K 方向只有 16/8 个 BK 块（gemm1 K=1024、gemm2 K=512，BK=64），Triton 的 num_stages 流水已经覆盖了这个深度；再加一层手工预取只会把 K 循环的寄存器依赖做长。同族证据：本卡 p2-prefetch-depth 的 expect 只有 -3%，且账本的 strategy_memory 已记 compute.launch_config_wave64 ineffective（tile/stage/num_warps 6 组全负，极差 39.7%）。⇒ 预取深度不是本卡的短板（短板在 gemm1 的 42.",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "p2-split-k",
+    "level": "P2",
+    "direction": "split-k",
+    "status": "refuted",
+    "expect": "split-K 在本卡的 K 维度上不成立：两个 grouped GEMM 的 K 分别是 H=1024（gemm1）与 I=512（gemm2），对应每 CTA 的工作量只有 16 与 8 个 BK=64 的块。切 K 会把已经不大的块再切碎，每段还要写 partial 再 combine（额外一趟全局往返），而 M 已被 topk=2 打散成 8 个专家、每专家 M_i 本来就小 —— 缺的是 M 侧并行不是 K 侧。本卡已实测数据也支持：p2-split-k 在账本里试过（evidence 记 K=1024 太短，三票否决）。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "p2-grid-tail",
+    "level": "P2",
+    "direction": "grid-tail",
+    "status": "refuted",
+    "expect": "本卡两个 grouped GEMM 的 grid 在所有已测 tile 配置下都是 64 的整数倍，没有尾波。实测 launch 数（pub-2048）：BM128/BN128 = 320（5 波）、BM128/BN64 = 640（10 波）、BM64/BN128 = 576（9 波）、BM256/BN128 = 192（3 波）——全部 %64 == 0。而且 320 CTA 对 64 CU 的静态划分（5 CTA/CU）与实测一致，说明 grid 不是短板。⇒ 尾波方向无对象。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "p1-epilogue-expansion",
+    "level": "P1",
+    "direction": "epilogue-expansion",
+    "status": "refuted",
+    "expect": "收尾段已经展开干净：卡内 runs/isa/gemm1_swiglu.ISA 全量 792 条指令里只有 2 条分支（s_cbranch_execz 1 + s_cbranch_scc1 1），都是循环尾部的判断，热循环体内没有 s_cbranch 回跳。7 条 s_barrier 对应流水级。⇒ 这条方向的前提（热循环内有未展开的分支）不成立。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "p2-occupancy",
+    "level": "P2",
+    "direction": "occupancy",
+    "status": "refuted",
+    "expect": "roofline 的 occupancy 绑定判据算错了，所以这个方向的前提不成立。原判「resident=1 CTA/CU、真因是 VGPR 占用」用的是 vgpr_per_cu=65536（非 768 模式）：65536/(80*512)=1。但 Triton 的 hcu 后端对 gfx938 默认加 -mllvm=-support-768-vgprs=true（triton/backends/hcu/compiler.py:485-488），寄存器堆是 196608 ⇒ 196608/(80*512)=4 CTA/CU。与 LDS 的 65536/32768=2 取小 ⇒ 真实驻留 **",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "p1-table-miss",
+    "level": "P1",
+    "direction": "table-miss",
+    "status": "refuted",
+    "expect": "本卡没有可命中的调优表：它跑的是自己写的 Triton grouped GEMM（baselines/kernels.py 的 _gemm1_swiglu / _gemm2），不是 aiter/ck/hipblasLt 的库调用，所谓 table-miss 的前提（库里有该 shape 的调优表、只是没命中）不存在。唯一能谈 table 的是 P0 换库，而那条已实测不可用：aiter.ck_moe 在 bf16 上返回 fp32 全 0 并打印 unsupported fused_moegemm traits（impl-broken 已落账）；ck_grouped_gemm_moe 可用但需",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "p1-layout-pack",
+    "level": "P1",
+    "direction": "layout-pack",
+    "status": "refuted",
+    "expect": "预转置 B 的收益真实存在但在 Triton 分组 GEMM 上不可达，已实测两条：(a) 同栈稠密 matmul，B 预转置成 [H,I] 快 14%（22.6→19.2 µs），说明收益是访存形态带来的；(b) 把这个布局搬进分组 GEMM：直接改 b_ptrs 成 K-major 后 reduction 维对不上、编不过；加 .T 同样编不过（input/other must have equal reduction dimensions）。Triton 里跨 lane 转置只能经 shared，而那正是 ledger §三 已证伪的「搬进 shared 慢 1.7×」同一条死路。⇒ 该",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "p0-aiter-grouped-moe",
+    "level": "P0",
+    "direction": "swap-library",
+    "status": "refuted",
+    "expect": "attempt-18 实测：aiter ck_grouped_gemm_moe 适配后 2.566 ms vs base 0.1635 ms（15.7x 慢）—— 每 expert 张量切分 + host 取 counts 的开销吃掉了库调度优势",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "native-gate-route-hip",
+    "level": "unknown",
+    "direction": "native-gate-route-hip",
+    "status": "refuted",
+    "expect": "attempt-43 实测：把 gate_route 单独换成 HIP（wave/token + gate_w LDS + shuffle 归约）端到端 A/B 与 Triton mfma gate 相比无增益（0.15760 vs 0.15776，噪声内；pub-4096 反而 +0.15%）。combine 段的手写 HIP 已在冠军链里且有效。gate+combine 合计仅约 9% 层耗时，gemm1+gemm2 才是约 75% 的主战场。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "gemm1-hip-vgpr-staging",
+    "level": "unknown",
+    "direction": "gemm1-hip-vgpr-staging",
+    "status": "refuted",
+    "expect": "attempt-52 实测：gemm1 HIP 第一版用 VGPR 暂存 + 单 barrier（未用 async LDS copy），66 VGPR → 1 CTA/CU，gemm1 160-176µs vs Triton 99µs（慢 60%+），cost_account 判 net_negative。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "gemm1-hip-mixed-structural",
+    "level": "unknown",
+    "direction": "gemm1-hip-mixed-structural",
+    "status": "refuted",
+    "expect": "attempt-52 第二次尝试（据 reason：整层换库/dense-N×/多趟 HBM）整层 0.2405/0.4093ms vs 0.1572/0.2606（1.53x/1.57x）→ REJECTED_NO_GAIN；与 async-copy 分段版无关。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "dense-8x",
+    "level": "unknown",
+    "direction": "dense-8x",
+    "status": "refuted",
+    "expect": "knowledge 已封方向",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "output-copy",
+    "level": "unknown",
+    "direction": "output-copy",
+    "status": "refuted",
+    "expect": "knowledge 已封方向",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   }
+  ],
+  "history": [
+   {
+    "tag": "impl-kpack4",
+    "decision": "REJECTED",
+    "strategy": "lds-read-form",
+    "cand_ms": 0.21776000410318375,
+    "base_ms": 0.15855999290943146,
+    "delta_ratio": 0.37336032947205666,
+    "shape": "pub-2048",
+    "ts": "2026-12-06T00:46:32",
+    "candidate_id": "impl-kpack4"
+   },
+   {
+    "tag": "impl-kpack",
+    "decision": "INCONCLUSIVE",
+    "strategy": "baseline",
+    "cand_ms": 0.15751949697732925,
+    "base_ms": 0.18432000279426575,
+    "delta_ratio": -0.14540204758379194,
+    "shape": "pub-2048",
+    "ts": "2026-12-06T01:59:45",
+    "candidate_id": "impl-kpack"
+   },
+   {
+    "tag": "impl-kpack",
+    "decision": "INCONCLUSIVE",
+    "strategy": "baseline",
+    "cand_ms": 0.2609589993953705,
+    "base_ms": 0.29767949879169464,
+    "delta_ratio": -0.12335582243780863,
+    "shape": "pub-4096",
+    "ts": "2026-12-06T01:59:46",
+    "candidate_id": "impl-kpack"
+   }
+  ],
+  "best": {
+   "tag": "impl-kpack",
+   "shape": "pub-2048",
+   "ms": 0.15695899724960327,
+   "iters": 50,
+   "sha256": "24a06882312c20c6c2bafc01b72324deb90d844677d2ab6b03507f60adc4a12c",
+   "source": "loop",
+   "ts": "2026-12-05T03:56:53",
+   "runnable": true
+  },
+  "stop": {
+   "should_stop": false,
+   "reason": "none",
+   "action": "continue",
+   "detail": "",
+   "directive": "",
+   "directives": [],
+   "target_level": "",
+   "target_language": ""
+  },
+  "next_action": null,
+  "warnings": [
+   "账本共 379 条：Blackboard.history 只载最近 5 条（全量统计见 ledger 字段）",
+   "账本 decision='CALIBRATION_ONLY' 无法映射到 ACCEPTED/REJECTED/INCONCLUSIVE（2 条未进 history）",
+   "预算余量缺失：OPBENCH_DEADLINE_TS / OPBENCH_BUDGET_S 都没注入 → budget=None（旧 status 同样只能显示「—」）",
+   "15 条候选/方向缺 level → 承载为 level=unknown（不编级别；卡侧补齐后消失）",
+   "已承载 22 条 refuted 记录（含 refuted 段 + knowledge 已封方向）",
+   "已承载 1 条 stalled 记录（状态词表 stalled）",
+   "methods 段 2 条不进 Blackboard.candidates（无 level/方向；旧 brief 也不计数）",
+   "冠军多源不一致：baselines/base.json 0.15696 ms（impl-kpack） / runs/loop/*.jsonl 0.15696 ms（impl-kpack） / knowledge/best_known.json 0.15712 ms（impl-kpack） → 取最小者 0.15696 ms；P2 需定优先级（知识/证据分离）",
+   "stage 为影子推断 s5_verify（真实流转归 P2 scheduler；三视图渲染已满足契约）",
+   "next_action=None / stop=continue：planner 结果未注入（P2 由 loop.py 把 plan_next / stop_policy.decide() 传给 build_blackboard）"
+  ],
+  "ledger": {
+   "total": 379,
+   "rounds": 106,
+   "accepted": 55,
+   "rejected": 175,
+   "inconclusive": 102,
+   "other": 47,
+   "round_best_ms": 0.15695899724960327,
+   "last_ts": "2026-12-06T02:02:07",
+   "path": "/workspace/tookit-skills/Plugins/ops/skills/op-moe-layer-l1/runs/loop"
+  },
+  "budget": null,
+  "freshness": {
+   "pmc": {
+    "kind": "pmc",
+    "stale": false,
+    "why": "指纹一致（4 个文件）",
+    "record": "runs/pmc/20261206T092723.json",
+    "n_records": 268
+   },
+   "isa": {
+    "kind": "isa",
+    "stale": true,
+    "why": "ISA 早于被测源码（gemm1_swiglu.ISA 之后 kernel 又改过）",
+    "record": "runs/isa/gemm1_swiglu.ISA",
+    "n_records": 1
+   },
+   "trace": {
+    "kind": "trace",
+    "stale": true,
+    "why": "trace 早于被测源码（trace.json 之后 kernel 又改过）",
+    "record": "runs/kernel-trace/trace.json",
+    "n_records": 1
+   }
+  },
+  "stage_spec": {
+   "id": "s5_verify",
+   "purpose": "验证：复测口径一致、性能目标达标、证据链闭合，产出 verdict",
+   "requires": [
+    "baseline_receipt",
+    "roofline_snapshot"
+   ],
+   "tools": [
+    "check_means",
+    "check_expect",
+    "measure_mode",
+    "ablate",
+    "check_diagnosis",
+    "check_closed_loop",
+    "compare_bench",
+    "kernel_trace",
+    "pmc_counters"
+   ],
+   "produces": [
+    "receipts",
+    "verdict"
+   ],
+   "gate": "s5_verify_gate",
+   "fallback": {
+    "retry_max": 1,
+    "goto": null,
+    "mark_refuted": false,
+    "stop": false
+   },
+   "prompt_template": "Plugins/ops/prompts/stages/has_champion.md"
+  },
+  "stage_spec_source": "Plugins/ops/pipeline/stage_registry.py"
+ },
+ "nextstep_plan": {
+  "task_type": "implement",
+  "action": "implement",
+  "blocked_by": [],
+  "reason": "按瓶颈路由应先做 **P3**（mixed bound（roofline.bound=mixed；compute_util=41.9%（目标 75%）；achieved/achievable=0.42）→ 首选 P2：两个地板都没顶到，挡路的是占用率/流水/依赖链（bound-to-class 的 first_try 在 P2）；P2 池空/已走完 ），但该层现在没有可做/可跑候选 —— 卡里只剩更低层（P0）的候选，而 run 的强制门会拒它们。**先造 P3 层候选**（登记方向与改动手段），不要回去做 P0"
+ },
+ "expected": {
+  "decision_task": "deliver",
+  "decision_blocked": [],
+  "compose_task": "deliver",
+  "compose_kind": "auto",
+  "compose_blocked": [],
+  "compose_executable": true
+ }
+}
