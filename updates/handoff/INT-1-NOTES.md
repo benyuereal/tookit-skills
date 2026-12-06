@@ -141,6 +141,7 @@ python3 -m pytest Plugins/ops/tests/test_task_registry.py \
 - 原因：P4-B `purpose_policy` 在**首次加载卡**时向 stderr 打 `[purpose] 候选 ... 是 purpose=... 豁免件但没写 exempt_reason —— 已自动登记`；P5-B 该用例断言「纯函数不许 print 任何东西」。全量 2002 跑时这些卡已被更早用例加载（模块级缓存），故不触发；单文件/独立批跑触发 → **顺序依赖**。
 - 证据：全量首跑（16 红）与终验中均**无**这 3 条；`test_decision_table.py` 单文件跑 3 failed/16 passed。
 - 建议（二选一，归 P4-B/P5-B）：① P4-B 侧把自动登记提示改为 opt-in（如 `OPS_PURPOSE_WARN=1`）或只首次/落日志；② P5-B 侧断言只查 stdout 或允许 `[purpose]` 前缀（弱化契约，不推荐）。
+- FIX5 已修顺序依赖（`wip/fix5-order`）：purpose 补登提示改为读卡层只登记（`engine/purpose_policy.py::warn_once`）、真实 CLI（`engine/loop.py` main）结束前 flush 到 stderr（`OPS_PURPOSE_WARN=0` 只静音输出）；P5-B 纯函数断言只覆盖 `signature`/`next_task` 本身（夹具输出先冲掉，不放宽语义）→ `test_decision_table.py` 19 passed、`test_purpose_exemption.py` 65 passed；char 快照本轨**不改**，合 main 规则见 `docs/design/INT-CHAR-RULES.md`。
 
 ## 6. 剩余待合分支（本分支未包含、未改动）
 

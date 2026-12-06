@@ -231,6 +231,12 @@ def test_signature_real_cards_traceable_and_readonly(name, capsys):
     card, bb = item["card"], item["bb"]
     before = _snapshot(card)
     before_state = json.dumps(bb.to_dict(), ensure_ascii=False, sort_keys=True)
+    # 先把**夹具期**的输出冲掉：本用例断言的是 `signature`/`next_task` 本身
+    # 不 print；读卡链路「只登记不打印」由 test_purpose_exemption.py 的
+    # 提示投递用例单独守。以前不冲 → 读卡层第一次加载打的 purpose 提示会被
+    # 算到纯函数头上，是否失败取决于这张卡此前有没有被别的用例加载过
+    # （INT-1 实测顺序依赖）。
+    capsys.readouterr()
 
     sig = D.signature(bb)
     decision = D.next_task(bb)
