@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""五类基础写回 step：账本 / receipts / 沉淀 / 知识 / roofline。
-
-—— persist 分包（P3.4，行为零变化；门面 `engine/persist.py`）。
-本文件由 `Plugins/ops/engine/persist.py` 机械搬出：函数体逐字节不变，
-只新增 import；跨模块依赖用包内相对导入（加载方式见门面 `_load_package`）。
+"""
+五类基础写回 step：账本 / receipts / 沉淀 / 知识 / roofline。
 """
 from __future__ import annotations
 
@@ -209,9 +206,10 @@ def _step_receipts(ctx: dict) -> dict:
 
 
 def _step_sediment(ctx: dict) -> dict:
-    """把 attempt 里新增/更新的机制沉淀文档回写仓库卡。
+    """
+    把 attempt 里新增/更新的机制沉淀文档回写仓库卡。
 
-    返回 {"status", "wrote": [相对路径...], "skipped": [...]}。
+        返回 {"status", "wrote": [相对路径...], "skipped": [...]}。
     """
     src_card = ctx["attempt_card"]
     tgt_card = ctx["card_dir"]
@@ -327,11 +325,8 @@ def _step_knowledge(ctx: dict) -> dict:
 
 
 def _step_roofline(ctx: dict) -> dict:
-    """把账本最快成绩同步进 roofline.achieved_tf（修「判据永远 short」）。
-
-    根因：perf_targets 分母读 roofline.achieved_tf，roofline 只在 derive 时写；
-    derive 需要 roofline_inputs.measured_us，而该输入没有任何调用点 →
-    账本里更快的成绩从未反映，gate 永远 short（真臂 attempt-28~43 同一句提示）。
+    """
+    把账本最快成绩同步进 roofline.achieved_tf（修「判据永远 short」）。
     """
     import importlib.util as _ilu
     eng = Path(__file__).resolve().parents[1]

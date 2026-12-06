@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""GPU 测量窗口前置检查（FIX10）：被占 → **快速拒测**，给 rule_id / retry_hint / retry_after_s。
+"""
+GPU 测量窗口前置检查（FIX10）：被占 → **快速拒测**，给 rule_id / retry_hint / retry_after_s。
 
 ## 为什么要有它（attempt-66 R4 实测，2026-12-06）
 
@@ -9,12 +10,6 @@ attempt-66 的唯一一次真实 A/B（12:30:09 起 `run impl-hip`）撞上**自
 判「没有干净卡（HCU0=100%）」→ 0 记录。agent 拿到的是 `A/B 失败(rc=2)，没有记录`，
 **没有 rule_id、没有等待/采样命令、没有重试间隔**：它只能再跑一次 `hy-smi` 看到
 100%，然后放弃（19 分钟里最后 4 分钟都在收尾）。下一次它还会原样再撞一次。
-
-结论：窗口被占不是「测量失败」，是**现在不该测**。这类拒绝必须：
-  · 在**长测量之前**发生（不花 bench 子进程的时间）；
-  · 不写账本记录（不产生脏数、不计方向 refute、不动 best/候选状态）；
-  · 机器可读（`rule_id=gpu.busy`）且可执行（`retry_hint` + `retry_after_s`）；
-  · 安静窗口**自动放行**（不需要 agent 改任何参数/加 `--force`）。
 
 ## 判定（三层；读不到一律 fail-open —— 环境问题不许当窗口问题）
 
@@ -29,18 +24,7 @@ attempt-66 的唯一一次真实 A/B（12:30:09 起 `run impl-hip`）撞上**自
 
 ## 拒绝语义（`measure()` 在起 bench 子进程前调用本模块）
 
-- **不进入长测量**：`repeat_measure` / ab.py / acc_probe 一个都不启动；
-- **不写脏记录**：没有 runs/loop/*.jsonl、没有 bench_std、没有 receipt；
-- **不计方向 refute**：没有记录 → finalize 的 `_bump_direction_refutes` 根本不会跑；
-- `next --json` / `status` / stage 任务卡会带 `gpu.busy` 五字段与「等 GPU 窗口」提示
-  （读上面的窗口标记，不在每次 status/next 里现场采样 —— 否则对外输出会随机器
-  噪声变化，char 快照/断言都会 flaky）。
-
 ## 与环境变量的关系
-
-- `OPS_GPU_RETRY_AFTER_S`：覆盖 `retry_after_s`（默认 60）。
-- 卡的 `bench_args` 显式带 `--skip-preflight` 时**不快速拒测**（原有语义：显式跳过
-  前置检查，数字不可进 atlas）；此时只打一行 caveat，不做隐藏的行为变更。
 """
 from __future__ import annotations
 
@@ -152,10 +136,11 @@ def _run(cmd, timeout=15):
 
 
 def sample(device="0", n=3):
-    """采 `n` 次目标卡 HCU（%）；读不到返回 None（**不猜 0**）。
+    """
+    采 `n` 次目标卡 HCU（%）；读不到返回 None（**不猜 0**）。
 
-    默认走 caliber.hcu_sample（hy-smi 解析的唯一实现）；模块缺失才退回本文件
-    的等价解析，保证单文件/裁剪部署下仍能判断。
+        默认走 caliber.hcu_sample（hy-smi 解析的唯一实现）；模块缺失才退回本文件
+        的等价解析，保证单文件/裁剪部署下仍能判断。
     """
     n = max(1, int(n or 1))
     cal = _caliber()
@@ -207,9 +192,8 @@ def _fmt_samples(samples):
 
 # ------------------------------------------------------------------ 窗口标记（跨命令可见）
 def _run_dir(card):
-    """本轮 artifact 的 runs/loop 目录（读/写都走 engine/paths.py 的唯一真源）。
-
-    只拼路径、**不 mkdir**：status/next 是只读命令，不能因为读窗口标记就造目录。
+    """
+    本轮 artifact 的 runs/loop 目录（读/写都走 engine/paths.py 的唯一真源）。
     """
     card = Path(str(card))
     mod = _paths()
@@ -324,10 +308,8 @@ def retry_text(threshold=None, retry_after=None):
 
 
 def judge(card=None, device="0", samples=None, n=3):
-    """判定目标窗口能不能测。返回 dict（永远不抛、永远有 rule_id）。
-
-    字段：busy / rule_id / threshold / samples / max_pct / known / retry_after_s /
-    retry_hint / how_to_satisfy / wait_command / reason / mark / auto_allowed。
+    """
+    判定目标窗口能不能测。返回 dict（永远不抛、永远有 rule_id）。
     """
     threshold = contention_pct()
     if samples is None:
@@ -464,12 +446,13 @@ def print_quiet_note(verdict, stream=None):
 
 
 def record_ab_failure(card, *, rc=None, samples=None, device="0", stream=None):
-    """A/B 子进程失败后的归因：只有「窗口脏」的证据才写标记并给等待提示。
+    """
+    A/B 子进程失败后的归因：只有「窗口脏」的证据才写标记并给等待提示。
 
-    - rc==2 是 ab.py 前置检查约定的失败码（也可能是 argparse 参数错，所以要看证据）；
-      采样 max > ab 前置阈值(10%) → 认定窗口脏 → 写标记 + 打印 gpu.busy 提示；
-      采样干净 → 明说「不是窗口问题」，让 agent 去看 [preflight] 输出；
-    - 其它 rc / 采样未知 → 不写标记（不把未知当窗口问题）。
+        - rc==2 是 ab.py 前置检查约定的失败码（也可能是 argparse 参数错，所以要看证据）；
+          采样 max > ab 前置阈值(10%) → 认定窗口脏 → 写标记 + 打印 gpu.busy 提示；
+          采样干净 → 明说「不是窗口问题」，让 agent 去看 [preflight] 输出；
+        - 其它 rc / 采样未知 → 不写标记（不把未知当窗口问题）。
     """
     stream = stream or sys.stdout
     vals = _hcu_values(samples)
@@ -518,11 +501,8 @@ def needs_measurement(plan):
 
 
 def plan_blockers(card, plan):
-    """给 `next --json` / `status --json` 的 blocked[] 补 `gpu.busy`（**读标记，不采样**）。
-
-    为什么不在 next/status 里现场 `hy-smi`：那会把机器当时的占用写进对外输出，
-    `status --json` 的 char 快照和几十个断言会随机器负载 flaky。窗口忙的证据由
-    `measure()` 的快速拒测写入窗口标记，next/status 只读它 → 稳定且可复现。
+    """
+    给 `next --json` / `status --json` 的 blocked[] 补 `gpu.busy`（**读标记，不采样**）。
     """
     if card is None or not needs_measurement(plan):
         return []

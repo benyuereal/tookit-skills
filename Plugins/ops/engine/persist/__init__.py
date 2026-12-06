@@ -1,20 +1,6 @@
 # -*- coding: utf-8 -*-
-"""engine/persist —— persist 实现分包（P3.4 拆分；门面：`engine/persist.py`）。
-
-模块分层（依赖自上而下，无环）：
-
-    io.py           常量 / PersistError / 原子写读 / 时间戳 / 去重键 / tag
-    assets.py       卡资产写回（contract.yaml / *_adapter.py）
-    steps_basic.py  账本·receipts·沉淀·知识·roofline 五类基础写回
-    candidates.py   候选/方向/证伪合并 + overlay 写回 + 自动候选条目
-    champion.py     B4 冠军变体源码持久化（复制 + 注册 + _common.py 只追加）
-    base.py         base 晋升 / ACCEPTED 变体 / promote_accepted
-    brief.py        brief auto 区 + faststart 行动块
-    readback.py     写回后读回验证（证据，不是写回）
-    attempt.py      13 步落盘编排入口 persist_attempt（12 步 + 卡资产）
-
-兼容层：`engine/persist.py` 按路径加载本包并把**全部符号平铺回旧命名空间**
-（测试/旧调用方仍按 `persist._step_*` 访问）。本包不读 CLI 参数、不写 stdout。
+"""
+engine/persist —— persist 实现分包（P3.4 拆分；门面：`engine/persist.py`）。
 """
 from __future__ import annotations
 

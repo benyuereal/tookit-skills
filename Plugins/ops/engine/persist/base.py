@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""base 晋升 / ACCEPTED 变体记住 / promote_accepted（记录级晋升）。
-
-—— persist 分包（P3.4，行为零变化；门面 `engine/persist.py`）。
-本文件由 `Plugins/ops/engine/persist.py` 机械搬出：函数体逐字节不变，
-只新增 import；跨模块依赖用包内相对导入（加载方式见门面 `_load_package`）。
+"""
+base 晋升 / ACCEPTED 变体记住 / promote_accepted（记录级晋升）。
 """
 from __future__ import annotations
 
@@ -45,10 +42,8 @@ def _history_key(entry: dict) -> str:
 
 
 def _step_base(ctx: dict) -> dict:
-    """base：晋升基线 → `<卡>/baselines/base.json` + 追加 `baseline_history.jsonl`。
-
-    **晋升成功时顺带做 B4 冠军变体源码持久化**（`_persist_champion_variant`）：
-    冠军 tag 不在 `VARIANTS` 里时，下一轮 `ablate --champion <tag>` 会直接失败。
+    """
+    base：晋升基线 → `<卡>/baselines/base.json` + 追加 `baseline_history.jsonl`。
     """
 
     tgt = ctx["card_dir"] / BASELINES_REL / "base.json"
@@ -213,19 +208,10 @@ def _attempt_impl_sha(ctx: dict, tag: str, ms=None):
 
 
 def _step_accepted_variants(ctx: dict) -> dict:
-    """把**非冠军但已被判 ACCEPTED** 的实现也持久化（源码 + 注册 + 候选条目）。
+    """
+    把**非冠军但已被判 ACCEPTED** 的实现也持久化（源码 + 注册 + 候选条目）。
 
-    ## 为什么（真臂 attempt-22 实测，2026-12-05）
-
-    `impl-kpack` 实测 pub-2048 **0.15712 ms（-4.1%）**、精度 OK、`significant=true`。
-    它当时被判 `ACCEPTED_VS_TASK_BASELINE`（后又因降级 bug 被降级），
-    **既没当上 base、也没被 persist 记住** —— 实现只留在 attempt 卡里，
-    下一轮 persist 后丢失，只能重写（实测下一轮确实重写了）。
-    冠军管线只处理 base；这里把「测出来确实快、但没当上 base」的实现也保住，
-    让证据与代码都不随 attempt 目录消失。
-
-    选材：本轮账本里 decision 以 `ACCEPTED` 开头、且仓库卡尚未注册的变体；
-    每个变体取**最新一条**记录的 ms/ts；最多 5 个（避免一次写回爆炸）。
+        ## 为什么（真臂 attempt-22 实测，2026-12-05）
     """
     recs = _attempt_ledger_records(ctx)
     newest = {}
@@ -331,12 +317,8 @@ def _current_base_tag(ctx: dict) -> str:
 
 
 def _record_certifiable(rec: dict) -> tuple:
-    """记录级审计（与 `loop.claim_gate` 同判据，单一概念两处实现需同步）。
-
-    注意：这里**不含交付性能门**（`perf_targets.gate`）。交付门回答
-    「这一轮能不能交差」；基晋升回答「这个实现是否已被可信地测快」。
-    两者混用会让单点 -4% 的改进永远晋升不了（真臂 attempt-24 实测：
-    impl-kpack 记录级五项全过，但交付门 short → promote_base 不写 base.json）。
+    """
+    记录级审计（与 `loop.claim_gate` 同判据，单一概念两处实现需同步）。
     """
     # 与 `loop._record_caliber` 同口径归一：adapter 写法不统一（有的把设备放
     # caliber.device，多数放 env_fingerprint），不归一会把合规记录误杀 ——
@@ -367,15 +349,10 @@ def _record_certifiable(rec: dict) -> tuple:
 
 
 def _step_promote_accepted(ctx: dict) -> dict:
-    """把本轮**记录级审计通过、且比仓库基线更快**的 ACCEPTED 实现晋升为仓库基线。
+    """
+    把本轮**记录级审计通过、且比仓库基线更快**的 ACCEPTED 实现晋升为仓库基线。
 
-    ## 为什么（真臂 attempt-24 实测，2026-12-05 07:10）
-
-    impl-kpack 实测 0.15744（-3.7% vs 基线 0.16272），`claim_gate` 五项全过，
-    但 `run` 的 `promote_base` 因为交付性能门 short（整卡达成率 41.9%）没有写
-    base.json → 下一轮仍以 impl-hip 为参照，**改进无法滚动**。
-    交付门管「这一轮能否交差」；晋升管「这个实现是否已被可信地测快」——
-    这里按后者（记录级审计）晋升，证据不足才拒绝。
+        ## 为什么（真臂 attempt-24 实测，2026-12-05 07:10）
     """
     recs = _attempt_ledger_records(ctx)
     base_p = ctx["card_dir"] / BASELINES_REL / "base.json"

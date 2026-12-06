@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""floor —— 「还能优化多少」只能有一个数，且只由一处算出来。
+"""
+floor —— 「还能优化多少」只能有一个数，且只由一处算出来。
 
 ## 为什么收口：三份实现会给出三个地板
-
-2026-11-27 实测，算「地板 / 剩余空间」这件事在仓库里被实现了三遍，各读各的：
 
   · `scripts/advance.py::read_roofline()`        —— 只读 `<卡>/roofline.json`
   · `scripts/floor.py::card_spec()`              —— 只读 `op-atlas/cards/<id>.yaml`
@@ -18,16 +17,6 @@
 
 ## 取数顺序（唯一）
 
-  ① **derive** —— `op-roofline/derive.py` 的算子模型。最准，因为它给的不只是
-     地板，还有 cta_per_cu / rounds / lds_ratio / serial_chain 这些几何量。
-     代价：要 contract.yaml 的 op 登记过模型，且必须给出档位形状。
-  ② **roofline** —— `<卡>/roofline.json`，derive 的离线产物。没有形状时的降级。
-  ③ **atlas** —— `op-atlas/cards/<id>.yaml` 的 `floor_inputs`，按访存模式的
-     通用地板。任何算子都能走通（只要 `bytes_mb` + `pattern` + `t_actual_us`）。
-
-`sources=` 让调用方声明它**信哪几层**，因为不是所有消费方都该吃 atlas 兜底 ——
-见 `scripts/advance.py` 的 at_floor 前置门：它只信 ①②。
-
 ## 不抛异常，也不猜
 
 取不到就返回一个 `t_floor_us is None` 的 Floor，把缺什么写进 `missing`
@@ -36,10 +25,6 @@
 恰恰是这类工具最需要说清的事。用 `floor.ok` 判有没有数。
 
 ## ③ 的算法是搬过来的，不是重写的
-
-`analyze()` 及其配套（带宽阶梯、两条腿取慢、launch 加性项、归约折扣、gate 分档）
-原本就在 `scripts/floor.py` 里，且带一整套 selftest 兜着。这次只搬位置，
-口径一个字没动 —— 重构不许顺手改判据。
 """
 from __future__ import annotations
 
@@ -195,19 +180,16 @@ DERIVE_ARGS = {
 
 @dataclass
 class Floor:
-    """一个地板的**全部**可回答信息。
+    """
+    一个地板的**全部**可回答信息。
 
-    字段刻意分三组，因为它们的**可信度不同**，混在一起就会有人拿
-    `t_actual_us is None` 去当「这个算子没优化空间」：
+        字段刻意分三组，因为它们的**可信度不同**，混在一起就会有人拿
+        `t_actual_us is None` 去当「这个算子没优化空间」：
 
-      来源组   source / bound / basis / geometry / detail —— 这个数从哪来
-      地板组   t_floor_us —— 理论最短时间（µs）
-      账目组   t_actual_us / efficiency / remaining / gate —— 实测与差距
-
-    `efficiency` = t_floor / t_actual（达成率，1.0 = 贴着地板）。
-    `remaining`  = t_actual / t_floor − 1（还剩多少空间，负数 = 判据错了）。
-    两个数方向相反，历史上被混用过（explore 里就同时用着两处的值），
-    所以这里把名字写全，谁用哪个一看就懂。
+        `efficiency` = t_floor / t_actual（达成率，1.0 = 贴着地板）。
+        `remaining`  = t_actual / t_floor − 1（还剩多少空间，负数 = 判据错了）。
+        两个数方向相反，历史上被混用过（explore 里就同时用着两处的值），
+        所以这里把名字写全，谁用哪个一看就懂。
     """
     source: str = None                 # "derive" / "roofline" / "atlas" / None
     bound: str = None                  # compute / memory / mixed
@@ -246,16 +228,8 @@ def _num(v):
 
 
 def _fill_accounting(f, t_floor=None, t_actual=None, efficiency=None, remaining=None):
-    """把 t_actual / efficiency / remaining / gate 补齐（能补多少补多少）。
-
-    为什么集中在一处：达成率与剩余空间是**两个方向相反的量**，历史上
-    explore 与 floor 各算一遍、混着用（explore 拿 floor 的 utilization 配
-    自己的 achieved，得到「18% 但 617µs」这种自相矛盾的行）。口径只有一份。
-
-    已经算好的 `efficiency` / `remaining` 会被原样采用而**不重算**：
-    `analyze()` 里的值是拿未取整的地板算的，而 `Floor.t_floor_us` 用的是
-    取整到 0.1µs 的数。重算会让 `--json` 的末位变（4.4101 → 4.4089），
-    这类「重构后数变了」的 diff 最难解释，也最容易掩盖真问题。
+    """
+    把 t_actual / efficiency / remaining / gate 补齐（能补多少补多少）。
     """
     if t_floor is not None:
         f.t_floor_us = t_floor
@@ -328,12 +302,8 @@ def gate_of(remaining):
 
 
 def reduction_penalty(ladder, flag):
-    """归约类算子的带宽折扣。实测 rmsnorm 三实现 0.75~0.81，取 0.79。
-
-    不折扣会算出 +51% 这种成熟实现不可能达到的假空间——
-    2026-11-23 rmsnorm-fused 实测：我们 242.2 / lightop 197.4 / tilelang 204.5，
-    按纯 copy 地板 159.8 us 算分别是 +51.6% / +23.5% / +28.0%。
-    lightop 是厂商实现，不可能离地板 23%，说明纯 copy 档对归约算子取高了。
+    """
+    归约类算子的带宽折扣。实测 rmsnorm 三实现 0.75~0.81，取 0.79。
     """
     if not flag:
         return 1.0, ""
@@ -356,13 +326,8 @@ def compute_floor(flops, peak_tf):
 
 
 def analyze(spec, ladder):
-    """spec 字段：bytes_mb / pattern / flops / peak_tf(或 precision) / t_actual_us。
-
-    **两个地板都算，取更慢的那个当 binding。** 只算一个会给出方向相反的结论。
-
-    launch_us 是加性项：小 kernel 的耗时下界是「launch + 数据搬运」，
-    不是「数据搬运」。不加上它，topk（34.2 µs vs 43 µs launch 地板）会算出
-    负 remaining——那是判据本身错了，不是实现突破了物理。
+    """
+    spec 字段：bytes_mb / pattern / flops / peak_tf(或 precision) / t_actual_us。
     """
     t = spec.get("t_actual_us")
     launch = float(spec.get("launch_us") or 0.0)
@@ -428,10 +393,11 @@ def analyze(spec, ladder):
 
 
 def atlas_spec(card_id):
-    """从 atlas 卡的 `floor_inputs` 里取输入。缺字段就明确说缺什么，不猜。
+    """
+    从 atlas 卡的 `floor_inputs` 里取输入。缺字段就明确说缺什么，不猜。
 
-    返回 (spec, None) 或 (None, 原因)。`floor.py --card` 的 SKIP 行用的就是
-    这个原因串 —— 它是给人看的第一手线索，别改成 "N/A"。
+        返回 (spec, None) 或 (None, 原因)。`floor.py --card` 的 SKIP 行用的就是
+        这个原因串 —— 它是给人看的第一手线索，别改成 "N/A"。
     """
     p = ATLAS_CARDS / ("%s.yaml" % card_id)
     if not p.is_file():
@@ -467,10 +433,8 @@ def atlas_spec(card_id):
 # ------------------------------------------------------------------ ① derive 地板
 
 def derive_floor(card, shape, timeout=180):
-    """调 op-roofline/derive.py 拿地板与几何。跑不到就返回 (None, 原因)。
-
-    **不在这里自己算地板**：地板是 op-roofline 的职责（它带 constants.yaml 的
-    三层口径和模型），两处各算一遍必然对不上，而对不上的两个数会同时进报告。
+    """
+    调 op-roofline/derive.py 拿地板与几何。跑不到就返回 (None, 原因)。
     """
     if not shape:
         return None, "没给档位形状：derive 模型按形状算，不给形状就没有模型可用"
@@ -594,11 +558,8 @@ def _from_roofline(card):
 
 
 def resolve_atlas(card_id):
-    """只走 ③（atlas 卡 floor_inputs），返回 (Floor|None, 原因)。
-
-    为什么需要这个入口：`scripts/floor.py` 的 CLI 只拿到 atlas **卡 id**
-    （`--card gated-add`），拿不到 skill 目录，所以没法走完整的 `resolve()`。
-    没有它，CLI 就只好自己再调一遍 analyze —— 那就又变成两份实现了。
+    """
+    只走 ③（atlas 卡 floor_inputs），返回 (Floor|None, 原因)。
     """
     try:
         spec, why = atlas_spec(card_id)
@@ -627,14 +588,15 @@ def _from_atlas(card):
 
 
 def resolve(card, shape=None, sources=SOURCES):
-    """按 `sources` 的顺序取第一个算得出来的地板。返回 Floor（永远有对象）。
+    """
+    按 `sources` 的顺序取第一个算得出来的地板。返回 Floor（永远有对象）。
 
-    取不到时 `f.ok is False`，`f.missing` 里逐条写着「哪个来源、为什么不行」——
-    这是排查「为什么这张卡算不出地板」的唯一入口，别把它吞掉。
+        取不到时 `f.ok is False`，`f.missing` 里逐条写着「哪个来源、为什么不行」——
+        这是排查「为什么这张卡算不出地板」的唯一入口，别把它吞掉。
 
-    部分成功（有地板、没实测耗时）**不算失败**：`t_actual_us` 为 None，
-    remaining 也为 None。把「有上限没实测」和「连上限都没有」混成一个
-    `None` 是这类工具最常见的撒谎方式。
+        部分成功（有地板、没实测耗时）**不算失败**：`t_actual_us` 为 None，
+        remaining 也为 None。把「有上限没实测」和「连上限都没有」混成一个
+        `None` 是这类工具最常见的撒谎方式。
     """
     card = Path(card)
     missing = []
@@ -753,11 +715,8 @@ def _check_reduction_discount(fake) -> None:
 
 
 def selftest():
-    """不依赖真实卡片与 GPU 的口径自检（`floor.py --selftest`）。
-
-    守的是「两个地板取慢的」「launch 是加性项」「归约要打折」这些被真实事故
-    验证过的口径。**`assert` 在 `python -O` 下会被剥掉**——那时自检会静默
-    通过，所以先挡住这种运行方式（真 bug，不是风格问题）。
+    """
+    不依赖真实卡片与 GPU 的口径自检（`floor.py --selftest`）。
     """
     if not __debug__:
         raise SystemExit("✗ `python -O` 会剥掉 assert，selftest 将失效；请用默认模式运行")

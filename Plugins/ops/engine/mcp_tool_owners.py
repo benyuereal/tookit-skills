@@ -1,29 +1,13 @@
 # -*- coding: utf-8 -*-
-"""MCP 工具归属表 —— **只读兼容 shim**（2026-12-06 P0-B 起）。
-
-> **真源已迁到 `Plugins/ops/tools/registry.py`**（20 条 ToolSpec）。
-> 本文件不再手写任何工具清单：`TOOLS` 从 registry 按 MCP 注册名生成，
-> 保留 2026-12-05 的查询 API（`owners_of` / `orphans` / `real_tools` /
-> `doc_tools` / `evidence_tools` / `summary_line`），供 status / 测试等老调用方
-> 无痛过渡。新代码请直接 `import registry`（按路径加载，见 engine/toolbox.py）。
+"""
+MCP 工具归属表 —— **只读兼容 shim**（2026-12-06 P0-B 起）。
 
 ## 历史（为什么曾有这张表，保留作背景）
-
-实测 49-58 十轮，MCP 调用率 1-3%（58 是 2/121）。排查到最后发现三层原因：
-  1 简报被行数上限冻结，数据到不了 agent（已修，见 `brief.auto_line_count`）；
-  2 曾经有 10 个工具只是 `loop.py toolbox --show` —— 只返回使用说明，名字却叫
-    distill_knowledge / card_doctor / check_*（agent 以为做完了）。
-    **2026-12-05 已全部改成真执行**（`_run_tool` 读 TOOLS 表登记的 cmd）；
-  3 没有任何地方声明「哪个工具的产物被谁消费」—— 于是工具成了孤儿。
 
 第 3 条的答案现在是 registry 的 `owners` / `owner_gate` 字段；本 shim 只是
 把 registry 的声明转回旧 dict 形状（`name → {executes, owners, note}`）。
 
 ## 一致性
-
-- MCP 服务端（`scripts/mcp_toolbox_server.py`）的注册集合 == `TOOLS` 的键 ==
-  `registry.mcp_names()`（`tests/test_mcp_tool_owners.py` 断言，逐名相等）。
-- **不许**再往本文件加工具 —— 加工具去 `tools/registry.py`。
 """
 from __future__ import annotations
 

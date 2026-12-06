@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""perf_targets —— 每张卡的**性能目标**（由 roofline 推导，不是拍脑袋）。
+"""
+perf_targets —— 每张卡的**性能目标**（由 roofline 推导，不是拍脑袋）。
 
 ## 为什么要有这个模块（一次真实失败的复盘）
-
-2026-12-04，Claude 臂在真卡 `op-moe-layer-l1` 上跑了一整轮：2400 秒预算只用了
-1232 秒，76 轮对话只落 2 条实测，最终 **0.16272 ms（基线 −11.95%）** 就宣告
-「交付完成」。而同一份 `roofline.json` 上白纸黑字写着：
 
     achieved_tf = 89.67      同形状实测可达 achievable_tf = 213.9   → 只到 41.9%
     gaps        = {compute: 0.5808, memory: 0.8089, latency: 0.0093}
@@ -16,10 +13,6 @@
 因为 `nextstep` 的「收工」判据只有「12 类产物链齐了 + roofline 比冠军记录新」，
 **从来没有判过「性能够不够」**。判据缺一层，agent 就会在最便宜的地方停下。
 
-本模块补的就是这一层：把「达标线」从**该卡已有的数据**里推出来，
-再由 `nextstep` 拿它当「能不能收工」的硬判据（见 `nextstep._perf_gate` /
-`_perf_gate_plan`，行为锁在 `tests/test_perf_stop_gate.py`）。
-
 ## 目标从哪来（全部机器可核，一处也不猜）
 
 | 目标 | actual 取自 | target 取自 | 计入门禁 |
@@ -28,11 +21,6 @@
 | `compute_util` | `achieved_tf / peak_tf`（硬件峰值）| `opt_matrix._COMPUTE_CEILING`（业主口径 75%）| 只在有硬件峰值 `peak_tf` 时计 |
 | `achieved_ratio` | `achieved_tf / achievable_tf`（同形状实测可达）| `ACHIEVED_RATIO_TARGET` = 0.70 | ✅ 主判据 |
 | `latency_tail` | `gaps.latency`（尾部/固定开销 stall 占比）| `LATENCY_TAIL_MAX` = 0.10 | ❌ 只报告 |
-
-**为什么 `compute_util` 有时不计入门禁**：本仓 roofline 的 `compute_util` 定义就是
-`achieved_tf / achievable_tf`（同形状可达口径）—— 与 `achieved_ratio` 是**同一个数**。
-两个阈值卡同一个数会把「一项不达标」算成「两项」，是虚报。所以：
-`peak_tf` 在（真·硬件峰值）→ 两条分开算；`peak_tf` 不在 → 算力只显示、由达成率代表。
 
 **为什么 `latency_tail` 不计入门禁**：`roofline.json` 自己写着
 `gaps.gap_note` = 「只用于排序，**不用于宣布 bound / near_peak**；三轴都小也不许
@@ -51,11 +39,6 @@ early-stop」。把卡里明示"advisory，不是判据"的字段抬成停收工
 `_COMPUTE_CEILING`、`at_physical_ceiling`），本模块不另立一套。
 
 ## 冻结口径（P0-A，2026-12-06；决策见 `docs/adr/ADR-001-roofline-denominator.md`）
-
-`achieved_tf` 近期三次变动 89.67 → 102.49 → 54.73，根因是**分子/分母的测量范围
-不是同一个**：`sync_achieved_from_ledger` 拿「同形状段（gemm1）的 FLOPs」除以
-「整层账本耗时」，算出一个既不是段、也不是整层的数。同时 brief/status/roofline
-各读各的字段。本版把口径冻结成**一个入口**：
 
     view = roofline_view(card)   # achieved / achievable / ceiling / binding / util 全从这里出
 
@@ -92,10 +75,11 @@ FAILCLOSED_ENV = "OPS_FAILCLOSED"
 
 
 def _failclosed_warn(where: str, why: str) -> bool:
-    """开关开 → stderr 显式告警并返回 True；默认关 → 静默返回 False（旧行为）。
+    """
+    开关开 → stderr 显式告警并返回 True；默认关 → 静默返回 False（旧行为）。
 
-    这里只做可见性：perf_targets 的分母/判据直接决定 stop 门，改返回值会动
-    判停语义（P2-C 明确禁止）—— 所以 C 类 #38/#40/#43 只告警、不改判据。
+        这里只做可见性：perf_targets 的分母/判据直接决定 stop 门，改返回值会动
+        判停语义（P2-C 明确禁止）—— 所以 C 类 #38/#40/#43 只告警、不改判据。
     """
     if str(os.environ.get(FAILCLOSED_ENV) or "").strip().lower() not in (
             "1", "true", "yes", "on"):
@@ -241,19 +225,12 @@ def _read_yaml(p) -> dict:
 
 
 def _leb_bw_from_ledger(card: Path, roof: dict) -> tuple:
-    """从账本最新**可 claim** 记录算实测带宽。返回 `(bw_gbs|None, source)`。
+    """
+    从账本最新**可 claim** 记录算实测带宽。返回 `(bw_gbs|None, source)`。
 
-    为什么要这一步：`derive.py` 是静态模型，它写的 `achieved_gbs` 等于
-    `bytes_total / predicted_us` —— 拿它当达成率的分子是循环论证
-    （分子的分母都是模型自己猜的）。真正的实测在 `runs/loop/*.jsonl`
-    的 `cand_ms` 里。
-
-    口径**只认 event_isolated / event_batched / end_to_end**（与
-    `scripts/tools/measure_mode.py::claimable` 同源），back-to-back 不算 ——
-    那口径的 kernel 会重叠，比值系统性偏乐观。
-
-    字节数取 roofline 的 `bytes_denominator_mb`（模型算的**分母**，
-    同一形状同一个数，与谁跑得快无关，所以不构成循环论证）。
+        口径**只认 event_isolated / event_batched / end_to_end**（与
+        `scripts/tools/measure_mode.py::claimable` 同源），back-to-back 不算 ——
+        那口径的 kernel 会重叠，比值系统性偏乐观。
     """
     # 字节分母：顶层 `bytes_denominator_mb` 优先；老 roofline 只把
     # `bytes_total`（单位 B）放在 `result` 里 —— 两种都认。
@@ -337,16 +314,12 @@ HW_DIR = (Path(__file__).resolve().parents[1] / "skills" / "op-roofline"
 
 
 def hardware_context(base=None) -> dict:
-    """本机硬件卡（`op-roofline/hardware/*.json`）→ 精简上下文；读不到返回 {}。
+    """
+    本机硬件卡（`op-roofline/hardware/*.json`）→ 精简上下文；读不到返回 {}。
 
-    ## 为什么（2026-12-05 的真冲突）
+        ## 为什么（2026-12-05 的真冲突）
 
-    同一天出现过三个「bf16 峰值」：constants 279（1.35 GHz 实测）、由 fp8 560÷2
-    推的 280（被标成 nominal）、业主口径「300 多」。根因：常数手抄、**没记时钟档**。
-    硬件卡由 `skills/op-roofline/tools/hw_card.py` 从本机读出（sclk、峰值档、
-    推导 nominal、实测 achievable、冲突并列），这里只取来当**上下文展示**。
-
-    **不改判据**：达成率仍用 achievable 口径；`nominal` 只用来回答「离硬件上限多远」。
+        **不改判据**：达成率仍用 achievable 口径；`nominal` 只用来回答「离硬件上限多远」。
     """
     import glob as _glob
     base = Path(base) if base is not None else HW_DIR
@@ -392,11 +365,12 @@ def _f(x):
 
 
 def _pick_shape(shapes: dict, roof: dict) -> tuple:
-    """选 roofline 描述的那一档 shapes.yaml。
+    """
+    选 roofline 描述的那一档 shapes.yaml。
 
-    · `roofline.shape` 命中 → 用它（**唯一无歧义**的选法）；
-    · 只有单档 → 用它；
-    · 多档 + roofline 没写形状名 → 返回 `("", {})`：**不猜**（M 未知 → 带宽目标 unknown）。
+        · `roofline.shape` 命中 → 用它（**唯一无歧义**的选法）；
+        · 只有单档 → 用它；
+        · 多档 + roofline 没写形状名 → 返回 `("", {})`：**不猜**（M 未知 → 带宽目标 unknown）。
     """
     name = roof.get("shape")
     name = name if isinstance(name, str) else ""
@@ -412,10 +386,11 @@ def _pick_shape(shapes: dict, roof: dict) -> tuple:
 # 每个目标的 actual
 # ══════════════════════════════════════════════════════════════════
 def _ledger_best_us(card):
-    """账本里最快的一条**可 claim** 实测耗时（µs）。取不到返回 None。
+    """
+    账本里最快的一条**可 claim** 实测耗时（µs）。取不到返回 None。
 
-    与 `_leb_bw_from_ledger` 同一套筛选（acc_ok / significant / 口径可 claim），
-    只是返回耗时而不是带宽 —— 算力达成率用的是同一个「最快的有效测量」。
+        与 `_leb_bw_from_ledger` 同一套筛选（acc_ok / significant / 口径可 claim），
+        只是返回耗时而不是带宽 —— 算力达成率用的是同一个「最快的有效测量」。
     """
     best = None
     card = Path(str(card))
@@ -466,14 +441,15 @@ def _ledger_best_us(card):
 
 
 def _bw_actual(roof: dict, contract: dict, om, card=None) -> tuple:
-    """`(actual, source, is_lower_bound, missing)`。
+    """
+    `(actual, source, is_lower_bound, missing)`。
 
-    取数优先级（越靠前越硬）：
-      ① `opt_matrix.utilizations()` 能算出 → 顶层 `bw_gbs/peak_bw_gbs`（**硬值**）；
-      ② 有实测带宽、峰值只在 `contract.floor.peak` → 用它（GB/s 才认，别的单位不认）；
-      ③ PMC 口径 `gap_evidence.memory` 的读带宽 / stream_read_peak → **下界**
-         （roofline 自己写明「只计读、不含写 ⇒ 是内存利用率的下界」）；
-      ④ 都没有 → unknown + 缺哪个字段。
+        取数优先级（越靠前越硬）：
+          ① `opt_matrix.utilizations()` 能算出 → 顶层 `bw_gbs/peak_bw_gbs`（**硬值**）；
+          ② 有实测带宽、峰值只在 `contract.floor.peak` → 用它（GB/s 才认，别的单位不认）；
+          ③ PMC 口径 `gap_evidence.memory` 的读带宽 / stream_read_peak → **下界**
+             （roofline 自己写明「只计读、不含写 ⇒ 是内存利用率的下界」）；
+          ④ 都没有 → unknown + 缺哪个字段。
     """
     if om is not None:
         try:
@@ -579,10 +555,11 @@ def _pick_measured_us(inputs: dict, shape: str) -> tuple:
 
 
 def _den_quality(om, text) -> str:
-    """分母证据质量：`authoritative` / `lower_bound` / `unknown`。
+    """
+    分母证据质量：`authoritative` / `lower_bound` / `unknown`。
 
-    判据复用 `opt_matrix._achievable_quality`（唯一声明），拿不到才用同款兜底；
-    不在这里另立一套关键词表。
+        判据复用 `opt_matrix._achievable_quality`（唯一声明），拿不到才用同款兜底；
+        不在这里另立一套关键词表。
     """
     fn = getattr(om, "_achievable_quality", None) if om is not None else None
     if callable(fn):
@@ -601,11 +578,12 @@ def _den_quality(om, text) -> str:
 
 
 def _is_structure_number(roof: dict, value) -> bool:
-    """这个 `achievable_tf` 是不是**结构上限**（而不是达成率分母）？
+    """
+    这个 `achievable_tf` 是不是**结构上限**（而不是达成率分母）？
 
-    典型：新 schema 的 `achievable_tf` = `ceiling.occupancy_bound_tf` = 90.0
-    （attempt-19 拿它当分母 → 99.6% → 误判触顶）。判据：字段自述含「同结构 /
-    structure」，或数值与 ceiling 的结构上限在 2% 内相等。**不猜**：没有证据就 False。
+        典型：新 schema 的 `achievable_tf` = `ceiling.occupancy_bound_tf` = 90.0
+        （attempt-19 拿它当分母 → 99.6% → 误判触顶）。判据：字段自述含「同结构 /
+        structure」，或数值与 ceiling 的结构上限在 2% 内相等。**不猜**：没有证据就 False。
     """
     v = _f(value)
     if v is None or v <= 0:
@@ -744,10 +722,11 @@ def _flops_of(roof: dict):
 
 
 def _achieved_candidates(roof: dict, shape: str, inputs: dict) -> list:
-    """achieved_tf 的候选来源，**按同步范围可信度排序**。
+    """
+    achieved_tf 的候选来源，**按同步范围可信度排序**。
 
-    只认「FLOPs 与 measured_us 同范围」的来源；账本整层耗时**不在此列** ——
-    范围不明的高频错误正是 54.73 的来源（段 FLOPs ÷ 整层 ms）。
+        只认「FLOPs 与 measured_us 同范围」的来源；账本整层耗时**不在此列** ——
+        范围不明的高频错误正是 54.73 的来源（段 FLOPs ÷ 整层 ms）。
     """
     out = []
     fl, fbasis = _flops_of(roof)
@@ -819,15 +798,8 @@ def _achieved_conflict(tf, ceiling_measured, achievable):
 
 
 def _achieved_block(roof: dict, den: dict, candidates: list) -> dict:
-    """按候选顺序取第一个**通过一致性检查**的 achieved；全不过 → unknown。
-
-    两类候选待遇不同（ADR-001）：
-      · **self-declared measured scope**（roofline_inputs / t_actual_us /
-        binding_evidence 的 measured_us + FLOPs）→ 直接采信：这是 derive 的
-        声明输入，分子分母同范围，**不拿别处的历史值去否它**（`ceiling.measured_tf`
-        本身可能正是被混合口径写坏的 102.49/54.73）；
-      · **stored** `roofline.achieved_tf` → 必须过 `_achieved_conflict`
-        （与 ceiling.measured_tf / achievable 对账），不一致就拒，绝不 fallback。
+    """
+    按候选顺序取第一个**通过一致性检查**的 achieved；全不过 → unknown。
     """
     cm = _f((roof.get("ceiling") or {}).get("measured_tf")) \
         if isinstance(roof.get("ceiling"), dict) else None
@@ -860,33 +832,10 @@ def _mk_check(cid, label, ok, *, critical=False, detail="") -> dict:
 
 
 def roofline_view(card, *, roof=None, roofline_inputs=None) -> dict:
-    """**冻结口径的唯一入口**：achieved / achievable / ceiling / binding / util。
+    """
+    **冻结口径的唯一入口**：achieved / achievable / ceiling / binding / util。
 
-    参数：
-      · `card`：卡目录（读 `roofline.json` / `roofline_inputs.json`）；
-      · `roof` / `roofline_inputs`：已读好的 dict（测试/批量消费方免二次读盘）。
-
-    返回（**所有字段都给，缺的就是 None/空；绝不构造数值**）：
-
-        achieved_tf / achievable_tf / ceiling_tf   float|None
-        util / achieved_ratio     achieved/achievable（0..1；算不出 None）
-        gap / headroom            achievable/achieved（「还差几倍」）
-        binding                   BINDING_VALUES 之一（缺/非法 → "unknown"）
-        achieved                  {tf, source, scope, path, measured_us, formula, rejected}
-        denominator               {tf, source, path, basis, quality, policy_rank, rejected}
-        ceiling                   {max_tf, source, kind, upgrade_path, note}
-        checks                    [{id, label, ok: true|false|null, critical, detail}]
-        consistent                bool（没有任何断言为 False）
-        status                    ok | partial | unknown
-        unknown / warnings        人话原因（缺什么 / 哪里不一致）
-
-    断言（S1 gate 的机器判据）：
-      ① achieved_tf ≤ ceiling.max_tf ≤ achievable_tf（各留 2% 容差）；
-      ② 0 ≤ util ≤ 1；
-      ③ binding ∈ BINDING_VALUES；
-      ④ denominator.source/path/quality 非空（可追溯）。
-    任一条为 False → `consistent=False`、`status=partial`；缺数据 → `unknown`
-    列表写明缺哪个字段，**不拿不一致的历史值兜底**（ADR-001 的 54.73 教训）。
+        返回（**所有字段都给，缺的就是 None/空；绝不构造数值**）：
     """
     card_p = Path(str(card)) if card is not None else None
     if not isinstance(roof, dict):
@@ -1061,20 +1010,10 @@ def roofline_view(card, *, roof=None, roofline_inputs=None) -> dict:
 # 主入口
 # ══════════════════════════════════════════════════════════════════
 def evaluate(card) -> dict:
-    """推导这张卡的性能目标并给出达标判定。
+    """
+    推导这张卡的性能目标并给出达标判定。
 
-    返回 dict（**所有字段都给，缺的就是 None/空**）：
-
-        status      ok | partial | unknown     推导完整度
-        bound / binding / m / shape      画像（来自 roofline / shapes.yaml）
-        targets     {bw_util, compute_util, achieved_ratio, latency_tail} → float|None
-        actual      同名 actual → float|None
-        metrics     逐项明细（label/actual/target/met/delta/source/blocks/…）
-        met / short / unknown_metrics     三组 key
-        verdict     met | short | ceiling | unknown
-        ceiling     {hit, why}
-        unknown     [「缺什么」的人话]
-        note        一句话结论
+        返回 dict（**所有字段都给，缺的就是 None/空**）：
     """
     card = Path(str(card))
     om = _opt_matrix()
@@ -1500,21 +1439,8 @@ def _best_ledger_layer_us(card):
 
 
 def _sync_achieved_from_counts(roof, roof_p, new_us, ms, tag, ts, *, card=None) -> dict:
-    """没有线性缩放参考点时，**直接从 mmas/flops 算** achieved_tf 并落盘。
-
-    为什么需要（2026-12-05）：`sync_achieved_from_ledger` 依赖
-    `ceiling.measured_clean_2026_12_05.layer_us` 这个固化参考点，而多数卡
-    的 roofline 没有它 ⇒ 返回 `no-ref` ⇒ `achieved_tf` 永远是 None ⇒
-    perf gate 的主判据 `achieved_ratio` 恒 unknown（实测 op-flash-mla）。
-
-    `mmas × 8192 FLOP / 实测秒 / 1e12` 不依赖任何历史参考值，
-    只依赖「这条记录的 FLOP 数」和「实测耗时」两个独立事实。
-    **但两个事实必须同范围**（P0-A/ADR-001，2026-12-06）：模型的 FLOPs 可能
-    只覆盖一个段（如 MoE 的 gemm1），而账本 `cand_ms` 是整层耗时 —— 除出来的
-    54.73 既不是段 TF 也不是整层 TF，还和 `ceiling.measured_tf=89.67` 打架。
-    所以：卡片声明了 measured_us（与 FLOPs 同范围）而账本耗时与它差 >10% 时，
-    **拒绝同步**（`scope-mismatch`，不写盘），achieved 由 `roofline_view` 用
-    同范围实测重算。
+    """
+    没有线性缩放参考点时，**直接从 mmas/flops 算** achieved_tf 并落盘。
     """
     import json as _j
     mm = _f((roof.get("result") or {}).get("mmas"))
@@ -1564,17 +1490,8 @@ def _sync_achieved_from_counts(roof, roof_p, new_us, ms, tag, ts, *, card=None) 
 
 
 def sync_achieved_from_ledger(card) -> dict:
-    """把账本最快成绩同步进 roofline.achieved_tf（修「判据永远 short」）。
-
-    根因（并行 Claude 缺陷清单 + 真臂史）：perf_targets 的分母读
-    roofline.achieved_tf，而 roofline 只在 derive 时写；derive 需要
-    roofline_inputs.measured_us，而那个又没有任何调用点 →
-    achieved_tf 停在 2026-12-02，账本里更快的成绩（0.15696）从未反映。
-
-    线性缩放（只在层耗时变快时更新）：
-        new_tf = ref_tf * ref_layer_us / new_layer_us
-    参考点：roofline.ceiling.measured_clean_2026_12_05.layer_us 与当时的 achieved_tf。
-    幂等：变化 <0.5% 不写。
+    """
+    把账本最快成绩同步进 roofline.achieved_tf（修「判据永远 short」）。
     """
     import json as _json
     card = Path(str(card))

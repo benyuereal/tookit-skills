@@ -1,14 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""selfdev —— 自研层的共享纪律（吸收纪律 1/2/3/4 + 三状态 + 四角色 + 两证据 + 冠军派生）。
+"""
+selfdev —— 自研层的共享纪律（吸收纪律 1/2/3/4 + 三状态 + 四角色 + 两证据 + 冠军派生）。
 
 ## 为什么单独成模块
-
-7 条吸收纪律里有 4 条落在 `loop.py run` 的**前置校验**上。把它们塞进 4600 行的
-loop.py，会让「所有候选的必经之路」长在一个没法单测的文件里。本模块只做一件事：
-**把判据写成函数**。loop.py 在 cmd_run 里 import 一次、调两次；diagnose 直接
-复用同一份 `layer` 判据。判据只有一份实现（和 scripts/tools/ablate.py 复用
-`loop._significant` 是同一条纪律）。
 
 ## 与 hygon / V4.1 的对应
 
@@ -25,18 +20,6 @@ loop.py，会让「所有候选的必经之路」长在一个没法单测的文�
 | `batch_standings` | REVIEW-3 §3 | 冠军/frontier **从账本派生**，不建第二份真相 |
 
 ## 已知硬结论（**不许重复试**；这里是机器判据，不是文档）
-
-1. split-K 三票否决：K=1024 太短；hornetgemm 每 split 需 ≥10 k-pair；
-   partial 流量 2sMN4 在 s=2 时 67MB ≫ payload。
-2. persistent：本卡实测 **+18.6% 更慢**（359.1 vs 302.3 µs），路线已删。
-3. combine 融 gemm2：**持平也输** —— bf16 atomic 20.97MB = 现状 20.97MB（正好持平），
-   但 atomic RMW 每字节代价 > 纯 store，还多一次 zeros；fp32 = 54.5MB。
-4. A gather 压连续：gemm1 只快 **0.84%**，端到端 **+3.2%**（两条独立证据）。
-5. tile/stage/权重转置：6 组全更慢 —— **仅在 grid=40（<1 CTA/CU）前提下**；
-   grid<64 时驻留 CTA 数被钉死，换 tile 不改变结构。**先修 grid 再重扫**（§10.1）。
-6. opus（aiter.gemm_a16w16_opus）：23.3 TF 且**数值错**。
-7. lightop gate-up GEMM：150 µs，比我们慢 **1.57×**。
-8. hbird grouped 的 **M_e > 16 不适用**（16 行 tile 会重复读 B）。
 
 前 4/6/7 条机制级否决；第 5 条带边界条件（`guard: grid>=2cta`），所以只有
 `cta_per_cu >= 2` 时才允许重扫。
@@ -87,10 +70,11 @@ def json_flag(a) -> bool:
 
 
 def emit_contract(payload) -> None:
-    """在 loop.py 的 --json 模式下把契约行写到**真正的 stdout**。
+    """
+    在 loop.py 的 --json 模式下把契约行写到**真正的 stdout**。
 
-    loop.main() 在 json 模式下把 sys.stdout 重定向到 stderr（日志走 stderr），
-    契约行必须经 `__main__._json_line` 写原始 stdout；独立 CLI 运行时直接 print。
+        loop.main() 在 json 模式下把 sys.stdout 重定向到 stderr（日志走 stderr），
+        契约行必须经 `__main__._json_line` 写原始 stdout；独立 CLI 运行时直接 print。
     """
     main = sys.modules.get("__main__")
     jl = getattr(main, "_json_line", None)
@@ -102,9 +86,8 @@ def emit_contract(payload) -> None:
 
 #: diagnose 给出的 advance.py 参数翻译（不自己实现分支调度 —— REVIEW-3 §3）。
 def _agent_cmd(rel_script, args=""):
-    """给 agent 的命令：脚本路径绝对化（与 loop.py::_agent_cmd 同规则）。
-
-    2026-12-03 真臂实测：裸相对路径在臂里（cwd=attempt-1/）必失败。
+    """
+    给 agent 的命令：脚本路径绝对化（与 loop.py::_agent_cmd 同规则）。
     """
     from pathlib import Path as _P
     try:
@@ -133,13 +116,8 @@ def load_roofline(card) -> dict:
 
 
 def launch_geometry(roof: dict) -> dict:
-    """从 roofline.json 取**真实 launch 几何**。
-
-    ⚠️ 2026-12-02 修正：**不要用 `ctas`** —— 它是 block 维口径
-    （`nbm1 = cdiv(M*TOPK,BM)+E = 40`），而真实 launch 是
-    `launch_ctas = ctas × n_n_tiles = 320`。把 40 当「grid 只用了 62.5% CU」
-    会得出「grid_quantization / interface_split」的错误结论；实际 320 CTA / 64 CU
-    = 5 waves，机器是满的，瓶颈是 **resident=1 CTA/CU（occupancy）**。
+    """
+    从 roofline.json 取**真实 launch 几何**。
     """
     roof = roof or {}
     ctx = roof.get("context") or {}
@@ -172,16 +150,17 @@ def launch_geometry(roof: dict) -> dict:
 
 
 def derive_layer(roof: dict) -> tuple:
-    """按**真实 launch 几何**推 layer（§10.3 修正后的判据）。返回 (layer, why)。
+    """
+    按**真实 launch 几何**推 layer（§10.3 修正后的判据）。返回 (layer, why)。
 
-    判据（优先级从上到下）：
-      1. measured ≤ compute_floor×1.3          → necessary_work（贴着算力地板）
-      2. launch_ctas < cu_count                → interface_split（launch 真的没填满机器）
-      3. resident_cta_per_cu < 2 且 waves ≥ 2  → implementation（驻留受限，延迟掩盖不足）
-      3b. binding=memory 且 launch 已填满机器   → implementation（纯访存算子的
-          固定开销/访存效率问题；前三档是 GEMM 口径，对它永远不成立）
-      4. 其它                                   → measured（不归类，先补证据）
-    **不读 `ctas`（block 维）判 grid**。
+        判据（优先级从上到下）：
+          1. measured ≤ compute_floor×1.3          → necessary_work（贴着算力地板）
+          2. launch_ctas < cu_count                → interface_split（launch 真的没填满机器）
+          3. resident_cta_per_cu < 2 且 waves ≥ 2  → implementation（驻留受限，延迟掩盖不足）
+          3b. binding=memory 且 launch 已填满机器   → implementation（纯访存算子的
+              固定开销/访存效率问题；前三档是 GEMM 口径，对它永远不成立）
+          4. 其它                                   → measured（不归类，先补证据）
+        **不读 `ctas`（block 维）判 grid**。
     """
     g = launch_geometry(roof)
     ev = roof.get("binding_evidence") or {}
@@ -248,18 +227,15 @@ def derive_layer(roof: dict) -> tuple:
 
 
 def derive_next_move(layer: str, roof: dict) -> tuple:
-    """layer → next_move。返回 (next_move, why)。
+    """
+    layer → next_move。返回 (next_move, why)。
 
-    **mode 不在这里定**：lead 2026-12-02 定死「layer=implementation → tune，
-    interface_split → structure」，mode 是编排路径；next_move 是**具体下一步**，
-    两者分开表达（implementation 下 next_move 可以是 retune 也可以是 change_impl）。
-
-    · implementation + tile/flat 已扫饱和 ⇒ change_impl：继续扫 tile 是把预算花在
-      已被证明平的维度上。参照 hygon / registry：让 B 直入 VGPR 不进 LDS、LDS 只装 A，
-      把 resident 抬上去 —— **不是**继续调 Triton 的 BK。
-    · implementation 未扫饱和 ⇒ retune
-    · interface_split ⇒ restructure（改 grid/拆分）
-    · necessary_work ⇒ change_algorithm（explore 不适用）
+        · implementation + tile/flat 已扫饱和 ⇒ change_impl：继续扫 tile 是把预算花在
+          已被证明平的维度上。参照 hygon / registry：让 B 直入 VGPR 不进 LDS、LDS 只装 A，
+          把 resident 抬上去 —— **不是**继续调 Triton 的 BK。
+        · implementation 未扫饱和 ⇒ retune
+        · interface_split ⇒ restructure（改 grid/拆分）
+        · necessary_work ⇒ change_algorithm（explore 不适用）
     """
     g = launch_geometry(roof)
     if layer == "necessary_work":
@@ -282,11 +258,8 @@ CHANGE_IMPL_REF = ("参照 registry：hbird 的形态是 **B 直入 VGPR 不进 
 
 
 def tried_and_failed(roof: dict) -> list:
-    """本卡**已试并失败**的方向（diagnose 最有价值的一段：挡住已死路线）。
-
-    来源全部是 roofline.json 的实测/模型字段，不发明：
-      · `context.tile_flat_basis` —— tile/stage/布局扫参全平
-      · 文本里出现 BK32 + 2.2% —— 「只降 LDS 抬驻留」的反证
+    """
+    本卡**已试并失败**的方向（diagnose 最有价值的一段：挡住已死路线）。
     """
     out = []
     g = launch_geometry(roof)
@@ -303,18 +276,11 @@ def tried_and_failed(roof: dict) -> list:
 
 
 def diagnose(card) -> dict:
-    """layer → 编排方式决策门（EXECUTION-PLAN §10.3 修正版 / REVIEW-3 §3）。
+    """
+    layer → 编排方式决策门（EXECUTION-PLAN §10.3 修正版 / REVIEW-3 §3）。
 
-    返回 dict：ok / layer / layer_declared / layer_derived / binding /
-    next_move / mode / already_tried / why / next_cmd。
-
-    三条硬纪律：
-      1. 缺文件、layer 为 null/unknown、layer=measured 一律**不许猜**（hygon：
-         「roofline.json 里的 null 代表未知，不是 0，也不是可以默认的值」）。
-      2. **真实 launch 几何用 launch.launch_ctas / waves / resident_ctas_per_cu，
-         不用 `ctas`**（那是 block 维：40 vs 320，会把结论判反）。
-      3. layer 与 launch 几何矛盾时，**以 launch 几何为准**并显式报告矛盾
-         （旧版 roofline.json 的 layer 可能是按错误判据写的，不能让它把下游带偏）。
+        返回 dict：ok / layer / layer_declared / layer_derived / binding /
+        next_move / mode / already_tried / why / next_cmd。
     """
     p = roofline_path(card)
     if not p.is_file():
@@ -468,10 +434,11 @@ def role_of_path(card, path) -> str:
 
 
 def guard_role_write(card, path) -> list:
-    """写路径的角色门。返回问题清单；空 = 可以写。
+    """
+    写路径的角色门。返回问题清单；空 = 可以写。
 
-    hygon §3 的违规示例正是：把当前 best 当 oracle 比正确性、用候选替换 baseline
-    后拿新 baseline 算 Δ。这两条在文件层面就是「写了不该写的文件」⇒ 硬门。
+        hygon §3 的违规示例正是：把当前 best 当 oracle 比正确性、用候选替换 baseline
+        后拿新 baseline 算 Δ。这两条在文件层面就是「写了不该写的文件」⇒ 硬门。
     """
     role = role_of_path(card, path)
     if role in (ROLE_ORACLE, ROLE_BASELINE):
@@ -520,11 +487,8 @@ KNOWN_REFUTED = (
 
 
 def _cta_per_cu(card):
-    """当前**真实 launch** 的 CTA/CU（§10.1 tile 重扫 guard 用）。
-
-    2026-12-02 修正：不能用 roofline 的 `cta_per_cu` —— 那是 block 维口径
-    （40/64=0.625），真实 launch 是 320/64=5.0。guard 问的是「grid 是否已 ≥2
-    CTA/CU」，必须用 launch 几何；缺失时退回 cta_per_cu 并在 why 里说明。
+    """
+    当前**真实 launch** 的 CTA/CU（§10.1 tile 重扫 guard 用）。
     """
     if not card:
         return None
@@ -596,10 +560,8 @@ def _declared(cands) -> dict:
 
 
 def _is_baseline(cand) -> bool:
-    """基线候选（参照物，不是"改动"）。
-
-    **纪律 1/4/§10.5 对基线不适用**：基线没有"省了什么/改了哪一处"，它就是分母。
-    不豁免的话，每张新卡的第一次 `run` 必被拒（实测 2026-12-02 23:00）。
+    """
+    基线候选（参照物，不是"改动"）。
     """
     c = cand or {}
     return (str(c.get("direction") or "") == "baseline"
@@ -611,19 +573,15 @@ def _is_calibration(cand) -> bool:
 
 
 def _change_scope_parts(raw_scope) -> list:
-    """按业主规格数 `change_scope` 声明的改动个数（唯一实现处）。
+    """
+    按业主规格数 `change_scope` 声明的改动个数（唯一实现处）。
 
-    规格（2026-12-02，业主原话）：**只认显式列表（`[a, b]`）或分号；句内逗号不拆。**
-
-    | 形态 | 改动数 |
-    |---|---|
-    | `change_scope: [a, b]`（YAML list）| 2 |
-    | `change_scope: "a; b"` / `"a；b"`（含分号）| 2 |
-    | `change_scope: "改 epilogue store，顺手把 tile 提到 128"`（只有逗号）| 1 |
-    | `change_scope: "tile BM=128"`（无分隔符）| 1 |
-
-    列表优先：是 list 就直接按元素数算，**不再对元素做字符串拆分**
-    （`["a; b"]` 是 1 个改动，不是 2 个 —— 元素里写的是这一处改动自己的描述）。
+        | 形态 | 改动数 |
+        |---|---|
+        | `change_scope: [a, b]`（YAML list）| 2 |
+        | `change_scope: "a; b"` / `"a；b"`（含分号）| 2 |
+        | `change_scope: "改 epilogue store，顺手把 tile 提到 128"`（只有逗号）| 1 |
+        | `change_scope: "tile BM=128"`（无分隔符）| 1 |
     """
     if isinstance(raw_scope, (list, tuple)):
         return [str(p).strip() for p in raw_scope if str(p).strip()]
@@ -645,16 +603,17 @@ def _is_fusion(cand) -> bool:
 
 
 def derive_forge_disciplines(cand) -> dict:
-    """为 forge 生成的**同方法超参变体**派生纪律字段（lead 批准的 (i)，带三条约束）。
+    """
+    为 forge 生成的**同方法超参变体**派生纪律字段（lead 批准的 (i)，带三条约束）。
 
-    约束（缺一不可）：
-      1. 派生结果一律 `_auto: true`，且 `verdict` **只能是 unknown**
-         —— 机器派生的判断不许有「直接判 refuted」的权力。
-      2. `_auto` 条目不许进 knowledge/、不许在 report 里当「已验算过成本账」引用
-         （消费方按 `cost_account._auto` 识别）。
-      3. `expected_evidence` 写实话：「K 组并排、expect=0%（未实测）」，不许伪装预测。
-    另外：**fusion 类不许派生** —— 超参扫描不可能产生融合类候选，
-    真出现了说明 forge 有问题，直接拒绝（返回 error）而不是自动补。
+        约束（缺一不可）：
+          1. 派生结果一律 `_auto: true`，且 `verdict` **只能是 unknown**
+             —— 机器派生的判断不许有「直接判 refuted」的权力。
+          2. `_auto` 条目不许进 knowledge/、不许在 report 里当「已验算过成本账」引用
+             （消费方按 `cost_account._auto` 识别）。
+          3. `expected_evidence` 写实话：「K 组并排、expect=0%（未实测）」，不许伪装预测。
+        另外：**fusion 类不许派生** —— 超参扫描不可能产生融合类候选，
+        真出现了说明 forge 有问题，直接拒绝（返回 error）而不是自动补。
     """
     if not _is_forge(cand):
         # ★ 2026-12-04 扩：**手工候选也能派生**（业主：新卡不该靠人补四个字段）。
@@ -706,16 +665,8 @@ def derive_forge_disciplines(cand) -> dict:
 
 
 def _derive_generic_disciplines(cand) -> dict:
-    """手工候选的纪律字段派生：**只写形态，不下判断**。
-
-    能派生的三样，全部来自候选自己已登记的字段：
-      · `change_scope` ← 候选的 means / hypothesis / direction；
-      · `expected_evidence` / `precise_target_evidence` ← 指向 runs/loop 的可核字段；
-      · `cost_account` 的 saves/adds/fits ← 只照抄候选声明的改动形态。
-
-    `verdict` **恒为 unknown**：机器不知道这个改动划不划算，那要人/agent
-    实测或推算后才能改成 net_positive / neutral / net_negative。
-    这是 `selfdev` 的 `_auto` 规矩（见 `derive_forge_disciplines` 的三条约束）。
+    """
+    手工候选的纪律字段派生：**只写形态，不下判断**。
     """
     cid = str(cand.get("id") or "")
     # `change_scope` 的判据是「**只认分号/显式列表**为多改动」——那是给
@@ -773,10 +724,11 @@ def _effective_cand(cand) -> tuple:
 
 
 def cost_account_problems(cands, tags) -> tuple:
-    """纪律 1：`cost_account` 必填；neutral/net_negative → 直接 refuted，**不跑实验**。
+    """
+    纪律 1：`cost_account` 必填；neutral/net_negative → 直接 refuted，**不跑实验**。
 
-    返回 (problems, refutations)。refutations 由 loop.py 写进 refuted 段
-    （依据 = cost_account.basis），不消耗实验轮次。
+        返回 (problems, refutations)。refutations 由 loop.py 写进 refuted 段
+        （依据 = cost_account.basis），不消耗实验轮次。
     """
     declared = _declared(cands)
     problems, refutations = [], []
@@ -844,10 +796,11 @@ def fusion_check_problems(cands, tags) -> list:
 
 
 def change_scope_problems(cands, tags) -> list:
-    """纪律 4：候选必须声明**单个**改动名（「每次一个变化」）。
+    """
+    纪律 4：候选必须声明**单个**改动名（「每次一个变化」）。
 
-    改动个数由 `_change_scope_parts` 按业主规格判：**只认显式列表或分号**，
-    句内逗号不拆（自然语言描述不会被拆分符误伤）。
+        改动个数由 `_change_scope_parts` 按业主规格判：**只认显式列表或分号**，
+        句内逗号不拆（自然语言描述不会被拆分符误伤）。
     """
     declared = _declared(cands)
     problems = []
@@ -944,15 +897,8 @@ def field_problems(cands, tags) -> list:
 
 
 def precheck_run(card, cands, tags, forced=()) -> dict:
-    """`loop.py run` 的纪律前置校验。返回 {problems, refutations, derived}。
-
-    两个 problems/refutations 都空才允许进 bench；refutations 非空时**不跑实验**、
-    直接判 refuted（依据写进 refuted 段）。
-
-    副作用（刻意）：记下本进程正在判定的卡目录。`candidate_state` 要在记账那一刻
-    生产消融/配对证据（断链1），而它的签名里只有 record 没有 card；loop.py 的
-    cmd_run 在进 bench 前**一定**先调本函数（loop.py:3235），所以这里是同一条
-    判定链上唯一能拿到 card 的入口。见 `_card_of_record` 的防串卡校验。
+    """
+    `loop.py run` 的纪律前置校验。返回 {problems, refutations, derived}。
     """
     global _EVIDENCE_CARD
     try:
@@ -997,10 +943,8 @@ _EVIDENCE_CARD = None
 
 
 def _jsonl_evidence(card, sub):
-    """读 `<卡>/runs/<sub>/` 下的 append-only 证据流，返回 [(path, rec), ...]。
-
-    支持 `.jsonl`（ablate/paired 的真实落盘格式）与 `.json`（单条/列表），
-    坏行跳过 —— 证据流被人工改坏不该让判定崩掉。
+    """
+    读 `<卡>/runs/<sub>/` 下的 append-only 证据流，返回 [(path, rec), ...]。
     """
     d = Path(card) / "runs" / sub
     if not d.is_dir():
@@ -1041,17 +985,8 @@ def _rel_to_card(path, card) -> str:
 
 
 def derive_ablation_evidence(card, tag) -> dict | None:
-    """生产者①：从 `<卡>/runs/ablate/*.jsonl` 派生 `ablation_evidence`。
-
-    取**该 tag（冠军）最新一条**消融记录，归纳成方法级证据：
-      · `contributed is True` 的可测项 ⇒ `verdict: effective`（去掉它变慢 = 有正贡献）
-      · 只有 `contributed is False` 的可测项 ⇒ `verdict: ineffective`
-      · 全部缺件（`attribution_ms: None`）⇒ 返回 None：**「没测」不许当「无效」**，
-        调用方保持 `unverified_methods`。
-    字段形状（对齐 hygon state.py 的 method 证据，见 BORROW-R2 §B1）：
-      {method_id, attribution_ms, noise_floor_ms, verdict, source, ts, changes...}
-    `noise_floor_ms` 恒为 None：3×MAD 阈值在 scripts/tools/ablate.py 里用完就丢了，
-    记录里没有回存 —— 不编造；显著性以记录的 `significant`/`claimable` 为准。
+    """
+    生产者①：从 `<卡>/runs/ablate/*.jsonl` 派生 `ablation_evidence`。
     """
     tag = str(tag or "")
     if not tag:
@@ -1097,12 +1032,8 @@ def derive_ablation_evidence(card, tag) -> dict | None:
 
 
 def derive_paired_verified(card, tag) -> dict | None:
-    """生产者②：从 `<卡>/runs/paired/*.jsonl` 派生 `paired_verified`。
-
-    四轮 AB/BA 配对门（`engine/paired.py`）的下游：只有 `assessment.status`
-    是 `improved`/`harmful`、且跑满 ≥4 轮才算证据；`inconclusive`/轮次不足
-    ⇒ 返回 None（仍 `unverified_methods`）。
-    字段形状：{variants, rounds, all_passed, status, verdict, source, ts}。
+    """
+    生产者②：从 `<卡>/runs/paired/*.jsonl` 派生 `paired_verified`。
     """
     tag = str(tag or "")
     if not tag:
@@ -1154,10 +1085,11 @@ def collect_evidence(card, rec) -> dict:
 
 
 def evidence_state(rec) -> str | None:
-    """消费端：把回填的证据映射成方法级状态（effective / ineffective）。
+    """
+    消费端：把回填的证据映射成方法级状态（effective / ineffective）。
 
-    优先级：四轮配对（更强的 A/B 口径）> 消融归因。两者矛盾时配对赢。
-    证据不 decisive ⇒ None（调用方回 `unverified_methods`）。
+        优先级：四轮配对（更强的 A/B 口径）> 消融归因。两者矛盾时配对赢。
+        证据不 decisive ⇒ None（调用方回 `unverified_methods`）。
     """
     pv = rec.get("paired_verified")
     if isinstance(pv, dict) and pv.get("verdict") in ("effective", "ineffective"):
@@ -1169,11 +1101,8 @@ def evidence_state(rec) -> str | None:
 
 
 def _card_of_record(rec, card=None) -> Path | None:
-    """为一条记录定位卡目录；定位不到返回 None（不猜、不扫全盘）。
-
-    `rec["card"]` 只有卡名（loop.py 记录就是这么写的），所以只接受两种来源：
-    显式入参，或 `precheck_run` 在同一条判定链上记下的上下文 —— 且卡名必须
-    与记录一致，否则宁可不生产证据，也不把别的卡的消融记录贴上来。
+    """
+    为一条记录定位卡目录；定位不到返回 None（不猜、不扫全盘）。
     """
     if card is not None:
         return Path(card)
@@ -1189,19 +1118,8 @@ def _card_of_record(rec, card=None) -> Path | None:
 # ---------------------------------------------------------------- 三状态
 
 def candidate_state(rec, card=None) -> str | None:
-    """§10.7 三个正式状态（不只 INCONCLUSIVE）+ 断链1接通后的方法级两态。
-
-    · unconfirmed        没有新鲜对照（base_source=ledger，用了历史/账本数）
-    · not_improved       重复结果落入噪声（INCONCLUSIVE / NO_GAIN）
-    · unverified_methods 有 ACCEPTED 但缺消融/机制证据
-    · effective          ACCEPTED 且消融/四轮配对证据判方法有正贡献
-    · ineffective        ACCEPTED 但证据判方法无正贡献
-    返回 None = 不落在三状态里（ERROR / 不可测）。
-
-    **副作用（刻意的，断链1）**：能定位到卡目录时，把 `collect_evidence` 派生的
-    `ablation_evidence` / `paired_verified` **就地回填进 rec**。loop.py 在
-    `run` 的记录路径上调用本函数，回填的字段随同一条 `_rec` 落进账本 —— 这就是
-    「生产者接进判定链」而不是「又一个没人调的函数」。没证据时不写任何字段。
+    """
+    §10.7 三个正式状态（不只 INCONCLUSIVE）+ 断链1接通后的方法级两态。
     """
     if not isinstance(rec, dict):
         return None
@@ -1240,11 +1158,8 @@ def parse_evidence(items) -> list:
 
 
 def refutation_evidence_problems(evidence) -> list:
-    """§10.8.1：证否要两条**独立**证据；单一口径的「更慢」不足以 direction-refuted。
-
-    opt 的实际用法：
-      · A gather：「单 kernel −0.84%」+「端到端 +3.2%」= 两条独立口径
-      · combine 融 gemm2：流量账（cost_account，0 次实验）= 结构性证据，单条即可
+    """
+    §10.8.1：证否要两条**独立**证据；单一口径的「更慢」不足以 direction-refuted。
     """
     ev = parse_evidence(evidence)
     bad = [x for t, x in ev if t == "invalid"]
@@ -1279,13 +1194,8 @@ def refutation_evidence_problems(evidence) -> list:
 # ---------------------------------------------------------------- 冠军 / frontier 派生
 
 def _sig(base, cand) -> tuple:
-    """(significant, why)。复用 loop._significant（3×max(MAD) 的唯一实现）。
-
-    ⚠️ `loop._significant` 返回 **(significant, ratio, why) 三元组**（它是对
-    `loop.judge` 的旧签名适配，见 loop.py:1480）。这里只取第 1/3 项：
-    原先直接 return 三元组、调用方按二元组解包 —— `batch_standings` 一旦遇到
-    「有冠军 + 有第二名」就 ValueError（2026-12-02 接通 frontier 时实测）。
-    之前没暴露是因为 `batch_standings` 全仓 0 调用方。
+    """
+    (significant, why)。复用 loop._significant（3×max(MAD) 的唯一实现）。
     """
     fn = _significant_fn()
     if fn is None:
@@ -1298,11 +1208,8 @@ def _sig(base, cand) -> tuple:
 
 
 def _significant_fn():
-    """取 3×MAD 判据的唯一实现。
-
-    正常路径：loop.py 是 `__main__`，直接拿它的 `_significant`。
-    CLI 路径：`python3 -I engine/selfdev.py` 时 `__main__` 不是 loop，按路径加载
-    `engine/loop.py`（模块级只有定义 + `if __name__ == "__main__"` 保护，安全）。
+    """
+    取 3×MAD 判据的唯一实现。
     """
     main = sys.modules.get("__main__")
     fn = getattr(main, "_significant", None)
@@ -1315,19 +1222,18 @@ def _significant_fn():
 
 
 def batch_standings(records, tags) -> dict:
-    """从账本派生「本批冠军 + frontier」（REVIEW-3 §3）。
+    """
+    从账本派生「本批冠军 + frontier」（REVIEW-3 §3）。
 
-    本函数**只派生不落盘**：`scripts/advance.py::write_frontier` 把「非冠军但
-    ACCEPTED」的条目追加进 `<卡>/runs/frontier.jsonl`（索引；账本仍是唯一权威）。
+        本函数**只派生不落盘**：`scripts/advance.py::write_frontier` 把「非冠军但
+        ACCEPTED」的条目追加进 `<卡>/runs/frontier.jsonl`（索引；账本仍是唯一权威）。
 
-    入参：`records`（runs/loop 的全部记录）、`tags`（本批候选 id / 变体名）。
-
-    返回 **明确状态**，不用 None 含糊：
-      · `champion`        有 ACCEPTED，且最小 ms 与第二名**显著**不同
-      · `noise_tie`       有多条 ACCEPTED 但差异在噪声内 ⇒ 该用 paired.py 复测
-                          （返回 control/candidate 供直接拼命令）
-      · `no_accepted`     本批一条 ACCEPTED 都没有
-      · `no_records`      本批没有任何带 cand_ms 的记录
+        返回 **明确状态**，不用 None 含糊：
+          · `champion`        有 ACCEPTED，且最小 ms 与第二名**显著**不同
+          · `noise_tie`       有多条 ACCEPTED 但差异在噪声内 ⇒ 该用 paired.py 复测
+                              （返回 control/candidate 供直接拼命令）
+          · `no_accepted`     本批一条 ACCEPTED 都没有
+          · `no_records`      本批没有任何带 cand_ms 的记录
     """
     tags = [str(t) for t in (tags or [])]
     latest = {}
@@ -1393,10 +1299,8 @@ def batch_standings(records, tags) -> dict:
 # ---------------------------------------------------------------- 记录发现（CLI 用）
 
 def discover_records(card) -> list:
-    """为 CLI 发现账本记录：`--records` 优先 → 卡内 runs/loop → .artifacts 下的运行账本。
-
-    只做**发现**，不做判定。引擎内部消费方（loop.report/next）本来就有 records，
-    应直接把列表传进 `batch_standings`，不走这里。
+    """
+    为 CLI 发现账本记录：`--records` 优先 → 卡内 runs/loop → .artifacts 下的运行账本。
     """
     card = Path(card)
     out = []

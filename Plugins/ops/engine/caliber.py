@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""五元组（caliber stamp）—— 让「这个数能不能和那个数比」变成可判定的。
-
-为什么要有它
-------------
-2026-12-01 一天里 4 个数据伪影，每个都缺五元组里的一元：
+"""
+五元组（caliber stamp）—— 让「这个数能不能和那个数比」变成可判定的。
 
     uuid 撞车            → 缺「口径」        （同一个 door 两条数，分不清是哪档）
     note 与字段矛盾      → 缺「口径」        （写死 event_isolated，实际 event_batched）
@@ -13,16 +10,6 @@
 
 核心原则：**缺字段 = 不可比较 = 拒收**，不是警告。比较器 `scripts/tools/compare_bench.py`
 只认 `caliber.sha256`，而指纹只覆盖影响可比性的字段（不含时间/sclk）。
-
-测量物身份（2026-12-02 补）
---------------------------
-五元组回答「这个数能不能和那个数比」，但**不回答「这份 ISA/二进制是不是量过的那份」**。
-hygon `sass_check.py:291-301` 的纪律：源码 sha / 产物 sha 必须与 bench 构建收据一致，
-否则 `measured_binary_missing_or_changed`（「旁边同名 .so 不是被采集代码的证据」）。
-
-所以 `code` 块除 `impl_sha256` 外，增加可选 `artifact_sha256`（编译产物 .so/.co 的 sha）。
-**它是可选字段**：存量账本没有它，`stamp_problems()` 默认不强制；
-需要身份门的调用方显式传 `require_artifact=True`（fail-closed，而不是默认放水）。
 """
 from __future__ import annotations
 
@@ -93,12 +80,8 @@ def make_stamp(*, mode, iters, warmup=10, flush="outside_event_pair",
                artifact_path=None, artifact_sha256=None, isa_evidence=None,
                variant=None, base_value_us=None, base_stamp_sha=None,
                host=None, device="0", t0=None, t1=None, hcu_samples=None):
-    """按 PLAN-CALIBER-STAMP §1 组装五元组。
-
-    `impl_sha256` 可直接给（调用方已经算过），否则从 `impl_path` 现算。
-    `artifact_sha256` / `artifact_path` 是**编译产物身份**（.so/.co），可选；
-    给了就进 `code.artifact_sha256` —— ISA 证据必须绑「量过的那份产物」。
-    `isa_evidence` 可塞 isa_probe 的 identity/method 摘要（只记录，不参与口径指纹）。
+    """
+    按 PLAN-CALIBER-STAMP §1 组装五元组。
     """
     demo = datetime.now().astimezone()
 
@@ -222,15 +205,12 @@ def _contention(ab):
 
 
 class FiveTuple:
-    """一条 run 记录里的五元组行。
+    """
+    一条 run 记录里的五元组行。
 
-    分工：**交付物优先，缺的由引擎就地补 —— 只补引擎有资格作保的**。
-    `caliber_sha256` / `denominator_variant` 只能来自交付物（它们是
-    「这份数按什么口径量的」的正式承诺），缺就保持 None。
-
-    为什么需要就地补（2026-12-05）：原先六项全部取自交付物，而交付物只在
-    「带 --bench-std 且 cwd 有 results/」时生成 ⇒ 普通 run 五元组恒空 ⇒
-    `nextstep.is_first_champion()` 判 False ⇒ champ=None ⇒ 冠军链永久断。
+        分工：**交付物优先，缺的由引擎就地补 —— 只补引擎有资格作保的**。
+        `caliber_sha256` / `denominator_variant` 只能来自交付物（它们是
+        「这份数按什么口径量的」的正式承诺），缺就保持 None。
     """
 
     #: 交付物缺该字段时用的派生器
@@ -277,11 +257,12 @@ def missing_stamp(doc):
 
 
 def stamp_problems(doc, require_artifact=False):
-    """五元组内部的必填字段检查（比 missing_stamp 细一层）。
+    """
+    五元组内部的必填字段检查（比 missing_stamp 细一层）。
 
-    `require_artifact=True` 时把「产物身份」也纳入必填：没有 `code.artifact_sha256`
-    就判缺 —— 用于「ISA/二进制证据必须绑定量过的那份产物」的调用方。
-    默认 False，保持存量账本（裸 impl 五元组）可读。
+        `require_artifact=True` 时把「产物身份」也纳入必填：没有 `code.artifact_sha256`
+        就判缺 —— 用于「ISA/二进制证据必须绑定量过的那份产物」的调用方。
+        默认 False，保持存量账本（裸 impl 五元组）可读。
     """
     probs = []
     if not isinstance(doc, dict):
@@ -308,13 +289,14 @@ def stamp_problems(doc, require_artifact=False):
 
 def verify_artifact_identity(*, source_path=None, expect_source_sha=None,
                              artifact_path=None, expect_artifact_sha=None):
-    """测量物身份门：源码 sha / 产物 sha 必须与构建收据一致。
+    """
+    测量物身份门：源码 sha / 产物 sha 必须与构建收据一致。
 
-    返回 `(ok, problems, record)`：
-      · ok=False 时 problems 里必含 ``measured_binary_missing_or_changed``；
-      · record 是可写进五元组 `code.artifact_sha256` / `code.impl_sha256` 的实测值。
-    **fail-closed**：既没给 expect_source_sha 也没给 expect_artifact_sha → 直接 False
-    （否则等于没验，和「静默忽略」同类）。
+        返回 `(ok, problems, record)`：
+          · ok=False 时 problems 里必含 ``measured_binary_missing_or_changed``；
+          · record 是可写进五元组 `code.artifact_sha256` / `code.impl_sha256` 的实测值。
+        **fail-closed**：既没给 expect_source_sha 也没给 expect_artifact_sha → 直接 False
+        （否则等于没验，和「静默忽略」同类）。
     """
     record = {
         "source_path": str(source_path) if source_path else None,

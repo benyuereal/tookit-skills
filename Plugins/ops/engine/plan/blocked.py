@@ -1,11 +1,8 @@
 # -*- coding: utf-8 -*-
-"""阻塞可解释（P4-C）：`next --json` / `status --json` 的 `blocked` 结构。
+"""
+阻塞可解释（P4-C）：`next --json` / `status --json` 的 `blocked` 结构。
 
 ## 为什么要有这个模块（attempt-64 实测）
-
-attempt-64 的 90 次工具调用里 **55 次在读文件**、**80 个 thinking 块**（约 29.7 万
-字符）在反推「引擎到底要什么」；其中 27 次直接引用 `engine/` 路径、10 次是在
-`cat/sed/grep` 引擎源码：
 
   · 08:22:08 `grep loop.py purpose|calibration|champion` —— 找「重测冠军」的例外；
   · 08:26:52 `grep loop.py force_language` —— 找语言门判据；
@@ -20,15 +17,6 @@ attempt-64 的 90 次工具调用里 **55 次在读文件**、**80 个 thinking 
 「缺证据 / 被拒」——那种文案等于没说，agent 还得回去读源码。
 
 ## 设计约束
-
-1. **纯函数、不读盘**：本模块只做「规则目录 + 文本归类 + 组装」，判定仍由
-   `plan/` 各判定器与 `perf_evidence` / hooks 提供。这样 `next` 的耗时不变
-   （attempt-64 里 `next` 冷启动已 17s，不能再加 I/O）。
-2. **rule_id 稳定**：`gate.*`（门禁）、`task.*`（上游产物）、`perf.*`（目标）、
-   `env.*`（环境）、`budget.*`。测试与 agent 报告都按这个前缀 grep。
-3. **阈值/满足方式与代码同源**：这里只保留**文案**，数值阈值由产出方
-   （如 `perf_targets` 的 `targets.achieved_ratio`）传 `current`/`threshold`
-   覆盖，不在本模块硬编码业务数字。
 """
 from __future__ import annotations
 
@@ -524,11 +512,8 @@ def _detail_entries(detail, task_type=""):
 
 
 def merge(*groups):
-    """合并多组阻塞并去重（**按 rule_id**），保持出现顺序。
-
-    同一 rule_id 从两个来源来（`blocked_by` 中文串 + `detail.*`）时合并成一条，
-    `current` 取信息量更大的那个（更长的长文本通常带具体数字/缺项）。
-    真臂里满屏重复理由比缺理由更糟：agent 会挑一条最省事的理解。
+    """
+    合并多组阻塞并去重（**按 rule_id**），保持出现顺序。
     """
     out = []
     index = {}
@@ -562,9 +547,10 @@ def attach(plan):
 
 
 def render_lines(items, limit=4, indent="  "):
-    """人读渲染：每条 3 行（[rule_id] 满足方式 / 阈值 / 重试）。
+    """
+    人读渲染：每条 3 行（[rule_id] 满足方式 / 阈值 / 重试）。
 
-    文本 `next` 与 `status` 共用；**不许退回「缺证据/被拒」式空话**。
+        文本 `next` 与 `status` 共用；**不许退回「缺证据/被拒」式空话**。
     """
     lines = []
     for item in list(items or [])[:limit]:

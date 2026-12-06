@@ -1,40 +1,5 @@
-"""算子优化循环的驱动器：队列 → 单实验 → 机器判定 → 落盘记账。
-
-这不是一个「自动调优器」。候选假设仍然要人/模型来想；本脚本负责的是
-**不让「我觉得快了」蒙混过关**，以及**不重复探索已经证伪的方向**。
-
-    python3 loop.py -C <算子卡目录> status
-    python3 loop.py -C <算子卡目录> queue
-    python3 loop.py -C <算子卡目录> run maxn32 [--skv 32768 131072]
-    python3 loop.py -C <算子卡目录> report
-    python3 loop.py -C <算子卡目录> impl-broken <tag> --reason "锚点只改到一个 body，算错"
-    python3 loop.py -C <算子卡目录> direction-refuted <tag> --reason "机制：合并 buffer ⇒ 生命周期重叠 ⇒ 溢出"
-    python3 loop.py -C <算子卡目录> direction-refuted --direction fuse-kv-splits --reason "结构上不可能"
-    python3 loop.py -C <算子卡目录> verify --tag <tag>
-
-完成判定由**外部命令**裁决，不由模型口述：
-  候选的 `done_when`（一条 shell 命令）返回 0 ⇒ `verify` 才把 status 改成 adopted；
-  非 0 ⇒ 保持原状态，打印输出尾部 20 行并记 `done_when_rc`。
-  `adopt` 是 `verify` 的旧名（等价），保留只为兼容脚本——它同样要跑 done_when，
-  不存在「不跑命令就 adopted」的路径。
-
-失败分两类，**不要混**（混了就等于白丢一条路）：
-  impl-broken        这次实现没写成 / 没跑对（编译不过、锚点没落上、算错）。
-                     留在 optimize 修；**不消耗方向预算**；连挂 3 次该实现判死。
-  direction-refuted  跑通了，但结论是「这条攻击面不行」，且 why 写清了会连带杀掉哪一族。
-                     回 op-constrain 重定约束；同一方向证伪 2 次 ⇒ 封方向，
-                     `run` 拒绝再受理该方向的任何候选。
-
-卡片需要提供（其余由本脚本负责）：
-  candidates.yaml      方向（directions）+ 候选队列（candidates）+ 已判死清单（refuted）
-                       （见 auto-iteration/SKILL.md §三 的 schema）
-  bench/ab.py          卡**自带**的 A/B 适配器（可选）：同进程交替 A/B，支持 --json，输出见
-                       ADAPTER_AB。卡片没提供时 `run` 明确拒绝（fail-closed），`status`/`queue` 照常
-  bench/acc_probe.py   卡自带的精度适配器（可选；没有就跳过精度门）
-  contract.yaml        精度容差（可选；没有就用 --tol 默认值）
-
-状态全部落在 <卡片>/runs/loop/（已被仓库 .gitignore 的 `**/runs/` 覆盖），
-所以上下文丢了不会丢进度：`status` 一跑就能接着干。
+"""
+算子优化循环的驱动器：队列 → 单实验 → 机器判定 → 落盘记账。
 """
 
 import argparse
@@ -87,10 +52,11 @@ RULE_VARIANT_MAPPING = "gate.variant_mapping"
 
 
 def _reject(rule_id, msg):
-    """统一拒绝文案：`[rule_id] 拒绝跑：<原文>`（幂等：已带同一前缀不重复加）。
+    """
+    统一拒绝文案：`[rule_id] 拒绝跑：<原文>`（幂等：已带同一前缀不重复加）。
 
-    只加前缀、不改原文 —— 拒绝理由的措辞是给 agent 看的，改文案会让既有
-    测试/账本对不上；`[rule_id]` 是给 metrics / status --json 消费的机器字段。
+        只加前缀、不改原文 —— 拒绝理由的措辞是给 agent 看的，改文案会让既有
+        测试/账本对不上；`[rule_id]` 是给 metrics / status --json 消费的机器字段。
     """
     rid = str(rule_id or "").strip()
     text = str(msg or "")
@@ -105,24 +71,12 @@ def _reject(rule_id, msg):
 # ══════════════════════════════════════════════════════════════════════
 _ENGINE_DIR = Path(__file__).resolve().parent
 def _engine(name):
-    """按路径加载 engine/ 下的兄弟模块；**文件不存在时返回 None**。
+    """
+    按路径加载 engine/ 下的兄弟模块；**文件不存在时返回 None**。
 
-    loop.py 有三种被加载方式，`__package__` 三种都不是 `engine`：
-      ① `python3 -I engine/loop.py`            —— __name__ == "__main__"，无包
-      ② 测试 `spec_from_file_location("op_loop_under_test", ...)` —— 合成模块名
-      ③ shim `runpy.run_path(..., run_name="__main__")` —— 同 ①
-    而 `-I` 又保证脚本目录不在 sys.path 上，所以裸 `import card` 同样落空。
-    仓库里已有三处（_load_measure_mode / _load_forge / _load_candidates_via_loop）
-    各自写了一遍这个动作 —— 那是上一轮为了不改加载方式付出的代价，
-    这里不再增加第四种写法：**统一成这一个函数**，改名也只改这里。
-
-    先挂 sys.modules 再 exec 是必须的：模块之间会互相加载（floor 要用 card，
-    cli 要用全部），不先挂就会把同一个文件执行两遍，模块级缓存（例如
-    `_bound_map()` 的表）跟着分裂成两份。
-
-    返回 None 而不是抛异常：仓库里确实存在**只安装 engine/loop.py 的布局**
-    （见 _FallbackCard 的说明），那种布局下兄弟模块缺失是"部署形态"，
-    不是程序错误 —— 但也不能静默降级，调用方必须显式处理。
+        返回 None 而不是抛异常：仓库里确实存在**只安装 engine/loop.py 的布局**
+        （见 _FallbackCard 的说明），那种布局下兄弟模块缺失是"部署形态"，
+        不是程序错误 —— 但也不能静默降级，调用方必须显式处理。
     """
     if name in _LOOP_MODULE_NAMES:
         return _SELF
@@ -175,18 +129,15 @@ OK, WARN = "\033[32m", "\033[33m"  # 两个都被 loop.py::_REEXPORTS 按名 get
 REPO_ROOT = next((p for p in Path(__file__).resolve().parents if (p / ".git").exists()),
                  Path(__file__).resolve().parents[3])
 def _agent_cmd(rel_script, args=""):
-    """**给 agent 的命令**：脚本路径绝对化。这是唯一入口。
+    """
+    **给 agent 的命令**：脚本路径绝对化。这是唯一入口。
 
-    ## 为什么必须唯一（2026-12-03 真臂实测）
+        ## 为什么必须唯一（2026-12-03 真臂实测）
 
-    臂里 cwd = `attempt-1/`，它的 `scripts/` 是 **agent 自己的**（impl_b.py / kernels.py），
-    仓库脚本在 `attempt-1/skill/scripts/`。裸相对路径 `scripts/x.py` 必失败。
+        臂里 cwd = `attempt-1/`，它的 `scripts/` 是 **agent 自己的**（impl_b.py / kernels.py），
+        仓库脚本在 `attempt-1/skill/scripts/`。裸相对路径 `scripts/x.py` 必失败。
 
-    实测：`toolbox.render` 修好后，agent 仍试了 `python3 -I scripts/advance.py`
-    → 失败 → 放弃 → 注册表工具使用数仍为 0。
-    原因是 status 里还有别处打印裸相对路径（「多轮编排」那段）。
-
-    **规则：凡打印给 agent 的命令都必须走这里。**
+        **规则：凡打印给 agent 的命令都必须走这里。**
     """
     try:
         p = (REPO_ROOT / str(rel_script)).resolve()
@@ -195,22 +146,13 @@ def _agent_cmd(rel_script, args=""):
     a = str(args or "").strip()
     return ("python3 -I %s %s" % (p, a)).strip()
 class _FallbackCard:
-    """`engine/card.py` 缺失时的最小读卡器 —— **只用于单文件部署**。
+    """
+    `engine/card.py` 缺失时的最小读卡器 —— **只用于单文件部署**。
 
-    为什么需要它（这不是"再写一份读卡实现"的借口，是一个真实的部署约束）：
-    仓库里存在只安装 `engine/loop.py` 的布局 —— `scripts/opgate_checks.py` 的
-    方向预算门就是 `python3 -I <装好的>/engine/loop.py -C <卡> queue`，而
-    `tests/test_ops_gate.py` 的夹具按这个布局**只拷 loop.py**（它模拟的是
-    插件安装后的树）。这两处都不在本轮允许改动的范围内，而让门禁崩掉等于
-    让所有 commit 被拦。
-
-    所以 loop.py 必须能单文件跑。口径上它**不是第二套判据**：读的文件、
-    归一化规则（裸 list → dict、五段缺省）、报错文案都与 card.py 一致，
-    少的只有 `runs/advance/overlay.yaml` 合并 —— 单文件部署里没有 advance，
-    也就不存在 overlay。
-
-    它不会悄悄生效：构造时往 stderr 打一行告警。缺少这一行，两个实现哪天
-    分叉了没有任何人会发现。
+        所以 loop.py 必须能单文件跑。口径上它**不是第二套判据**：读的文件、
+        归一化规则（裸 list → dict、五段缺省）、报错文案都与 card.py 一致，
+        少的只有 `runs/advance/overlay.yaml` 合并 —— 单文件部署里没有 advance，
+        也就不存在 overlay。
     """
 
     #: `config` 段缺失时的空容器表（与 card.py::_SECTIONS 同值）
@@ -279,12 +221,8 @@ _CARD = _sibling("card")
 if _CARD is None:                       # 单文件部署（见 _FallbackCard）
     _CARD = _FallbackCard()
 def _load_measure_mode():
-    """加载 scripts/tools/measure_mode.py —— measure_mode 的**唯一真源**。
-
-    用 importlib 按路径加载，而不是 `import measure_mode`：loop.py 平时以
-    `python3 -I .../loop.py` 运行，-I 会把脚本目录（不是仓库根）放进 sys.path，
-    直接 import 会落空。加载失败时（例如被人单独拷走）返回 None，
-    调用方把「没有真源」判成不可主张，而不是放行。
+    """
+    加载 scripts/tools/measure_mode.py —— measure_mode 的**唯一真源**。
     """
     import importlib.util
     p = REPO_ROOT / "scripts" / "tools/measure_mode.py"
@@ -324,34 +262,22 @@ def _json_line(obj):
     print(obj, file=(_REAL_STDOUT if _REAL_STDOUT is not None else sys.stdout))
     _JSON_EMITTED = True
 def _json_default(o):
-    """`json.dumps(default=)`：YAML 日期 → ISO-8601 字符串。
-
-    PyYAML 会把**未加引号**的日期（`2026-12-05` / `2026-12-05 10:00:00`）解析成
-    `datetime.date` / `datetime.datetime`。卡内 candidates.yaml 的 refuted/stalled
-    段是原样进 `queue --json` 的，于是 `json.dumps` 抛
-    `TypeError: Object of type date is not JSON serializable`（C4 实测，FIX3）。
-
-    这里只把日期值转成 ISO-8601 字符串：字段名与结构都不变，非 JSON 输出不变。
-    其它无法序列化的类型仍然抛 TypeError —— 不隐藏真问题。
+    """
+    `json.dumps(default=)`：YAML 日期 → ISO-8601 字符串。
     """
     if isinstance(o, (datetime.date, datetime.datetime)):
         return o.isoformat()
     raise TypeError("Object of type %s is not JSON serializable"
                     % type(o).__name__)
 def _json_dumps(obj, **kw):
-    """**输出**用 `json.dumps` 的统一入口：默认带 `_json_default`（日期 ISO 化）。
-
-    各调用点的 `ensure_ascii` 等参数不同（不能在这里统一改，否则会改变非 ASCII
-    输出的字节），所以其余 kwargs 原样透传；调用处不要再传 `default=`。
+    """
+    **输出**用 `json.dumps` 的统一入口：默认带 `_json_default`（日期 ISO 化）。
     """
     kw.setdefault("default", _json_default)
     return json.dumps(obj, **kw)
 def _json_child_stdio():
-    """--json 模式下把**子进程**的 stdout 也挪到 stderr。
-
-    `run` 的 bench / acc 子进程是直接继承 fd 1 的，不会经过上面的 sys.stdout
-    重定向；不处理的话它们的日志会混进 stdout，破坏「stdout 只有 JSON」。
-    测量本身不受影响：子进程的输出本来就是日志，结果写的是文件。
+    """
+    --json 模式下把**子进程**的 stdout 也挪到 stderr。
     """
     if not _JSON_MODE:
         return {}
@@ -477,9 +403,8 @@ if _DELIV is not None:
     _variant_backend = _DELIV._variant_backend
     _base_us = _DELIV._base_us
 def begin_json():
-    """进入 --json 模式：返回真正的 stdout；日志自动改走 stderr。
-
-    真 stdout 由调用方在 finally 里用 end_json() 恢复（这里只负责状态）。
+    """
+    进入 --json 模式：返回真正的 stdout；日志自动改走 stderr。
     """
     global _REAL_STDOUT, _JSON_EMITTED, _JSON_MODE
     real = sys.stdout
@@ -518,17 +443,8 @@ def direction_table(cands):
         }
     return out
 def read_records(card, include_noise=False):
-    """读记录。`include_noise=True` 时**也读 noise/**（测到了但噪声大）。
-
-    为什么需要：噪声轮不是「没测」，而是「测了但判不了」。iterate 与
-    smoke 要判断的是「引擎到底出没出数」，把它们当成"没产出"会让整条链
-    误报 REVERT（2026-12-01 冒烟实测：baseline MAD 8~12% 时 iterate 报
-    「引擎 run 没产出本候选的记录」，而记录其实在 noise/ 里）。
-
-    为什么还要过滤 `record_kind`：iterate 轮次也写进同一个目录
-    （`record_kind: iteration` 行），它**没有 `tag` 字段**。调用方普遍
-    按 `r["tag"]` 取值，混进来就 KeyError（2026-12-05 实测：op-flash-mla
-    的 `queue` 直接崩）。这里统一丢掉非测量行，调用方不必各自防御。
+    """
+    读记录。`include_noise=True` 时**也读 noise/**（测到了但噪声大）。
     """
     out = []
     pats = ["*.jsonl"] + (["noise/*.jsonl"] if include_noise else [])
@@ -545,14 +461,15 @@ def read_records(card, include_noise=False):
                 out.append(r)
     return out
 def repeat_measure(cmd, ab_json, card, reps, env, fail_hook=None):
-    """同一 job 跑 reps 次，返回首份 ab 并给每个变体附 repeat_ms / repeat_spread。
+    """
+    同一 job 跑 reps 次，返回首份 ab 并给每个变体附 repeat_ms / repeat_spread。
 
-    R1：噪声底必须是**同一次测量**的重复 spread，不是跨轮比值的 max-min。
-    失败返回 None（调用方负责退出码）。
+        R1：噪声底必须是**同一次测量**的重复 spread，不是跨轮比值的 max-min。
+        失败返回 None（调用方负责退出码）。
 
-    `fail_hook(rc)`（FIX10，可选）：子进程失败时把 rc 交给调用方**归因**
-    （测量层据此区分「窗口脏」与「参数/构建错」并写窗口标记）。默认 None =
-    行为与旧实现完全一致；hook 自己抛异常不影响失败返回。
+        `fail_hook(rc)`（FIX10，可选）：子进程失败时把 rc 交给调用方**归因**
+        （测量层据此区分「窗口脏」与「参数/构建错」并写窗口标记）。默认 None =
+        行为与旧实现完全一致；hook 自己抛异常不影响失败返回。
     """
     ab_list = []
     for r in range(max(1, int(reps or 1))):
@@ -621,24 +538,21 @@ _ATLAS_OK_DECISIONS = ("CALIBRATION_ONLY", "ACCEPTED_BITEXACT",
                        "ACCEPTED_NUMERICS", "ACCEPTED_NUMERICS_PENDING_E2E")
 _MM_MOD = None
 def _claimable_mode(mode) -> bool:
-    """某个 `measure_mode` 能不能当「可 claim 的结论」。
+    """
+    某个 `measure_mode` 能不能当「可 claim 的结论」。
 
-    ## 为什么要有它（2026-12-04）
+        ## 为什么要有它（2026-12-04）
 
-    全仓原来有 **10+ 处** 硬编码 `measure_mode != "event_isolated"`，
-    而本卡 `defaults.bench_args` 实际用的是 `event_batched`（历史记录
-    150 条 batched vs 38 条 isolated）。后果是一整条链上的数据静默作废：
+          · atlas `floor_inputs.t_actual_us` 恒 null → 地板算不出 → explore 出不了题
+          · atlas `D3 comparison` 永不写
+          · `report.md` 把 event_batched 记录渲染成「不可 claim」（与判定相反）
+          · `signals.achieved_us` 忽略 150 条记录 → 达成率失真
 
-      · atlas `floor_inputs.t_actual_us` 恒 null → 地板算不出 → explore 出不了题
-      · atlas `D3 comparison` 永不写
-      · `report.md` 把 event_batched 记录渲染成「不可 claim」（与判定相反）
-      · `signals.achieved_us` 忽略 150 条记录 → 达成率失真
+        **判据必须只有一个**：`scripts/tools/measure_mode.py::claimable()`。
+        本函数是它在 loop.py 里的薄封装（带模块缓存，避免热路径反复 import）。
 
-    **判据必须只有一个**：`scripts/tools/measure_mode.py::claimable()`。
-    本函数是它在 loop.py 里的薄封装（带模块缓存，避免热路径反复 import）。
-
-    import 失败时**保守退化**为只认 event_isolated（fail-closed）——
-    与 `nextstep._claimable_mode` / `ablate._measure_mode_claimable` 同策略。
+        import 失败时**保守退化**为只认 event_isolated（fail-closed）——
+        与 `nextstep._claimable_mode` / `ablate._measure_mode_claimable` 同策略。
     """
     global _MM_MOD
     m = str(mode or "")
@@ -656,11 +570,8 @@ def _claimable_mode(mode) -> bool:
     except Exception:                                 # noqa: BLE001
         return m == "event_isolated"
 def sync_atlas_measurement(card, rec):
-    """把一条实测写回 atlas 卡的 `floor_inputs`，返回 (是否写了, 说明)。
-
-    没有这一根线，新算子就永远没有地板：`floor.py` 只要
-    `bytes_mb + pattern + t_actual_us` 就能算，但 `t_source=derived` 会被它
-    拒算，而"实测出来了"这件事只有这里知道。见模块说明。
+    """
+    把一条实测写回 atlas 卡的 `floor_inputs`，返回 (是否写了, 说明)。
     """
     if os.environ.get("OPS_NO_ATLAS_SYNC") in ("1", "true", "yes"):
         return False, "OPS_NO_ATLAS_SYNC=1"
@@ -761,15 +672,16 @@ def _baseline_forbidden(name: str) -> bool:
     n = str(name or "").strip().lower()
     return any(_fn.fnmatch(n, str(p).strip().lower()) for p in patterns if str(p).strip())
 def sync_atlas_comparison(card, rec, atlas_dir=None):
-    """把一条实测写成 atlas 卡 `last_verdict.comparison` —— depth.py 的 D3 只认这个。
+    """
+    把一条实测写成 atlas 卡 `last_verdict.comparison` —— depth.py 的 D3 只认这个。
 
-    与 `sync_atlas_measurement` 分工：那个写 `floor_inputs`（算地板），
-    这个写「跟谁比」。三条 fail-closed（见 `PLAN-D-EXEC` §2）：
+        与 `sync_atlas_measurement` 分工：那个写 `floor_inputs`（算地板），
+        这个写「跟谁比」。三条 fail-closed（见 `PLAN-D-EXEC` §2）：
 
-      · 口径不是 `event_isolated` → 不写（不可 claim 的数不能进分母）
-      · 基线 role 取自 variants.yaml；取不到 / 是 correctness_only → 不写
-        （打赢未优化的参考实现没有工程意义，硬写等于把 D3 刷高）
-      · 没有 atlas 卡 → 不写（建卡是 op_bootstrap 的事）
+          · 口径不是 `event_isolated` → 不写（不可 claim 的数不能进分母）
+          · 基线 role 取自 variants.yaml；取不到 / 是 correctness_only → 不写
+            （打赢未优化的参考实现没有工程意义，硬写等于把 D3 刷高）
+          · 没有 atlas 卡 → 不写（建卡是 op_bootstrap 的事）
     """
     if os.environ.get("OPS_NO_ATLAS_SYNC") in ("1", "true", "yes"):
         return False, "OPS_NO_ATLAS_SYNC=1"
@@ -842,16 +754,8 @@ def sync_atlas_comparison(card, rec, atlas_dir=None):
     tmp.replace(f)
     return True, "写 comparison: %s（%s）" % (name, role)
 def _mirror_ledger(card, rec, main_path):
-    """把权威记录双写一份到 `<卡>/runs/loop/<date>.jsonl`（**兼容副本**）。
-
-    为什么双写（DISPATCH-5）：主账本 P2 之后在
-    `.artifacts/<arm>/<op>_<attempt>/runs/loop/`，而旧消费者（评测侧
-    `_loop_evidence`、老工具、CLAUDE.md 里的指引）都找 `<卡>/runs/loop/`。
-    只留一处就会把"跑了引擎"误判成"没跑"——2026-11-29 实测 C 臂三题全被判
-    `invalid:no_loop_evidence`，而账本真实存在（藏在 .artifacts 里，glob 不进隐藏目录）。
-
-    `runs/` 在 `.gitignore`（`**/runs/`）且三臂 copytree ignore 它，所以副本
-    不进仓库、也不会让 C 臂"凭空有 loop 证据"。
+    """
+    把权威记录双写一份到 `<卡>/runs/loop/<date>.jsonl`（**兼容副本**）。
     """
     try:
         d = Path(card) / "runs" / "loop"
@@ -869,16 +773,8 @@ def _mirror_ledger(card, rec, main_path):
         print(_c("[ledger] 兼容副本写入失败（不影响主账本）：%s: %s"
                  % (type(e).__name__, e), WARN), flush=True)
 def append_record(card, rec):
-    """写流水。噪声记录进 `runs/loop/noise/`，不进权威流（`runs/loop/*.jsonl`）。
-
-    隔离而不是丢弃：证据要留，但它不能参与 D4 轮次 / calibrate / recall 的统计。
-
-    ★ P4-B（2026-12-06）：落盘前**强制标注 purpose / exempt_reason**。
-    `purpose=ablation/calibration` 的记录只允许跳过语言/层级门执行，其判定在
-    这里被归一成不可主张的判定名（`ABLATION_ONLY` / `CALIBRATION_ONLY`），
-    不参与冠军链、晋升、方向证伪、层统计与可 claim 交付物。
-    判定归一的理由：改「消费者」要改 plan/claim/promote/atlas 十几处且彼此易
-    漂移；记录是所有消费者的共同输入，在**唯一写入口**归一一处生效。
+    """
+    写流水。噪声记录进 `runs/loop/noise/`，不进权威流（`runs/loop/*.jsonl`）。
     """
     if annotate_record_purpose is not None:
         try:
@@ -943,10 +839,11 @@ def append_record(card, rec):
 _POLICY = _sibling("purpose_policy")
 MAX_ULP = 2.0
 def budget_problems(cands, tags=None):
-    """方向预算的前置条件。返回问题清单，空 = 预算可计、没封。
+    """
+    方向预算的前置条件。返回问题清单，空 = 预算可计、没封。
 
-    三条其实是同一件事：**方向预算对这个候选不可计，或它属于已封的方向**
-    ⇒ 2 次上限保护不到它 ⇒ 拒绝跑。宁可拦住，也不许「规则对某个候选不生效」。
+        三条其实是同一件事：**方向预算对这个候选不可计，或它属于已封的方向**
+        ⇒ 2 次上限保护不到它 ⇒ 拒绝跑。宁可拦住，也不许「规则对某个候选不生效」。
     """
     table = direction_table(cands)
     probs = []
@@ -1003,19 +900,8 @@ def _bound_map():
         BOUND_TO_CLASS = {}
     return BOUND_TO_CLASS
 def _class_of(direction):
-    """direction(surface id) → class。
-
-    ## 真源顺序（2026-12-04 修）
-    ① **`surfaces.yaml` 的 `class` 字段** —— 权威。每条手法本来就写了 class，
-       而这张表还带 level/check/transform，是完整知识。
-    ② `bound-to-class.yaml` 的 `class_members` —— 历史反查表，只作兜底
-       （兼容不在 surfaces 里的老 direction id）。
-
-    为什么改成这个顺序：两份定义已经漂移过 —— `class_members` 漏了
-    `epilogue-expansion` / `lds-read-form` / `mls-path` / `vmem-vector-width`
-    四条，导致这 4 条手法生成的候选被归因门判「不在 surfaces.yaml 里」
-    （其实在，只是反查表没收录），**P3/P4 阶梯直接断在这里**。
-    现在以 surfaces.yaml 为准，`class_members` 补全并当派生视图（有测试守着一致）。
+    """
+    direction(surface id) → class。
     """
     base = Path(__file__).resolve().parents[1] / "skills" / "auto-iteration" / "references"
     # ① 权威：surfaces.yaml 自带 class
@@ -1038,15 +924,12 @@ def _class_of(direction):
             return cls
     return None
 def bottleneck_problems(cands, tags=None, card=None):
-    """第 3 步（定位瓶颈）的机检：没有 bottleneck 记录就不许跑候选。
+    """
+    第 3 步（定位瓶颈）的机检：没有 bottleneck 记录就不许跑候选。
 
-    2026-11-23 实测：`grep -nE "derive|bound|bottleneck" loop.py` 零结果。
-    后果是 agent 可以完全不跑 derive、不知道卡在算力还是内存，
-    直接列候选改代码——正是 SKILL.md 自己批评的「凭感觉说快了」。
-
-    两条判据：
-      1. candidates.yaml 顶层必须有 bottleneck 块，且含 bound 与 derive_evidence
-      2. 每个 pending 候选的 direction 必须属于 bottleneck.bound 允许的 class
+        两条判据：
+          1. candidates.yaml 顶层必须有 bottleneck 块，且含 bound 与 derive_evidence
+          2. 每个 pending 候选的 direction 必须属于 bottleneck.bound 允许的 class
     """
     probs = []
     bn = cands.get("bottleneck")
@@ -1185,13 +1068,12 @@ def bottleneck_problems(cands, tags=None, card=None):
                 % (cid, d, cls, bound, sorted(allowed)))
     return probs
 def done_when_problems(cands, tags=None):
-    """`status: adopted` 的候选必须带 `done_when`（一条 shell 命令）。
+    """
+    `status: adopted` 的候选必须带 `done_when`（一条 shell 命令）。
 
-    理由：adopted 是「做完了」的断言，而**模型说做完不算数**——它必须能被一个
-    单独的 evaluator 跑出来（`loop.py verify --tag <id>`）。没有命令的 adopted
-    等于没有参照物的自我批准，所以 `run` 拒绝受理它。
-
-    只看 adopted；pending 候选还没有完成判定，不要求（`verify` 会另拦）。
+        理由：adopted 是「做完了」的断言，而**模型说做完不算数**——它必须能被一个
+        单独的 evaluator 跑出来（`loop.py verify --tag <id>`）。没有命令的 adopted
+        等于没有参照物的自我批准，所以 `run` 拒绝受理它。
     """
     probs = []
     for c in cands.get("candidates") or []:
@@ -1207,12 +1089,8 @@ def done_when_problems(cands, tags=None):
                          "（模型说完成不算数）⇒ 补一条命令，再用 verify 重新裁决" % cid)
     return probs
 def stalled_parent_problems(cands):
-    """stalled 条目必须真被当过父代 —— 否则「留作父代」只是换了个名字的判死。
-
-    这是 CompoundingKernel 那条机制能否落地的**唯一验收点**：
-    如果 stalled 里的条目从来没有后验候选引用它，
-    那这套改动就只是把 refuted 改了个名，等于没做。
-    判据：`candidates[].parent == <stalled 的 id>`，或记录里有 `parent=<id>`。
+    """
+    stalled 条目必须真被当过父代 —— 否则「留作父代」只是换了个名字的判死。
     """
     stalled = [r for r in (cands.get("stalled") or []) if isinstance(r, dict)]
     if not stalled:
@@ -1224,11 +1102,12 @@ def stalled_parent_problems(cands):
     return ["stalled 条目 %s 从未被当过 parent（父代账本名存实亡）" % r.get("id")
             for r in stalled if str(r.get("id")) not in used]
 def load_tolerance_json(card):
-    """读 judge 冻结容差：<card>/judge/tolerance.json 或 $JUDGE_TOLERANCE。
+    """
+    读 judge 冻结容差：<card>/judge/tolerance.json 或 $JUDGE_TOLERANCE。
 
-    返回 dict（含 max_ulp/cosine/atol/evidence_kind/sha256）；没有就返回 {}。
-    **完整性**：除 sha256 字段外规范化后重算，对不上直接拒绝 ——
-    说明容差在 run 期间被改过（A4）。
+        返回 dict（含 max_ulp/cosine/atol/evidence_kind/sha256）；没有就返回 {}。
+        **完整性**：除 sha256 字段外规范化后重算，对不上直接拒绝 ——
+        说明容差在 run 期间被改过（A4）。
     """
     import hashlib
     p = Path(str(card)) / "judge" / "tolerance.json"
@@ -1289,10 +1168,11 @@ def load_tolerance_json(card):
               "%s: %s" % (type(e).__name__, e), file=sys.stderr)
     return d
 def load_contract_tol(card, default=2e-3):
-    """读 contract.yaml 的精度容差，缺就退回 default。
+    """
+    读 contract.yaml 的精度容差，缺就退回 default。
 
-    实现搬到 engine/card.py（容差的键路径只该有一处知道）；名字留在这里是因为
-    `cmd_run` 与测试都直接点名它。签名与缺省值必须与旧实现完全一致。
+        实现搬到 engine/card.py（容差的键路径只该有一处知道）；名字留在这里是因为
+        `cmd_run` 与测试都直接点名它。签名与缺省值必须与旧实现完全一致。
     """
     return _CARD.load_contract_tol(card, default)
 CALIBER_KEYS = ("what", "alloc", "state", "shape", "device")
@@ -1306,11 +1186,8 @@ def _caliber_get(cal, key):
             return cal[alias]
     return None
 def _record_caliber(rec):
-    """把记录里的口径补齐成一个 dict。
-
-    adapter 的写法不统一（有的写 caliber.device，多数把设备信息放在
-    env_fingerprint 的 env 里）。这里做一次归一，避免因为位置不同就判
-    「口径不全」——那会把合规记录误杀。
+    """
+    把记录里的口径补齐成一个 dict。
     """
     cal = dict(rec.get("caliber") or {})
     env = rec.get("env") or {}
@@ -1326,14 +1203,8 @@ def _record_caliber(rec):
             cal["shape"] = str(sh)
     return cal
 def _least_loaded_gpu(default="7"):
-    """没有显式指定卡时，选当前 HCU 占用最低的一张。
-
-    原先写死 `7`（因为卡 0 常被别人的大任务占满）。但在共享机器上，
-    「永远用 7」等于把我们的实验都塞到同一张卡上，别人一忙就整轮作废
-    （2026-12-01 连续几轮巡检都撞在卡 7）。这里改成按 HCU% 选最闲的一张。
-
-    读不到 hy-smi / 解析失败就退回 default —— 选卡只是尽量避让，
-    **不替代前置检查**：真正判「能不能测」的是 ab.py 的 preflight。
+    """
+    没有显式指定卡时，选当前 HCU 占用最低的一张。
     """
     try:
         out = subprocess.run(["hy-smi"], capture_output=True, text=True, timeout=10)
@@ -1352,13 +1223,8 @@ def _least_loaded_gpu(default="7"):
         pass
     return str(default)
 def _card_tol_mode(card):
-    """卡声明的容差口径（contract.tolerance.vs_fp32_ref.mode），读不到返回 None。
-
-    为什么要它：`mode: tolerance`（题面给 rtol/atol）时，**不能用 ULP 判**。
-    ULP 是「同精度比较」的判据；这里是 fp32 参考 vs bf16 输出，
-    同一个 bf16 误差在 0.01 处是几百 ULP、在 3.0 处是 1 ULP ——
-    固定 ULP 上限必然顾此失彼（judge 里给 fp8 开 512 ULP 的先例就是这个理由）。
-    题面自己声明了 atol 时，那个才是「正确」的定义。
+    """
+    卡声明的容差口径（contract.tolerance.vs_fp32_ref.mode），读不到返回 None。
     """
     try:
         import yaml as _y
@@ -1376,18 +1242,8 @@ def _card_max_ulp(card, default=MAX_ULP):
     except Exception:                                   # noqa: BLE001
         return default
 def claim_gate(rec):
-    """这条记录能不能变成「交付结论」。返回 (claimable, [reasons])。
-
-    **只在「主张结论」的入口调用**（report / verify / adopt / close / distill），
-    run 永不拒绝。这是「薄约束」的全部含义：
-        约束面 = 断言面，不是动作面。
-    探索期任何实验都能跑（包括用 --no-acc 快速筛方向），
-    只是它产出的记录不能升级成「快了 x%」。
-
-    三条硬门各封一个谎言：
-      caliber_incomplete  封「分母漂移」——本项目最贵的一类错
-      not_significant     封「跑两次看着差不多」
-      accuracy_missing    封「快了但算错了」
+    """
+    这条记录能不能变成「交付结论」。返回 (claimable, [reasons])。
     """
     reasons = []
     # ★ P4-B（2026-12-06）：**豁免 purpose 的记录一律不可 claim**。
@@ -1415,15 +1271,8 @@ def claim_gate(rec):
     return (not reasons), reasons
 def decide(base, cand, acc_base, acc_cand, tol, primary, stress_mult,
            record_mode=None, card=None):
-    """返回 (decision, why)。
-
-    decision ∈ ACCEPTED_* / REJECTED_* / INCONCLUSIVE。
-
-    精度门分两层，**不能混**（这是本项目踩出来的坑）：
-      - 主口径（primary qscale = 生产 logit 尺度）：硬门，max_abs 必须 ≤ contract 容差。
-      - 压力档（更高 qscale，故意把 softmax 拉尖）：只判**相对退化的倍数**
-        `cand_rel / base_rel`。拿绝对容差去判压力档是错的 —— base 自己在 qscale=10
-        就有 1.55e-2，会把正确改动一起否掉。压力档只报警，报警就必须补端到端。
+    """
+    返回 (decision, why)。
     """
     if "error" in cand:
         return "ERROR", cand["error"]
@@ -1574,21 +1423,8 @@ def decide(base, cand, acc_base, acc_cand, tol, primary, stress_mult,
                                  % (-cand.get("delta_pct", 0.0), maxdiff, tail))
 def judge(base_median, base_mad, cand_median, cand_mad,
           noise_cutoff=0.05, k=3.0):
-    """**唯一的显著性与噪声判定实现**。文档和代码都指向这一个函数。
-
-    返回 (verdict, reason)。verdict ∈
-        "noise"                 噪声过大，本轮不可信（不决策，重跑）
-        "significant"           候选显著更快
-        "significant_regression"候选显著更慢 —— **比无效更强的证伪信号**
-        "insignificant"         差异在噪声内
-
-    三条设计决定，每条都有代价：
-      ① 噪声尺度用 **baseline 的 MAD**。用候选自身 MAD 会「越快越容易判显著」：
-         优化后耗时降、MAD 可能也降，3×MAD 门槛跟着变小——那是自欺。
-      ② `noise_cutoff`：baseline 的 MAD/median > 5% 直接判 noise。
-         此时任何 delta 都不可信，判了也是在噪声上做决策。
-      ③ `significant_regression` 单列出来，不许并进 significant。
-         一个让算子变慢的改动，和让算子变快的改动，在 EV 衰减里必须是两种处理。
+    """
+    **唯一的显著性与噪声判定实现**。文档和代码都指向这一个函数。
     """
     if not base_median or not cand_median:
         return "noise", "缺少数值（base=%r cand=%r）" % (base_median, cand_median)
@@ -1610,11 +1446,8 @@ def judge(base_median, base_mad, cand_median, cand_mad,
                                       "—— 该方向不仅无效且有害"
                                       % ((cand_median / base_median - 1) * 100, delta, k, thr))
 def _significant(base, cand, k=3.0):
-    """(significant, ratio, why) —— **委托给 judge()，不再自己算一套**。
-
-    原先这里内联了一份 3×MAD 逻辑，与 decide() 里的那份是两份独立实现。
-    两份实现意味着「文档说显著、代码说不显著」这种情况迟早发生（评审指出）。
-    现在唯一实现是 judge()，本函数只是把它适配成 (bool, ratio, why) 的旧签名。
+    """
+    (significant, ratio, why) —— **委托给 judge()，不再自己算一套**。
     """
     b, bmad = base["median_ms"], base.get("mad_ms", 0.0) or 0.0
     c, cmad = cand["median_ms"], cand.get("mad_ms", 0.0) or 0.0
@@ -1645,11 +1478,12 @@ BOUND_ACTIONS = {
     "latency": {"pipeline-depth", "raise-concurrency", "persistent-dispatch"},
 }
 def load_allowed_actions(card):
-    """读卡片的天花板判定，映射成允许的动作类集合。
+    """
+    读卡片的天花板判定，映射成允许的动作类集合。
 
-    产物来源：`<卡>/roofline.json` 里的 `bound` 字段（由 op-roofline 的
-    derive.py 产出）。卡里没有这个文件时返回 None —— **不校验**，
-    因为不是每张卡都做过 roofline 分析；但有就必须遵守。
+        产物来源：`<卡>/roofline.json` 里的 `bound` 字段（由 op-roofline 的
+        derive.py 产出）。卡里没有这个文件时返回 None —— **不校验**，
+        因为不是每张卡都做过 roofline 分析；但有就必须遵守。
     """
     p = card / "roofline.json"
     if not p.is_file():
@@ -1676,13 +1510,14 @@ def load_allowed_actions(card):
 
 _POLICY = _sibling("purpose_policy")   # P4-B：purpose 豁免的唯一判据源
 def promote_base(card, best_tag, best_ms, rec, to_card=False, allow_worse=False):
-    """把本轮最好的可接受实现晋升为下一轮基线。**必须 claim PASS**（P1）。
+    """
+    把本轮最好的可接受实现晋升为下一轮基线。**必须 claim PASS**（P1）。
 
-    `to_card=True`（`loop.py run --promote-to-card`）时**同时回写用户文件**：
-      - `candidates.yaml` 的 `defaults.base`（以及 bench_args 里的 --base）；
-      - `variants.yaml` 里补 `role: competitor`（没有该变体就追加一条）。
-    这样「发现更快的实现 → 它成为新基线」不再只活在 `.artifacts/.../base.json`
-    这个运行态里（换会话就丢）。默认关闭：改用户文件要显式开关。
+        `to_card=True`（`loop.py run --promote-to-card`）时**同时回写用户文件**：
+          - `candidates.yaml` 的 `defaults.base`（以及 bench_args 里的 --base）；
+          - `variants.yaml` 里补 `role: competitor`（没有该变体就追加一条）。
+        这样「发现更快的实现 → 它成为新基线」不再只活在 `.artifacts/.../base.json`
+        这个运行态里（换会话就丢）。默认关闭：改用户文件要显式开关。
     """
     if not best_tag:
         return
@@ -1747,10 +1582,8 @@ def promote_base(card, best_tag, best_ms, rec, to_card=False, allow_worse=False)
     if to_card:
         _write_back_base(card, best_tag, trace=rec)
 def _write_back_base(card, tag, trace=None):
-    """把晋升结果写回卡片（保守：只改 base 那一行 + 补 role，不动别的）。
-
-    为什么用文本改而不是 yaml.load/dump：卡片里有大量注释与顺序，
-    dump 一次会全部丢掉（实测过）。这里只做两处**定点替换**。
+    """
+    把晋升结果写回卡片（保守：只改 base 那一行 + 补 role，不动别的）。
     """
     import re as _re
     card = Path(card)
@@ -1799,12 +1632,8 @@ DECISION_VS_TASK_BASELINE = "ACCEPTED_VS_TASK_BASELINE"
 class BaseContractError(ValueError):
     """base 无法按契约确定（shape 精确匹配失败等）—— fail-closed，不跑实验。"""
 def _read_best_known(card):
-    """读 `<卡>/knowledge/best_known.json`；读不到 / 格式不认识 → `{}`（不抛）。
-
-    单一真源是 `engine/nextstep.py::read_knowledge`（它定义了 schema=1 与「知识
-    不是证据」的边界）；这里优先复用它，只在 nextstep 缺失（单文件部署）时就地
-    读 JSON，校验口径保持一致。**knowledge 只用来定 base/判「是不是最强」，绝不
-    进本轮 calib** —— 这不是证据，是卡作者的历史最好成绩。
+    """
+    读 `<卡>/knowledge/best_known.json`；读不到 / 格式不认识 → `{}`（不抛）。
     """
     card = Path(str(card))
     try:
@@ -1828,10 +1657,11 @@ def _read_best_known(card):
         d["best"] = {}
     return d
 def _known_bests(know):
-    """knowledge → `{shape: {variant, ms, iters, impl_sha256}}`。
+    """
+    knowledge → `{shape: {variant, ms, iters, impl_sha256}}`。
 
-    **只收有 variant 且有数值 ms 的档**：`ms: null`（未测）不猜，直接不入表；
-    `iters`/`impl_sha256` 原样带出用于追溯，缺失就是 None，不假装有。
+        **只收有 variant 且有数值 ms 的档**：`ms: null`（未测）不猜，直接不入表；
+        `iters`/`impl_sha256` 原样带出用于追溯，缺失就是 None，不假装有。
     """
     out = {}
     for shape, e in ((know or {}).get("best") or {}).items():
@@ -1848,10 +1678,11 @@ def _known_bests(know):
                            "impl_sha256": e.get("impl_sha256")}
     return out
 def _target_shapes(defaults):
-    """本轮 A/B 实际要测的形状档，**从卡声明的 bench_args 读**（不猜）。
+    """
+    本轮 A/B 实际要测的形状档，**从卡声明的 bench_args 读**（不猜）。
 
-    ab.py 的调用形态是 `--shapes a,b`（一档一个 run）或 `--shape a`；两者都没有
-    就返回 `[]` —— 此时没法按 shape 精确匹配 knowledge，调用方按「无已知最强」处理。
+        ab.py 的调用形态是 `--shapes a,b`（一档一个 run）或 `--shape a`；两者都没有
+        就返回 `[]` —— 此时没法按 shape 精确匹配 knowledge，调用方按「无已知最强」处理。
     """
     ba = [str(x) for x in ((defaults or {}).get("bench_args") or [])]
     shapes, single = [], None
@@ -1864,12 +1695,8 @@ def _target_shapes(defaults):
             shapes = [s.strip() for s in ba[i + 1].split(",") if s.strip()]
     return shapes or ([single] if single else [])
 def _task_target_card_warning(card) -> str:
-    """**跑错卡**提醒：与 `cwd/tasks/*/task.md` 里写的目标卡不一致时返回警告文案。
-
-    真臂 attempt-14 实测：题面指向 `op-moe-layer-l1`，agent 挑中了同前缀的
-    `op-moe-layer-l1-opt-nofeed`（对照卡），在它上面改候选/写实现/跑实验 ——
-    跑 25 分钟也不会是本题成绩。引擎不知道「题面」，只能从 cwd 下的题面输入
-    （`tasks/<task>/task.md`，由 harness 拷进来）读目标卡；读不到就**不提醒**。
+    """
+    **跑错卡**提醒：与 `cwd/tasks/*/task.md` 里写的目标卡不一致时返回警告文案。
     """
     import glob as _glob
     try:
@@ -1891,9 +1718,10 @@ def _task_target_card_warning(card) -> str:
     except Exception:                                    # noqa: BLE001
         return ""
 def _known_variant_tags(card) -> set:
-    """卡的已注册变体名（`_common.py` 的 `VARIANTS` 元组 + `HIP_VARIANTS` 字典）。
+    """
+    卡的已注册变体名（`_common.py` 的 `VARIANTS` 元组 + `HIP_VARIANTS` 字典）。
 
-    只读、拿不到返回空集 —— 调用方据此决定「能不能按已知变体放行」。
+        只读、拿不到返回空集 —— 调用方据此决定「能不能按已知变体放行」。
     """
     names = set()
     p = Path(str(card)) / "_common.py"
@@ -1908,20 +1736,12 @@ def _known_variant_tags(card) -> set:
             names.update(re.findall(r"[\"']([A-Za-z0-9_.\-]+)[\"']", m.group(1)))
     return names
 def _synth_calibration_candidate(card, cands, tag) -> dict:
-    """为「**已注册变体**但不在候选队列」的 tag 合成一个 calibration 候选。
+    """
+    为「**已注册变体**但不在候选队列」的 tag 合成一个 calibration 候选。
 
-    ## 为什么（真臂 attempt-13 实测，2026-12-05）
+        ## 为什么（真臂 attempt-13 实测，2026-12-05）
 
-    persist 回写写了三件里的两件半：`baselines/<tag>.py` + `variants/<tag>.json`
-    + `_common.py` 注册 —— **没写 `candidates.yaml` 条目**。于是引擎拒跑自己的冠军：
-    「不在 candidates.yaml 的队列里」；agent 只能现场补 direction/expect/action_class
-    才能测（实测花了约 2 分钟）。这是 D25 的第二半。
-
-    ## 语义边界（不越权）
-
-    `purpose=calibration` —— 与 bootstrap 的 `baseline-ref` 同口径：
-    **不声称优化收益、不消耗方向预算**，记录里带 `source=engine:known-variant-certify`
-    可审计。要当优化候选，仍需正式写进 `candidates.yaml`。
+        ## 语义边界（不越权）
     """
     bound = str((cands.get("bottleneck") or {}).get("bound") or "")
     allowed = BOUND_ACTIONS.get(bound)
@@ -1967,12 +1787,13 @@ def _synth_calibration_candidate(card, cands, tag) -> dict:
     }
 _REFUTING_DECISIONS = ("REJECTED_NO_GAIN", "REJECTED_ACCURACY")
 def _bump_direction_in_text(text: str, direction: str, max_refutes: int) -> tuple:
-    """在 candidates.yaml 文本里把 `direction` 的 refutes+1；达上限改 exhausted。
+    """
+    在 candidates.yaml 文本里把 `direction` 的 refutes+1；达上限改 exhausted。
 
-    返回 `(new_text, new_refutes, sealed, changed)`。支持两种写法（真实卡两种都有）：
-      · 内联：`- {id: occupancy, level: P2, status: open, refutes: 0}`
-      · 块式：`- id: occupancy` + 若干缩进行（含 `refutes:` / `status:`）
-    **只动该方向的计数与状态**；注释、其它方向、其余段落逐字节不动。
+        返回 `(new_text, new_refutes, sealed, changed)`。支持两种写法（真实卡两种都有）：
+          · 内联：`- {id: occupancy, level: P2, status: open, refutes: 0}`
+          · 块式：`- id: occupancy` + 若干缩进行（含 `refutes:` / `status:`）
+        **只动该方向的计数与状态**；注释、其它方向、其余段落逐字节不动。
     """
     import re as _re
     changed = False
@@ -2037,12 +1858,13 @@ def _failclosed_warn(where: str, why: str) -> bool:
     print("[FAILCLOSED] %s: %s" % (where, why), file=sys.stderr)
     return True
 def _bump_direction_refutes(card, cands, declared, recs_by_tag, tags) -> list:
-    """把本轮**确证证伪**的候选方向回写入 `<卡>/candidates.yaml`（每 tag 一次）。
+    """
+    把本轮**确证证伪**的候选方向回写入 `<卡>/candidates.yaml`（每 tag 一次）。
 
-    判据：该 tag 的所有 shape 记录都是 `REJECTED_NO_GAIN` / `REJECTED_ACCURACY`
-    （只要有一个 ACCEPTED / INCONCLUSIVE 就不算证伪）。`direction` 必须是
-    P 层方向（有 level）—— baseline/performance 这类不参与方向预算。
-    返回 `[(direction, new_refutes, sealed), ...]`。
+        判据：该 tag 的所有 shape 记录都是 `REJECTED_NO_GAIN` / `REJECTED_ACCURACY`
+        （只要有一个 ACCEPTED / INCONCLUSIVE 就不算证伪）。`direction` 必须是
+        P 层方向（有 level）—— baseline/performance 这类不参与方向预算。
+        返回 `[(direction, new_refutes, sealed), ...]`。
     """
     text = None
     path = Path(str(card)) / "candidates.yaml"
@@ -2147,11 +1969,8 @@ def _bump_direction_refutes(card, cands, declared, recs_by_tag, tags) -> list:
         _write_candidates(path, text)
     return [(d, n, sealed) for d, (n, sealed) in bumped.items()]
 def _backfill_calibration_classes(cands, declared, tags) -> list:
-    """给**老卡上已存在的** calibration 候选补 `class`（归因门需要）。
-
-    为什么：persist 早期版本（&lt; ad02a33）写进卡的 calibration 条目没有 `class`，
-    而 direction=baseline 不在 surfaces.yaml → `bottleneck_problems` 会拒跑
-    （试真臂 attempt-16：手补 class 才跑通）。这里运行时兜底，幂等、只补不改别的字段。
+    """
+    给**老卡上已存在的** calibration 候选补 `class`（归因门需要）。
     """
     bound = str((cands.get("bottleneck") or {}).get("bound") or "")
     classes = ((_bound_map().get(bound) or {}).get("classes") or []) if bound else []
@@ -2167,9 +1986,8 @@ def _backfill_calibration_classes(cands, declared, tags) -> list:
         fixed.append(str(tag))
     return fixed
 def _autosynth_known_variants(card, cands, declared, tags, refuted=()) -> list:
-    """把 tags 里「已知变体但未登记」的补进 `cands`/`declared`；返回补上的列表。
-
-    幂等：已声明或已判死的 tag 不动。
+    """
+    把 tags 里「已知变体但未登记」的补进 `cands`/`declared`；返回补上的列表。
     """
     added = []
     known = _known_variant_tags(card)
@@ -2185,21 +2003,10 @@ def _autosynth_known_variants(card, cands, declared, tags, refuted=()) -> list:
         added.append(t)
     return added
 def _champion_remeasure_problem(tags, declared, champion, force=False, e2e=None) -> str:
-    """重测 **champion**（即使换弱 base）不产生新结论 —— 返回问题文案；空 = 放行。
+    """
+    重测 **champion**（即使换弱 base）不产生新结论 —— 返回问题文案；空 = 放行。
 
-    ## 为什么（定时巡检 attempt-41 实测，2026-12-05）
-
-    attempt-41 里 agent 仍执行 `run impl-kpack --base-impl lightop-1000-128`：
-    champion 对弱基线必然「大幅加速」，但比账本 champion 并不更快 ——
-    这正是题面门槛 bug 的另一种活法。原 `_self_compare_problem` 允许
-    `--base-impl` 显式指定，于是被用来绕开「自己跟自己比」。
-    现在：tag == champion 且候选 purpose != calibration → 拒绝；
-    确需认证（复测冠军）时把候选 purpose 设 calibration，或 `--force`。
-
-    ★ FIX7（2026-12-06）：`e2e` 非空 = 本次是 `run <champion> --e2e <端到端门>`
-    的**转正**动作（PENDING_E2E → ACCEPTED，rc=0 才算过），只做端到端精度/交付
-    校验，不是「重测冠军声称新收益」。原实现先按重测冠军拒，导致 next 给的唯一
-    转正命令被引擎自己拒 → 冠军永久无法转正（attempt-66 实测）。
+        ## 为什么（定时巡检 attempt-41 实测，2026-12-05）
     """
     if not champion:
         return ""
@@ -2215,11 +2022,8 @@ def _champion_remeasure_problem(tags, declared, champion, force=False, e2e=None)
             "确需认证复测请把候选 purpose 设为 calibration（或 --force）。"
             % ("、".join(same), champion))
 def _self_compare_problem(tags, base, explicit_base=None) -> str:
-    """候选 == 当前 base（且没显式指定对照）时的问题文案；空 = 没问题。
-
-    为什么（真臂 attempt-13 实测）：base 被提升成 impl-hip 后，agent 又跑
-    `run impl-hip` —— 自己跟自己比，判 INCONCLUSIVE（−0.24% 在噪声内），
-    既不能 claim 也不能交付，白烧一轮。这里提前拦住并给可执行出路。
+    """
+    候选 == 当前 base（且没显式指定对照）时的问题文案；空 = 没问题。
     """
     if not base or explicit_base:
         return ""
@@ -2230,16 +2034,13 @@ def _self_compare_problem(tags, base, explicit_base=None) -> str:
             "INCONCLUSIVE。要么 `--base-impl <对照>` 明确对照，要么直接做"
             "下一层候选（换结构/换语言/新方向）。" % ("、".join(same), base))
 def _card_variant_names(card):
-    """卡的已知变体名集合（candidates.yaml 的 `variant` + `defaults.base` +
-    `_common.py::VARIANTS`）。拿不到就返回空集（调用方据此不校验）。
+    """
+    卡的已知变体名集合（candidates.yaml 的 `variant` + `defaults.base` +
+        `_common.py::VARIANTS`）。拿不到就返回空集（调用方据此不校验）。
 
-    ## 为什么需要（2026-12-03 回归实测）
+        ## 为什么需要（2026-12-03 回归实测）
 
-    `_read_promoted_base` 回落到 `<卡>/baselines/base.json` 后，
-    卡改了变体表（删/改名）残留的 base.json 会让后续 run 用**不存在的变体**
-    → `run` 阶段失败，报错离根因很远（"未知变体"而不是"base.json 脏了"）。
-
-    所以在回落时校验：base 不在变体表里 → 当作脏状态忽略。
+        所以在回落时校验：base 不在变体表里 → 当作脏状态忽略。
     """
     names = set()
     try:
@@ -2265,20 +2066,10 @@ def _card_variant_names(card):
         pass
     return names
 def _read_promoted_base(card):
-    """上一轮的晋升基线。两个位置：
+    """
+    上一轮的晋升基线。两个位置：
 
-    1. `artifact_dir(card)/runs/loop/base.json` —— **同 attempt 内**的上一轮
-       （`artifact_dir` 按 attempt 名分目录，所以它**跨 attempt 结构上不可复用**）
-    2. `<卡>/baselines/base.json` —— **跨 attempt** 的真状态，
-       由 `engine/persist.py` 在 attempt 收尾写回（业主 2026-12-03 批准）。
-
-    ## 为什么必须读 2（实测）
-
-    persist 写 `<卡>/baselines/base.json`，但引擎**从来没有读者**
-    （全仓 grep：只有 `guard.py` 的写权白名单提到它）= **死写**。
-    于是 attempt-2 永远拿不到 attempt-1 晋升的 base → `carryover=0`。
-
-    顺序：先 1（同 attempt 更新鲜），再回落 2（跨 attempt）。
+        ## 为什么必须读 2（实测）
     """
     known_names = _card_variant_names(card)
     for p in (artifact_dir(card) / "runs" / "loop" / "base.json",
@@ -2298,13 +2089,8 @@ def _read_promoted_base(card):
         return d
     return None
 def _base_source_identity(card, known):
-    """base 源码身份：knowledge 记了 `impl_sha256` 就核对卡内实现文件。
-
-    借鉴 hygon 的「setup 时冻结 reference/baseline/benchmark」：旧的最好成绩只有
-    在**源码还是那一份**时才配当分母。这里不阻塞（knowledge 的 ms 本来就只用于
-    「谁是最强」的判断，分母每轮重测），但必须**留痕**：不一致时写
-    `base_source_frozen=False` 并提示 remeasure baseline —— 否则读账本的人会拿
-    一个已经改过的实现的历史最好值当比较对象。
+    """
+    base 源码身份：knowledge 记了 `impl_sha256` 就核对卡内实现文件。
     """
     import hashlib as _hashlib
     hashes = {str(e.get("impl_sha256")) for e in (known or {}).values()
@@ -2342,22 +2128,10 @@ def _base_source_identity(card, known):
            str(out["base_source_sha256"])[:12]))
     return out
 def _resolve_run_base(card, defaults, explicit=None, promoted=None):
-    """解析本轮 base：**默认取 knowledge 的当前最强**，显式覆盖必须留痕。
+    """
+    解析本轮 base：**默认取 knowledge 的当前最强**，显式覆盖必须留痕。
 
-    这是 2026-12-02「假胜利」的修法。真跑证据：agent 拿题面基线 lightop
-    （0.589 ms）当分母，判 ACCEPTED −68%；同一实现对比当前最强 impl-a
-    （0.1824 ms）其实慢 +2.4%。**base 由 agent 选，结论就能被选择性地制造。**
-
-    规则：
-      ① 不传 `--base-impl` → 引擎从 `knowledge/best_known.json` 取当前最强；
-         取不到才退回卡声明的 `defaults.base`（provenance=task-baseline）。
-      ② 显式 `--base-impl` 允许覆盖，但 provenance 固定 `agent-override`，
-         记录里读账本的人能一眼看出这个 ACCEPTED 是跟谁比的。
-      ③ **shape 精确匹配**，不拿别的形状的数顶替（hygon：Shapes are never
-         silently resized）。knowledge 有可采纳最好成绩、但本轮 shape 一个都
-         对不上 → 抛 `BaseContractError`（重配 bench_args 或补 knowledge，别静默降级）。
-
-    返回 dict；字段经 `_base_record_fields()` 原样写进账本。
+        返回 dict；字段经 `_base_record_fields()` 原样写进账本。
     """
     card = Path(str(card))
     defaults = defaults or {}
@@ -2425,10 +2199,11 @@ def _resolve_run_base(card, defaults, explicit=None, promoted=None):
     res.update(_base_source_identity(card, matched))
     return res
 def _apply_base_to_defaults(defaults, res):
-    """把解析出的 base 写进本轮真正传给 ab.py 的 `defaults`（含 bench_args）。
+    """
+    把解析出的 base 写进本轮真正传给 ab.py 的 `defaults`（含 bench_args）。
 
-    返回 `(ok, why)`。`ok=False` 表示卡没声明 `bench_args`，引擎**无法**保证
-    ab.py 真的用了这个 base —— 这种轮次不能在记录里声称「对最强」。
+        返回 `(ok, why)`。`ok=False` 表示卡没声明 `bench_args`，引擎**无法**保证
+        ab.py 真的用了这个 base —— 这种轮次不能在记录里声称「对最强」。
     """
     base = (res or {}).get("base")
     if not base:
@@ -2482,11 +2257,8 @@ def _base_record_fields(res, shape=None):
         "base_source_frozen": res.get("base_source_frozen"),
     }
 def _downgrade_decision(decision, is_best):
-    """base 不是当前最强 ⇒ `ACCEPTED_*` 一律降级，**不许叫 ACCEPTED**。
-
-    防什么回归：2026-12-02 的假胜利 —— 打赢题目基线（lightop 0.589 ms）判
-    ACCEPTED −68%，实际比当前最强 impl-a（0.1824 ms）慢 2.4%。判定名必须
-    表达「只是相对题目基线赢了」，否则报告与账本都会被读成真胜利。
+    """
+    base 不是当前最强 ⇒ `ACCEPTED_*` 一律降级，**不许叫 ACCEPTED**。
     """
     d = str(decision or "")
     if is_best or not d.startswith("ACCEPTED"):
@@ -2495,15 +2267,10 @@ def _downgrade_decision(decision, is_best):
         return d
     return DECISION_VS_TASK_BASELINE
 def _is_suspect_inconclusive(decision, delta_pct) -> bool:
-    """INCONCLUSIVE 但相对变化 ≥1% → **可疑收益**，必须加采样重测。
+    """
+    INCONCLUSIVE 但相对变化 ≥1% → **可疑收益**，必须加采样重测。
 
-    ## 为什么（真臂 attempt-21/24/26 实测，2026-12-05）
-
-    `impl-fastmath` 多次被测：cand 0.1588~0.1595 vs base 0.1628~0.1645
-    （−2~−3%，方向一致且不慢），但噪声门判 `INCONCLUSIVE` → 记录被当
-    「没测准」放着、不进晋升、下一轮再试一次又 INCONCLUSIVE。
-    真收益在噪声里被丢掉了。判据：`INCONCLUSIVE` 且 |Δ| ≥ 1% 就该**加采样**
-    （rounds/重复），而不是记一笔了事。
+        ## 为什么（真臂 attempt-21/24/26 实测，2026-12-05）
     """
     if str(decision or "") != "INCONCLUSIVE":
         return False
@@ -2512,20 +2279,12 @@ def _is_suspect_inconclusive(decision, delta_pct) -> bool:
     except (TypeError, ValueError):
         return False
 def _should_downgrade(decision, base_meta, cand_ms) -> bool:
-    """base 不是当前最强时是否要降级判定。
+    """
+    base 不是当前最强时是否要降级判定。
 
-    ## 铁律与例外（2026-12-05 attempt-22 实测）
+        ## 铁律与例外（2026-12-05 attempt-22 实测）
 
-    铁律（防假胜利）：打赢「题目基线/弱参照」不算赢，判定必须降级为
-    `ACCEPTED_VS_TASK_BASELINE`。反例：2026-12-02 有人用 lightop 0.589ms 当
-    base 判 −68%，实际比当前最强 impl-a 0.1824 慢 2.4%。
-
-    **例外**：候选的 ms **真的打赢 knowledge 记录的最强**（`cand_ms < known.ms`）
-    时，降级没有意义 —— 它就是新的最强，只是 base 选得不够好。
-    实测 attempt-22：impl-kpack 0.15712 打赢 knowledge 最强 0.1824 和晋升基线
-    0.16272，却因 base≠knowledge.variant 被降级，真实 −4.1% 被丢掉。
-
-    返回 True 表示必须降级。
+        返回 True 表示必须降级。
     """
     d = str(decision or "")
     if (base_meta or {}).get("base_is_best"):
@@ -2556,11 +2315,8 @@ def _should_downgrade(decision, base_meta, cand_ms) -> bool:
         pass
     return True
 def _check_base_role(card, defaults, calibration=False):
-    """P0-2：基线必须是可作性能对比的角色。
-
-    `correctness_only`（含 ref-heavy / torch-native 这类未优化参考实现）
-    可以用于验正确性，但「打赢未优化的参考实现」没有工程意义——
-    而 loop.py 原先完全不读这个字段，换张卡就可能把参考实现当基线。
+    """
+    P0-2：基线必须是可作性能对比的角色。
     """
     # variants.yaml 的读法与 schema（`variants:` 列表、元素是 dict）收在 card 里：
     # 这里原先自己 safe_load + `d.get("variants") or []`，于是同一份文件在
@@ -2605,10 +2361,11 @@ def _cid_of(variant):
     """变体名 → 候选 id 的反查。没有映射就返回 None。"""
     return _V2C.get(variant)
 def _bn_signal(card):
-    """从 roofline.json 读 bottleneck signal（M2.5 diagnose.py 的产出位置）。
+    """
+    从 roofline.json 读 bottleneck signal（M2.5 diagnose.py 的产出位置）。
 
-    没有就返回 None —— 不许编一个。signal 是 diagnose.py 从 PMC 算出来的，
-    人写的不算。
+        没有就返回 None —— 不许编一个。signal 是 diagnose.py 从 PMC 算出来的，
+        人写的不算。
     """
     p = card / "roofline.json"
     if not p.is_file():
@@ -2617,16 +2374,8 @@ def _bn_signal(card):
     sig = d.get("bottleneck_signal")
     return sig if isinstance(sig, str) and sig else None
 def _falsified_of(decision):
-    """decision → falsified 三态的**唯一映射**（v4 螺栓 B1）。
-
-    true   —— 这条方向被证伪，EV 衰减因子要吃它
-    false  —— 方向有效
-    null   —— 本轮不可信（noise / 没测出结论），**不计入证伪次数**
-
-    为什么 noise 不能计入证伪：噪声过大时判「没提升」本身就是错的，
-    把它算成证伪会让 EV 的 (1 − 0.5×已证伪次数) 因子错误衰减，
-    好方向被过早判死。这是 loop.py 早先 impl-broken / direction-refuted
-    两分法的延伸：实现级失败（没做成）≠ 方向级失败（做成了但没用）。
+    """
+    decision → falsified 三态的**唯一映射**（v4 螺栓 B1）。
     """
     if decision in ("REJECTED_NO_GAIN", "REJECTED_ACCURACY"):
         # 显著变慢、或精度不过 —— 都是「这条路不通」的硬证据
@@ -2677,10 +2426,11 @@ def _report_fill(tpl, **ctx):
 _TOOL_EVIDENCE_NAMES = ("kernel_trace", "pmc_counters", "isa_probe", "att_trace",
                         "kernel_stack", "where_time_goes", "why_slow")
 def _mcp_calls_this_round():
-    """扫当前会话 transcript，返回本轮调过的 MCP 工具名集合。
+    """
+    扫当前会话 transcript，返回本轮调过的 MCP 工具名集合。
 
-    找 transcript 的路径：claude 把会话写在 `~/.claude/projects/<cwd slug>/*.jsonl`。
-    拿不到就返回空集（fail-open：不因为是新环境就把所有 run 判 invalid）。
+        找 transcript 的路径：claude 把会话写在 `~/.claude/projects/<cwd slug>/*.jsonl`。
+        拿不到就返回空集（fail-open：不因为是新环境就把所有 run 判 invalid）。
     """
     import glob as _glob
     import os as _os
@@ -2741,10 +2491,8 @@ def _evidence_filled(text):
         return False
     return any(w.lower() in joined.lower() for w in _EVIDENCE_WORDS)
 def _shape_section(rec, card):
-    """B4：逐档耗时表（base vs cand），**每档独立一行，禁止跨档对比**。
-
-    实测踩过：pub-4096 的 0.2886 与 pub-2048 的 0.17 被写成一句
-    「0.2886 vs 0.17」—— 那是 §2 shape 混标的同类错误。
+    """
+    B4：逐档耗时表（base vs cand），**每档独立一行，禁止跨档对比**。
     """
     rows = []
     # ① 记录自带逐档数据（shapes）
@@ -2771,12 +2519,13 @@ def _shape_section(rec, card):
     out += ["", "> ⚠️ 各档 base 不同，**只能同档内比 Δ**；不许拿 4096 的数比 2048。", ""]
     return "\n".join(out)
 def _check_evidence_gate(report_path, mcp_names):
-    """B3：report 的「依据」段填了吗。返回 (ok, why)。
+    """
+    B3：report 的「依据」段填了吗。返回 (ok, why)。
 
-    判据（业主：一个数字 + 一个名字即可）：
-      · 本轮没调分析类工具 → 通过（evidence 段会是「未调用工具」）
-      · 调了但 evidence 段仍是模板注释/空 → 不过
-      · 段里出现 kernel/pmc/占比/ms/% 等 → 通过
+        判据（业主：一个数字 + 一个名字即可）：
+          · 本轮没调分析类工具 → 通过（evidence 段会是「未调用工具」）
+          · 调了但 evidence 段仍是模板注释/空 → 不过
+          · 段里出现 kernel/pmc/占比/ms/% 等 → 通过
     """
     try:
         txt = Path(str(report_path)).read_text(encoding="utf-8", errors="replace")
@@ -2794,11 +2543,8 @@ def _check_evidence_gate(report_path, mcp_names):
                    "把工具返回的关键数字（kernel 名 + 耗时/占比）贴进 `## 7. 依据（工具输出）` 段"
                    % ", ".join(sorted(hits)))
 def _base_health(card, shape, base_ms):
-    """本次 retested 分母健康吗。返回 {ok, deviation_pct, history_ms, why}。
-
-    2026-12-04：attempt-24 的 pub-4096 base 重测成 0.30432，
-    历史最好 0.2894（上臂）/ 任务线 0.2880 —— 慢 5%，是坏分母。
-    对坏分母算 delta 会把「其实只慢 0.5%」放大成「慢 4.89%」。
+    """
+    本次 retested 分母健康吗。返回 {ok, deviation_pct, history_ms, why}。
     """
     out = {"ok": True, "deviation_pct": None, "history_ms": None, "reason": ""}
     try:
@@ -2881,14 +2627,8 @@ def _base_health(card, shape, base_ms):
               file=sys.stderr)
     return out
 def write_report(out_path, card, rec, plan=None, floor=None, cmdline=""):
-    """按 opbench 题面的六问，用**实测数据**填一份 report.md 骨架。
-
-    为什么要引擎来写：题面要报告，`next` 驱动实验 —— 形状不同，agent 就会
-    判定"跑实验答不了题"而去做调研（实测 mla 会话 24 条 Bash 里 0 条执行 run）。
-    把报告和实测一起产出，走引擎才不比直接干活贵。
-
-    **文本在 `instrument/prompts/report.md`**（本条注释以上）：这里只负责把
-    记录里的数字格式化成模板占位符的值，以及把逐条数据拼成 block。
+    """
+    按 opbench 题面的六问，用**实测数据**填一份 report.md 骨架。
     """
     d = rec or {}
     nxt = (plan or {}).get("action")
@@ -3069,9 +2809,8 @@ def current_base(card):
     except Exception:                                   # noqa: BLE001
         return None
 def check_baseline_integrity(card):
-    """基线变了必须有晋升记录，否则判 tampered（DISPATCH-24 §4）。
-
-    首次（还没有 baseline_history.yaml）允许自由设置 —— 那是初始化。
+    """
+    基线变了必须有晋升记录，否则判 tampered（DISPATCH-24 §4）。
     """
     cur = current_base(card)
     hist = _read_history(card)
@@ -3083,12 +2822,8 @@ def check_baseline_integrity(card):
                        "但最后一次晋升记录是 %r" % (cur, last))
     return True, ""
 def _latest_record_for(card, tag):
-    """runs/loop/*.jsonl 里该 tag 的最后一条记录。
-
-    ★ 2026-12-05：**候选 id 与变体名都认**。记录里的 `tag` 存的是变体名
-    （run 侧 `_cid_of` 映射后写的），而 promote/verify/ablate 的参数是候选 id。
-    只按 id 查 ⇒ 这些命令对「id ≠ variant」的卡永远判「没有记录」
-    （实测 flash-mla maxn32 → hip-glm-maxn32：账本 7 条、promote 说 0 条）。
+    """
+    runs/loop/*.jsonl 里该 tag 的最后一条记录。
     """
     want = {str(tag)}
     try:
@@ -3136,15 +2871,8 @@ def _five_tuple_of(card, rec):
                 break
     return have, miss
 def _bench_std_roots(card):
-    """`bench_std.json` 的可能位置，**按真臂优先级**排。
-
-    ★ 2026-12-03 死锁3：真臂里交付物写在 **cwd**（attempt 根）/results，
-    不在卡内。原实现只找卡内 → promote 永远读不到五元组。
-
-    顺序（先命中先用）：
-      ① cwd/results           ← 真臂交付物实际位置（**优先**）
-      ② 卡内 results/
-      ③ 卡祖先（某些布局）
+    """
+    `bench_std.json` 的可能位置，**按真臂优先级**排。
     """
     out = []
     try:
@@ -3307,11 +3035,8 @@ def _write_variant_promotion(card, tag, info, ts):
     p.write_text(v, encoding="utf-8")
     return True
 def _append_history(card, info, ts):
-    """baseline_history.yaml：**缺文件先拷模板**（模板带字段说明），再追加一行。
-
-    为什么先拷模板：这份文件的头部注释就是它的使用说明（字段含义、
-    为什么每张卡都要有、防偷换规则）。用 yaml.dump 重写整份会把注释全丢掉，
-    下一个人就只剩一堆看不懂的键。
+    """
+    baseline_history.yaml：**缺文件先拷模板**（模板带字段说明），再追加一行。
     """
     import yaml as _y
     p = Path(card) / BASELINE_HISTORY
@@ -3359,11 +3084,8 @@ def _append_history(card, info, ts):
     except Exception as e:                              # noqa: BLE001
         print(_c("跨卡索引写入失败（不影响晋升）：%s" % e, WARN))
 def cmd_promote(a):
-    """`loop.py promote`：把更快、可 claim 的实现变成新基线（DISPATCH-24）。
-
-    ★ P4-B（2026-12-06）：`purpose=ablation/calibration` 豁免件**硬拒晋升**。
-    晋升 = 写 best/冠军链，而豁免用途只允许语言/层级门放行、不参与主张面。
-    这里先按候选查一次（记录可能在旧账本里没有 purpose 字段，不能只靠记录）。
+    """
+    `loop.py promote`：把更快、可 claim 的实现变成新基线（DISPATCH-24）。
     """
     card = a.card
     tag = a.tag
@@ -3431,15 +3153,16 @@ def cmd_promote(a):
         print("已写：%s" % ", ".join(wrote))
     return 0
 def _selfdev_precheck(card, cands, tags, forced=()):
-    """自研层纪律前置校验（吸收纪律 1/2/4 + §10.5 四字段 + 已知硬结论）。
+    """
+    自研层纪律前置校验（吸收纪律 1/2/4 + §10.5 四字段 + 已知硬结论）。
 
-    判据全在 engine/selfdev.py（单一实现）。这里只做两件 **loop.py 才能做**的事：
-      1. cost_account 判 neutral/net_negative 的候选 → **直接写进 refuted 段**，
-         依据（basis）一起落账，然后拒绝跑 —— **不消耗实验轮次**
-         （opt 否掉「combine 融 gemm2」用的就是这条：一次实验都没浪费）。
-      2. 把 forge 生成变体派生出的纪律字段打进日志（_auto=true，事后可审计）。
+        判据全在 engine/selfdev.py（单一实现）。这里只做两件 **loop.py 才能做**的事：
+          1. cost_account 判 neutral/net_negative 的候选 → **直接写进 refuted 段**，
+             依据（basis）一起落账，然后拒绝跑 —— **不消耗实验轮次**
+             （opt 否掉「combine 融 gemm2」用的就是这条：一次实验都没浪费）。
+          2. 把 forge 生成变体派生出的纪律字段打进日志（_auto=true，事后可审计）。
 
-    返回 (problems, derived, refuted_any)。
+        返回 (problems, derived, refuted_any)。
     """
     sd = _engine("selfdev")
     if sd is None:
@@ -3494,10 +3217,8 @@ def load_scenarios():
     d = _CARD.read_yaml(SCENARIOS_PATH, {})
     return [s for s in (d.get("scenarios") or []) if isinstance(s, dict) and s.get("id")]
 def _surface_json_rows(rows, table):
-    """把 enumerate 的人读行翻成机器读的攻击面列表。
-
-    字段**只取 cmd_enumerate 实际算出来的东西**（id/class/cost/law/statement/
-    state/note + 方向预算的 refutes），不额外发明数据。
+    """
+    把 enumerate 的人读行翻成机器读的攻击面列表。
     """
     out = []
     for state, sid, cls, cost, law, stmt, note in rows:
@@ -3543,15 +3264,11 @@ def _scenarios_json(table):
         out.append(entry)
     return out
 def cmd_enumerate(a):
-    """列出可用攻击面，并标出「已被方向预算封掉」的那些。
+    """
+    列出可用攻击面，并标出「已被方向预算封掉」的那些。
 
-    这是给人和 agent 看的候选菜单：direction 只能从这张表里挑，
-    不再允许凭空发明。已封的方向直接标出来，避免白跑。
-
-    --new 只打印可以填进 candidates.yaml 的 YAML 片段。
-    --scenario <id> 按场景给**优先序**（这是「该先试哪几条」的答案）。
-    --list-scenarios 列出所有场景。
-    --json 末行输出 `{card, surfaces:[...], scenarios:[...]}`（出题/编排侧取数用）。
+        这是给人和 agent 看的候选菜单：direction 只能从这张表里挑，
+        不再允许凭空发明。已封的方向直接标出来，避免白跑。
     """
     if getattr(a, "list_scenarios", False):
         scs = load_scenarios()
@@ -3651,18 +3368,8 @@ def cmd_enumerate(a):
         }, ensure_ascii=False))
     return 0
 def cmd_resume(a):
-    """一句话回答「上下文丢了以后，下一个该跑谁」。
-
-    这是「状态机 ≥ 上下文」的最小实现：所有判断都从落盘状态算出来，
-    不依赖任何模型记忆。上下文清空、换人接手、隔天重开，跑这一条就够。
-
-    输出四段：
-      next     可以立刻跑的（方向 open、无 claim、未超预算）
-      blocked  不该跑的（方向已封 / 被 claim 占着）
-      held     跑过但不达主张门槛的（要补口径/轮数/精度，不是重跑）
-      counts   总量
-
-    --json 给机器读；默认给人读。
+    """
+    一句话回答「上下文丢了以后，下一个该跑谁」。
     """
     card = a.card
     cands = load_candidates(card)
@@ -3836,15 +3543,16 @@ def _enumerate_by_scenario(a):
         _json_line(_json_dumps(out, ensure_ascii=False))
     return 0
 def round_stats(recs):
-    """**轮次 ≠ 重跑次数**。
+    """
+    **轮次 ≠ 重跑次数**。
 
-    一条 round = (card, shape, direction, tag) 的**首次出现**；
-    同 key 之后的行是 rerun（重复测同一个东西，不产生新信息）。
+        一条 round = (card, shape, direction, tag) 的**首次出现**；
+        同 key 之后的行是 rerun（重复测同一个东西，不产生新信息）。
 
-    为什么必须分开：R0 的 5 条记录是同一个 tag 重跑 5 次，不是 5 轮实验。
-    如果 DS 的 D4（≥3 轮）按 jsonl 行数算，重跑 3 次就"达标"了——
-    那是刷分，不是迭代。所以 D4 只许数 round，且每轮 verdict 必须
-    ∈ {adopt, refute, stalled} 之一。
+        为什么必须分开：R0 的 5 条记录是同一个 tag 重跑 5 次，不是 5 轮实验。
+        如果 DS 的 D4（≥3 轮）按 jsonl 行数算，重跑 3 次就"达标"了——
+        那是刷分，不是迭代。所以 D4 只许数 round，且每轮 verdict 必须
+        ∈ {adopt, refute, stalled} 之一。
     """
     seen = {}
     rounds, reruns = [], []
@@ -3858,10 +3566,8 @@ def round_stats(recs):
             rounds.append(r)
     return rounds, reruns
 def next_step_hint(cands, runnable, card_name=""):
-    """没有可跑候选时给下一步。返回 (文案, 是否需要补线)。
-
-    为什么要单独成一个函数：这里是「引擎与使用者的唯一接口」，而它此前在
-    「待做 0」时什么都不说。agent 唯一一次执行 loop.py 就是在这一步走掉的。
+    """
+    没有可跑候选时给下一步。返回 (文案, 是否需要补线)。
     """
     pend = [c for c in cands.get("candidates") or []
             if isinstance(c, dict) and c.get("status", "pending") == "pending"]
@@ -3889,11 +3595,8 @@ def next_step_hint(cands, runnable, card_name=""):
             "  只看不写：去掉 --apply。生成的是**拟做**不是待做：变体实现出来之前\n"
             "  run 仍然会拒，这是设计如此，不是故障。" % cmd), True
 def _budget_line():
-    """剩余预算一行。harness 注入 `OPBENCH_DEADLINE_TS`（绝对 unix 秒）。
-
-    2026-12-02 实测：引擎里没有任何预算/deadline 概念，C 臂自己在 12:18:49
-    用 `date` 手算了一次 60% 线；最后 2 分 8 秒还在等模型响应，被 SIGKILL 收走。
-    agent 看不到剩余时间，就没法把"再跑一轮"和"先写结论"排序。
+    """
+    剩余预算一行。harness 注入 `OPBENCH_DEADLINE_TS`（绝对 unix 秒）。
     """
     try:
         _dl = float(os.environ.get("OPBENCH_DEADLINE_TS") or 0)
@@ -3909,11 +3612,8 @@ def _budget_line():
     _warn = "  ← **先写 report.md / 落交付物，别再开新一轮**" if _left < 180 else ""
     return "剩余预算  %d 分 %02d 秒%s" % (_m, _s, _warn)
 def _next_v2_block(card):
-    """W1（V2-WIRING-PLAN）：`next --json` 的 v2 只读影子块 → (block|None, warning)。
-
-    开关解析 / 构建 / 降级全在 `engine/v2_shadow.py`；这里只做两件兜底：
-    模块缺失（单文件裁剪部署）→ 不输出（等同 off）；任何异常 → `{"ok": False}`，
-    **绝不改变 rc / 旧字段**。告警文案由调用方打到 stderr（stdout 只留 JSON 契约行）。
+    """
+    W1（V2-WIRING-PLAN）：`next --json` 的 v2 只读影子块 → (block|None, warning)。
     """
     try:
         _v2 = _sibling("v2_shadow")
@@ -3933,11 +3633,8 @@ _V2_PROMPT_MODE = "prompt"
 
 
 def _v2_prompt_enabled() -> bool:
-    """只有显式 ``OPS_V2=prompt`` 才让 `next` 追加 v2 prompt 段（与 `status` 同一个开关）。
-
-    attempt-67 实测：v2 prompt 只接在 `status`，而 agent 全程 0 次 status / 7 次
-    next → v2 段从未进入上下文。默认取任何非 ``prompt`` 值都**不追加**（输出逐字节
-    不变）；env 读不到也视为未开启。
+    """
+    只有显式 ``OPS_V2=prompt`` 才让 `next` 追加 v2 prompt 段（与 `status` 同一个开关）。
     """
     try:
         return (os.environ.get(_V2_PROMPT_ENV) or "").strip().lower() == _V2_PROMPT_MODE
@@ -3946,10 +3643,11 @@ def _v2_prompt_enabled() -> bool:
 
 
 def _next_stage_tool(plan, card):
-    """`next` 的 stage 工具映射 —— 与 `cmd_status` 的 ``_stg_map`` 取同一套值。
+    """
+    `next` 的 stage 工具映射 —— 与 `cmd_status` 的 ``_stg_map`` 取同一套值。
 
-    两处必须一致：同一个 action 在 status 和 next 里出现时，「工具/参数」行
-    不许出现两个版本（agent 会两个都读，看到不一致就自己猜）。
+        两处必须一致：同一个 action 在 status 和 next 里出现时，「工具/参数」行
+        不许出现两个版本（agent 会两个都读，看到不一致就自己猜）。
     """
     try:
         _act = str((plan or {}).get("action") or "")
@@ -3974,18 +3672,16 @@ def _next_stage_tool(plan, card):
 
 
 def _next_v2_prompt_segment(card, plan):
-    """FIX11：`next` 非 JSON 输出末尾要追加的 v2 prompt 段 → ``str``。
+    """
+    FIX11：`next` 非 JSON 输出末尾要追加的 v2 prompt 段 → ``str``。
 
-    **只在** ``OPS_V2=prompt`` 时被调用（调用方先判 ``_v2_prompt_enabled()``）；
-    默认路径连 `stage_prompt` 都不加载，输出逐字节不变。
+        复用 `status` 的同一条渲染链（``stage_prompt.render_stage_block`` → Blackboard →
+        ``compose.plan_next`` → 整轮 prompt），但**只取 v2 段**（段首 =
+        ``stage_prompt._V2_HEADER``）：`next` 已有自己的首屏（决策 + 阻塞 + 性能目标），
+        再打一遍 v1 模板块只会重复；v2 段本身的 ≤100 行截断由 `stage_prompt` 负责。
 
-    复用 `status` 的同一条渲染链（``stage_prompt.render_stage_block`` → Blackboard →
-    ``compose.plan_next`` → 整轮 prompt），但**只取 v2 段**（段首 =
-    ``stage_prompt._V2_HEADER``）：`next` 已有自己的首屏（决策 + 阻塞 + 性能目标），
-    再打一遍 v1 模板块只会重复；v2 段本身的 ≤100 行截断由 `stage_prompt` 负责。
-
-    降级纪律：模块缺失 / 模板缺失 / 渲染异常 / 段没出现 → 返回空串（调用方原样
-    输出旧内容），**不抛、不 print、不改 rc**。
+        降级纪律：模块缺失 / 模板缺失 / 渲染异常 / 段没出现 → 返回空串（调用方原样
+        输出旧内容），**不抛、不 print、不改 rc**。
     """
     try:
         _sp = _engine("stage_prompt")
@@ -4179,14 +3875,15 @@ _ONE_SHOT_SUBCMDS = ("status", "queue", "report", "enumerate", "resume", "record
                      "direction-refuted", "stalled", "verify", "adopt",
                      "diagnose", "toolbox", "paired", "ablate")
 def _chain_cmd_safety(cmd):
-    """`do --exec` 执行前检查 → (ok, why)：防递归、防「不是命令的命令」。
+    """
+    `do --exec` 执行前检查 → (ok, why)：防递归、防「不是命令的命令」。
 
-    规则（与 _cmd_do 的 docstring 同源）：
-      ① 不是 shell 命令（例如 implement 的「编辑 <卡>/_common.py」）→ 不执行，
-         只打印。那种步骤必须模型动手，subprocess 代跑没有意义；
-      ② 命令里调 `loop.py` 且子命令是 `next` / `do` → 拒绝。**这两个会再次
-         进入协调器**，do→next→do 就是环；其它 loop.py 子命令（run/claim/
-         promote/... 一次跑完就退出）放行。
+        规则（与 _cmd_do 的 docstring 同源）：
+          ① 不是 shell 命令（例如 implement 的「编辑 <卡>/_common.py」）→ 不执行，
+             只打印。那种步骤必须模型动手，subprocess 代跑没有意义；
+          ② 命令里调 `loop.py` 且子命令是 `next` / `do` → 拒绝。**这两个会再次
+             进入协调器**，do→next→do 就是环；其它 loop.py 子命令（run/claim/
+             promote/... 一次跑完就退出）放行。
     """
     import shlex as _shlx
     text = str(cmd or "").strip()
@@ -4225,24 +3922,10 @@ def _chain_cmd_safety(cmd):
             return False, "loop.py 子命令 %r 不在 do 的一次性白名单里，拒绝执行" % sub
     return True, ""
 def _cmd_do(a):
-    """`loop.py -C <卡> do [--exec] [--json]` —— 把协调器收口成一条命令。
+    """
+    `loop.py -C <卡> do [--exec] [--json]` —— 把协调器收口成一条命令。
 
-    调 `nextstep.plan_next()` 拿 `{task_type, why, cmd}`：
-      · 默认只打印判定（任务类型 / 为什么 / 消费与产出 / 命令），**不执行**；
-      · `--exec` 用 subprocess 执行那条命令（引擎自己生成的命令，不是用户输入），
-        退出码原样返回；`--json` 输出 `{ok,task_type,why,cmd,blocked_by,executed,rc}`。
-
-    ## 防递归：选择「明确拒绝执行（只打印）」，不静默跳过
-
-    `loop.py` 自己的**一次性**子命令是允许执行的（do --exec → run/claim/promote/
-    ablate/paired/...，每个跑完就退出，不会再回来问"下一步"）。会成环的只有两类，
-    两条都堵死：
-      ① 命令里又调 `loop.py next` / `loop.py do` —— 协调器调协调器。识别方式：
-         cmd 里的 loop.py 后面跟的子命令 ∈ {next, do} → 拒绝，rc=2；
-      ② `do --exec` 的子进程里再跑 `do --exec`（例如 cmd 是个包装脚本）。识别方式：
-         执行时给子进程注入 `TOOKIT_LOOP_DO_DEPTH=<n+1>`；`_cmd_do` 一旦看到该
-         环境变量（>0）就拒绝 `--exec`，只打印判定。任何层级的重入都不会真执行。
-    拒绝时 plan 仍然完整打印（--json 下仍给契约行），agent 可以决定自己照 cmd 跑。
+        ## 防递归：选择「明确拒绝执行（只打印）」，不静默跳过
     """
     ns = _nextstep()
     plan = ns.plan_next(a.card)
@@ -4306,18 +3989,11 @@ def _cmd_do(a):
         _json_line(_json_dumps(out, ensure_ascii=False))
     return rc
 def _knowledge_lines(know):
-    """`status` 的知识层行：每形状一行，形如
+    """
+    `status` 的知识层行：每形状一行，形如
 
-        已知最好  pub-2048 0.1824 ms（impl-a, 50 iters, sclk 1200）
-                   pub-4096 未测
-
-    `ms: null` 的形状必须显示「未测」—— 不许把没测过的形状说成有数。
-    没有 knowledge 文件时返回空列表（`status` 保持原样，不打印噪声）。
-
-    为什么 status 要单独报它：2026-12-02 实测，C 臂工作目录里 `runs/` 被
-    排除（证据门要求），引擎于是报「共记录 0 条 / 先跑 baseline-ref」，
-    而这张卡历史上已经做到 0.1824 ms。知识层让「本轮没账本」不再等于
-    「这张卡没有历史」。
+        `ms: null` 的形状必须显示「未测」—— 不许把没测过的形状说成有数。
+        没有 knowledge 文件时返回空列表（`status` 保持原样，不打印噪声）。
     """
     best = (know or {}).get("best") or {}
     if not isinstance(best, dict) or not best:
@@ -4355,17 +4031,10 @@ def _knowledge_json(know):
                      "sclk_mhz": (v or {}).get("sclk_mhz")}
             for k, v in best.items() if isinstance(v, dict)}
 def _brief_line(card) -> str:
-    """status 第一屏的「简报」一行：**先读这个再动手**。
+    """
+    status 第一屏的「简报」一行：**先读这个再动手**。
 
-    ## 为什么必须在第一屏（2026-12-03 真臂实测）
-
-    wave3（budget 900s）把 67% 的预算花在读文件（必读 1410 行），第一次 `run`
-    出现在起跑 10 分钟后。同一天 `status` 的教训是：**agent 只读第一屏**
-    （C 臂唯一一次执行 loop.py 就是 `status`，读到「待做 0」就走了）。
-
-    所以「有一份 60 行的简报，先读它」这件事必须出现在第一屏；写在第二屏
-    等于没说。简报路径优先看 attempt 根（harness 落位的 `BRIEF.md`），
-    其次卡内 `knowledge/brief.md`（直接对着仓库卡跑时）。
+        ## 为什么必须在第一屏（2026-12-03 真臂实测）
     """
     import os
     cands = [os.path.join(os.getcwd(), "BRIEF.md"),
@@ -4415,9 +4084,10 @@ def _ctx_failed_line(card):
     except Exception:
         return ""
 def _budget_from_records(card, recs):
-    """从账本最近一条的 ts 推「这一轮已过了多少秒」→ 余量。
+    """
+    从账本最近一条的 ts 推「这一轮已过了多少秒」→ 余量。
 
-    注：拿不到总预算时返回 None（模板会写「—」，不编造）。
+        注：拿不到总预算时返回 None（模板会写「—」，不编造）。
     """
     import os as _os
     import time as _t
@@ -4479,20 +4149,10 @@ def _gpu_blockers(card, plan):
     except Exception:                                    # noqa: BLE001
         return []                                        # 窗口提示坏了不许让 next/status 崩
 def _gate_blockers(card, plan, recs, cands):
-    """`status` 的阻塞全量 = plan 的阻塞 + **运行期才会撞到的门**（P4-C）。
+    """
+    `status` 的阻塞全量 = plan 的阻塞 + **运行期才会撞到的门**（P4-C）。
 
-    ## 为什么 status 要比 next 多算一步（attempt-64 实测）
-
-    attempt-64 的 `next` 打印「六道门·方向预算 通过」，agent 照做却被
-    `run` 的语言门/性能证据门拒；因为 `next` 的 preflight 与 `run` 的门不是
-    同一套。它于是 08:26:52 / 08:36:35 两次去 `grep engine/loop.py` 反推。
-    这里把「run 前会被哪道门拒」提前算出来，agent 读一次 `status --json` 就有
-    rule_id + 满足方式，不必读源码。
-
-    额外三类（next 看不到，因为它们在测量/交付时刻才成立）：
-      · 性能证据缺项（perf_evidence.check：direction → 必需 pmc/isa/trace）；
-      · 脏窗口（最近一条记录 window.contention=dirty / 脏分母熔断）；
-      · 预算（剩余秒数低于收尾阈值）。
+        ## 为什么 status 要比 next 多算一步（attempt-64 实测）
     """
     items = list((plan or {}).get("blocked") or [])
     det = (plan or {}).get("detail") or {}
@@ -4563,26 +4223,14 @@ def _gate_blockers(card, plan, recs, cands):
     items = _gpu_blockers(card, plan) + items
     return _blocked_merge(items)
 def _status_records(card):
-    """`status` 的账本视图：**与 `next` 同源**（本轮 `.artifacts` + 卡内历史）。
+    """
+    `status` 的账本视图：**与 `next` 同源**（本轮 `.artifacts` + 卡内历史）。
 
-    ## 为什么不能直接用 `read_records`（2026-12-05 实测）
+        ## 为什么不能直接用 `read_records`（2026-12-05 实测）
 
-    `read_records()` 只读 `db_dir(card)`（本轮运行账），而 `next` 走
-    `nextstep.read_records()`（本轮 + 卡内历史，去重）。两个消费者读两个
-    路径 → 同一屏两个数：
+            op-moe-layer-l1: `status` 共记录 24 条 / `next` 记录 365 条
 
-        op-moe-layer-l1: `status` 共记录 24 条 / `next` 记录 365 条
-
-    agent 以 `status` 为准就会以为「没跑过」，以 `next` 为准又会看到历史
-    混进本轮。这里统一到 `nextstep.read_records()`（`_run_ledger_dir` 那条路）。
-
-    ## 仍然丢掉无 `tag` 的行
-
-    `read_records()` 的既有契约（2026-12-05 op-flash-mla 实测：`queue` 按
-    `r["tag"]` 取值直接 KeyError）。`nextstep.read_records()` 不做这个过滤，
-    所以这里补上 —— 视图对齐不等于把 iteration 行也当测量。
-
-    取不到 nextstep（单文件部署）时退回原 `read_records()`，行为与改动前一致。
+        ## 仍然丢掉无 `tag` 的行
     """
     try:
         ns = _nextstep()
@@ -5062,10 +4710,8 @@ def _probe_drop_opt(args, opt):
         i += 1
     return out
 def _probe_env(defaults):
-    """选卡环境（与 cmd_run 同一套优先级，但不改 cmd_run）。
-
-    优先级：OPS_GPU 环境变量 > 卡的 defaults.gpu > 7；外层若已用
-    HIP_VISIBLE_DEVICES 限制进程，则把逻辑索引映射回物理卡号。
+    """
+    选卡环境（与 cmd_run 同一套优先级，但不改 cmd_run）。
     """
     req = str(os.environ.get("OPS_GPU") or defaults.get("gpu", "7"))
     vis = (os.environ.get("HIP_VISIBLE_DEVICES")
@@ -5086,10 +4732,11 @@ def _probe_floor(card, shape):
 _PROBE_SKIP_LINE_RE = re.compile(
     r"variant=(?P<name>[^\s:：,]+)\s*跳过[:：]\s*(?P<reason>.+?)\s*$")
 def _probe_skip_notes(raw, stderr):
-    """收集 ab.py **主动声明**的跳过说明，返回 {变体名: 原因}。
+    """
+    收集 ab.py **主动声明**的跳过说明，返回 {变体名: 原因}。
 
-    两个来源：JSON 里的 `skipped` 字段（顶层或每个 run），以及 stderr 的
-    `variant=<name> 跳过: <reason>` 行。取不到就留空，由调用方再按 .so 判定。
+        两个来源：JSON 里的 `skipped` 字段（顶层或每个 run），以及 stderr 的
+        `variant=<name> 跳过: <reason>` 行。取不到就留空，由调用方再按 .so 判定。
     """
     notes = {}
 
@@ -5122,10 +4769,11 @@ def _probe_skip_notes(raw, stderr):
             _add(m.group("name"), m.group("reason"))
     return notes
 def _probe_hip_variants(card):
-    """AST 读 <卡>/_common.py 的 `HIP_VARIANTS`：{变体名: .so 文件名}。
+    """
+    AST 读 <卡>/_common.py 的 `HIP_VARIANTS`：{变体名: .so 文件名}。
 
-    只读字面量，**不执行卡片代码**（执行会 import torch / 加载 .so）。
-    读不出返回空 dict（调用方退回「未返回该变体」）。
+        只读字面量，**不执行卡片代码**（执行会 import torch / 加载 .so）。
+        读不出返回空 dict（调用方退回「未返回该变体」）。
     """
     import ast
     common = Path(str(card)) / "_common.py"
@@ -5155,10 +4803,11 @@ def _probe_hip_variants(card):
                 got[key] = so
     return got
 def _probe_skipped(card, variants, found, notes):
-    """`请求集合 − 返回集合`，逐个给出**具体、可执行**的原因。
+    """
+    `请求集合 − 返回集合`，逐个给出**具体、可执行**的原因。
 
-    判定顺序（不猜）：ab.py 自己的跳过说明 → kernels/<x>.so 是否缺失 →
-    兜底「ab.py 未返回」。返回顺序与 `--variants` 一致。
+        判定顺序（不猜）：ab.py 自己的跳过说明 → kernels/<x>.so 是否缺失 →
+        兜底「ab.py 未返回」。返回顺序与 `--variants` 一致。
     """
     hip_sos = _probe_hip_variants(card)
     out = []
@@ -5181,23 +4830,11 @@ def _probe_skipped(card, variants, found, notes):
         out.append({"name": t, "reason": reason})
     return out
 def cmd_probe(a):
-    """探索性测量：一次 bench 出数，**不进账本、不走六道门、永不可 claim**。
+    """
+    探索性测量：一次 bench 出数，**不进账本、不走六道门、永不可 claim**。
 
-    与 `run`（正式测量）的区别：
-
-    ==========  ==============================  =============================
-                run                             probe
-    ==========  ==============================  =============================
-    进账本      是（runs/loop/*.jsonl）          否（本命令不写账本）
-    六道门      全走                            不走（不查候选登记/方向预算/
-                                                base role/done_when/天花板）
-    可 claim    可以                            永不（输出 claimable=false）
-    用途        要下结论/进报告                 探索、选型、试参数
-    耗时        数十秒 + 流程                   一次 bench，秒级
-    ==========  ==============================  =============================
-
-    测量仍复用卡自己的 `bench/ab.py`（与 run 相同的 argv 构造），只是把
-    `--rounds` 设小（默认 3）。`--json` 时 stdout 只有一段 JSON，日志走 stderr。
+        测量仍复用卡自己的 `bench/ab.py`（与 run 相同的 argv 构造），只是把
+        `--rounds` 设小（默认 3）。`--json` 时 stdout 只有一段 JSON，日志走 stderr。
     """
     card = a.card
     variants = [v.strip() for v in (a.variants or "").split(",") if v.strip()]
@@ -5327,10 +4964,11 @@ def cmd_probe(a):
         return 2
     return 0
 def cmd_record(a):
-    """把**agent 自己做的**实验记进账本。不判定快慢，只保证可审计。
+    """
+    把**agent 自己做的**实验记进账本。不判定快慢，只保证可审计。
 
-    这是"自由迭代 + 强制留痕"：agent 用自己喜欢的方式测，
-    但要想让结论成立，必须能通过 `claim` 的五项审计。
+        这是"自由迭代 + 强制留痕"：agent 用自己喜欢的方式测，
+        但要想让结论成立，必须能通过 `claim` 的五项审计。
     """
     card = a.card
 
@@ -5421,10 +5059,11 @@ CLAIM_CHECKS = (
      "self-consistent-only（只有模型自写 judge）判 FAIL：无独立核验，不能声称数值正确"),
 )
 def cmd_claim(a):
-    """审计一条记录是否满足五项性质。**任一项不过就 FAIL。**
+    """
+    审计一条记录是否满足五项性质。**任一项不过就 FAIL。**
 
-    `--json` 输出 `{tag, found, verdict, exit_code, checks:[{key,name,passed,why}],
-    reasons:[key...]}` —— 会话控制流（driver/iterate）只许读它，不再解析中文文案。
+        `--json` 输出 `{tag, found, verdict, exit_code, checks:[{key,name,passed,why}],
+        reasons:[key...]}` —— 会话控制流（driver/iterate）只许读它，不再解析中文文案。
     """
     want_json = _want_json(a)
     recs = [r for r in read_records(a.card) if r.get("tag") == a.tag]
@@ -5709,12 +5348,8 @@ def cmd_impl_broken(a):
             print(_c("下一次再挂就判死这个实现。", WARN))
     return 0
 def cmd_direction_refuted(a):
-    """方向级失败：回 op-constrain 重定约束；证伪 N 次封方向，拒绝再受理同类候选。
-
-    **证否需要两条独立证据**（§10.8.1，opt 的实际做法）：
-      · A gather：「单 kernel −0.84%」+「端到端 +3.2%」= 两条独立口径
-      · combine 融 gemm2：流量账（cost_account，0 次实验）= 结构性证据
-    单一口径的「更慢」不足以否掉一个方向 —— 今天三条无效负结论就是这么来的。
+    """
+    方向级失败：回 op-constrain 重定约束；证伪 N 次封方向，拒绝再受理同类候选。
     """
     card = a.card
     p = card / "candidates.yaml"
@@ -5783,10 +5418,8 @@ def cmd_direction_refuted(a):
         print("回 op-constrain：这条约束不成立，重定一个再开候选。")
     return 0
 def cmd_stalled(a):
-    """候选变慢但结构变了：留作父代，**不耗方向预算、不封方向**。
-
-    要求 `--what-changed` 写清结构上变了什么。没有它，「变慢」就退化成
-    「试过，慢」——既违反本仓库的结论纪律，也没法被后续候选当父代复用。
+    """
+    候选变慢但结构变了：留作父代，**不耗方向预算、不封方向**。
     """
     card = a.card
     p = card / "candidates.yaml"
@@ -5827,11 +5460,8 @@ def cmd_refute(a):
     print("  direction-refuted <tag>  跑通了但这套攻击面不行，回 constrain 重定约束")
     return 2
 def execute_done_when(cmd, card):
-    """执行候选的 done_when。返回 (rc, 合并后的 stdout+stderr)。
-
-    cwd = 仓库根（`scripts/opcheck.py` 这类共享脚本按仓库根相对路径写才对）；
-    卡片目录用环境变量 `OPS_CARD` 暴露给命令，仓库根是 `OPS_REPO_ROOT`。
-    超时按失败算（rc=124）——「跑不完」不能读成「通过」。
+    """
+    执行候选的 done_when。返回 (rc, 合并后的 stdout+stderr)。
     """
     env = dict(os.environ)
     env["OPS_CARD"] = str(card)
@@ -5849,26 +5479,21 @@ def execute_done_when(cmd, card):
     return cp.returncode, (cp.stdout or "") + (cp.stderr or "")
 E2E_TAIL_LINES = 20
 def evaluate_e2e_gate(card, cmd, variant=""):
-    """执行**端到端质量门**命令。返回 (ok, info)。
+    """
+    执行**端到端质量门**命令。返回 (ok, info)。
 
-    ## 它解决什么问题（A1）
+        ## 它解决什么问题（A1）
 
-    `ACCEPTED_NUMERICS_PENDING_E2E` = 「微基准数对了、端到端还没测」。
-    这类记录永远停在「疑似赢了」：没有下一步、也没有任何证据能把它变成可晋升的
-    判定。实测真卡冠军 impl-b 就是 PENDING_E2E，且 `plan_next` 反复推 `deliver`
-    却永远转不了正（deliver 只是重跑微基准，`decide()` 仍返回 PENDING_E2E）。
+        `ACCEPTED_NUMERICS_PENDING_E2E` = 「微基准数对了、端到端还没测」。
+        这类记录永远停在「疑似赢了」：没有下一步、也没有任何证据能把它变成可晋升的
+        判定。实测真卡冠军 impl-b 就是 PENDING_E2E，且 `plan_next` 反复推 `deliver`
+        却永远转不了正（deliver 只是重跑微基准，`decide()` 仍返回 PENDING_E2E）。
 
-    本函数是**唯一的转正执行器**：跑卡声明的 e2e 命令，rc=0 才算过。
-
-    ## 执行口径（刻意与 `execute_done_when` 完全一致，避免第二套）
-    · cwd = 仓库根（共享脚本按仓库根相对路径写才对）
-    · `OPS_CARD` / `OPS_REPO_ROOT` / `OPS_VARIANT` 三个环境变量给命令用
-    · 超时按失败算（rc=124）—— 「跑不完」不能读成「通过」
-    · 返回的 tail 只留最后 E2E_TAIL_LINES 行（账本不该塞整份日志）
-
-    ## 为什么 info 里要记 cmd 全文
-    转正结论必须可复核：看到 `decision=ACCEPTED` 的人要能知道「它凭什么过的」。
-    所以账本里存的是**命令原文 + rc + 耗时 + 输出尾部**，不是一句「已通过」。
+        ## 执行口径（刻意与 `execute_done_when` 完全一致，避免第二套）
+        · cwd = 仓库根（共享脚本按仓库根相对路径写才对）
+        · `OPS_CARD` / `OPS_REPO_ROOT` / `OPS_VARIANT` 三个环境变量给命令用
+        · 超时按失败算（rc=124）—— 「跑不完」不能读成「通过」
+        · 返回的 tail 只留最后 E2E_TAIL_LINES 行（账本不该塞整份日志）
     """
     env = dict(os.environ)
     env["OPS_CARD"] = str(card)
@@ -5898,16 +5523,14 @@ def evaluate_e2e_gate(card, cmd, variant=""):
         "tail": tail,
     }
 def apply_e2e_decision(decision, e2e_cmd, card, variant=""):
-    """把 `ACCEPTED_NUMERICS_PENDING_E2E` 按端到端门结果转正。
+    """
+    把 `ACCEPTED_NUMERICS_PENDING_E2E` 按端到端门结果转正。
 
-    返回 `(new_decision, e2e_info, why_suffix)`：
-      · 不是 PENDING_E2E、或没给命令 → 原样返回，info=None，suffix=""
-        （**绝不自动转正** —— 不许把「没测」读成「过了」）
-      · e2e rc=0 → ("ACCEPTED", info, "；端到端质量门通过…")
-      · e2e rc≠0 → ("REJECTED_ACCURACY", info, "；端到端质量门失败…")
-
-    抽成纯函数是为了可单测：`evaluate_e2e_gate` 会起子进程，但**判定规则**本身
-    不依赖 GPU/bench，喂 `true` / `false` 就能验证三种分支。
+        返回 `(new_decision, e2e_info, why_suffix)`：
+          · 不是 PENDING_E2E、或没给命令 → 原样返回，info=None，suffix=""
+            （**绝不自动转正** —— 不许把「没测」读成「过了」）
+          · e2e rc=0 → ("ACCEPTED", info, "；端到端质量门通过…")
+          · e2e rc≠0 → ("REJECTED_ACCURACY", info, "；端到端质量门失败…")
     """
     d = str(decision or "")
     cmd = str(e2e_cmd or "").strip()
@@ -5924,10 +5547,8 @@ def apply_e2e_decision(decision, e2e_cmd, card, variant=""):
     return ("REJECTED_ACCURACY", info,
             "；**端到端质量门失败**（e2e rc=%s）—— 转正被拒" % (info.get("rc"),))
 def cmd_verify(a):
-    """完成判定：**只有 done_when 返回 0 才允许 adopted**。
-
-    失败时保持原状态（不改 YAML），只回显尾部 20 行 + 记 `done_when_rc`——
-    「我看日志觉得它没问题」不是通过条件。
+    """
+    完成判定：**只有 done_when 返回 0 才允许 adopted**。
     """
     card = a.card
     cands = load_candidates(card)
@@ -6065,27 +5686,24 @@ def _norm_scope(raw) -> str:
 
 
 def direction_refuted_index(refuted, direction_ids=()) -> dict:
-    """`direction → [refuted 条目]`（**方向级**证伪的反查索引）。
+    """
+    `direction → [refuted 条目]`（**方向级**证伪的反查索引）。
 
-    ## 为什么必须按 direction 反查（FIX12 的核心缺陷）
+        ## 为什么必须按 direction 反查（FIX12 的核心缺陷）
 
-    `direction-refuted` 落盘时写的是 `- id: <被证伪的那个候选 id>` + `direction: X`
-    （见 yaml_edit.to_refuted）。所以方向级证伪的 id **不是方向 id**：
-    op-moe-layer-l1 的条目是 `id: p2-grid-tail` / `direction: grid-tail`。
+        `direction-refuted` 落盘时写的是 `- id: <被证伪的那个候选 id>` + `direction: X`
+        （见 yaml_edit.to_refuted）。所以方向级证伪的 id **不是方向 id**：
+        op-moe-layer-l1 的条目是 `id: p2-grid-tail` / `direction: grid-tail`。
 
-    而旧 `precheck` 只做 `refuted = {r["id"]: r}`、只按 **tag 同名**判死 —— 于是
-    同一份数据在两种情况下都会出错：
+        而旧 `precheck` 只做 `refuted = {r["id"]: r}`、只按 **tag 同名**判死 —— 于是
+        同一份数据在两种情况下都会出错：
 
-      · 同方向新候选（id 不同）→ 本该「方向有历史证伪，需说明为什么不同」，
-        旧实现**完全看不见**（连 caveat 都没有）；
-      · id 撞上（attempt-67：候选块被 append 进 `refuted:` 段）→ 被当成
-        「这个实现已判死」，而它其实既没有 kind=impl 也没有 reason。
+          · 同方向新候选（id 不同）→ 本该「方向有历史证伪，需说明为什么不同」，
+            旧实现**完全看不见**（连 caveat 都没有）；
+          · id 撞上（attempt-67：候选块被 append 进 `refuted:` 段）→ 被当成
+            「这个实现已判死」，而它其实既没有 kind=impl 也没有 reason。
 
-    `direction_ids` 还收「refuted 条目的 id 本身就是某个已声明 direction id」
-    的情况（把方向 id 当 tag 落账的历史数据）：此时 kind 缺省按 direction 解释，
-    否则一次方向级结论会永久封死同 id 的实现。
-
-    返回 `{direction: [entry, ...]}`；`entry` 原样保留（不改卡片数据）。
+        返回 `{direction: [entry, ...]}`；`entry` 原样保留（不改卡片数据）。
     """
     out = {}
     _dirs = {str(x) for x in (direction_ids or ()) if str(x)}
@@ -6110,37 +5728,25 @@ def direction_refuted_index(refuted, direction_ids=()) -> dict:
 
 def refuted_verdicts(refuted, declared, tags, force=False, dir_table=None,
                      direction_ids=()):
-    """refuted 段的**判死裁决**（唯一实现）：区分实现级与方向级证伪。
+    """
+    refuted 段的**判死裁决**（唯一实现）：区分实现级与方向级证伪。
 
-    ## 为什么（FIX12 / attempt-67 实测）
+        ## 为什么（FIX12 / attempt-67 实测）
 
-    `impl-gate32`（pending、direction=grid-tail、change_scope 明确不同于
-    `p2-grid-tail` 证伪的两个 grouped GEMM grid）被拒
-    「拒绝重跑 impl-gate32：实现已判死 —— 」（reason 为空），而 refuted 里
-    并没有它的实现级判死记录。两个缺陷叠在一起：
+        裁决表（判据只此一份，`precheck` 不再内联）：
 
-    ① **命中只按 id、不看 kind**：只看 id 同名就判死，而 `direction-refuted`
-       写下的条目 id 本来就是「那个被证伪的候选 id」⇒ 同方向新候选一旦
-       同名/复用 id，就被当成「这个实现已判死」。
-    ② **判死记录不校验机制**：attempt-67 里 agent 把候选块 append 到文件末尾，
-       正好落进 `refuted:` 段（YAML 缩进错位，refuted 是最后一个顶层键）。
-       引擎把这块**候选形状、reason 为空**的记录当成 `kind=impl` 判死 ⇒
-       给出「实现已判死 —— 」这种既不可执行、也无法反驳的判决。
+        | 条目形状 | 裁决 |
+        |---|---|
+        | `kind=impl`（含老卡 kind 缺省）且 reason 非空 | 实现级判死：拒跑；`--force` 覆盖 |
+        | `kind=direction` 且 reason 非空 | **不判死**：方向预算仍由 `budget_problems` 管；change_scope 不同 → 放行 + caveat |
+        | id 未命中，但候选 `direction` 有方向级证伪条目 | 同上（按方向反查，避免「同方向历史」对 agent 不可见） |
+        | `kind=claim`/其它未知 kind | 保持旧行为（拒跑，`--force` 覆盖）—— 不是候选实现，避免误放 |
+        | reason 为空 | 不是判据：不判死；带候选字段则指出 YAML 落错段 |
 
-    裁决表（判据只此一份，`precheck` 不再内联）：
-
-    | 条目形状 | 裁决 |
-    |---|---|
-    | `kind=impl`（含老卡 kind 缺省）且 reason 非空 | 实现级判死：拒跑；`--force` 覆盖 |
-    | `kind=direction` 且 reason 非空 | **不判死**：方向预算仍由 `budget_problems` 管；change_scope 不同 → 放行 + caveat |
-    | id 未命中，但候选 `direction` 有方向级证伪条目 | 同上（按方向反查，避免「同方向历史」对 agent 不可见） |
-    | `kind=claim`/其它未知 kind | 保持旧行为（拒跑，`--force` 覆盖）—— 不是候选实现，避免误放 |
-    | reason 为空 | 不是判据：不判死；带候选字段则指出 YAML 落错段 |
-
-    返回 `(blocks, forced, caveats)`：`blocks` 是拒跑文案（非空即 rc=2），
-    `forced` 是显式 `--force` 覆盖的 tag（下游方向预算门据此放行），
-    `caveats` 是 `(tag, 文案)` —— 放行时必须打给 agent 的警告，同时按 tag
-    写进账本记录（`refute_caveats`），事后能查「为什么放它进实测队列」。
+        返回 `(blocks, forced, caveats)`：`blocks` 是拒跑文案（非空即 rc=2），
+        `forced` 是显式 `--force` 覆盖的 tag（下游方向预算门据此放行），
+        `caveats` 是 `(tag, 文案)` —— 放行时必须打给 agent 的警告，同时按 tag
+        写进账本记录（`refute_caveats`），事后能查「为什么放它进实测队列」。
     """
     blocks, caveats, forced = [], [], set()
     _max = int(getattr(_GATES, "MAX_DIRECTION_REFUTES", 2) or 2)
@@ -6733,10 +6339,11 @@ def resolve_base(a, ctx):
 
 _GW = _sibling("gpu_window")   # FIX10：GPU 窗口前置检查（缺失=单文件部署，跳过检查）
 def measure(a, ctx):
-    """测量：GPU 窗口前置检查 + HCU 采样 + repeat_measure 起 bench 子进程。
+    """
+    测量：GPU 窗口前置检查 + HCU 采样 + repeat_measure 起 bench 子进程。
 
-    返回 None = 继续下一阶段；1 = A/B 子进程失败；2 = **快速拒测**
-    （GPU 窗口被占：没有启动 bench、没有写账本、不计方向 refute，见 FIX10）。
+        返回 None = 继续下一阶段；1 = A/B 子进程失败；2 = **快速拒测**
+        （GPU 窗口被占：没有启动 bench、没有写账本、不计方向 refute，见 FIX10）。
     """
     card = ctx['card']
     cmd = ctx['cmd']
@@ -7040,12 +6647,8 @@ BASE_HISTORY_WINDOW = 8
 BASE_MAD_CUTOFF = 0.05
 CONTENTION_PCT = getattr(_CALIBER, "CONTENTION_PCT", 20)
 def _ensure_dirty_order(order):
-    """把 `INCONCLUSIVE_DIRTY` 插进判定序，返回**新 list**（不改 loop.py 的 order 表）。
-
-    P4-A 只允许改本文件（+ 新测试），而 `order.index(decision)` 遇到表外值会
-    ValueError。这里在判定本地扩展顺序，并写回 `ctx['order']`，让同一轮后续
-    比较看到一致的表。位置放在 `INCONCLUSIVE` **之前**：脏采样的结论比
-    「噪声内没测清」更弱（连数字都不可信），worst 应优先报它。
+    """
+    把 `INCONCLUSIVE_DIRTY` 插进判定序，返回**新 list**（不改 loop.py 的 order 表）。
     """
     seq = list(order or [])
     if INCONCLUSIVE_DIRTY in seq:
@@ -7056,11 +6659,8 @@ def _ensure_dirty_order(order):
         seq.insert(0, INCONCLUSIVE_DIRTY)
     return seq
 def _ledger_roots(card):
-    """候选账本根（按优先级去重）。
-
-    真臂把账本放在 `.artifacts/<arm>/<op>_<run>/runs/loop`（paths.db_dir 已处理），
-    但单测/出仓卡/迁移期还可能在 `<card>/runs/loop`、`<cwd>/runs/loop` —— 与旧
-    `_base_health()` 的多根策略保持一致，避免「历史查不到」误判成无历史。
+    """
+    候选账本根（按优先级去重）。
     """
     roots = []
     try:
@@ -7110,16 +6710,8 @@ def _read_ledger_records(card):
     out.sort(key=lambda r: (str(r.get("ts") or ""), r.get("_ledger_seq") or 0))
     return out
 def _base_history(card, shape, base_variant, measure_mode=None):
-    """**该 base 自己**在同 shape / 同口径下的历史 base_ms（旧→新）。
-
-    过滤规则（缺一不可）：
-      · shape 全等（hygon：Shapes are never silently resized）；
-      · `base_variant` 全等 —— 这正是 P4-A 的修复点：旧 `_base_health()` 不区分
-        base 是谁，拿全 shape 最快值（通常是冠军水位）当基准；
-      · measure_mode 全等（同口径；任一侧缺 measure_mode 时不卡这条）；
-      · `base_health.ok is False` 的脏窗口记录**不进历史**（不能把坏数当基准）。
-    `base_variant` 未知 / 老记录缺该字段 ⇒ 返回空历史（改用同轮方差兜底），
-    **绝不拿「不知道是谁的 base」去比** —— 那正是无解死锁的来源。
+    """
+    **该 base 自己**在同 shape / 同口径下的历史 base_ms（旧→新）。
     """
     empty = {"n": 0, "values": [], "best": None, "median": None, "source": "none"}
     want_shape = str(shape or "")
@@ -7150,12 +6742,8 @@ def _base_history(card, shape, base_variant, measure_mode=None):
     return {"n": len(window), "values": window, "best": min(window),
             "median": float(median(window)), "source": "ledger"}
 def _contended_evidence(ctx, ab, run):
-    """本轮采样是否落在 contended 窗口。返回原因列表（空 = 没发现争用证据）。
-
-    证据来源（只要一条命中就算 contended —— 都是「这个数不能当结论」的硬信号）：
-      · ab.py / 卡适配器自报的 preflight.idle=False 或 contended=True；
-      · 五元组 stamp 的 `window.contention == "dirty"`（caliber 按 HCU 采样算的）；
-      · 测量前后 HCU 采样 > CONTENTION_PCT（与 caliber 同阈值，不另起一套）。
+    """
+    本轮采样是否落在 contended 窗口。返回原因列表（空 = 没发现争用证据）。
     """
     ctx = ctx or {}
     ev = []
@@ -7204,14 +6792,15 @@ def _dirty_retry_hint(kind):
     return ("本轮 base 重复测量方差过大（MAD 超阈）：加采样（--rounds/--repeat）"
             "后重测 base 与候选，别拿这一轮下结论。")
 def base_trust(card, shape, base_variant, run, ctx=None, measure_mode=None):
-    """本轮 base 可信性（P4-A 新基准）。返回 dict（ok/kind/reason/retry_hint/…）。
+    """
+    本轮 base 可信性（P4-A 新基准）。返回 dict（ok/kind/reason/retry_hint/…）。
 
-    判据顺序（先归因，再比较）：
-      ① contended 采样 → 本轮所有结论不可信（INCONCLUSIVE_DIRTY），重测即可；
-      ② 有该 base 自身历史 → 与**自己的近期中位数**比，偏离 >3% 熔断；
-      ③ 无历史 → 用同轮重复测量方差（base_mad/median > 5% 熔断）；
-      ④ 都没有 → fail-open（不误伤首轮 / 新 base）。
-    **不与冠军/全局最好比** —— 校准/复测允许 base 慢于冠军。
+        判据顺序（先归因，再比较）：
+          ① contended 采样 → 本轮所有结论不可信（INCONCLUSIVE_DIRTY），重测即可；
+          ② 有该 base 自身历史 → 与**自己的近期中位数**比，偏离 >3% 熔断；
+          ③ 无历史 → 用同轮重复测量方差（base_mad/median > 5% 熔断）；
+          ④ 都没有 → fail-open（不误伤首轮 / 新 base）。
+        **不与冠军/全局最好比** —— 校准/复测允许 base 慢于冠军。
     """
     out = {"ok": True, "kind": "clean", "source": "none", "n": 0,
            "history_ms": None, "median_ms": None, "deviation_pct": None,
@@ -7861,23 +7450,8 @@ if _DELIV is not None:
     _DELIV.set_cid_of(lambda v: _cid_of(v))
 
 def cmd_run(a):
-    """跑一个实验：门 → 测量 → 交付 → 判定/记账 → 交付对账/归因（P3.3b 拆阶段）。
-
-    本函数**只做编排**：7 个阶段函数在 `engine/loop_run_*.py`，函数体是从旧
-    cmd_run 逐段搬出的原语句（门顺序、短路语义、stdout 文案一字未改，仅把阶段
-    之间的变量改成显式 `ctx` 传参、跨模块名字改成显式兄弟模块引用）。
-    拆分前后对账见 `updates/handoff/P3.3b-WIP-NOTES.md`。
-
-    阶段与旧行段对应：
-      1. `precheck`      状态/模板/基线完整性/候选队列/回归拒绝/瓶颈·done_when·
-                             层·预算·天花板门（旧 168–322）
-      2. `resolve_base`  base 角色/自比/冠军/校准/bench 适配器/自研预检 +
-                             变体映射/bench 参数/GPU 选择（旧 324–487）
-      3. `measure`       HCU 采样 + repeat_measure 起 bench 子进程（旧 488–507）
-      4. `deliver`       收据 + bench_std（判定前落盘）+ 精度探针/容差（旧 509–692）
-      5. `evaluate`      逐变体判定 `_decide_variant` + 记账 `_record_variant`（旧 695–996）
-      6. `finalize`      bench_std 判定对账/方向证伪回写/晋升/报告/JSON（旧 997–1116）
-      7. `record_state`  轮次/阶段/失败门槛状态累积（旧 1117–1144）
+    """
+    跑一个实验：门 → 测量 → 交付 → 判定/记账 → 交付对账/归因（P3.3b 拆阶段）。
     """
     _gates = _MODS["run_gates"]
     _measure = _MODS["run_measure"]
@@ -7928,11 +7502,8 @@ def cmd_run(a):
 
 
 def _fake_card_dir_problem(card):
-    """`-C` 指向"任务名当卡目录"的自建卡 → 返回问题文案；空 = 正常卡。
-
-    真臂 attempt-50 实测：agent 在 attempt 里自建 skills/op-moe-layer-l1-opt
-    （任务名），并在那里跑 run —— 卡内 candidates/force_language/性能门全绕过。
-    PreToolUse 已拦；这里做**引擎侧兜底**（防直接 python 调用/其它入口绕过 hook）。
+    """
+    `-C` 指向"任务名当卡目录"的自建卡 → 返回问题文案；空 = 正常卡。
     """
     try:
         card = Path(str(card))
@@ -7948,12 +7519,13 @@ def _fake_card_dir_problem(card):
 
 
 def _flush_purpose_warnings():
-    """把读卡层登记的 purpose 补登提示投递到 stderr（真实运行路径唯一输出口）。
+    """
+    把读卡层登记的 purpose 补登提示投递到 stderr（真实运行路径唯一输出口）。
 
-    读卡层（engine/card.py）在纯函数调用链里只登记、不打印（见
-    engine/purpose_policy.py::warn_once）；CLI 进程结束前在这里统一打一次，
-    保证 arm 里仍然看得见「豁免件缺 exempt_reason，已自动登记」的提示。
-    `OPS_PURPOSE_WARN=0` 静音输出（不影响判据）。
+        读卡层（engine/card.py）在纯函数调用链里只登记、不打印（见
+        engine/purpose_policy.py::warn_once）；CLI 进程结束前在这里统一打一次，
+        保证 arm 里仍然看得见「豁免件缺 exempt_reason，已自动登记」的提示。
+        `OPS_PURPOSE_WARN=0` 静音输出（不影响判据）。
     """
     mod = sys.modules.get("_ops_engine_card")
     if mod is None:                       # 本命令没读卡：没有待发提示

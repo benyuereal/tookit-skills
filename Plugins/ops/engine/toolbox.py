@@ -1,64 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""toolbox —— 引擎里「已有但 status 不说」的工具清单（唯一真源）。
-
-为什么有这个文件
-----------------
-2026-12-02 盘点（`updates/handoff/REVIEW-2-WIRING-2026-12-02.md`）：
-`Plugins/ops/engine/` 有 24 个模块、`scripts/` 有 20+ 个脚本，但 agent 的唯一
-入口 `loop.py status` 一条都不提。实测后果：C 臂读完「共记录 0 条」就走，
-opt 手写 7 个脚本 —— 根因不是能力不足，是**能力不可见**。
-
-本文件做两件事：
-  1. `TOOLS`：工具清单（id / path / what / when / cmd / stages），**单一真源**；
-     `path` 是仓库相对路径，`check()` 逐一校验它真实存在。
-  2. `render(card, stage)`：按当前状态只给 3–5 条（太多 agent 不看），
-     `cmd` 里的 `{card}` 换成真实绝对路径 —— 复制就能跑。
-
-`when` 为什么必填
------------------
-agent 缺的不是「这个工具存在」，而是「**什么时候该用它**」。所以 `when` 一律
-写成 agent 第一人称的场景（「我要 X，但还没 Y」），不写功能描述。它决定该工具
-归到哪个 stage（`stages`）；精确的 when 文本用 `--all` 打印。
-
-三个 stage（与 `loop.py cmd_status` 的判定一致）
-----------------------------------------------
-  no_candidate  还没候选     → 先看历史 / 体检 / 出题 / 先验配置 / 算账
-  has_candidate 有候选待跑   → 跑之前先把校验过掉，别直接开跑
-  has_champion  已有冠军     → 归因 / 闭环 / 可比性，别急着收尾
-
-profiler 深度能力（2026-12-03 接入）
-------------------------------------
-owner 提出的 **XProf / XCompute / SQTT** 三个名字在本机**不存在**（`find /opt
-/usr/local /workspace` 全为 0 结果）——所以本文件**不注册它们**。注册的是本机
-真实存在、且每条都真跑通过的等价能力（`cmd` 先跑通再注册，见 `selfcheck`）：
-
-  kernel_trace   rocprofv2 --kernel-trace   每次 launch 的 grid/耗时/占用
-  att_trace      rocprofv2 --plugin att     **SQTT 等价物**（AMD ATT 指令级 trace）
-  kernel_stack   hipprof --kernel-stack     kernel 调用链（谁调它）
-  pmc_counters   scripts/tools/pmc_counters.py    本卡可用 PMC 计数器清单（XML 解析）
-
-**命令走 playbook**：这四条声明 `template`（`instrument/prompts/commands.yaml`
-里的模板名），`render_command` 优先用 playbook 渲染；playbook 不可用（单文件部署）
-时退回字面量 `cmd`。这样「改一处全对」，且 agent 拿到的仍是可复制命令。
-
-**`att_trace` 的已知缺陷要看见**：采集能出 `.att` 原件，但 ATT 的 python 后处理
-`att.py` 第 8 行 `import matplotlib.pyplot` 在本机失败（DTK 的 python3 没装
-matplotlib）⇒ 逐指令 CSV 出不来。所以该工具的 `cmd` 用 `--mode off`（只采集），
-输出里 `collect_ok=true / analyze_ok=false` 分开报，**不把「后处理缺依赖」说成
-「工具不存在」**。
-
-部署约束（重要）
-----------------
-仓库里存在**只安装 engine/loop.py 的布局**（见 loop.py::_FallbackCard 的说明）。
-所以本文件不 import 任何 engine 兄弟模块，`render()` 会跳过文件不存在的工具
-（不给假命令）；全量校验留给 `--check`。
-
-用法
-----
-    python3 -I Plugins/ops/engine/toolbox.py --check
-    python3 -I Plugins/ops/engine/toolbox.py --card <卡> --stage has_candidate
-    python3 -I Plugins/ops/engine/loop.py -C <卡> toolbox --all
+"""
+toolbox —— 引擎里「已有但 status 不说」的工具清单（唯一真源）。
 """
 import sys
 import unicodedata
@@ -111,11 +54,8 @@ _REGISTRY_ERROR = ""
 
 
 def _registry():
-    """按路径加载 `Plugins/ops/tools/registry.py`（本文件不 import engine 兄弟模块）。
-
-    为什么用 importlib 而不是 `import`：`Plugins/ops` 不是可安装包（脚本用
-    `python3 -I` 跑，`__package__` 不对），全仓库的统一做法就是按路径加载
-    （见 loop.py::_engine / instrument 的注释）。失败返回 None，由调用方报错。
+    """
+    按路径加载 `Plugins/ops/tools/registry.py`（本文件不 import engine 兄弟模块）。
     """
     import importlib.util
     p = Path(__file__).resolve().parents[1] / "tools" / "registry.py"
@@ -163,11 +103,8 @@ def repo_root():
 
 
 def tool_paths(tool):
-    """一条工具声明的**仓库内**文件路径（`path` + 可选 `engine` 层）。
-
-    meta 工具（`toolbox_list` / `engine_status`，由 MCP 服务端实现）和
-    per-card 脚本（`derive_hip_plan`，脚本在卡里 `<卡>/kernels/`）没有仓库
-    路径 —— 返回空列表，不编一个假路径出来（`check()` 会区分这两类）。
+    """
+    一条工具声明的**仓库内**文件路径（`path` + 可选 `engine` 层）。
     """
     paths = []
     if tool.get("path"):
@@ -193,11 +130,8 @@ def assert_paths_exist(root=None):
 
 
 def check(root=None):
-    """全量自检：路径存在 + 字段齐全 + STAGE_ORDER 与 TOOLS 一致。
-
-    `--check` 和测试都调这个函数。改 TOOLS 后必须仍能满足：
-      · 每个 stage 恰好覆盖「stages 含它」的工具，不多不少；
-      · 每个 stage 3–MAX_TOOLS 条（太少失去发现意义，太多 agent 不看）。
+    """
+    全量自检：路径存在 + 字段齐全 + STAGE_ORDER 与 TOOLS 一致。
     """
     if _REGISTRY_ERROR:                            # pragma: no cover - 部署裁剪
         raise AssertionError(_REGISTRY_ERROR)
@@ -250,11 +184,12 @@ def _pad(s, width):
 
 
 def _stages_text(tool):
-    """`--all` / `--show` 的「适用状态」列。
+    """
+    `--all` / `--show` 的「适用状态」列。
 
-    三类工具分开写，别让 agent 把「meta 不参与 stage」误读成「这工具没用」：
-      仓库性能工具 → 三个历史状态；meta → 明确写 meta；
-      卡内脚本（derive_hip_plan）→ 它的流水线阶段（select/plan）。
+        三类工具分开写，别让 agent 把「meta 不参与 stage」误读成「这工具没用」：
+          仓库性能工具 → 三个历史状态；meta → 明确写 meta；
+          卡内脚本（derive_hip_plan）→ 它的流水线阶段（select/plan）。
     """
     if tool.get("stages"):
         return " / ".join(tool["stages"])
@@ -267,19 +202,15 @@ def _stages_text(tool):
 
 
 def resolve_path(p, root=None):
-    """**唯一**的声明路径解析入口：`scripts/x.py` / `engine/y.py` → 绝对路径。
+    """
+    **唯一**的声明路径解析入口：`scripts/x.py` / `engine/y.py` → 绝对路径。
 
-    ## 为什么必须是唯一入口（2026-12-03 实测）
+        ## 为什么必须是唯一入口（2026-12-03 实测）
 
-    `render()` 此前**过滤用 `repo_root()`、输出用裸相对路径** —— 基准不一致：
-    - 过滤：`(root / "scripts/x.py").is_file()` → 通过
-    - 输出：`python3 -I scripts/x.py` → agent 在臂里（cwd=attempt-1/）执行时
-      解析成 `attempt-1/scripts/x.py`（那是 agent 自己的目录）→ **必失败**
+        实测后果：agent 读到「可用工具」却一条都跑不通，猜路径也错，
+        最后回 `loop.py run` → 注册表工具使用数 ≈ 0。
 
-    实测后果：agent 读到「可用工具」却一条都跑不通，猜路径也错，
-    最后回 `loop.py run` → 注册表工具使用数 ≈ 0。
-
-    **规则：凡给 agent 的命令，路径必须来自这个函数。**
+        **规则：凡给 agent 的命令，路径必须来自这个函数。**
     """
     if not p:
         return Path("")
@@ -296,11 +227,8 @@ def resolve_script(tool, root=None):
 
 
 def _instrument():
-    """加载 `Plugins/ops/instrument/__init__.py`（playbook 渲染器）；失败返回 None。
-
-    **为什么不 `import`**：本文件的设计约束是「不 import engine 兄弟模块」
-    （单文件部署也要能跑）。instrument 是 `Plugins/ops/` 下的另一层，同样用
-    `spec_from_file_location` 按路径加载，缺了就返回 None（退回字面量 cmd）。
+    """
+    加载 `Plugins/ops/instrument/__init__.py`（playbook 渲染器）；失败返回 None。
     """
     import importlib.util
     p = Path(__file__).resolve().parents[1] / "instrument" / "__init__.py"
@@ -316,11 +244,8 @@ def _instrument():
 
 
 def _tpl_render(name, **ctx):
-    """严格模板渲染（`instrument/render.py`，按路径加载，见 `_instrument`）。
-
-    **缺模板 / 缺键 / 语法错一律抛**，不兜底：这些文本是喂给被测 agent 的
-    提示词，静默少一行等于改 benchmark（`tests/test_prompt_templates.py`
-    用逐字节快照守这件事）。
+    """
+    严格模板渲染（`instrument/render.py`，按路径加载，见 `_instrument`）。
     """
     inst = _instrument()
     if inst is None:                              # pragma: no cover - 部署裁剪
@@ -333,10 +258,8 @@ def _tpl_render(name, **ctx):
 
 
 def _playbook_context(tool, card, root=None):
-    """给 playbook 模板的上下文：脚本绝对路径 + 卡绝对路径 + repo 根。
-
-    键名固定成 `script` / `card` / `repo` / `out`：模板里用 `{{script}}` 等，
-    这样**模板与工具 id 解耦**（一条模板可服务多个工具，改一处全对）。
+    """
+    给 playbook 模板的上下文：脚本绝对路径 + 卡绝对路径 + repo 根。
     """
     return {
         "script": str(resolve_script(tool, root)),
@@ -347,17 +270,8 @@ def _playbook_context(tool, card, root=None):
 
 
 def render_command(tool, card, root=None):
-    """把 `cmd` 渲染成**可直接复制执行**的命令：脚本路径绝对化。
-
-    两条路径，优先 playbook：
-      1. 工具声明了 `template`（`instrument/prompts/commands.yaml` 里的模板名）
-         **且** playbook 可用 → 用 `instrument.command()` 渲染；
-      2. 否则（单文件部署 / playbook 缺模板）→ 用字面量 `cmd`，`{card}` 换绝对
-         路径、`path` 相对路径换绝对路径。
-
-    **为什么优先 playbook**（2026-12-03，与 `nextstep.py` 同一条纪律）：
-    `cmd` 是给 agent 复制粘贴的；模板集中一处，改一处全对。字面量是**降级**，
-    不是主路径 —— 它只是保证「模板不在时命令仍可执行」。
+    """
+    把 `cmd` 渲染成**可直接复制执行**的命令：脚本路径绝对化。
     """
     tpl = tool.get("template")
     if tpl:
@@ -380,18 +294,15 @@ def render_command(tool, card, root=None):
 
 
 def stage_for_tool(tool_id, default=None):
-    """工具 id → 它适用的**第一个** stage。用于让 `status` 的 stage 与「下一步」同源。
+    """
+    工具 id → 它适用的**第一个** stage。用于让 `status` 的 stage 与「下一步」同源。
 
-    ## 为什么需要（2026-12-03 实测）
+        ## 为什么需要（2026-12-03 实测）
 
-    `status` 里 stage 由 `best`（**只认 ACCEPTED，排除 NUMERICS_PENDING_E2E**）算，
-    而「下一步」由 `nextstep.plan_next`（**从 knowledge 看冠军**）算 —— 两套冠军判定。
+        `status` 里 stage 由 `best`（**只认 ACCEPTED，排除 NUMERICS_PENDING_E2E**）算，
+        而「下一步」由 `nextstep.plan_next`（**从 knowledge 看冠军**）算 —— 两套冠军判定。
 
-    实测：本卡冠军 `impl-a` 是 `ACCEPTED_NUMERICS_PENDING_E2E`
-    → `best` 空 → stage=`has_candidate`（工具推 check_means）
-    但「下一步」推 `ablate`（has_champion 的工具）→ **自相矛盾**。
-
-    改成：stage 从「下一步」的 action 反查注册表 → 两边同源。
+        改成：stage 从「下一步」的 action 反查注册表 → 两边同源。
     """
     for t in TOOLS:
         if t.get("id") == tool_id:
@@ -401,10 +312,11 @@ def stage_for_tool(tool_id, default=None):
 
 
 def selfcheck(card=None):
-    """逐条验证：脚本存在 + `python3 -I <脚本> --help` 能跑（≤10s）。
+    """
+    逐条验证：脚本存在 + `python3 -I <脚本> --help` 能跑（≤10s）。
 
-    返回 `{"ok": bool, "n": int, "bad": [{id, path, why, rc, tail}]}`。
-    **每条都验**，不抽样 —— 因为给 agent 的命令必须条条能跑。
+        返回 `{"ok": bool, "n": int, "bad": [{id, path, why, rc, tail}]}`。
+        **每条都验**，不抽样 —— 因为给 agent 的命令必须条条能跑。
     """
     import subprocess
     import sys as _sys
@@ -454,15 +366,8 @@ def tools_for(stage):
 
 
 def render(card, stage=None):
-    """按当前状态渲染「可用工具」段；没有可显示的工具时返回空串。
-
-    `card` 用于把 `cmd` 里的 `{card}` 换成真实绝对路径。
-    `stage` 取 `no_candidate` / `has_candidate` / `has_champion`；未知或缺省按
-    DEFAULT_STAGE 处理。文件不存在的工具不显示 —— 单文件部署下宁可不给，
-    也不给一条一跑就 FileNotFound 的假命令。
-
-    文本骨架在 `instrument/prompts/toolbox/list.txt`；本函数只算哪几条要露、
-    每条的 id/what 显示宽度、以及命令。**改文案改模板，别改这里。**
+    """
+    按当前状态渲染「可用工具」段；没有可显示的工具时返回空串。
     """
     if stage not in STAGES:
         stage = DEFAULT_STAGE
@@ -503,23 +408,13 @@ def by_id(tool_id):
 
 
 def show_one(tool_id, card):
-    """只打印**一条**工具的明细（含可直接复制的绝对路径命令）。
+    """
+    只打印**一条**工具的明细（含可直接复制的绝对路径命令）。
 
-    ## 为什么需要（2026-12-05 实测）
+        ## 为什么需要（2026-12-05 实测）
 
-    `scripts/mcp_toolbox_server.py` 里有 10 个 MCP tool 调的是
-    `loop.py toolbox --show <id>`，而 `loop.py toolbox` 的 argparse **根本没有
-    `--show`**（只有 --stage/--all/--check/--selfcheck）。于是这 10 条全部
-    死掉：`rc=2, unrecognized arguments: --show method_options`。
-
-    实测代价（真臂 attempt-36/37/38）：MCP 调用次数 1 / 0 / 0 —— agent 拿着
-    CLAUDE.md 的「18 个专用工具」表去调，第 5 条起全撞墙，最后自己写脚本。
-
-    输出形状与 `detail()` 一致（同一份 `toolbox/detail` 模板），只是 `tools`
-    只放一条 —— 这样 agent 看到的字段名与 `--all` 相同，不会两套读法。
-
-    找不到 id 时**返回报错文本而不是空串**：空串会让调用方以为「工具存在但
-    没有输出」，与「id 拼错」分不开。
+        找不到 id 时**返回报错文本而不是空串**：空串会让调用方以为「工具存在但
+        没有输出」，与「id 拼错」分不开。
     """
     t = by_id(tool_id)
     if t is None:
@@ -547,10 +442,11 @@ def show_one(tool_id, card):
 
 
 def detail():
-    """全部工具的明细（含 when）—— 给人看「什么时候该用哪条」。
+    """
+    全部工具的明细（含 when）—— 给人看「什么时候该用哪条」。
 
-    文本骨架在 `instrument/prompts/toolbox/detail.txt`；这里只把 `TOOLS` 摊成
-    模板要的字段（`if t.get("tool")` 那三行的条件由模板的 `{{if:…}}` 段表达）。
+        文本骨架在 `instrument/prompts/toolbox/detail.txt`；这里只把 `TOOLS` 摊成
+        模板要的字段（`if t.get("tool")` 那三行的条件由模板的 `{{if:…}}` 段表达）。
     """
     return _tpl_render(
         "toolbox/detail",

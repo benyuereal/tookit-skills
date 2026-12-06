@@ -1,17 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""`runs/ctx.json` + 从**产物**推导当前阶段。
+"""
+`runs/ctx.json` + 从**产物**推导当前阶段。
 
 ## 为什么这样设计（2026-12-03 真臂实测）
-
-跨 115 个真臂 transcript 的子命令使用分布：
-```
-run     223 次 (45%)   ← agent 的自然循环
-status  216 次 (44%)   ← agent 每轮必看
-claim    43 次
-next      2 次 (0.4%)  ← 几乎不用
-state     0 次         ← 独立状态机 0 次使用（失败教训）
-```
 
 **结论**：状态不能是「独立命令」。它必须是 `status`/`run` 的**自动副作用**，
 agent 不需要知道它的存在。
@@ -20,8 +12,6 @@ agent 不需要知道它的存在。
 
 1. **phase 从产物推导，不存 json** —— 存了就会漂移（真臂 4 轮 task_type 不变的现场）
 2. **ctx.json 只存「产物推不出来的事实」** —— 轮次、重试次数、失败方案、当前 expect
-
-即使 `ctx.json` 丢了，phase 依然正确，只丢「试了几次」。
 """
 
 from __future__ import annotations
@@ -128,22 +118,10 @@ KERNEL_SRC_SUFFIXES = (".hip", ".cpp", ".cu", ".cc", ".c")
 
 
 def _kernel_source_snapshot(card):
-    """kernels/ 下源码的 {文件名: sha256} 快照。
+    """
+    kernels/ 下源码的 {文件名: sha256} 快照。
 
-    ## 为什么要它（2026-12-05 实测）
-
-    `tool_evidence_fresh` 原先只比对「候选方向指纹」（candidates.yaml 的
-    direction）。方向不变但**实现改了**的情况它完全看不见：
-      · 同一 direction 下调 tile / 改 swizzle / 换 LDS 布局
-      · 这些改动会让 PMC 的时间分布**整体变化**，旧数据不再代表当前实现
-
-    实测 op-moe-layer-l1：`kernels/moe_ops.cpp` 在 13:23 被改过，而
-    `runs/pmc/*.json` 的 `profiled_files` 只含 driver + impl.py + kernels.py，
-    **压根不覆盖 moe_ops.cpp** —— PMC 指纹始终不变，失效检测失灵。
-
-    所以台账自己在记录时刻快照一份源码 hash，判定时逐文件比对。
-    比依赖 PMC 的 profiled_files 更可靠：后者受采集脚本的覆盖范围限制，
-    前者由台账自己保证。
+        ## 为什么要它（2026-12-05 实测）
     """
     out = {}
     try:
@@ -182,10 +160,8 @@ def _direction_fingerprint(card):
 
 def record_tool_use(card, *, tool, evidence="", summary="", why="",
                     valid_until_iter=None) -> dict:
-    """记一条工具使用。返回写入后的 ctx。
-
-    `evidence` 指向卡内证据文件（runs/pmc/... / runs/kernel-trace/...）。
-    `why` 是「为什么这份数据够用」——**空字符串允许**，但门禁会当成「未声明理由」。
+    """
+    记一条工具使用。返回写入后的 ctx。
     """
     ctx = load_ctx(card)
     entry = {
@@ -213,18 +189,10 @@ def record_tool_use(card, *, tool, evidence="", summary="", why="",
 
 
 def tool_evidence_fresh(card, tool, *, need_why=False) -> tuple:
-    """(是否可用, 理由, 条目)。
+    """
+    (是否可用, 理由, 条目)。
 
-    可用条件（**全部满足**）：
-      ① 台账里有该工具的条目
-      ② evidence 文件存在（台账说的文件真在卡里）
-      ③ 未过声明期限（valid_until_iter 为 None 视为「本轮内有效」，
-         即 iter 必须等于当前 iteration）
-      ④ 方向未变（台账记录时的 candidates 方向指纹 == 现在）
-      ⑤ 源码未变（台账记录时的 kernels/ 源码快照 == 现在 —— 同方向改实现也拦得住）
-      ⑥ need_why=True 时，why 不能为空
-
-    返回理由字符串，供门禁直接贴给 agent（说清为什么算/不算够用）。
+        返回理由字符串，供门禁直接贴给 agent（说清为什么算/不算够用）。
     """
     import hashlib
     ctx = load_ctx(card)
@@ -291,11 +259,8 @@ def bump_iteration(card) -> dict:
 
 
 def record_failure(card, *, phase, plan, why) -> dict:
-    """记一次失败。**同 plan 不重复记**（否则重度重复的方案会刷屏）。
-
-    ★ 2026-12-03：让 `MAX_RETRY` 真生效 —— 之前它定义了但主循环没人读（摆设）。
-    同一 phase 失败超过 MAX_RETRY 次 → 在 ctx 里置 `suspended`，
-    `status` 会显示「已卡住」并建议换方向，而不是无限重试。
+    """
+    记一次失败。**同 plan 不重复记**（否则重度重复的方案会刷屏）。
     """
     c = load_ctx(card)
     c["retry"] = dict(c.get("retry") or {})
@@ -403,10 +368,11 @@ TASK2PHASE = {
 
 
 def _plan_phase(card) -> dict | None:
-    """调 `nextstep.plan_next` 拿权威判定，映射成 phase。
+    """
+    调 `nextstep.plan_next` 拿权威判定，映射成 phase。
 
-    **这是 phase 的真源**：引擎说下一步做什么，就是当前处于哪个阶段。
-    失败（import 不到/抛异常）返回 None，由调用方降级。
+        **这是 phase 的真源**：引擎说下一步做什么，就是当前处于哪个阶段。
+        失败（import 不到/抛异常）返回 None，由调用方降级。
     """
     try:
         import importlib.util as _ilu
@@ -431,15 +397,16 @@ def _plan_phase(card) -> dict | None:
 
 
 def derive_phase(card) -> dict:
-    """推导当前阶段。
+    """
+    推导当前阶段。
 
-    **真源是 `plan_next`**（12 类 task_type 的权威判定），我做映射：
-      card→BASELINE / analyze→PROFILING / direction→ANALYZING /
-      implement→GENERATING / ab_test→EVALUATING /
-      ablate|isa|paired|claim|promote→ABLATING / deliver|sediment→DELIVER
+        **真源是 `plan_next`**（12 类 task_type 的权威判定），我做映射：
+          card→BASELINE / analyze→PROFILING / direction→ANALYZING /
+          implement→GENERATING / ab_test→EVALUATING /
+          ablate|isa|paired|claim|promote→ABLATING / deliver|sediment→DELIVER
 
-    `plan_next` 不可用时降级为「从产物推断」（下面的 all_phases）。
-    返回 {"phase", "reason", "evidence", "all_phases", "authority"}
+        `plan_next` 不可用时降级为「从产物推断」（下面的 all_phases）。
+        返回 {"phase", "reason", "evidence", "all_phases", "authority"}
     """
     card = Path(card)
     recs = _records(card)
@@ -524,9 +491,8 @@ def derive_phase(card) -> dict:
 # ──────────────────────────────────── 给 status 的一行
 
 def summary_line(card, width=110) -> str:
-    """`status` 第一屏的一行。**≤110 字符**（超长砍末尾）。
-
-    例：`第 2 轮 · EVALUATING · 已试 4 方向（2 失败）· 未达标 best=0.1946 must=0.1824`
+    """
+    `status` 第一屏的一行。**≤110 字符**（超长砍末尾）。
     """
     try:
         c = load_ctx(card)

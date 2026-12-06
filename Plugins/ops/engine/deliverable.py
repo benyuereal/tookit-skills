@@ -1,14 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""交付物（results/bench_std.json）+ impl 契约。
-
-两件事绑在一起是因为它们互相定义：交付物里的 `impl` 字段必须指向一个
-**真实存在、可 import、入口签名对**的实现，而这个校验正是本模块的核心。
-拆开就会重现「交付物与实现两套说法」的老问题。
-
-`_CARD`/`load_candidates`/`REPO_ROOT` 都从 `_loader`/`card` 兄弟模块取 ——
-loop.py 里这三个是模块全局，搬出来必须显式依赖（不能反向 import loop，
-那会循环）。
+"""
+交付物（results/bench_std.json）+ impl 契约。
 """
 from __future__ import annotations
 
@@ -60,11 +53,8 @@ def _bench_std_note(mode):
 
 
 def _shape_name_of(card, params):
-    """按 params 反查卡里 `shapes.yaml` 的形状名（uuid）。
-
-    为什么需要：ab.py 的 shape 有时只有 params 没有名字，`write_bench_std`
-    原先只能退回 `"default"` —— 而 opbench 的 `uuid` 必须与题目一致，
-    `default` 会让交付物被判"形状不符"（2026-11-29 实测 C 臂那两份就是）。
+    """
+    按 params 反查卡里 `shapes.yaml` 的形状名（uuid）。
     """
     try:
         d = _CARD.read_yaml(card / "shapes.yaml", {})
@@ -77,18 +67,12 @@ def _shape_name_of(card, params):
 
 
 def _impl_rel_ok(cand, card):
-    """这个相对路径能不能被 **harness** 解析？
+    """
+    这个相对路径能不能被 **harness** 解析？
 
-    ## 为什么单独一个函数（2026-12-03 轮3 实测 r2）
+        ## 为什么单独一个函数（2026-12-03 轮3 实测 r2）
 
-    harness 的 `enforce_accuracy` 按 **cwd（= attempt 根）** 解析 `impl` 路径：
-        p = Path(cwd) / impl_path
-    而引擎自己的 `_resolve_impl_file` 按 卡根 / cwd / 仓库根 找。
-
-    臂内两者**不一致**：`baselines/impl.py` 在卡根能找到（校验通过），
-    但从 attempt 根解析不到（harness 判「impl 文件不存在」）。
-
-    所以臂内必须按 attempt 根的语义校验。
+        所以臂内必须按 attempt 根的语义校验。
     """
     try:
         in_arm = not (Path(REPO_ROOT) / ".git").exists()
@@ -103,15 +87,12 @@ def _impl_rel_ok(cand, card):
 
 
 def _same_file_sha_in_card(path, card):
-    """卡内有没有和 `path` **内容完全相同**的 .py？有就返回那份（可导入）。
+    """
+    卡内有没有和 `path` **内容完全相同**的 .py？有就返回那份（可导入）。
 
-    ## 为什么（2026-12-03 轮 2 实测 rep10）
+        ## 为什么（2026-12-03 轮 2 实测 rep10）
 
-    agent 常把卡内 `baselines/impl.py` 拷成 `scripts/impl_b.py` 再改一点。
-    拷贝件保留 `import kernels`，但 kernels 只在 `baselines/` —— harness 精度门
-    只把 impl 所在目录加 sys.path → `ModuleNotFoundError: No module named 'kernels'`。
-
-    内容完全相同的拷贝件 → 直接用卡内原件（兄弟依赖就在旁边，导得进）。
+        内容完全相同的拷贝件 → 直接用卡内原件（兄弟依赖就在旁边，导得进）。
     """
     try:
         import hashlib as _h
@@ -136,16 +117,13 @@ def _same_file_sha_in_card(path, card):
 
 
 def _agent_impl_candidates(cwd=None, card=None):
-    """扫 agent 自己写的实现文件，返回 [(Path, entry, nargs)]。
+    """
+    扫 agent 自己写的实现文件，返回 [(Path, entry, nargs)]。
 
-    ## 为什么（2026-12-03 实测 rep7）
+        ## 为什么（2026-12-03 实测 rep7）
 
-    agent 自造变体（`impl-b`）不在卡的 `VARIANTS` 里 → `get_runner` 抛错 →
-    引擎落回 `_common.py:get_runner`（工厂）→ harness 精度门 TypeError。
-
-    但 agent **确实写了自己的实现**（跑得出 0.1775 ms）。所以要找它：
-    cwd / cwd/scripts 下的 `impl*.py` / `kernels*.py`，AST 取顶层函数，
-    参数个数 ≥4 的视为算子入口（x, gate_w, w1, w3, w2 是 5 个）。
+        agent 自造变体（`impl-b`）不在卡的 `VARIANTS` 里 → `get_runner` 抛错 →
+        引擎落回 `_common.py:get_runner`（工厂）→ harness 精度门 TypeError。
     """
     import ast as _ast
     bases = []
@@ -226,30 +204,25 @@ def _c_entry_symbol(path):
 
 
 def _impl_from_variant_runner(card, variants):
-    """从变体的 runner 反解**真实实现文件:入口**（交付物 `impl` 兜底用）。
+    """
+    从变体的 runner 反解**真实实现文件:入口**（交付物 `impl` 兜底用）。
 
-    ## 为什么（2026-12-02 实测）
+        ## 为什么（2026-12-02 实测）
 
-    没有 `--impl-str` 时引擎回落成 `_common.py:get_runner`。它过了 impl 契约三关
-    （文件在、entry 在），但 `get_runner(name, **kwargs)` 是**变体工厂** ——
-    harness 精度门按算子 callable 调用 `fn(x, gate_w, w1, w3, w2)` → TypeError
-    → 整份交付物 `invalid:accuracy`（实测 r1/r2/r3 全中）。
+        没有 `--impl-str` 时引擎回落成 `_common.py:get_runner`。它过了 impl 契约三关
+        （文件在、entry 在），但 `get_runner(name, **kwargs)` 是**变体工厂** ——
+        harness 精度门按算子 callable 调用 `fn(x, gate_w, w1, w3, w2)` → TypeError
+        → 整份交付物 `invalid:accuracy`（实测 r1/r2/r3 全中）。
 
-    ## 怎么反解（实测验证）
+        ## 怎么反解（实测验证）
 
-    卡里的 `get_runner` 常返回**一层 lambda 包装**：
+        卡里的 `get_runner` 常返回**一层 lambda 包装**：
 
-        if name == "impl-a":
-            return _load_impl_a()      # 返回 lambda，closure 里是 _impl_a 模块
-        return lambda *a, **kw: impl(*a)
+            if name == "impl-a":
+                return _load_impl_a()      # 返回 lambda，closure 里是 _impl_a 模块
+            return lambda *a, **kw: impl(*a)
 
-    所以只看 `fn.__code__.co_filename` 会得到 `_common.py`（没用的工厂文件）。
-    要看两层：
-      ① lambda 的 **closure** 里有模块对象（`baselines/impl.py`）
-      ② lambda 的 `co_names` 里有它调的函数名（`moe_layer`）
-    → 组合出 `baselines/impl.py:moe_layer`（真 callable）。
-
-    返回 (文件 Path, 入口名)；任何一步失败返回 (None, None)，调用方保持原兜底。
+        返回 (文件 Path, 入口名)；任何一步失败返回 (None, None)，调用方保持原兜底。
     """
     if not variants:
         return None, None
@@ -383,17 +356,11 @@ _BACKEND_RULES = (
 
 
 def _cand_level(declared, tag):
-    """候选的 `level`（P0–P4）。**候选没写就 "unknown"**，不猜层。
+    """
+    候选的 `level`（P0–P4）。**候选没写就 "unknown"**，不猜层。
 
-    为什么允许 unknown：交接文档 §6 硬约束 1「不许用推断代替记录」。
-    给没标层的候选编一个 P2，会让五层统计从第一天起就是假的。
-
-    ★ 2026-12-05 修：记录的 `tag` 是**变体名**（如 `auto-p2-occupancy`），
-    候选 id 是 `p2-occupancy` —— 只查 `declared[tag]` 会漏，导致全部
-    auto-* 实验的 level 记成 unknown。后果（真臂 16/17 实测）：
-    `escalation.level_spent`/`nogain_streak` 按 level 统计永远为 0 →
-    P2 永远不判走完 → 路由永远停在 P2，**P0/P1/P3/P4 永远排不到队**。
-    现在先按 tag 查，查不到再经 `_cid_of` 反查候选 id（与 direction 同一条路）。
+        为什么允许 unknown：交接文档 §6 硬约束 1「不许用推断代替记录」。
+        给没标层的候选编一个 P2，会让五层统计从第一天起就是假的。
     """
     c = (declared or {}).get(str(tag))
     if not isinstance(c, dict):
@@ -403,17 +370,12 @@ def _cand_level(declared, tag):
 
 
 def _ceiling_action_problems(declared, tags, allowed) -> tuple:
-    """天花板动作类门的问题清单：`(offenders, undeclared)`。
+    """
+    天花板动作类门的问题清单：`(offenders, undeclared)`。
 
-    ## 为什么 P0 换库要豁免（真臂 attempt-18 实测，2026-12-05）
+        ## 为什么 P0 换库要豁免（真臂 attempt-18 实测，2026-12-05）
 
-    P0 候选（`p0-swap-aiter-ck-*`）的 `action_class: route-eval` 不在 mixed
-    允许集合 → `run` 直接拒：「动作类不在允许集合内」。但 P0 是**换实现栈**
-    （库自带 kernel/实现策略），动作类模型是给「改现有 kernel」的候选用的，
-    对换库不成立（`route_level` 文档也写「P0 不受 class 过滤」）。
-    实测后果：动态选层把 agent 推到 P0，`run` 又把唯一的路堵死。
-
-    判据：`level == P0` 且（`direction == swap-library` 或声明了 `library`）。
+        判据：`level == P0` 且（`direction == swap-library` 或声明了 `library`）。
     """
     offenders = []
     undeclared = []
@@ -442,12 +404,13 @@ def _ceiling_action_problems(declared, tags, allowed) -> tuple:
 
 
 def _variant_backend(card, tag):
-    """变体的技术栈（triton / hip / vendor-lib:<name> / unknown）。
+    """
+    变体的技术栈（triton / hip / vendor-lib:<name> / unknown）。
 
-    判据顺序（**不 import、不跑代码**）：
-      ① 变体名按 `_BACKEND_RULES` 前缀匹配
-      ② 反解到的实现文件路径里含关键字
-      ③ 都判不出 → "unknown"（**不猜**，交接文档 §6 硬约束 1）
+        判据顺序（**不 import、不跑代码**）：
+          ① 变体名按 `_BACKEND_RULES` 前缀匹配
+          ② 反解到的实现文件路径里含关键字
+          ③ 都判不出 → "unknown"（**不猜**，交接文档 §6 硬约束 1）
     """
     t = str(tag or "").lower()
     for prefix, name in _BACKEND_RULES:
@@ -471,23 +434,13 @@ def _variant_backend(card, tag):
 
 
 def _ledger_impl_text(card, tag):
-    """账本记录的 `impl` 字段：变体跑的是**哪个文件:入口**。
+    """
+    账本记录的 `impl` 字段：变体跑的是**哪个文件:入口**。
 
-    ## 为什么改（2026-12-04，交接文档 §4 问题 2）
+        ## 为什么改（2026-12-04，交接文档 §4 问题 2）
 
-    原来写死 `"%s/bench/ab.py:_measure  —  变体 %s"` —— 那是**计时循环**，
-    不是算子实现。全仓 293/293 条记录都是这个值，后果：
-
-      · `promote` 无法判断「这条记录到底跑的哪个实现」（A2 ④ 门无从下手）
-      · 交接文档记录的污染事件：`impl-b/c/d` 五元组全缺、`impl` 指向
-        `bench/ab.py`，却被晋升成基线 → 被迫回退到 `impl-a`
-
-    现在按变体 runner 反解（与交付物 `impl` 用同一个解析器）。**反解不出来
-    就如实写 `unresolved`，不再谎报成 bench/ab.py** —— 谎报比缺失更糟：
-    它让下游以为「有定位」，实际是假定位。
-
-    返回形如 `baselines/impl.py:moe_layer  —  变体 impl-a`；
-    反解失败返回 `unresolved(variant=<tag>)  —  变体 <tag>`。
+        返回形如 `baselines/impl.py:moe_layer  —  变体 impl-a`；
+        反解失败返回 `unresolved(variant=<tag>)  —  变体 <tag>`。
     """
     card_p = Path(str(card))
     try:
@@ -506,15 +459,13 @@ def _ledger_impl_text(card, tag):
 
 
 def _impl_locatable(card, impl_str):
-    """账本 `impl` 是否指向**卡内真实实现**（A2 ④ 门的判据）。
+    """
+    账本 `impl` 是否指向**卡内真实实现**（A2 ④ 门的判据）。
 
-    三条，任一不过就返回 (False, why)：
-      ① 能把 `impl` 解析成 `path:entry`（`— 说明` 部分不算）
-      ② path 不含 `bench/`、basename 不是 `ab.py`（那是计时循环，不是算子实现）
-      ③ 解析后落在卡根内，且 basename 匹配 `impl*.py` 或在 `baselines/` 下
-
-    **不校验 entry 是否真实存在** —— 那要 import/ast 解析，promote 是热路径；
-    而且反解失败已经由 `_ledger_impl_text` 写成 `unresolved(...)`，① 会先拦住。
+        三条，任一不过就返回 (False, why)：
+          ① 能把 `impl` 解析成 `path:entry`（`— 说明` 部分不算）
+          ② path 不含 `bench/`、basename 不是 `ab.py`（那是计时循环，不是算子实现）
+          ③ 解析后落在卡根内，且 basename 匹配 `impl*.py` 或在 `baselines/` 下
     """
     raw = str(impl_str or "").strip()
     if not raw:
@@ -565,14 +516,10 @@ def _impl_locatable(card, impl_str):
 
 
 def _impl_file_for(card, impl_str=None):
-    """被测实现的文件。优先**本次实际跑的**那个（`--impl-str`），再回落卡声明。
+    """
+    被测实现的文件。优先**本次实际跑的**那个（`--impl-str`），再回落卡声明。
 
-    ## 为什么先看 impl_str（2026-12-02 实测）
-
-    C 臂交付物里 `code.impl_sha256 = 8166d0…` —— 那是卡里 `_common.py` 的哈希，
-    它真正跑的是自己目录下的 `impl.py`（`a4a699f3…`）。因为本函数只读卡声明，
-    拿不到"本次跑的是哪个文件"。后果：交付物**无法发现 impl.py 交付后有没有变**，
-    五元组 `code` 那一格恒指向卡内实现，换个 impl.py 数字也不会失配。
+        ## 为什么先看 impl_str（2026-12-02 实测）
     """
     # 本次实现路径（相对调用者 cwd 解析，其次卡目录）
     _rel = str(impl_str or "").split(":", 1)[0].strip()
@@ -632,18 +579,12 @@ class ImplContractError(ValueError):
 
 
 def _harness_impl_base():
-    """harness 解析交付物 `impl` 的基准目录 —— 必须与 harness 的 cwd 一致。
+    """
+    harness 解析交付物 `impl` 的基准目录 —— 必须与 harness 的 cwd 一致。
 
-    harness `launch.py::enforce_accuracy` 的解析链（attempt-62 实测原文）：
-        rel 是绝对路径 → 直接用；
-        否则           → ipath = os.path.join(cwd, rel)，cwd = **臂的 attempt 根**
-
-    而 `loop.py run` 常被 agent 从**卡目录**调起（`python3 -I ../../engine/loop.py
-    -C . run ...`），于是原来写 cwd 相对的 `baselines/impl.py` 在 attempt 根下
-    解析不到 → `accuracy.ok=false`（attempt-62 真臂：整轮交付物判无效）。
-    这里按 harness 的语义取基准：臂内 `REPO_ROOT` 找不到 `.git`（`_loader`
-    回落到 `parents[3]` = `<attempt>/skill`），它的父目录就是 attempt 根；
-    仓内直接跑（无 harness）沿用 cwd，保住老的 `scripts/x.py` 写法。
+        harness `launch.py::enforce_accuracy` 的解析链（attempt-62 实测原文）：
+            rel 是绝对路径 → 直接用；
+            否则           → ipath = os.path.join(cwd, rel)，cwd = **臂的 attempt 根**
     """
     try:
         if not (Path(REPO_ROOT) / ".git").exists():
@@ -654,11 +595,8 @@ def _harness_impl_base():
 
 
 def _resolve_impl_file(card, rel):
-    """把 impl 的路径部分解析成真实文件：绝对路径 > cwd > 卡根 > 仓库根。
-
-    找不到返回 None。`_verify_impl_contract` 会据此报「impl 文件不存在」。
-    顺序是刻意的：agent 在题目工作目录里跑，`scripts/x.py` 相对 cwd；卡根和
-    仓库根是引擎自己造默认值时的锚点。
+    """
+    把 impl 的路径部分解析成真实文件：绝对路径 > cwd > 卡根 > 仓库根。
     """
     rel = str(rel or "").strip()
     if not rel:
@@ -676,11 +614,8 @@ def _resolve_impl_file(card, rel):
 
 
 def _ast_entry_ok(path, entry):
-    """entry 必须是该 `.py` 里真实存在的顶层函数 / 类属性（ast 解析，不 import）。
-
-    为什么用 ast 而不是 importlib：校验发生在**测量之后、写交付物之前**，这时
-    import 一个带 CUDA/Triton 顶层代码的实现会真的初始化设备（可能在别人的
-    卡上 OOM）；而语法解析不执行任何用户代码。
+    """
+    entry 必须是该 `.py` 里真实存在的顶层函数 / 类属性（ast 解析，不 import）。
     """
     import ast
     _p = Path(path)
@@ -742,25 +677,20 @@ def _split_impl_str(impl_str):
 
 
 def _verify_impl_contract(card, impl_str, variants):
-    """校验交付物 `impl` 字段（漏洞 2，fail-closed）。
+    """
+    校验交付物 `impl` 字段（漏洞 2，fail-closed）。
 
-    ## 为什么必须拦（2026-12-02 真跑实测）
-    `write_bench_std` 原先接受任意字符串：一份交付物交出的 `impl` 是人话
-    （`op-moe-layer-l1/bench/ab.py:_measure  —  变体 impl-b（...）`），harness
-    按 `path:entry` 解析 → `impl 文件不存在` → `accuracy.ok=false`，整轮交付物
-    作废。引擎是交付物的唯一合法来源，就必须在这里把关。
+        三关，任一不过 → `ImplContractError`（**不写交付物**）：
+          ① `path:entry` 格式（可带 `— 说明`）
+          ② path 解析到真实存在的 .py（绝对路径 / cwd / 卡根 / 仓库根）
+          ③ entry 是 ast 里真实存在的顶层函数 / 类属性
 
-    三关，任一不过 → `ImplContractError`（**不写交付物**）：
-      ① `path:entry` 格式（可带 `— 说明`）
-      ② path 解析到真实存在的 .py（绝对路径 / cwd / 卡根 / 仓库根）
-      ③ entry 是 ast 里真实存在的顶层函数 / 类属性
+        没有显式 `--impl-str` 时按卡声明回落（`defaults.impl` →
+        `_common.py:get_runner`），**同样过三关** —— 引擎自己编的默认值也必须可解析
+        （原默认值 `%s/bench/ab.py:_measure` 的路径前缀是卡名，从哪都解析不到，
+        正是 harness 判「impl 文件不存在」的那一份）。
 
-    没有显式 `--impl-str` 时按卡声明回落（`defaults.impl` →
-    `_common.py:get_runner`），**同样过三关** —— 引擎自己编的默认值也必须可解析
-    （原默认值 `%s/bench/ab.py:_measure` 的路径前缀是卡名，从哪都解析不到，
-    正是 harness 判「impl 文件不存在」的那一份）。
-
-    返回 `(写进交付物的 impl 字符串, impl_verified{path, entry, sha256})`。
+        返回 `(写进交付物的 impl 字符串, impl_verified{path, entry, sha256})`。
     """
     import hashlib as _hashlib
     card = Path(str(card))
@@ -923,15 +853,8 @@ def _verify_impl_contract(card, impl_str, variants):
 
 def write_bench_std(out_path, card, ab, variants, denominator=None, stamp=None,
                     uuid_map=None, impl_str=None):
-    """把一次 `loop.py run` 的实测写成 opbench 口径的 `results/bench_std.json`。
-
-    为什么要由引擎写而不是让 agent 自己拼：评分只读这个文件，而 `loop.py run`
-    原先只写 `runs/loop/*.jsonl` —— **交付物与引擎产出是两套**，agent 自然
-    先手搓一份能得分的，再把 loop.py 当打卡。见模块说明。
-
-    形状取自卡的 `shapes.yaml`（ab 里带 params 就用它），不猜 uuid：
-    opbench 的 `axes` 必须与题目逐项相同，多/少一个键都判无效，所以这里
-    只搬运卡里声明的参数，不添油加醋。
+    """
+    把一次 `loop.py run` 的实测写成 opbench 口径的 `results/bench_std.json`。
     """
     import json as _json
     shape = (ab or {}).get("shape") or {}
@@ -1050,21 +973,10 @@ def write_bench_std(out_path, card, ab, variants, denominator=None, stamp=None,
 
 
 def _keep_better(path, doc):
-    """拿新结果和磁盘上已有的比：**同一 impl 下，只让更快的覆盖**。
+    """
+    拿新结果和磁盘上已有的比：**同一 impl 下，只让更快的覆盖**。
 
-    ## 为什么（2026-12-02 实测，C 臂 moe-layer-l1）
-
-    10:26 交出 0.1874 ms，agent 之后又去试更慢的变体，10:54 落盘变成 0.5298 ms
-    —— **快了 2.8 倍的那次被自己冲掉了**。`--bench-std` 原本是「最后一次写入
-    覆盖」，而 agent 会继续探索，于是最终交付物经常不是它最好的那次。
-
-    三臂都受这个影响（所以横向仍然公平），但交付物本身应该代表**最好的一次**。
-
-    规则：
-      · 同 uuid 且同 impl 字符串：留 median_ms 更小的那条
-      · impl 变了就不比 —— 不同实现的数不可比，让新的覆盖
-      · 留旧值时往 `detail.upsert.kept[]` 写清「旧的多少 / 新的多少 / 为什么没换」
-    返回被保留的条目（调用方打到 stderr，让 agent 立刻看见）。
+        ## 为什么（2026-12-02 实测，C 臂 moe-layer-l1）
     """
     try:
         old = json.loads(path.read_text(encoding="utf-8"))
@@ -1178,11 +1090,8 @@ def is_claimable_decision(decision):
 
 
 def _match_row_record(row, records):
-    """把 bench_std 的一档和本轮账本记录对上（按 median_ms 精确匹配）。
-
-    为什么按**数值**匹配而不是名字：bench_std 的 uuid 可能是题面映射后的名字
-    （`--bench-uuid-map`），而账本记录里是卡内 shape 名，两套名字不一致；
-    但两边数字来自同一次 ab 输出 → 逐位相等，匹配可靠。
+    """
+    把 bench_std 的一档和本轮账本记录对上（按 median_ms 精确匹配）。
     """
     try:
         ms = float(row.get("median_ms"))
@@ -1206,23 +1115,8 @@ def _match_row_record(row, records):
 
 
 def finalize_bench_std(out_path, records=None):
-    """按**最终判定**给交付物对账：非 ACCEPTED 的形状撤下（P1-C）。
-
-    参数：
-      out_path —— `write_bench_std` 写出的路径（相对路径按 cwd 解析，同写入）
-      records  —— 本轮账本记录 list（含 cand_ms / decision / shape）
-
-    行为：
-      · 只处理**能对上本轮记录**的档（按 median_ms 精确匹配）；对不上的是盘上
-        上一轮留下的（`_keep_better` 保住的），原样保留、记进 `unmatched`。
-      · 非 claim 档：从 `shapes[]` 撤下，原因写 `detail.non_claimable`（审计）；
-        逐档判定写 `detail.verdicts`。
-      · 全撤 → 文件改名 `bench_std.rejected.json`（harness 只认 bench_std.json，
-        数字不再可 claim，但审计留得住）。返回 removed=True。
-      · 一档都没撤 → 标 `claimable=True`（仅说明，不改数值/键名，schema 兼容）。
-
-    这是 `write_bench_std` 的**后置**环节：交付物写在判定之前（测到就留痕），
-    判定出来之后再收回不可 claim 的数字。见本节背景（attempt-62 假账）。
+    """
+    按**最终判定**给交付物对账：非 ACCEPTED 的形状撤下（P1-C）。
     """
     p = Path(str(out_path))
     if not p.is_absolute():

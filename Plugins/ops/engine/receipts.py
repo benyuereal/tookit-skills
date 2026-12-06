@@ -1,19 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""receipts —— 测量收据（receipt）的**唯一实现**：写 / 读 / 校验。
+"""
+receipts —— 测量收据（receipt）的**唯一实现**：写 / 读 / 校验。
 
 ## 它解决什么问题
-
-「允许 agent 自由写脚本」和「任何测量必须走引擎记账」之间的界，**不能划在脚本上**
-（黑名单永远漏一个名字：`probe_*.py` 就能绕过 `guard.py` 的 `_EXEC_TARGETS`）。
-划在**数字的身份**上：
 
 | 数字 | 来源 | 能否进结论 |
 |---|---|---|
 | **diagnostic** | 任意脚本、任意工具 | ❌ 不计入 |
 | **claimable** | **本模块发的收据** | ✅ |
-
-一句话：**不限制 agent 写什么脚本，限制的是「哪些数字可以变成结论」。**
 
 ## 与 PMC 的 `tool_signature` 同构
 
@@ -22,27 +17,7 @@
 
 ## 收据长什么样
 
-```json
-{"schema": 1,
- "receipt_id": "20261202T211724-ab12cd34",
- "issued_by": "loop.py::run",           // 或 "opbench.timeit"
- "card": "op-moe-layer-l1",
- "measure_mode": "event_batched",       // 口径：与参照不同即不可混比
- "shape": "pub-2048",
- "base_variant": "impl-a", "cand_variant": "impl-b",
- "base_ms": 0.1521, "cand_ms": 0.1483,
- "iters": 70, "warmup": 10,
- "env": {"sclk_mhz": 1200, "hcu_pct": 0.0, "device": 6},
- "run_stdout_sha256": "…",              // 与当次测量输出绑定，防"借别人的收据"
- "ts": "2026-12-02T21:17:24"}
-```
-
 ## 三条不可绕过的性质
-
-1. **只有引擎写得出**：`<卡>/runs/receipts/` 在 `guard.py` 的写权边界里（agent 不能写）。
-2. **收据与当次测量绑定**：`run_stdout_sha256` 把收据钉到那次 stdout；
-   拿一张旧收据去证一个新的数，对不上。
-3. **口径写在收据里**：`measure_mode` 不同 → 消费方必须拒（`caliber_mismatch`）。
 
 ## 失败语义（消费方统一用）
 
@@ -120,9 +95,10 @@ def build(*, issued_by: str, card: str, measure_mode: str,
 
 
 def write(card, receipt: dict) -> Path:
-    """落盘一张收据。**调用者只能是引擎**（guard 的写权边界保证）。
+    """
+    落盘一张收据。**调用者只能是引擎**（guard 的写权边界保证）。
 
-    返回收据路径。写失败抛异常（fail-closed：没有收据就没有 claimable 数）。
+        返回收据路径。写失败抛异常（fail-closed：没有收据就没有 claimable 数）。
     """
     missing = [f for f in REQUIRED_FIELDS if f not in receipt]
     if missing:
@@ -145,9 +121,10 @@ def paths(card) -> list:
 
 
 def load_all(card) -> tuple:
-    """读全部收据。返回 (receipts, problems)。
+    """
+    读全部收据。返回 (receipts, problems)。
 
-    坏收据**不静默跳过** —— 记进 problems，消费方据此拒绝。
+        坏收据**不静默跳过** —— 记进 problems，消费方据此拒绝。
     """
     out, problems = [], []
     for p in paths(card):
@@ -183,10 +160,11 @@ def _close(a, b, tol) -> bool:
 
 def find_for_number(card, value_ms, *, tol=DEFAULT_TOL,
                     measure_mode=None, issues=None) -> list:
-    """找能支撑 `value_ms` 的收据。返回匹配的收据列表（空 = 无支撑）。
+    """
+    找能支撑 `value_ms` 的收据。返回匹配的收据列表（空 = 无支撑）。
 
-    `measure_mode` 给了就**只认同口径**的收据；不一致的收据会被记进 issues
-    （reason=`caliber_mismatch`），从而让消费方区分"没测过"和"测过但口径不同"。
+        `measure_mode` 给了就**只认同口径**的收据；不一致的收据会被记进 issues
+        （reason=`caliber_mismatch`），从而让消费方区分"没测过"和"测过但口径不同"。
     """
     recs, problems = load_all(card)
     if issues is not None:
@@ -210,9 +188,8 @@ def find_for_number(card, value_ms, *, tol=DEFAULT_TOL,
 
 def check_number(card, value_ms, *, tol=DEFAULT_TOL, measure_mode=None,
                  what="") -> dict:
-    """一个数能不能 claim。返回 `{ok, reason, why, receipts}`。
-
-    reason ∈ ok / receipts_missing / unbacked_number / caliber_mismatch
+    """
+    一个数能不能 claim。返回 `{ok, reason, why, receipts}`。
     """
     issues = []
     hits = find_for_number(card, value_ms, tol=tol,
@@ -259,11 +236,8 @@ _TO_MS = {"ms": 1.0, "毫秒": 1.0, "µs": 1e-3, "us": 1e-3, "微秒": 1e-3}
 
 
 def extract_timing_numbers(text: str) -> list:
-    """从报告正文抽「带时间单位的数字」，返回 [(原文, 换算后ms, 行号)]。
-
-    **只抽时间类**（ms/µs）：带宽/算力/百分比不是"测量结论"的等价物，
-    它们的溯源自有一套（ROOFLINE/PMC 证据），这里不混。
-    标了 `[diag]` 的行跳过（诊断数允许无收据）。
+    """
+    从报告正文抽「带时间单位的数字」，返回 [(原文, 换算后ms, 行号)]。
     """
     out = []
     for i, line in enumerate((text or "").splitlines(), 1):

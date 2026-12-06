@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""候选层：candidates/方向/证伪 合并 + overlay 写回 + 自动候选条目。
-
-—— persist 分包（P3.4，行为零变化；门面 `engine/persist.py`）。
-本文件由 `Plugins/ops/engine/persist.py` 机械搬出：函数体逐字节不变，
-只新增 import；跨模块依赖用包内相对导入（加载方式见门面 `_load_package`）。
+"""
+候选层：candidates/方向/证伪 合并 + overlay 写回 + 自动候选条目。
 """
 from __future__ import annotations
 
@@ -18,11 +15,12 @@ from .io import (
 
 
 def _infer_action_class(ctx: dict, tag: str):
-    """从变体实现源码推断 `action_class`（persist 自动条目用）。
+    """
+    从变体实现源码推断 `action_class`（persist 自动条目用）。
 
-    真臂 attempt-29 后冠军复测被天花板动作类门拒：「未声明 action_class，
-    天花板约束无法生效」→ **冠军自己没法被复测**（证据链断在认证环节）。
-    自动条目不能靠人补；按实现源码特征推断，判不出返回 None（不猜）。
+        真臂 attempt-29 后冠军复测被天花板动作类门拒：「未声明 action_class，
+        天花板约束无法生效」→ **冠军自己没法被复测**（证据链断在认证环节）。
+        自动条目不能靠人补；按实现源码特征推断，判不出返回 None（不猜）。
     """
     impl = ctx["card_dir"] / "baselines" / (_tag_file(tag) + ".py")
     try:
@@ -46,20 +44,10 @@ def _infer_action_class(ctx: dict, tag: str):
 
 def _ensure_candidate_entry(ctx: dict, tag: str, ms=None,
                             purpose: str = "calibration") -> dict:
-    """在 `<卡>/candidates.yaml` 补一条 calibration 候选（幂等、只追加）。
+    """
+    在 `<卡>/candidates.yaml` 补一条 calibration 候选（幂等、只追加）。
 
-    ## 为什么（D25 第二半，真臂 attempt-13 实测 2026-12-05）
-
-    persist 回写写了 `baselines/<tag>.py` + `variants/<tag>.json` +
-    `_common.py` 注册，但**没写候选条目** → 引擎拒跑自己的冠军：
-    「不在 candidates.yaml 的队列里」；agent 只能现场补 direction/expect/
-    action_class 才能测（实测约 2 分钟）。
-    `loop.py run` 现在有运行时兜底（自动合成 calibration 候选），
-    但**卡上的数据才是真状态** —— 回写时就该写全，不该靠下游兜。
-
-    语义边界：`purpose=calibration`、`counts_as_optimization=false`、
-    `source=persist:champion` —— 不声称优化收益、不消耗方向预算。
-    只追加（不重排、不改已有行、不 safe_dump 破坏注释）。
+        ## 为什么（D25 第二半，真臂 attempt-13 实测 2026-12-05）
     """
     yaml_path = Path(ctx["card_dir"]) / "candidates.yaml"
     if not yaml_path.is_file():
@@ -195,10 +183,11 @@ def _ensure_candidate_entry(ctx: dict, tag: str, ms=None,
 
 def _set_refutes_text(text: str, direction: str, target_n: int,
                       sealed: bool) -> tuple:
-    """把文本里 direction 的 refutes 设为 target_n（内联/块式两种写法）。
+    """
+    把文本里 direction 的 refutes 设为 target_n（内联/块式两种写法）。
 
-    与 `loop._bump_direction_in_text` 同一格式口径（改动格式时两处同步）；
-    这里只做「设值」，幂等。返回 `(new_text, ok)`。
+        与 `loop._bump_direction_in_text` 同一格式口径（改动格式时两处同步）；
+        这里只做「设值」，幂等。返回 `(new_text, ok)`。
     """
     import re as _re
     pat = _re.compile(
@@ -247,15 +236,16 @@ def _set_refutes_text(text: str, direction: str, target_n: int,
 
 
 def _step_direction_counts(ctx: dict) -> dict:
-    """把 attempt 卡的 `direction.refutes/status` 合并回**仓库卡**（只增不减）。
+    """
+    把 attempt 卡的 `direction.refutes/status` 合并回**仓库卡**（只增不减）。
 
-    ## 为什么（2026-12-05 真臂实证）
+        ## 为什么（2026-12-05 真臂实证）
 
-    方向证伪回写发生在 attempt 卡；不写回仓库卡的话每轮 persist 后计数归零
-    → 「P0–P4 覆盖 / 方向预算」下一轮全丢（P2 被证伪 9 次仍显示 refutes=0）。
+        方向证伪回写发生在 attempt 卡；不写回仓库卡的话每轮 persist 后计数归零
+        → 「P0–P4 覆盖 / 方向预算」下一轮全丢（P2 被证伪 9 次仍显示 refutes=0）。
 
-    语义：按 direction id 取 `refutes = max(attempt, repo)`；任一 exhausted 或
-    refutes ≥ 2 → exhausted。**不动**候选列表/其它段/注释（文本级设值 + YAML 校验）。
+        语义：按 direction id 取 `refutes = max(attempt, repo)`；任一 exhausted 或
+        refutes ≥ 2 → exhausted。**不动**候选列表/其它段/注释（文本级设值 + YAML 校验）。
     """
     import yaml as _yaml
     src = Path(ctx["attempt_card"]) / "candidates.yaml"
@@ -320,9 +310,10 @@ def _yaml_list_item_lines(item: dict, indent: str) -> str:
 
 
 def _append_to_section(text: str, section: str, items: list) -> tuple:
-    """在 `section:` 段首插入 YAML 列表项（文本级，保留注释与其它段）。
+    """
+    在 `section:` 段首插入 YAML 列表项（文本级，保留注释与其它段）。
 
-    返回 `(new_text, added_count)`。找不到段 / 无可加 → 原样返回。
+        返回 `(new_text, added_count)`。找不到段 / 无可加 → 原样返回。
     """
     import re as _re
     if not items:
@@ -354,17 +345,10 @@ def _append_to_section(text: str, section: str, items: list) -> tuple:
 
 
 def _step_candidates_merge(ctx: dict) -> dict:
-    """把 attempt 卡**新增的候选 / 方向 / 证伪条目**合并回仓库卡（只追加）。
+    """
+    把 attempt 卡**新增的候选 / 方向 / 证伪条目**合并回仓库卡（只追加）。
 
-    ## 为什么（真臂 attempt-25 实测，2026-12-05 07:49）
-
-    agent 在 attempt 里登记了 3 条 P3 候选（impl-bm64/impl-stg3/impl-w16）和一个
-    新方向 `structure-residency`，但 persist 从不合并 `candidates.yaml` 的
-    新增条目 → 下一轮从仓库卡起跑，**登记白做**（每轮重写）。
-    同理 agent 写的 `refuted`（mechanism 证伪）也丢 —— 证据门要求「新增证伪
-    必须写机制（机制能迁移，结论不能）」。
-
-    只做**新增 id 的追加**；已有条目的字段修订不在这里动（避免覆盖人工内容）。
+        ## 为什么（真臂 attempt-25 实测，2026-12-05 07:49）
     """
     import yaml as _yaml
     src = ctx["attempt_card"] / "candidates.yaml"
@@ -490,15 +474,10 @@ def _overlay_updated_at(path: Path, *, required: bool = True):
 
 
 def _ts_at_least(actual, expected) -> bool:
-    """`actual` 是否**不早于** `expected`（ISO 字符串比较；解析失败按严格相等）。
+    """
+    `actual` 是否**不早于** `expected`（ISO 字符串比较；解析失败按严格相等）。
 
-    ## 为什么允许「更新」（真臂 attempt-25 实测，2026-12-05）
-
-    仓库卡同时被两个 agent 写（本项目就是双 agent 并行）：
-    本轮 persist 写入 base.ts=21:54:01，另一个 agent 随后写了 21:57:05 →
-    读回校验拿到更新的 ts → 判失败 → **整轮 invalid:persist**（其实写回成功、
-    还被推进了）。并发环境下「更新」是正常结果，不是错误；只有「更旧/没写」
-    才说明本轮写回丢了。
+        ## 为什么允许「更新」（真臂 attempt-25 实测，2026-12-05）
     """
     a = str(actual or "")
     b = str(expected or "")

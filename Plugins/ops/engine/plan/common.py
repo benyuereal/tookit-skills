@@ -61,13 +61,8 @@ def _failclosed_warn(where: str, why: str) -> bool:
 
 
 def _load_candidates(card):
-    """`candidates.yaml` → candidate dict 列表（P0-B 回归修复）。
-
-    2026-12-06：P0-B 重构后本文件有两处 `_load_candidates(card)` 调用，
-    但该函数只存在于 escalation（且返回 **doc dict**，不是 list）→ 直接
-    `for _c in doc` 会迭代 key，更糟的是本文件从未定义它 → NameError，
-    打断 real-card plan 路径（test_required_actions/test_route_wiring）。
-    这里提供 local wrapper：兼容 doc/list 两种 schema，统一返回 dict 列表。
+    """
+    `candidates.yaml` → candidate dict 列表（P0-B 回归修复）。
     """
     try:
         esc = _load("escalation")
@@ -83,11 +78,8 @@ def _load_candidates(card):
 
 
 def _decisions():
-    """判定字符串的唯一解释处（`engine/decisions.py`）。
-
-    为什么不直接 `startswith("ACCEPTED")`：`ACCEPTED_VS_TASK_BASELINE`
-    （只赢了题目基线）也以 ACCEPTED 开头，但它**不是**真接受。
-    混用它会让「假胜利」从冠军层漏回来（2026-12-02 实测）。
+    """
+    判定字符串的唯一解释处（`engine/decisions.py`）。
     """
     return _load("decisions")
 
@@ -181,35 +173,22 @@ def _rel(cid, *parts) -> str:
 
 
 def _need(*items) -> list:
-    """`detail.need` —— **我拿不到**的东西（题面/数据/字段），得由人/外部提供。
-
-    为什么必须是结构化 list 而不是往 `cmd` 里塞一句话：`cmd` 的契约是
-    「一条能直接粘进 shell 的命令」（`instrument/prompts/next_step.md`），
-    把「请提供 shapes.yaml」写进 cmd，agent 复制粘贴得到的是一条报错。
+    """
+    `detail.need` —— **我拿不到**的东西（题面/数据/字段），得由人/外部提供。
     """
     return [str(x) for x in items if str(x).strip()]
 
 
 def _manual(*steps) -> list:
-    """`detail.manual_steps` —— **要你动手**的事（写代码/填 YAML/改配置）。
-
-    与 `need` 的区别只有一个：**谁能补**。
-      · `need`          agent 自己也造不出来的外部输入（题面、实测数据）；
-      · `manual_steps`  agent 自己就能做，但**没有一条可复制粘贴的 shell
-                        命令能替代**（写 kernel 代码不是命令；改 YAML 也不是）。
-    混为一谈的后果：agent 以为这两类都能"跑条命令解决"，于是去找命令，
-    找不到就自己发明一个 —— 正是 `cmd` 契约被破坏的那条路径。
+    """
+    `detail.manual_steps` —— **要你动手**的事（写代码/填 YAML/改配置）。
     """
     return [str(x) for x in steps if str(x).strip()]
 
 
 def _fix_steps(problems) -> list:
-    """预检问题 → 「要你动手」的具体步骤（只分类，不改问题本身）。
-
-    预检的问题绝大多数落在两类：代码（`_common.py` 的实现）与登记
-    （`candidates.yaml` 的字段）。这里按问题文本归类给出落点，
-    避免只丢一句「看下面的 problems 逐条修」——那句话是散文，不是命令，
-    也没有告诉 agent 该动哪个文件。
+    """
+    预检问题 → 「要你动手」的具体步骤（只分类，不改问题本身）。
     """
     steps = []
     for p in (problems or []):

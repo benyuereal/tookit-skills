@@ -59,23 +59,13 @@ def _name_hits_card(task_dir, card) -> bool:
 
 
 def _task_dirs_under(root) -> list:
-    """`<root>/tasks/*/` 里**能当题面输入**的子目录（跳过噪声，**不递归**）。
+    """
+    `<root>/tasks/*/` 里**能当题面输入**的子目录（跳过噪声，**不递归**）。
 
-    ## 为什么门槛是 `definition.json` 而不是「两个文件有其一」
+        ## 为什么门槛是 `definition.json` 而不是「两个文件有其一」
 
-    `op_bootstrap.read_task()` 无条件读 `definition.json`（`workload.jsonl`
-    里只有形状档位，算子定义/容差/family 全在 definition 里）。只认
-    `workload.jsonl` 的目录会让调用方给出一条**必然崩掉**的
-    `--from-task`（实测 `FileNotFoundError: definition.json`）——
-    比"没有题面"更糟：它会消耗预算去跑一条注定失败的命令。
-
-    真实 opbench 臂里 `tasks/<题名>/` 恰好**只有** `workload.jsonl` +
-    `task.md`（`harness/launch.py` 的 `TASK_INPUT_FILES` 白名单故意不放
-    definition.json，因为它算答案侧）。所以那种目录**不算**题面目录 ——
-    宁可返回 `(None, [])` 让调用方说"需要题面"，也不给假命令。
-
-    `workload.jsonl` 缺席**不**影响入选（题面可能只给了定义），此时返回
-    `(dir, ["definition.json"])`，与卡根分支的既有语义一致。
+        `workload.jsonl` 缺席**不**影响入选（题面可能只给了定义），此时返回
+        `(dir, ["definition.json"])`，与卡根分支的既有语义一致。
     """
     try:
         subs = sorted((Path(root) / "tasks").iterdir())
@@ -96,11 +86,8 @@ def _task_dirs_under(root) -> list:
 
 
 def _pick_task_dir(dirs, card):
-    """多个 `tasks/*/` 命中时的取舍（**先名字，后 mtime**）：
-
-    1. 名字对得上卡的优先 —— 臂根 `tasks/` 里可能躺着历史/调试留下的别的题，
-       mtime 谁新纯属运气，名字才是判据；
-    2. 否则取题面文件 **mtime 最新的**（目录 mtime 不可靠，看文件）。
+    """
+    多个 `tasks/*/` 命中时的取舍（**先名字，后 mtime**）：
     """
     if not dirs:
         return None
@@ -118,22 +105,16 @@ def _pick_task_dir(dirs, card):
 
 
 def task_definition_dir(card):
-    """建卡任务的题面目录 → (目录, 题面文件清单)。
+    """
+    建卡任务的题面目录 → (目录, 题面文件清单)。
 
-    扫描顺序（**找到就返回**）：
+        扫描顺序（**找到就返回**）：
 
-      1. 卡根        `<卡>/definition.json` —— `op_bootstrap --from-task` 就地建卡
-      2. cwd 根      `<cwd>/definition.json` —— opbench 的题目工作目录
-      3. `<cwd>/tasks/*/`                   —— **opbench 臂的布局**：题面在
-                     `tasks/<题名>/`，卡在 `skill/.../skills/<卡>/`，cwd 是臂根
-      4. `<卡祖先>/tasks/*/`                —— cwd 不是臂根时的兜底（深度见
-                     `_TASKS_SCAN_MAX_UP`）
+        多个 `tasks/*/` 命中：名字含任务 id 的优先，否则 mtime 最新（`_pick_task_dir`）。
+        扫到的子目录必须带 `definition.json`（理由见 `_task_dirs_under`）。
 
-    多个 `tasks/*/` 命中：名字含任务 id 的优先，否则 mtime 最新（`_pick_task_dir`）。
-    扫到的子目录必须带 `definition.json`（理由见 `_task_dirs_under`）。
-
-    边界：**只找到一个文件也返回**（`definition.json` 有、`workload.jsonl` 缺 →
-    `(目录, ["definition.json"])`），缺哪个由调用方判。都没有 → `(None, [])`。
+        边界：**只找到一个文件也返回**（`definition.json` 有、`workload.jsonl` 缺 →
+        `(目录, ["definition.json"])`），缺哪个由调用方判。都没有 → `(None, [])`。
     """
     card = Path(card)
     for d in (card, Path.cwd()):                             # ①② 老行为
@@ -156,13 +137,8 @@ def task_definition_dir(card):
 
 
 def paired_control_problem(card, cands, tag, control) -> tuple:
-    """paired 的 control 能不能当**对照组**？返回 (problem, need)。
-
-    problem 为 "" 表示可以用。两类问题（都 fail-closed：不编命令）：
-      · 没有 `defaults.base` —— `--control` 的值补不出来（既有行为，保留）；
-      · control 与 candidate 解析到**同一个变体** —— 配对没有对象（死锁 A）。
-        注意 tag 可能是候选 id（`c1`）而 control 是变体名（`v1`），反过来也可能；
-        所以两边都先解析成**变体名**再比，不能只比字符串。
+    """
+    paired 的 control 能不能当**对照组**？返回 (problem, need)。
     """
     if not control:
         return ("candidates.yaml 没有 defaults.base —— paired 的 --control "
@@ -232,11 +208,8 @@ def five_tuple_missing(rec: dict) -> list:
 
 
 def current_best_card(card, know=None) -> dict | None:
-    """knowledge 里的**当前最强**（跨档位取最小 ms）：`{variant, ms, shape}` 或 None。
-
-    `has_current_best()` 只回答「有没有」；这个函数回答「是谁、多少」——
-    因为 nextstep 的 why/blocked_by 要说清 agent 该跟谁比（不说具体值，
-    agent 只能回去读 knowledge，等于把判断又推回给它）。
+    """
+    knowledge 里的**当前最强**（跨档位取最小 ms）：`{variant, ms, shape}` 或 None。
     """
     if know is None:
         know = read_knowledge(card)
@@ -252,35 +225,19 @@ def current_best_card(card, know=None) -> dict | None:
 
 
 def has_current_best(card, know=None) -> bool:
-    """这张卡**有没有**可当「当前最强」的参照？
+    """
+    这张卡**有没有**可当「当前最强」的参照？
 
-    判据只有一条来源（宁缺毋滥）：`knowledge/best_known.json` 里有**带数值**的
-    最好成绩。理由：
-      · `defaults.base` 是题面基线，不是「当前最强」（它正是被降级的那个分母）；
-      · `runs/loop/base.json` 是引擎晋升的基线 —— 但晋升只发生在冠军链里，
-        全新卡不会有它；有它就说明曾经有过冠军，不由本函数负责；
-      · knowledge 的 `ms: null` 是「未测」，**不是** 0（本仓一贯口径）。
-
-    读不到/格式不认识 → False（fail-closed：不能当首轮冠军）。
+        读不到/格式不认识 → False（fail-closed：不能当首轮冠军）。
     """
     return current_best_card(card, know) is not None
 
 
 def is_first_champion(rec: dict) -> bool:
-    """这条**弱基线**记录能否当「首轮冠军」（★ 死锁 C 的 C1）。
+    """
+    这条**弱基线**记录能否当「首轮冠军」（★ 死锁 C 的 C1）。
 
-    四道记录级判据，缺一不可 —— 任一条不过就 False（fail-closed）：
-
-      ① 判定名在白名单里（`decisions.is_first_champion_decision`）：
-         目前只有 `ACCEPTED_VS_TASK_BASELINE`；将来新加的 `ACCEPTED_VS_*`
-         默认不能（要显式加进 decisions 的白名单，一处评审）。
-      ② 五元组完整：口径不全的数不能当冠军，正如不能进知识/交付物。
-      ③ `significant is True`：噪声里的「快」不是冠军。
-      ④ `acc_ok is True`：没有精度证据不能当冠军（**这就是防假胜利的那一条**）。
-
-    `cand_ms < base_ms` 这一条**不在这里判**：降级判定 `ACCEPTED_VS_TASK_BASELINE`
-    本身已经蕴含「显著快于题面基线」（它是 `decide()` 判出 ACCEPTED 后降级的）。
-    在这里重算一遍 3×MAD 会变成第二份判据实现 —— 本仓已多次因两份判据漂移出事。
+        四道记录级判据，缺一不可 —— 任一条不过就 False（fail-closed）：
     """
     dec = _decisions()
     d = str((rec or {}).get("decision") or "")
@@ -296,10 +253,11 @@ def is_first_champion(rec: dict) -> bool:
 
 
 def first_champion_of(recs) -> dict | None:
-    """弱基线记录里能当**首轮冠军**的那一条（按 cand_ms 取最快）。
+    """
+    弱基线记录里能当**首轮冠军**的那一条（按 cand_ms 取最快）。
 
-    与 `champion_of()` 严格分开：它**不**放宽 `champion_of` 的判据，
-    只在「没有真正冠军」时给冠军链一个起步点（见模块级注释的语义边界）。
+        与 `champion_of()` 严格分开：它**不**放宽 `champion_of` 的判据，
+        只在「没有真正冠军」时给冠军链一个起步点（见模块级注释的语义边界）。
     """
     best = None
     for r in recs or []:
@@ -316,9 +274,8 @@ def first_champion_of(recs) -> dict | None:
 
 
 def need_current_best(card) -> list:
-    """C3：冠军链被弱基线记录堵住时的**结构化需求**（写 `detail.need`）。
-
-    只写「缺什么 / 落到哪」，**不写瓶颈/该改哪里**（不泄题）。
+    """
+    C3：冠军链被弱基线记录堵住时的**结构化需求**（写 `detail.need`）。
     """
     name = Path(card).name
     return _need(
@@ -332,11 +289,8 @@ def need_current_best(card) -> list:
 
 
 def champion_of(recs) -> dict | None:
-    """冠军 = 账本里**最快的一条 ACCEPTED 记录**。
-
-    判据是记录字段（decision 前缀 + cand_ms），不是 agent 自称。
-    `ACCEPTED_NUMERICS_PENDING_E2E` 也算已接受（数对了、端到端还没测），
-    但 claim/promote 会按记录里的字段继续卡五元组，不会白放过。
+    """
+    冠军 = 账本里**最快的一条 ACCEPTED 记录**。
     """
     best = None
     for r in recs or []:
@@ -353,15 +307,8 @@ def champion_of(recs) -> dict | None:
 
 
 def _candidate_of(cands, tag):
-    """按候选 id 找候选；找不到再按**变体名**找一次（不猜，只做反查）。
-
-    为什么需要第二跳（2026-12-04 修）：账本记录的 `tag` 是**变体名**
-    （`loop.py cmd_run` 把 `v["tag"]` 写进记录），而候选 id ≠ 变体名在真卡里
-    是常态（15 张卡里 11 张有这种候选，例：`p1-layout-pack` → `impl-x`）。
-    原来只按 id 比 → 冠军链拿到 `cand=None` → 候选上声明的 `isa_expect` /
-    `isa_target` / `isa_kernel` **被静默丢弃**，`isa` 分支结构性不可达
-    （复核：`_candidate_of` 的唯一调用点是冠军链 3152 行）。
-    这与 `paired_control_problem::_variant_of` 已有的「id → variant」反查同一语义。
+    """
+    按候选 id 找候选；找不到再按**变体名**找一次（不猜，只做反查）。
     """
     cs = [c for c in ((cands or {}).get("candidates") or []) if isinstance(c, dict)]
     for c in cs:
@@ -374,12 +321,8 @@ def _candidate_of(cands, tag):
 
 
 def _methods_trace_hint(card, methods) -> str:
-    """给 ablate 的 implement 提示：方法名在源码里找不到痕迹时提一句。
-
-    **只是提示，不改变动作**。词形匹配不可靠 —— 实测 op-silu-mul 的
-    `fusion.single_pass` 是真的（消融测出贡献 58.4%），但 `fusion`/`single`/
-    `pass` 这几个词在源码里一个也搜不到。所以它只能提醒 agent
-    「先核对 methods 是不是模板占位」，不能据此判死。
+    """
+    给 ablate 的 implement 提示：方法名在源码里找不到痕迹时提一句。
     """
     import re as _re
     card = Path(str(card))
@@ -456,15 +399,8 @@ def ablate_state(card, tag) -> dict:
 
 
 def isa_state(card, cand, rec) -> dict:
-    """isa 的判据：候选/记录**声明了** isa_expect 才要求 ISA 证据（不猜）。
-
-    声明位置：run 记录的 `isa_expect` 字段 > candidates.yaml 候选的 `isa_expect`。
-    下游产物：`<卡>/runs/isa/*.json`（isa_probe --json 的落盘产物）。
-
-    **判据是「目录里有 ≥1 个 .json」而不是「目录存在」**（2026-12-03 二修）：
-    目录存在可以被任何一方顺手 mkdir 出来（plan_next 自己就干过），一旦如此，
-    「问一次下一步」就等于「ISA 证据凭空出现」—— 伪完成比死锁更糟。
-    没有声明 → 不适用（不把"没声称 ISA 优化"的候选硬拉去反汇编）。
+    """
+    isa 的判据：候选/记录**声明了** isa_expect 才要求 ISA 证据（不猜）。
     """
     declared = rec.get("isa_expect") if isinstance(rec, dict) else None
     if not declared and isinstance(cand, dict):
@@ -487,10 +423,11 @@ def paired_state(card, tag) -> dict:
 
 
 def claim_state(rec) -> tuple:
-    """该记录 claim PASS 没有 → (bool, reasons)。
+    """
+    该记录 claim PASS 没有 → (bool, reasons)。
 
-    判据来源：记录里有 `claim` 字段（审计产物）就以字段为准；没有就调
-    `loop.claim_gate()`（**claim 的唯一实现**，不在这里重写一份五项判据）。
+        判据来源：记录里有 `claim` 字段（审计产物）就以字段为准；没有就调
+        `loop.claim_gate()`（**claim 的唯一实现**，不在这里重写一份五项判据）。
     """
     v = (rec or {}).get("claim")
     if isinstance(v, str):
@@ -510,11 +447,8 @@ def claim_state(rec) -> tuple:
 
 
 def promotion_state(card, tag) -> dict:
-    """promote 的下游：冠军是不是已经是当前基线。
-
-    三个产物任一成立即算晋升完成（都是 `loop.py promote` 真会写的）：
-      `<卡>/candidates.yaml` 的 `defaults.base`、`<卡>/baseline_history.yaml`
-      最后一条的 `to.variant`、`<卡>/runs/loop/base.json`。
+    """
+    promote 的下游：冠军是不是已经是当前基线。
     """
     cur = ((_load("card").load_candidates(card) or {}).get("defaults") or {}).get("base") \
         if _load("card") is not None else None
@@ -562,15 +496,16 @@ def perf_targets_state(card):
 
 
 def _perf_gate(card) -> tuple:
-    """收工门：`(blocked, why, ev)`。blocked=True ⇒ **不许 stop**。
+    """
+    收工门：`(blocked, why, ev)`。blocked=True ⇒ **不许 stop**。
 
-    四种结论（判据全在 `perf_targets`，这里只做分类）：
-      · `short`   → blocked，why 写明**还差多少**（带宽/算力/达成率各差几个 pt）
-      · `ceiling` → 允许 stop，why=「已到物理极限，停止」
-      · `met`     → 允许 stop，why=「达标：…」
-      · `unknown` → 允许 stop，why=「目标不可判定（缺 X）」——
-        **不拿未知当未达标**（会把缺数据的卡永久锁死），也**不拿未知当达标**
-        （文案写清缺哪个字段）。
+        四种结论（判据全在 `perf_targets`，这里只做分类）：
+          · `short`   → blocked，why 写明**还差多少**（带宽/算力/达成率各差几个 pt）
+          · `ceiling` → 允许 stop，why=「已到物理极限，停止」
+          · `met`     → 允许 stop，why=「达标：…」
+          · `unknown` → 允许 stop，why=「目标不可判定（缺 X）」——
+            **不拿未知当未达标**（会把缺数据的卡永久锁死），也**不拿未知当达标**
+            （文案写清缺哪个字段）。
     """
     pt = _load("perf_targets")
     if pt is None:

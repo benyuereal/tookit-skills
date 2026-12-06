@@ -14,13 +14,8 @@ from plan.state import (_smallest_shape)
 
 
 def premise_hard_problems(card: Path, cand: dict) -> list:
-    """候选的**硬前提**不成立的机器判据（第二个合法 stop 理由的唯一依据）。
-
-    与 selfdev 共用同一份判据（单一实现），只看「已经能机器断定前提不成立」的两类：
-      · cost_account 判 neutral / net_negative  —— 契约 §3.1：不消耗实验轮次
-      · 撞已知硬结论（split-K / persistent / combine 融合 …），带边界条件的按
-        roofline.json 的 cta_per_cu 判 guard
-    **缺字段不算硬前提失败**：那是「还没填」，下一轮补上即可，不该判 stop。
+    """
+    候选的**硬前提**不成立的机器判据（第二个合法 stop 理由的唯一依据）。
     """
     sd = _load("selfdev")
     if sd is None or not isinstance(cand, dict):
@@ -37,14 +32,8 @@ def premise_hard_problems(card: Path, cand: dict) -> list:
 
 
 def implementable_variants(card: Path) -> set:
-    """这张卡现在**能跑**的变体名。
-
-    三条来源都要认（踩过：只认 VARIANTS 会把 op-fused-add-rmsnorm 的
-    `fa-rms-mr2` 当不存在，因为它在 HIP_VARIANTS 里）：
-      * `_common.VARIANTS`            —— 常规变体
-      * `_common.HIP_VARIANTS`        —— 手写 HIP；**要求 `<卡>/kernels/<so>` 存在**
-                                          （只登记不实现不算能跑）
-      * `runs/forged/*.py`            —— 现场生成的变体
+    """
+    这张卡现在**能跑**的变体名。
     """
     common = card / "_common.py"
     got = set()
@@ -121,13 +110,8 @@ def _load_common_module(card: Path):
 
 
 def smoke_adapter(card: Path, variant: str) -> tuple[list, list]:
-    """**真的把 adapter 跑一次**（CPU、最小形状），返回 (checks, problems)。
-
-    为什么必须真跑：`implementable_variants` 只看名字在不在 VARIANTS 里。
-    新建卡（op_bootstrap）的 `build_inputs()` / `reference()` 是按设计留的
-    NotImplementedError 占位符，于是 `next` 会给出"直接执行不会失败"的
-    自信结论，而第一次 `run` 必然炸在 build_inputs（实测 2026-11-28）。
-    模型据此会认为引擎坏了，转回手搓测量 —— 闭环就断在这里。
+    """
+    **真的把 adapter 跑一次**（CPU、最小形状），返回 (checks, problems)。
     """
     checks, problems = [], []
     # ★ 2026-12-04：改用带缓存的加载器（原来每条候选都重新 exec，
@@ -177,11 +161,8 @@ def _cands_mtime(card) -> float:
 
 
 def _preflight_fingerprint(card) -> str:
-    """preflight 依赖的全部输入文件的指纹。
-
-    **必须覆盖** `_common.py`（决定哪些变体能跑）—— 只按 candidates.yaml 判会
-    在「改 _common.py 注册变体」之后仍返回旧结论，导致 fix 死循环
-    （2026-12-04 闭环模拟实测）。
+    """
+    preflight 依赖的全部输入文件的指纹。
     """
     import hashlib as _h
     parts = []

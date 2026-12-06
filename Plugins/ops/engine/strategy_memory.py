@@ -1,26 +1,13 @@
 # -*- coding: utf-8 -*-
-"""strategy_memory —— 策略记忆数据层：本卡「哪些方法试过、结论如何」的唯一读写入口。
+"""
+strategy_memory —— 策略记忆数据层：本卡「哪些方法试过、结论如何」的唯一读写入口。
 
 ## 为什么要有它
-
-`scripts/tools/method_options.py` 早就有「已知死路过滤」的代码（`known_refuted_from_card`），
-但它读的 `knowledge/refuted_methods.json` **本卡不存在** → 过滤集合永远为空 →
-agent 每轮都会重踩已证死路（真臂实测：tile 扫描、压寄存器两条各又试了一遍）。
 
 这份记忆是「有状态优化」的最小载体：方法 id + 参数 + 判定 + 证据路径。
 不落进卡里，下一轮（或下一条臂）就只能从零开始重试。
 
 ## Schema（严格照 `docs/archive/WORKFLOW-FIX-PLAN.md` §2 B1）
-
-    {"schema": 1,
-     "entries": [{"scope": "card|global",
-                  "binding": "occupancy",
-                  "backend": "triton|hip|...",
-                  "method_id": "compute.launch_config_wave64",
-                  "params": {...},
-                  "verdict": "effective|ineffective|failed",
-                  "evidence": "runs/loop/20261202.jsonl#L12",
-                  "ts": "2026-12-02T..."}]}
 
 ## API
 
@@ -30,14 +17,6 @@ agent 每轮都会重踩已证死路（真臂实测：tile 扫描、压寄存器
     as_refuted(card)                                  -> {method_id: reason}（死路）
 
 ## 纪律
-
-- 只读写 `<card>/knowledge/strategy_memory.json`，**不碰 `runs/`、不跑 bench**。
-- 去重键 = `scope + binding + backend + method_id + params`（params 规范化 JSON）。
-  同键再 append 是「更新那条记忆」（新证据覆盖旧证据，缺省字段沿用旧值），
-  否则同一方法每跑一轮就多一条，`as_refuted` 的理由会退化成噪声。
-- `verdict=effective` 的记忆**不算死路**；只有 `ineffective` / `failed` 进 `as_refuted`。
-- 文件缺失返回空记忆（新卡还没跑过实验，不是错误）；JSON 损坏**显式抛**，
-  不静默清空 —— 静默清空等于让 agent 再踩一遍死路。
 """
 from __future__ import annotations
 
@@ -72,10 +51,11 @@ def empty() -> dict:
 
 
 def load(card) -> dict:
-    """读本卡策略记忆；文件不存在返回 `{"schema": 1, "entries": []}`。
+    """
+    读本卡策略记忆；文件不存在返回 `{"schema": 1, "entries": []}`。
 
-    与「读不到就当没有」不同：**文件存在但 JSON 损坏要抛**，
-    因为损坏的记忆静默变空 = 死路过滤失效，agent 会再踩一遍。
+        与「读不到就当没有」不同：**文件存在但 JSON 损坏要抛**，
+        因为损坏的记忆静默变空 = 死路过滤失效，agent 会再踩一遍。
     """
     p = path(card)
     if not p.is_file():
@@ -113,10 +93,11 @@ def _key(raw) -> tuple:
 
 
 def _norm_entry(entry, base=None) -> dict:
-    """校验并补齐一条记忆。`base` 是同键旧条目（更新时沿用缺省字段）。
+    """
+    校验并补齐一条记忆。`base` 是同键旧条目（更新时沿用缺省字段）。
 
-    必填：`method_id`（非空字符串）、`verdict`（三选一）。
-    其余字段有默认值；`params` 必须是对象。
+        必填：`method_id`（非空字符串）、`verdict`（三选一）。
+        其余字段有默认值；`params` 必须是对象。
     """
     if not isinstance(entry, dict):
         raise ValueError("entry 必须是 dict，拿到 %r" % (entry,))
@@ -169,10 +150,11 @@ def _write(card, d: dict) -> Path:
 
 
 def append(card, entry) -> dict:
-    """去重追加一条记忆，返回写回后的整份记忆。
+    """
+    去重追加一条记忆，返回写回后的整份记忆。
 
-    去重键见模块 docstring：同键 → 更新那一条（`entry` 缺省字段沿用旧值、
-    其余覆盖），不新增条目。这是幂等的，`loop.py run` 失败重跑不会灌重复。
+        去重键见模块 docstring：同键 → 更新那一条（`entry` 缺省字段沿用旧值、
+        其余覆盖），不新增条目。这是幂等的，`loop.py run` 失败重跑不会灌重复。
     """
     d = load(card)
     entries = d["entries"]
@@ -216,9 +198,8 @@ def reason(e: dict) -> str:
 
 
 def as_refuted(card) -> dict:
-    """死路记忆 → `{method_id: reason}`（`method_options` 认的格式）。
-
-    只收 `ineffective` / `failed`：`effective` 是「该继续用」的记忆，不是死路。
+    """
+    死路记忆 → `{method_id: reason}`（`method_options` 认的格式）。
     """
     out = {}
     for e in load(card)["entries"]:

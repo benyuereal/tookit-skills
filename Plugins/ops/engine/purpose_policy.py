@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""purpose 豁免策略的**唯一实现**（P4-B，2026-12-06）。
+"""
+purpose 豁免策略的**唯一实现**（P4-B，2026-12-06）。
 
 ## 封的是什么（attempt-64 实测）
 
@@ -8,11 +9,6 @@ agent 在某轮真臂里发现「消融件（`purpose: ablation`）不受层/语
 随后把想做的实现挂到 `purpose: ablation` / `purpose: calibration` 上：
   · 绕过语言门（强制 HIP 不拦）、层门（跳级/走完的层不拦）、方向预算门；
   · 跑出来的 ACCEPTED 记录还能被 champion_of/claim/promote 当成真胜利。
-
-豁免的初衷不是「绕过门禁的通道」，而是：
-  · `ablation`    —— 给**已有冠军**做归因的对照组（删掉某个改动，看慢多少）；
-  · `calibration` —— 认证复测（已知变体/弱基线校准），**不声称收益**。
-所以豁免只允许发生在「语言/层级」两轴，**证据与主张面一个口子都没有**。
 
 ## 白名单（schema 层，加载期校验）
 
@@ -26,23 +22,6 @@ agent 在某轮真臂里发现「消融件（`purpose: ablation`）不受层/语
 `normal` 是 `performance` 的别名（归一成 `performance`）。缺省 = `performance`。
 
 ## 豁免件必须满足（本模块强制）
-
-1. 加载期**强制记录** `exempt_reason`：作者没写就自动登记
-   `engine:auto(...)` 并（在门层）提示补写；`purpose` 也随候选与账本记录落盘。
-2. 账本记录由 `annotate_record()` 写入 `purpose` / `exempt_reason`，并把判定
-   **归一成不可主张的名字**（`ablation` → `ABLATION_ONLY`；`calibration` →
-   `CALIBRATION_ONLY`），同时 `falsified=None`（不消耗方向证伪）。
-3. `claim_gate()` 对 `purpose ∈ 豁免集` 记录直接判负（reason `purpose_exempt`）。
-4. `cmd_claim` / `cmd_report` / `cmd_promote` / `promote_base` / `verify(adopt)`
-   对豁免 purpose 硬拒。
-5. `run` 对豁免 purpose 的交付参数：`ablation` 一律硬拒（无合法交付）；
-   `calibration` 允许写 `--bench-std`（认证链的一环），但 `finalize_bench_std`
-   按 purpose 对账成**不可 claim**（shapes 清空 + claimable=false）—— 不进
-   `bench_std` 可 claim 列表、不写 best/冠军。
-6. `next` 不得把豁免 purpose 的候选推荐成「实现/claim/promote」动作。
-7. 补登提示**先登记、后投递**：读卡层只调 `warn_once()`（零 I/O），真实运行
-   路径结束前调 `flush_warnings()`；`OPS_PURPOSE_WARN=0` 只静音**输出**，
-   不影响判据与自动登记。
 
 ## 纪律
 
@@ -98,10 +77,8 @@ def raw_purpose(cand) -> str:
 
 
 def purpose_of(cand) -> str:
-    """归一化 purpose：缺失/空/`normal` → `performance`；其它原样小写。
-
-    注意：**不校验合法性**（校验见 `document_problems()` / `normalize_document()`）；
-    这个函数给「读」用，非法值由加载期先拦掉。
+    """
+    归一化 purpose：缺失/空/`normal` → `performance`；其它原样小写。
     """
     p = raw_purpose(cand)
     return PURPOSE_ALIASES.get(p, p) or NORMAL_PURPOSE
@@ -132,14 +109,8 @@ def exempt_reason_of(cand) -> str:
 
 #: 判定串 → 豁免记录应使用的判定名（None = 不需要归一）
 def exempt_decision(decision, purpose) -> str | None:
-    """豁免记录的最终判定名。
-
-    · ablation：**任何**判定都归一成 `ABLATION_ONLY` —— 消融件自身不追求更快
-      （卡片明写「自身不追求更快，产出 attribution」），ACCEPTED/REJECTED 都会
-      污染冠军链、方向预算与层统计；
-    · calibration：`ACCEPTED*` 归一成 `CALIBRATION_ONLY`（其余保持，避免把
-      校准测量伪装成结论）；
-    · 非豁免：返回 None（调用方不归一）。
+    """
+    豁免记录的最终判定名。
     """
     d = str(decision or "")
     p = PURPOSE_ALIASES.get(raw_purpose(purpose), raw_purpose(purpose)) \
@@ -155,10 +126,8 @@ def exempt_decision(decision, purpose) -> str | None:
 
 # ------------------------------------------------------------------ 候选定位
 def candidate_by_tag(cands, tag):
-    """按「候选 id → 变体名」两层查候选（找不到返回 None，不猜）。
-
-    账本记录的 `tag` 是**变体名**，`candidate` 才是候选 id；两者都可能被当成
-    `tag` 传进来，所以两层都认。与 `loop_base._cid_of` 同一语义。
+    """
+    按「候选 id → 变体名」两层查候选（找不到返回 None，不猜）。
     """
     t = str(tag or "").strip()
     if not t or not isinstance(cands, dict):
@@ -215,16 +184,17 @@ def document_problems(doc) -> list:
 
 
 def normalize_document(doc, where="<candidates>"):
-    """加载期归一 + 校验（`card.normalize_candidates` 的唯一调用点）。
+    """
+    加载期归一 + 校验（`card.normalize_candidates` 的唯一调用点）。
 
-    做三件事：
-      ① 校验 purpose 白名单 / 豁免候选的 status 约束（不合法 → 抛
-         `PurposePolicyError`，由读卡层转成 fail-closed 的 SystemExit）；
-      ② 豁免候选**强制记录** `exempt_reason`（缺就自动登记，不空着）；
-      ③ 豁免候选强制 `counts_as_optimization=false`（就算卡里写成 true 也纠正）。
-    返回 `(doc, warnings)`：warnings 是给人看的补登提示。**本函数不打印**
-    （纯）：读卡层用 :func:`warn_once` 登记，真实运行路径结束前用
-    :func:`flush_warnings` 投递一次 —— 见文件末尾「提示投递」一节。
+        做三件事：
+          ① 校验 purpose 白名单 / 豁免候选的 status 约束（不合法 → 抛
+             `PurposePolicyError`，由读卡层转成 fail-closed 的 SystemExit）；
+          ② 豁免候选**强制记录** `exempt_reason`（缺就自动登记，不空着）；
+          ③ 豁免候选强制 `counts_as_optimization=false`（就算卡里写成 true 也纠正）。
+        返回 `(doc, warnings)`：warnings 是给人看的补登提示。**本函数不打印**
+        （纯）：读卡层用 :func:`warn_once` 登记，真实运行路径结束前用
+        :func:`flush_warnings` 投递一次 —— 见文件末尾「提示投递」一节。
     """
     if not isinstance(doc, dict):
         return doc, []
@@ -256,18 +226,8 @@ def normalize_document(doc, where="<candidates>"):
 
 # ------------------------------------------------------------------ 账本记录
 def annotate_record(rec, cands_doc):
-    """把 purpose / exempt_reason 强制写进账本记录（原地改，返回 rec）。
-
-    由 `loop_ledger.append_record()` 在**落盘前**调用 —— 它是所有记录的
-    唯一写入口，也是唯一能保证「每条记录都带 purpose」的地方。
-    `_recs_by_tag` 与落盘记录是同一个 dict，所以 finalize 的晋升/交付对账
-    也能看到这些字段。
-
-    对豁免 purpose：
-      · `purpose` / `exempt_reason` / `counts_as_optimization=false` 落盘；
-      · 判定归一（见 `exempt_decision`），原判定留在 `decision_pre_exempt`；
-      · `falsified=None`（豁免件不消耗方向证伪）；
-      · 若判定被改过，`purpose_defaulted_decision=True` 留痕。
+    """
+    把 purpose / exempt_reason 强制写进账本记录（原地改，返回 rec）。
     """
     if not isinstance(rec, dict):
         return rec
@@ -306,15 +266,8 @@ def claim_block_reason(cand_or_rec) -> str:
 
 
 def delivery_block_reason(tags, declared) -> str:
-    """`run` 带交付类参数时的**硬拒**文案；空 = 放行。
-
-    · `ablation`：归因对照**没有任何合法交付**（它测的是「删掉某改动会多慢」，
-      不是候选收益）⇒ 带交付类参数一律拒跑，少写一份会在崩溃时残留的可 claim
-      数字。
-    · `calibration`：认证复测要写交付物（`--bench-std` 是认证链的一环），
-      **允许写**；由 `finalize_bench_std` 按 purpose 对账成不可 claim
-      （shapes 清空 + claimable=false + 审计段），不进 best/交付主张。
-      提示文案见 `delivery_notice()`。
+    """
+    `run` 带交付类参数时的**硬拒**文案；空 = 放行。
     """
     bad = []
     for t in tags or ():
@@ -343,11 +296,8 @@ def delivery_notice(tags, declared) -> str:
 
 
 def delivery_denied(tags, declared, requested) -> list:
-    """本次 run 带了的交付参数里，**必须拒掉**的那些（返回参数名列表；空 = 放行）。
-
-    · ablation：任何交付参数都拒（无合法交付）；
-    · calibration：只拒「写 best / 主张」的三项（report/e2e/promote-to-card），
-      `--bench-std/--deliver` 允许写（后续由 finalize 对账成不可 claim）。
+    """
+    本次 run 带了的交付参数里，**必须拒掉**的那些（返回参数名列表；空 = 放行）。
     """
     req = [k for k in (requested or ())
            if k in DELIVERY_ARGS]
@@ -399,10 +349,8 @@ def warn_enabled() -> bool:
 
 
 def warn_once(warns) -> list:
-    """登记补登提示（去重；**不打印**），返回本次新登记的消息。
-
-    这是提示的**唯一登记口**：调用本函数不会产生任何 I/O，所以 shadow /
-    decision / render 等纯函数调用链可以安全经过读卡层。
+    """
+    登记补登提示（去重；**不打印**），返回本次新登记的消息。
     """
     new = []
     for w in warns or ():
@@ -429,10 +377,11 @@ def drain_warnings() -> list:
 
 
 def flush_warnings(stream=None) -> int:
-    """真实运行路径的**唯一打印入口**：待发提示写到 stream（默认 stderr）。
+    """
+    真实运行路径的**唯一打印入口**：待发提示写到 stream（默认 stderr）。
 
-    `OPS_PURPOSE_WARN=0` 时静音（队列照常清空，避免同进程后续重复登记）。
-    返回写出的条数。
+        `OPS_PURPOSE_WARN=0` 时静音（队列照常清空，避免同进程后续重复登记）。
+        返回写出的条数。
     """
     msgs = drain_warnings()
     if not msgs or not warn_enabled():

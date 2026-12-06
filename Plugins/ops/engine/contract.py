@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""driver 的契约层：一轮的产物、backend 接缝、判定与噪声策略。
-
-**为什么单独一层**：迭代控制流只依赖这里的三个东西（Record / Backend /
-decide_verdict）。把它们与 git/agent/GPU 分开，控制流才能用 fake 单测
-（`tests/test_driver_fake.py`），也才是 micro-vllm 那种"一个类只干一件事"的形状。
+"""
+driver 的契约层：一轮的产物、backend 接缝、判定与噪声策略。
 """
 from __future__ import annotations
 
@@ -74,13 +71,8 @@ class Backend(Protocol):
 
 
 def correctness_of_decision(decision: str | None) -> bool:
-    """engine 的 decision → "实现是否仍然正确"。
-
-    **只有**正确性类失败才算 False（REJECTED_ACCURACY / ERROR / IMPL_BROKEN）。
-    REJECTED_NO_GAIN / INCONCLUSIVE / CALIBRATION_ONLY 都说明实现是**对的**，
-    只是没有收益 —— 按 relaxed-revert 必须保留，交 NEUTRAL，不许 REVERT。
-    （实测 2026-11-28：r2 -0.1% 被 REJECTED_NO_GAIN 判成 correctness=False → REVERT，
-     把 agent 的改动回滚了，语义反了。）
+    """
+    engine 的 decision → "实现是否仍然正确"。
     """
     d = str(decision or "")
     if not d:
@@ -105,11 +97,8 @@ def noise_floor_from(ratios, floor: float = NOISE_FLOOR) -> float:
 
 def decide_verdict(correctness: bool | None, delta: float | None, noise: float,
                    pre_green: bool, claim: str = "", changed_files=None) -> str:
-    """relaxed-revert：只有**正确性破坏**才 REVERT。
-
-    证据缺失（`FAIL:evidence`）记 NEUTRAL —— 那是**卡的证据链缺陷**
-    （没有 vendor 基线可对照），不是 agent 实现错了。此前把它当 REVERT，
-    导致「实现快了 4–5×、精度也过」的轮次被回滚（DISPATCH-9 §2）。
+    """
+    relaxed-revert：只有**正确性破坏**才 REVERT。
     """
     if not agent_changes(list(changed_files or [])):
         return "INVALID_NOOP"

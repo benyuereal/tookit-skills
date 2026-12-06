@@ -1,26 +1,6 @@
 # -*- coding: utf-8 -*-
-"""性能证据门：没有 PMC / ISA 就没有优化依据（2026-12-05 业主定调）。
-
-## 为什么是硬门，不是流程规范
-之前把「先调 MCP」归到流程规范、决定不拦，这是错的。缺证据不是流程问题，是**判定无据**：
-不知道每条 LDS 等几个周期、不知道驻留被谁卡住、不知道内层循环用了哪些指令，
-所谓「优化」就是猜。它和脏分母同级 —— 判据不成立时不该产出结论。
-
-## 判据是「证据新不新鲜」，不是「调没调过」
-按调用次数判会逼出假合规：agent 空跑一次 `pmc_counters` 拿到没人看的数据就算过门。
-所以这里只看**产物**：
-  * 产物在；
-  * 产物描述的源码没变（指纹一致，或产物比被测源码新）。
-两条都满足 ⇒ 免采集，直接放行。源码一改 ⇒ 过期 ⇒ 必须重采。
-
-## 不限制主动采集
-门只要求「至少有一份**有效**证据」。归因消融需要多份对照（同一 kernel 不同实现、
-或同一实现不同阶段），所以卡里有几份都行，多多益善 —— 门不会因为「已经有了一份」
-就拦你再采第二份。
-
-## 按 direction 要证据，不按 stage
-stage（analyze / implement / ab_test…）和「需要什么数据」不对应；同一 stage 下
-不同方向需要的数据完全不同。所以表建在 direction 上（candidates.yaml 里已有 24 个）。
+"""
+性能证据门：没有 PMC / ISA 就没有优化依据（2026-12-05 业主定调）。
 """
 from __future__ import annotations
 
@@ -39,10 +19,11 @@ FAILCLOSED_ENV = "OPS_FAILCLOSED"
 
 
 def _failclosed_warn(where: str, why: str) -> bool:
-    """开关开 → stderr 显式告警并返回 True；默认关 → 静默返回 False（旧行为）。
+    """
+    开关开 → stderr 显式告警并返回 True；默认关 → 静默返回 False（旧行为）。
 
-    只负责「可见性」，是否改变返回值由调用点自己决定：C 类里证据链断的点
-    （如 isa_status）会据此返回显式错误；可恢复/会改判停语义的点只告警。
+        只负责「可见性」，是否改变返回值由调用点自己决定：C 类里证据链断的点
+        （如 isa_status）会据此返回显式错误；可恢复/会改判停语义的点只告警。
     """
     if str(os.environ.get(FAILCLOSED_ENV) or "").strip().lower() not in (
             "1", "true", "yes", "on"):
@@ -182,13 +163,8 @@ def _newest(paths):
 
 
 def _resolve(card: Path, rel: str, absolute: str = ""):
-    """把记录里的 `rel` 解析成真实路径。
-
-    真卡实测（2026-12-05）：PMC 记录的 `profiled_files[].rel` 有两种口径 ——
-    `kernels/moe_ops.cpp`（相对**卡**）和 `Plugins/ops/skills/op-moe-layer-l1/kernels/moe_ops.cpp`
-    （相对**仓库根**），外加 `scripts/pmc_kernel_driver.py`（相对仓库根）。
-    只按卡目录拼会把后两种判成「读不到」⇒ 指纹永远对不上 ⇒ 门把**新鲜的** PMC 判成过期，
-    逼 agent 重采一遍。这个坑很贵：多采一次 PMC 要 18 秒采集开销 + 整轮预算。
+    """
+    把记录里的 `rel` 解析成真实路径。
     """
     card = Path(card)
     cands = [card / rel]
@@ -259,12 +235,13 @@ def pmc_status(card: Path):
 
 
 def isa_status(card: Path):
-    """最新一份 ISA 是否有效。
+    """
+    最新一份 ISA 是否有效。
 
-    ISA 产物是裸汇编（`runs/isa/<kernel>.ISA`，实测 49KB），**没有配套 JSON 记录**，
-    没有 `profiled_source_sha256`。所以「代码没变可免采集」这条只能靠 mtime：
-    .ISA 比被测源码新 ⇒ 认；源码在它之后改过 ⇒ 过期重采。
-    （给 isa_probe 补一条带源码 hash 的 sidecar 是更稳的做法，见 TODO。）
+        ISA 产物是裸汇编（`runs/isa/<kernel>.ISA`，实测 49KB），**没有配套 JSON 记录**，
+        没有 `profiled_source_sha256`。所以「代码没变可免采集」这条只能靠 mtime：
+        .ISA 比被测源码新 ⇒ 认；源码在它之后改过 ⇒ 过期重采。
+        （给 isa_probe 补一条带源码 hash 的 sidecar 是更稳的做法，见 TODO。）
     """
     card = Path(card)
     d = card / "runs" / "isa"
@@ -388,11 +365,8 @@ _ISA_EXPECT_RE = re.compile(r"^\s*([A-Za-z0-9_.\-]+)\s*(>=|<=|==|>|<)\s*(\d+)\s*
 
 
 def isa_expect_for(card, tag: str):
-    """候选声明的 ISA 期望（`isa_expect: ["mfma>=1"]`），没有返回 []。
-
-    为什么需要（2026-12-05 handoff）：证据门只要求「有 ISA」，attempt-59 拿着
-    `v_mfma = 0`（SIMT FMA 版，21× 慢）的 ISA 也放行了 —— 有证据≠证据支持该做法。
-    候选可以声明必须出现的指令/指令族，run 前用最新 ISA 对账。
+    """
+    候选声明的 ISA 期望（`isa_expect: ["mfma>=1"]`），没有返回 []。
     """
     try:
         import yaml as _yaml
@@ -476,9 +450,8 @@ def required_for(direction: str):
 
 
 def check(card, direction: str, tag: str = ""):
-    """返回问题清单（空 = 齐了）。每项 dict(kind, why, hint)。
-
-    `tag` 给了才做候选 `isa_expect` 对账（否则只查证据新鲜度）。
+    """
+    返回问题清单（空 = 齐了）。每项 dict(kind, why, hint)。
     """
     problems = []
     for kind in required_for(direction):
@@ -551,9 +524,10 @@ def isa_histogram(path):
 
 
 def pmc_records(card, n: int = 3):
-    """最近 n 份 PMC 记录，逐份判新鲜度 —— 归因消融要的是**多份对照**，不是只有最新那份。
+    """
+    最近 n 份 PMC 记录，逐份判新鲜度 —— 归因消融要的是**多份对照**，不是只有最新那份。
 
-    返回按 mtime 降序的 `[{"file","ts","kernel","ok","why"}]`。
+        返回按 mtime 降序的 `[{"file","ts","kernel","ok","why"}]`。
     """
     card = Path(card)
     d = card / "runs" / "pmc"
@@ -569,16 +543,8 @@ def pmc_records(card, n: int = 3):
 
 
 def record_isa(card, kernel: str = "", text: str = "", isa_path=None):
-    """采集 ISA 时落一条**带源码指纹**的 sidecar（`<卡>/runs/isa/<kernel>.json`）。
-
-    ## 为什么必须补
-    真卡实测（2026-12-05）：`runs/isa/` 里只有裸汇编 `gemm1_swiglu.ISA`（49KB），
-    **没有任何 JSON 记录** —— 没有源码指纹、没有时刻。于是「代码没变可免采集」
-    这条规则对 ISA 只能退化成 mtime，而 `nextstep` / `verify_cmd_l4` 期望的
-    `runs/isa/*.json` 证据也一直是空的（声明了 isa_expect 却没有证据可查）。
-
-    sidecar 记三件事：被测源码的 sha256、ISA 文件自身的 sha256、采集时刻。
-    有了它，`isa_status` 就能像 PMC 那样按指纹判新鲜，而不是靠时间戳猜。
+    """
+    采集 ISA 时落一条**带源码指纹**的 sidecar（`<卡>/runs/isa/<kernel>.json`）。
     """
     card = Path(card)
     d = card / "runs" / "isa"

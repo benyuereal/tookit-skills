@@ -1,12 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""运行时数据的落盘位置 —— 账本、探针、归因都在这里定。
-
-**唯一真源**。此前 `artifact_dir` 只活在 loop.py，而 4 个消费方各用各的取法：
-  · `nextstep` / `iterate` —— 经 importlib 回捞 loop.py
-  · `perf_targets`        —— 裸 `import loop`（`-I` 下必然失败，静默退回卡内路径）
-  · `ctx._records`        —— 直接拼 `card/runs/loop`（**永远看不到 .artifacts**）
-后两条是真实的隐性 bug：读到的是空账本，却以为「本卡没有记录」。
+"""
+运行时数据的落盘位置 —— 账本、探针、归因都在这里定。
 """
 from __future__ import annotations
 

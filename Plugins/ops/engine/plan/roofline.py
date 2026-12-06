@@ -58,9 +58,10 @@ def _show_num(x) -> str:
 
 
 def _norm_resource(name) -> str:
-    """资源名归一：`LDS` / `lds_bytes_pmc` / `shared` → `lds`。
+    """
+    资源名归一：`LDS` / `lds_bytes_pmc` / `shared` → `lds`。
 
-    不认识的保留小写原文（调用方再判断认识不认识），空值 → ""。
+        不认识的保留小写原文（调用方再判断认识不认识），空值 → ""。
     """
     s = str(name or "").strip().lower().replace("-", "_")
     if not s:
@@ -75,11 +76,8 @@ def _norm_resource(name) -> str:
 
 
 def _narrated_resources(roof: dict) -> list:
-    """叙述句里说的 limiter 资源（按出现顺序去重）。
-
-    只扫 agent 真正会照做的那两句：`layer_why` 与 `ceiling.upgrade_path`。
-    `binding` 是分类字段、不是「谁把驻留卡住」的叙述，不参与。
-    一句资源名都没有 → []：老 roofline / 纯数值叙述都可能这样，**不能当矛盾**。
+    """
+    叙述句里说的 limiter 资源（按出现顺序去重）。
     """
     ceiling = roof.get("ceiling")
     texts = [roof.get("layer_why"),
@@ -96,13 +94,8 @@ def _narrated_resources(roof: dict) -> list:
 
 
 def _pmc_real_limiter(pmc: dict, narrated: list) -> tuple:
-    """PMC 判的真实 limiter → (短名|None, 依据|"", 驻留数 dict, 备注)。
-
-    **`likely_limiter` 优先**：它是 pmc_tools 直出的判据；驻留数只是「按单个
-    资源算的上限」，真去推一遍容易和 PMC 打架。只有它缺了才用
-    `min(residency_by_lds, residency_by_vgpr)` 对应的资源；并列时取叙述里
-    点到的那个（否则 lds）——并列的两个资源都是 limiter，不能因为排序把
-    agent 的说法误判成矛盾。
+    """
+    PMC 判的真实 limiter → (短名|None, 依据|"", 驻留数 dict, 备注)。
     """
     resid = {"lds": _pmc_num(pmc.get("residency_by_lds")),
              "vgpr": _pmc_num(pmc.get("residency_by_vgpr"))}
@@ -120,22 +113,17 @@ def _pmc_real_limiter(pmc: dict, narrated: list) -> tuple:
 
 
 def roofline_selfcheck(card) -> dict:
-    """A2 自洽门：同一份 roofline.json 里「叙述说的 limiter」vs「PMC 说的」。
+    """
+    A2 自洽门：同一份 roofline.json 里「叙述说的 limiter」vs「PMC 说的」。
 
-    真案例（op-moe-layer-l1，2026-12-02）：叙述写「LDS 64KB 把驻留卡在 1」，
-    同文件 `pmc_crosscheck` 却写 `lds_bytes_pmc=32768` / `residency_by_lds=2` /
-    `residency_by_vgpr=1` / `likely_limiter="vgpr"`。agent 照叙述压 tile（降
-    LDS）→ 实测慢 63.7% / 87.8%（0.3004 / 0.5687 ms）。所以这里做成**机器门**，
-    矛盾就 blocked_by，而不是再补一句「请以后注意」。
+        返回字段（**恒定存在**，供 status / plan_next 直接消费）：
+          · real_limiter:  PMC 判的真实 limiter（lds/vgpr/hbm/l2/occupancy）；
+                           pmc_crosscheck 缺失/没数 → None
+          · selfcheck:     "ok"（自洽）/ "mismatch"（矛盾）/ "unknown"（没数据可比）
+          · blocked_by:    矛盾时的中文阻断理由（str；自洽/未知 → ""）
+          · selfcheck_why: 判据说明（status 展示 / 排障用）
 
-    返回字段（**恒定存在**，供 status / plan_next 直接消费）：
-      · real_limiter:  PMC 判的真实 limiter（lds/vgpr/hbm/l2/occupancy）；
-                       pmc_crosscheck 缺失/没数 → None
-      · selfcheck:     "ok"（自洽）/ "mismatch"（矛盾）/ "unknown"（没数据可比）
-      · blocked_by:    矛盾时的中文阻断理由（str；自洽/未知 → ""）
-      · selfcheck_why: 判据说明（status 展示 / 排障用）
-
-    向后兼容：老 roofline 没有 pmc_crosscheck → 不阻塞、selfcheck="unknown"。
+        向后兼容：老 roofline 没有 pmc_crosscheck → 不阻塞、selfcheck="unknown"。
     """
     out = {"real_limiter": None, "selfcheck": "unknown", "blocked_by": "",
            "selfcheck_why": ("roofline.json 没有 pmc_crosscheck（老文件/未做 PMC "
@@ -176,17 +164,13 @@ def roofline_selfcheck(card) -> dict:
 
 
 def roofline_state(card) -> dict:
-    """analyze 的产物判据：roofline.json 存在 + layer 是**能往下走**的枚举。
+    """
+    analyze 的产物判据：roofline.json 存在 + layer 是**能往下走**的枚举。
 
-    layer/launch 几何的判据**只有一份实现**（`engine/selfdev.py::diagnose`），
-    这里只把它的返回值翻译成「分析做完没有」，不重写第二份判据。
-    特别地：`layer=measured/unknown` 一律不许往下走（hygon：「null 是未知，
-    不是 0」），返回 done=False + 补分析命令。
-
-    A2 自洽门（2026-12-03）：同一份文件里 layer_why/upgrade_path 的叙述与
-    pmc_crosscheck 的实测判据可能打架，agent 会照叙述走（实测慢 63.7%/87.8%）。
-    这里把 `roofline_selfcheck` 的 selfcheck/real_limiter/blocked_by **并进
-    所有返回路径**（done=False 也带，status 不用按分支拼字段），不改返回类型。
+        layer/launch 几何的判据**只有一份实现**（`engine/selfdev.py::diagnose`），
+        这里只把它的返回值翻译成「分析做完没有」，不重写第二份判据。
+        特别地：`layer=measured/unknown` 一律不许往下走（hygon：「null 是未知，
+        不是 0」），返回 done=False + 补分析命令。
     """
     p = Path(card) / "roofline.json"
     sc = roofline_selfcheck(card)
@@ -222,16 +206,11 @@ def roofline_state(card) -> dict:
 
 
 def _first_shape(card) -> str:
-    """给 derive 用的档位名。没有就返回 ""。
+    """
+    给 derive 用的档位名。没有就返回 ""。
 
-    ★ 2026-12-04 修：**跳过 CI 自检档**（`tiny`/`smoke`/`ci`/`selfcheck`）。
-    原来只取 `next(iter(shapes))`，而多张卡的 shapes.yaml 第一条正是 `tiny`——
-    它自己的注释写着「规模缩小到几秒跑完，**不用于性能结论**」。
-    拿它推 roofline = 用错的分母：实测 op-moe-w8a8 tiny 的 I=1024 而真档
-    I=14336（差 14 倍），binding 会判反，且这条错误还会一路带进 analyze 命令。
-
-    优先 decode 档（工作量最大、信号最容易暴露问题），其次第一个非自检档；
-    全是自检档时退回第一个（不返回 ""：卡里确实只有它，让人看到那个形状）。
+        优先 decode 档（工作量最大、信号最容易暴露问题），其次第一个非自检档；
+        全是自检档时退回第一个（不返回 ""：卡里确实只有它，让人看到那个形状）。
     """
     try:
         shapes = _load("card").load_shapes(card) or {}
@@ -247,14 +226,8 @@ def _first_shape(card) -> str:
 
 
 def _derive_model(card) -> str:
-    """卡该用哪个 derive 模型。
-
-    ① contract.yaml 的 op 在 `engine/floor.py::DERIVE_MODEL` 里登记过 → 用它
-       （同一份映射，不在这里另写第二张表）；
-    ② 没登记（例如 moe 这类新 family）→ 走 derive 的「模型 + -C 卡 --shape」
-       通用入口，模型名用 grouped-gemm（唯一支持 -C 读 roofline_inputs.json 的
-       per-card 模型；gate_check 的提示词用的也是它）。选错模型会在 derive
-       里报参数不匹配，不会静默出错数。
+    """
+    卡该用哪个 derive 模型。
     """
     try:
         contract = _load("card").load_contract(card) or {}
@@ -317,19 +290,16 @@ def _card_roofline_inputs(card) -> dict:
 
 
 def _needs_missing_card_inputs(card, model=None) -> bool:
-    """这张卡**确定**会用逐卡模型、但缺 `roofline_inputs.json` 吗？
+    """
+    这张卡**确定**会用逐卡模型、但缺 `roofline_inputs.json` 吗？
 
-    判据要**窄**，否则会把「不知道模型」的旧卡/夹具也判成不可达：
+        判据要**窄**，否则会把「不知道模型」的旧卡/夹具也判成不可达：
 
-      · `contract.yaml` 存在且写了 `op:`（= 这张卡自己声明了算子）
-      · 该 op 推出的模型在 `_NEEDS_CARD_INPUTS` 里（要逐卡参数）
-      · 卡里没有可用的 `roofline_inputs.json`
+          · `contract.yaml` 存在且写了 `op:`（= 这张卡自己声明了算子）
+          · 该 op 推出的模型在 `_NEEDS_CARD_INPUTS` 里（要逐卡参数）
+          · 卡里没有可用的 `roofline_inputs.json`
 
-    三条同时成立，才认定「引擎给的 derive 命令**必然失败**」→ 空 cmd + need。
-
-    没有 `contract.yaml` / 没写 op 的卡（老卡、单测夹具）**不触发**：
-    那种情况下连模型都定不下来，多给一条通用 derive 命令仍可能有用
-    （反正是探索），直接判不可达反而会把可跑的路径挡死。
+        三条同时成立，才认定「引擎给的 derive 命令**必然失败**」→ 空 cmd + need。
     """
     if model is None:
         model = _derive_model(card)
@@ -345,32 +315,18 @@ def _needs_missing_card_inputs(card, model=None) -> bool:
 
 
 def analyze_cmd(card) -> str:
-    """补分析命令：derive.py <模型> -C <卡> --shape <第一档形状>。
+    """
+    补分析命令：derive.py <模型> -C <卡> --shape <第一档形状>。
 
-    **P0-B（fix-orphan, 2026-12-03）· 引擎推荐的下一步不许保证失败**
+        ⇒ 这种情况返回**空串**，由 analyze 分支补 `blocked_by` + `need`
+        （`fail-closed` 优于 `fail-guaranteed`）。
 
-    模型是 `grouped-gemm`（唯一要逐卡参数的）而卡里没有
-    `roofline_inputs.json` 时，原来照样吐 `derive.py grouped-gemm -C <卡>`。
-    而 derive.py 对这个模型**必读**该文件（`derive.py:184-187`），
-    读不到直接 SystemExit → 这条命令 100% 失败、且不产任何产物。
+        ## ★ 2026-12-04 修（业主：「能测就测，别让流程走不动」）
 
-    实测 6 张卡 analyze 自愈率 **1/6**，唯一成功的那张正好是全仓唯一带
-    `roofline_inputs.json` 的 op-moe-layer-l1；其余 5 张 rc=1/无产物。
-
-    ⇒ 这种情况返回**空串**，由 analyze 分支补 `blocked_by` + `need`
-    （`fail-closed` 优于 `fail-guaranteed`）。
-
-    ## ★ 2026-12-04 修（业主：「能测就测，别让流程走不动」）
-
-    原来这里只给空串 —— 对 op-moe-topk-gating / op-moe-w8a8 这种卡，
-    analyze **永远停在「需要你提供 roofline_inputs.json」**，而其中大多数字段
-    卡里本来就写着（shapes.yaml 的 E/H/I/M、baselines 的 tile、
-    constants.yaml 的 cu_count）。**这不是「缺数据」，是「没接线」**。
-
-    `scripts/roofline_inputs.py` 能从卡内登记推导这些结构性字段，实测类
-    （measured_us / achievable_tf / route_counts）写 null = 未知（derive 要求的口径）。
-    所以现在返回**两条命令串联**：先推导/写 inputs，再跑 derive ——
-    是一条真能跑通的命令（推导不齐时它自己 rc=1 并列出缺哪几个字段）。
+        `scripts/roofline_inputs.py` 能从卡内登记推导这些结构性字段，实测类
+        （measured_us / achievable_tf / route_counts）写 null = 未知（derive 要求的口径）。
+        所以现在返回**两条命令串联**：先推导/写 inputs，再跑 derive ——
+        是一条真能跑通的命令（推导不齐时它自己 rc=1 并列出缺哪几个字段）。
     """
     model = _derive_model(card)
     if _needs_missing_card_inputs(card, model):
@@ -387,14 +343,15 @@ def analyze_cmd(card) -> str:
 
 
 def analyze_need(card, rs=None) -> list:
-    """analyze 的 `detail.need`：只写「缺什么、怎么补」。**不泄题**（不写瓶颈/该改哪）。
+    """
+    analyze 的 `detail.need`：只写「缺什么、怎么补」。**不泄题**（不写瓶颈/该改哪）。
 
-    两类：
-      ① cmd 为空（逐卡模型缺 roofline_inputs.json）→ 缺哪个文件、字段从哪来。
-      ② roofline.json 有了但 `layer` 不可判定（`layer=measured`）→
-         判 layer 需要**同形状实测耗时**（`derive_layer` 的第一条判据就是
-         `measured <= compute_floor*1.3`），没有它永远判不出层。
-         这里只说要补什么，不暗示瓶颈在哪。
+        两类：
+          ① cmd 为空（逐卡模型缺 roofline_inputs.json）→ 缺哪个文件、字段从哪来。
+          ② roofline.json 有了但 `layer` 不可判定（`layer=measured`）→
+             判 layer 需要**同形状实测耗时**（`derive_layer` 的第一条判据就是
+             `measured <= compute_floor*1.3`），没有它永远判不出层。
+             这里只说要补什么，不暗示瓶颈在哪。
     """
     model = _derive_model(card)
     if _needs_missing_card_inputs(card, model):
@@ -461,13 +418,8 @@ _ATLAS_CARDS = _REPO / "Plugins" / "ops" / "op-atlas" / "cards"
 
 
 def _has_floor_source(card) -> bool:
-    """这张卡**有没有** explore 能用的地板来源（derive 模型 / atlas 卡）。
-
-    只看「文件/登记在不在」，**不跑 derive**（`plan_next` 每次 next 都会调，
-    起子进程不可接受）。判据与 `engine/floor.py::resolve(sources=("derive","atlas"))`
-    的两个来源一一对应：
-      · derive：`contract.yaml` 的 op 在 `floor.DERIVE_MODEL` 里登记过，且有档位；
-      · atlas ：`op-atlas/cards/<atlas_id>.yaml` 存在（floor.py 的 `atlas_spec` 第一步）。
+    """
+    这张卡**有没有** explore 能用的地板来源（derive 模型 / atlas 卡）。
     """
     try:
         cardio = _load("card")
@@ -486,19 +438,20 @@ def _has_floor_source(card) -> bool:
 
 
 def explore_cannot_propose(card, variants=None) -> tuple:
-    """explore **必然出不了题**吗？返回 (bool, 缺什么)。
+    """
+    explore **必然出不了题**吗？返回 (bool, 缺什么)。
 
-    **判据要窄**（失败关闭的边界：只覆盖确定失败），三条与
-    `engine/cli.py::explore_report()` / `engine/propose.py` 的早退条件对应：
+        **判据要窄**（失败关闭的边界：只覆盖确定失败），三条与
+        `engine/cli.py::explore_report()` / `engine/propose.py` 的早退条件对应：
 
-      ① 拿不到档位（shapes.yaml 为空）→ `explore_report` 直接返回 proposals=[]
-         （`pick_shape()` 返回 None 就 return）。
-      ② 攻击面白名单为空 → `propose.allow()` 会把每一条方向都拒掉。
-      ③ 没有已实现变体 **且** 没有地板来源 → 规则 0（校准候选）出不来，
-         而 `propose()` 在「既没有 derive 模型也没有 floor」时直接 return out。
+          ① 拿不到档位（shapes.yaml 为空）→ `explore_report` 直接返回 proposals=[]
+             （`pick_shape()` 返回 None 就 return）。
+          ② 攻击面白名单为空 → `propose.allow()` 会把每一条方向都拒掉。
+          ③ 没有已实现变体 **且** 没有地板来源 → 规则 0（校准候选）出不来，
+             而 `propose()` 在「既没有 derive 模型也没有 floor」时直接 return out。
 
-    取不到/判不出时一律返回 False（**按能出题处理**）—— 宁可保留原命令，
-    也不把一条可能能跑的路径挡死。只有三条里任一成立才判「必然失败」。
+        取不到/判不出时一律返回 False（**按能出题处理**）—— 宁可保留原命令，
+        也不把一条可能能跑的路径挡死。只有三条里任一成立才判「必然失败」。
     """
     try:
         shapes = _load("card").load_shapes(card) or {}
@@ -538,24 +491,10 @@ def explore_cannot_propose(card, variants=None) -> tuple:
 
 
 def _pmc_reading_present(card) -> dict:
-    """这张卡**现在**有没有可用的 PMC 读数（`_stage_evidence_present(card,"pmc")` 的别名）。
+    """
+    这张卡**现在**有没有可用的 PMC 读数（`_stage_evidence_present(card,"pmc")` 的别名）。
 
-    ## 时序，不是策略（2026-12-04，业主指出）
-
-    业主：「当走到需要深度优化的时候，那必然需要拿到 PMC 数据的，
-    跟我们现在的有没有 PMC 数据没关系」+「不仅仅是有 pmc，还有 roofline、isa
-    等等，这些都是走到流程阶段才会有的，不是预设的」。
-
-    ⇒ 「定方向该不该有 PMC」不是要不要的**策略**问题，是**时序**问题：
-      建卡（card）在 analyze 之前，物理上不可能有读数；
-      定方向（direction）在 analyze 之后，**应该**有。
-
-    实现上**不给 PMC 开特例** —— 走 `STAGE_EVIDENCE` 的通用判据，
-    每个阶段问「你的产物在不在」。PMC 的产物是 `pmc_crosscheck` /
-    `measured_us` / `runs/pmc/*.csv`。
-
-    **不认**：只有 `binding`/`bound` 这类**推断**字段 —— 那是模型的结论，
-    不是读数（`DATA-CONTRACT-AUDIT` §二 缺失 5 说的就是这种「门槛是拍出来的」）。
+        ## 时序，不是策略（2026-12-04，业主指出）
     """
     return _stage_evidence_present(card, "pmc")
 
@@ -581,15 +520,8 @@ STAGE_EVIDENCE = {
 
 
 def _stage_evidence_present(card, stage) -> dict:
-    """这个**阶段**有没有留下物证。返回 `{ok, reason, source, stage}`。
-
-    为什么统一（2026-12-04 业主指出）：PMC / roofline / ISA 都是
-    **走到那一步才有的产出**，不是预设条件。所以判据统一成
-    「该阶段声明的产物在不在」，不给任何一个阶段开特例。
-
-    为什么**不认** `binding`/`bound` 这类推断字段（对 analyze 也只认
-    `binding` 这种结论）：`DATA-CONTRACT-AUDIT` §二 缺失 5 说的正是
-    「门槛是拍出来的」——模型算出来的结论不能当读数。
+    """
+    这个**阶段**有没有留下物证。返回 `{ok, reason, source, stage}`。
     """
     spec = STAGE_EVIDENCE.get(str(stage))
     if not spec:
@@ -636,13 +568,12 @@ def _stage_evidence_present(card, stage) -> dict:
 
 
 def direction_plan(card, cid, variants=None) -> dict:
-    """direction 分支的 `cmd` / `need` / `blocked_by`（死锁 B 的 fail-closed 出口）。
+    """
+    direction 分支的 `cmd` / `need` / `blocked_by`（死锁 B 的 fail-closed 出口）。
 
-    · 能出题 → 原样给 `explore --apply`（**正常卡行为完全不变**）；
-    · 必然出不了题 → `cmd=""` + `need`（人给方向/补输入）+ `blocked_by`，
-      不再推一条 100% 失败的命令。
-
-    need 只写「缺什么、落到哪」，**不写瓶颈/该改哪里**（不泄题）。
+        · 能出题 → 原样给 `explore --apply`（**正常卡行为完全不变**）；
+        · 必然出不了题 → `cmd=""` + `need`（人给方向/补输入）+ `blocked_by`，
+          不再推一条 100% 失败的命令。
     """
     cannot, why = explore_cannot_propose(card, variants)
     if not cannot:

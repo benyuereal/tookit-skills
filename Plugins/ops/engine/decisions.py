@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""判定字符串的**唯一解释处**。
+"""
+判定字符串的**唯一解释处**。
 
 ## 为什么要有这个模块
-
-判定名以 `ACCEPTED` 开头的有好几种，但**不是所有都能当「赢了」用**：
 
 | 判定 | 含义 | 能当冠军/晋升依据吗 |
 |---|---|---|
@@ -14,22 +13,9 @@
 | `ACCEPTED_NO_NUMERICS` | 快了但缺精度证据 | ✅（同上）|
 | **`ACCEPTED_VS_TASK_BASELINE`** | **只赢了题目基线，没赢当前最强** | ❌ **不能** |
 
-最后一条由 `loop.py::_downgrade_decision` 产生（2026-12-02 修「假胜利」时加）。
-
 ## 为什么要单独一个模块
 
-2026-12-02 实测：`ACCEPTED_VS_TASK_BASELINE` 以 `ACCEPTED` 开头，而全仓有 8 处
-`startswith("ACCEPTED")`。其中 `nextstep.py` 的**冠军选择**会把它当真是接受 ——
-「假胜利」从判定层堵住了，却从冠军层又漏回来。
-
-**把解释权收在一处**：以后再加 `ACCEPTED_VS_*` 降级判定，只改这个文件。
-
 ## 用法
-
-    from decisions import is_accepted, is_weak_baseline
-    # loop.py 里：_engine("decisions")
-    # nextstep.py 里：_load("decisions")
-    # selfdev.py 里：sibling("decisions")
 """
 
 from __future__ import annotations
@@ -76,19 +62,18 @@ FIRST_CHAMPION_DECISIONS = frozenset({WEAK_BASELINE_DECISION})
 
 
 def is_first_champion_decision(decision) -> bool:
-    """这条**弱基线**判定能否在「没有真正冠军」时充当首轮冠军（只判判定名）。
+    """
+    这条**弱基线**判定能否在「没有真正冠军」时充当首轮冠军（只判判定名）。
 
-    记录内容层面的四道判据在 `nextstep.is_first_champion()` —— 这里只管
-    「判定名在不在白名单」。未知/新加的 `ACCEPTED_VS_*` 一律 False（fail-closed）。
+        记录内容层面的四道判据在 `nextstep.is_first_champion()` —— 这里只管
+        「判定名在不在白名单」。未知/新加的 `ACCEPTED_VS_*` 一律 False（fail-closed）。
     """
     return str(decision or "") in FIRST_CHAMPION_DECISIONS
 
 
 def is_accepted(decision) -> bool:
-    """**真接受**：以 ACCEPTED 开头，且不是弱基线降级判定。
-
-    用于：冠军选择、晋升、atlas 记录、方法状态、batch_standings。
-    **不要**用于：`_downgrade_decision` 的输入（那里输入还没降级过）。
+    """
+    **真接受**：以 ACCEPTED 开头，且不是弱基线降级判定。
     """
     d = str(decision or "")
     if d in NOT_REALLY_ACCEPTED:

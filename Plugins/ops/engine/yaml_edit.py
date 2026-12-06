@@ -23,12 +23,8 @@ def yaml_scalar(s):
 
 
 def section_span(text, key):
-    """顶格段 `key:` 的 [start, end)。段尾 = 下一个顶格**键**行（`xxx:`）或顶格非列表行。
-
-    ★ 2026-12-05 修：原实现把「任何顶格非空行」都当段尾，于是**顶格列表段落**
-    （`candidates:` 后面直接是 `- id: ...`，flash-mla / silu-mul 就是这种写法）
-    一进来就被截成空段 ⇒ `_item_block` 恒 None ⇒ `adopted_text` 走「新建条目」，
-    把重复项插进段首，生成坏 YAML。顶格 `- foo` 是列表项，不是新段。
+    """
+    顶格段 `key:` 的 [start, end)。段尾 = 下一个顶格**键**行（`xxx:`）或顶格非列表行。
     """
     m = re.search(r"(?m)^%s:" % re.escape(key), text)
     if m is None:
@@ -39,10 +35,8 @@ def section_span(text, key):
 
 
 def section_item_indent(text, section):
-    """该段里列表项 id 行的实际缩进（0 或 2）。段里还没有条目时按 0。
-
-    种子用 `candidates` 段的风格：同一张卡的列表缩进通常一致；
-    两段都空时退回 0（顶格，最宽松）。
+    """
+    该段里列表项 id 行的实际缩进（0 或 2）。段里还没有条目时按 0。
     """
     for sec in (section, "candidates"):
         sp = section_span(text, sec)
@@ -55,12 +49,8 @@ def section_item_indent(text, section):
 
 
 def entry_indent(text, section, item_id):
-    """条目字段的缩进量：id 行缩进 + 2。找不到返回 4（历史默认）。
-
-    卡片有两种列表缩进（`  - id:` 两格 / 顶格 `- id:`）。凡是往条目里
-    改写字段的地方都必须按实际缩进推，写死 4 格在顶格卡上会让
-    `_field_span` 匹配不到，于是**追加**一行错缩进的字段 ⇒ YAML 坏
-    （2026-12-05 实测：adopted_text 与 refutes 计数两处）。
+    """
+    条目字段的缩进量：id 行缩进 + 2。找不到返回 4（历史默认）。
     """
     sp = section_span(text, section)
     if sp is None:
@@ -71,17 +61,11 @@ def entry_indent(text, section, item_id):
 
 
 def item_block(text, section, item_id):
-    """段内 `- id: <item_id>` 那一块的绝对 [start, end)。
+    """
+    段内 `- id: <item_id>` 那一块的绝对 [start, end)。
 
-    **两种缩进都认**（2026-12-05 修）：本仓卡片的列表缩进不统一 ——
-    moe 卡是 `  - id:`（两格），flash-mla / silu-mul 是顶格 `- id:`。
-    原实现只认两格，于是对顶格卡 `_item_block` 恒返回 None ⇒
-    `adopted_text` 走「新建条目」分支，把重复条目插进段首，
-    生成 `candidates:` 下混着两种缩进的坏 YAML（verify 整条不可用，
-    实测 flash-mla 的 maxn32）。缩进量按实际匹配到的那个来。
-
-    边界：同一缩进的下一个 `- id: ` 或**顶格非空行**（顶格条目的边界）。
-    只在指定段里找，避免 directions / candidates / refuted 三处同名 id 互相误伤。
+        边界：同一缩进的下一个 `- id: ` 或**顶格非空行**（顶格条目的边界）。
+        只在指定段里找，避免 directions / candidates / refuted 三处同名 id 互相误伤。
     """
     sp = section_span(text, section)
     if sp is None:
@@ -199,11 +183,12 @@ def to_refuted(text, tag, why, kind, direction=None):
 
 
 def to_stalled(text, tag, why, what_changed, direction=None, ratio=None):
-    """把条目挪进 stalled —— **变慢但结构变了，留作父代**。
+    """
+    把条目挪进 stalled —— **变慢但结构变了，留作父代**。
 
-    与 _to_refuted 的区别只有一条：stalled **不计方向预算**，所以方向不会被封。
-    结构上必须记 `what_changed`（结构上变了什么），否则「变慢」就退化成
-    「试过，慢」——那是本仓库明令禁止的写法，也没法当父代复用。
+        与 _to_refuted 的区别只有一条：stalled **不计方向预算**，所以方向不会被封。
+        结构上必须记 `what_changed`（结构上变了什么），否则「变慢」就退化成
+        「试过，慢」——那是本仓库明令禁止的写法，也没法当父代复用。
     """
     blk = cand_block(text, tag)
     if blk:
@@ -245,12 +230,8 @@ def drop_item(text, section, tag):
 
 
 def add_direction(text, dir_id, statement=""):
-    """direction-refuted --direction X 遇到未声明的方向：建条目（证伪事件本身就是事实）。
-
-    ★ 2026-12-05：**必须带 statement**。原实现写 `statement: ''`，于是
-    `test_directions_have_statement` 会红 —— 那不是测试挑剔，是真的缺：
-    一个没有任何说明的方向条目，下一个读卡的人不知道它指什么。
-    调用方应把证伪理由的前段传进来。
+    """
+    direction-refuted --direction X 遇到未声明的方向：建条目（证伪事件本身就是事实）。
     """
     # 缩进按该段现有条目的实际写法推（顶格 `- id:` / 两格 `  - id:`），
     # 写死两格在顶格卡上会生成坏 YAML（实测 flash-mla 的 grid-tail 证伪）。
@@ -269,12 +250,8 @@ def add_direction(text, dir_id, statement=""):
     return text[:anchor[0]] + "directions:\n" + entry + "\n" + text[anchor[0]:]
 
 def adopted_text(text, tag):
-    """把候选条目的 status 改成 adopted（纯文本改写，落盘前由 _write_candidates 校验）。
-
-    ★ 2026-12-05：字段缩进**按条目实际缩进推**，不再写死 4 格。
-    本仓卡片有两种列表缩进（`  - id:` 两格 / 顶格 `- id:`），写死 4 格时
-    顶格条目的 `status:`（真实缩进 2）匹配不上，于是在条目末尾**追加**一行
-    4 格缩进的 `status: adopted` —— YAML 直接坏（实测 moe 卡 impl-hip）。
+    """
+    把候选条目的 status 改成 adopted（纯文本改写，落盘前由 _write_candidates 校验）。
     """
     blk = cand_block(text, tag)
     if blk:

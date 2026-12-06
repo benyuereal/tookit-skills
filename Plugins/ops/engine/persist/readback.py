@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""写回后读回验证（证据，不是写回）+ 期望值构造。
-
-—— persist 分包（P3.4，行为零变化；门面 `engine/persist.py`）。
-本文件由 `Plugins/ops/engine/persist.py` 机械搬出：函数体逐字节不变，
-只新增 import；跨模块依赖用包内相对导入（加载方式见门面 `_load_package`）。
+"""
+写回后读回验证（证据，不是写回）+ 期望值构造。
 """
 from __future__ import annotations
 
@@ -23,19 +20,16 @@ from .champion import _common_registration_state
 
 
 def verify_readback(card_dir, *, expected) -> dict:
-    """读回验证：**直接从仓库卡**读回账本 / receipts / knowledge / base / overlay。
+    """
+    读回验证：**直接从仓库卡**读回账本 / receipts / knowledge / base / overlay。
 
-    模拟「新 attempt 起跑时能不能读到上一轮的产物」：只读目标卡目录，不碰
-    attempt。`expected` 是 `persist_attempt` 写回前算好的期望（也接受调用方
-    自己给）：可含
+        - `ledger_records`(int，至少这么多条)、`ledger_keys`(list，每条去重键都要在)
+        - `receipts`(int，至少这么多张)、`receipt_names`(list)
+        - `knowledge_updated`(str)、`base_ts`(str)、`history_records`(int)
+        - `overlay_sha256`(str)
 
-    - `ledger_records`(int，至少这么多条)、`ledger_keys`(list，每条去重键都要在)
-    - `receipts`(int，至少这么多张)、`receipt_names`(list)
-    - `knowledge_updated`(str)、`base_ts`(str)、`history_records`(int)
-    - `overlay_sha256`(str)
-
-    返回 `{"ok": bool, "read": {...}, "missing": [...], "errors": [...]}`。
-    `read` 是真实读到的内容摘要（JSON 可序列化），可直接落盘当证据。
+        返回 `{"ok": bool, "read": {...}, "missing": [...], "errors": [...]}`。
+        `read` 是真实读到的内容摘要（JSON 可序列化），可直接落盘当证据。
     """
     card = Path(card_dir)
     expected = dict(expected or {})

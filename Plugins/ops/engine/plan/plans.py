@@ -1,8 +1,6 @@
 # -*- coding: utf-8 -*-
-"""判定器（12 类 task_type + stop/fix）。
-
-COMP-ENGINE 2026-12-06：`plan/plans/{authoring,champion,lifecycle}.py` 三文件合并为
-本模块（薄模块合并；函数体逐字未改）。原 `plan/text.py` 的 `_knowledge_note` 一并并入。
+"""
+判定器（12 类 task_type + stop/fix）。
 """
 from __future__ import annotations
 
@@ -686,11 +684,9 @@ def plan_ab_test(ctx, phase="main"):
                               if isinstance(e, dict) and e.get("variant")}
 
             def _run_key(c):
-                """ab_test 排序：低于路由层最后 → 走完的最后 → **=req 最高优先级**
-                → 已知最强变体优先（先拿基线）→ priority。
-
-                无路由（kind=unknown）时把「已知最强」放回层级之前 —— 与改造前
-                `(done, known, rank, priority)` 逐位一致（兼容性关键）。
+                """
+                ab_test 排序：低于路由层最后 → 走完的最后 → **=req 最高优先级**
+                                → 已知最强变体优先（先拿基线）→ priority。
                 """
                 k = _candidate_sort_key(c, recs, req=_gate_req,
                                         level_done=_route_done)
@@ -1797,9 +1793,8 @@ def plan_direction(ctx, phase="main"):
 # 文案工具（原 plan/text.py）
 # ══════════════════════════════════════════════════════════════
 def _knowledge_note(card, know, calib) -> str:
-    """「本轮 vs 卡内已知」的一句话。只进 why，不改变任何判定（原逻辑搬过来）。
-
-    知识层（`knowledge/best_known.json`）只用于提示/排序，**不是证据**。
+    """
+    「本轮 vs 卡内已知」的一句话。只进 why，不改变任何判定（原逻辑搬过来）。
     """
     known = knowledge_best(know)
     if not known:

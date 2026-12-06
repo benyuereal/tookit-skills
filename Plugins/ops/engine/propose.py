@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
-"""propose —— 信号 → 候选（「拟做」，不是「待做」）。
+"""
+propose —— 信号 → 候选（「拟做」，不是「待做」）。
 
 ## 这里的规则为什么长这样
 
@@ -14,9 +15,6 @@
 * 方向**只允许**来自 `references/surfaces.yaml`，不许发明（forge_next 同规矩）。
 
 ## 为什么和 probe 分家
-
-probe 取事实、propose 消费事实。混在一起时，「这张卡为什么没出候选」要读
-600 行；分开之后，要改规则只动这个文件，要加信号只动 probe。
 """
 from __future__ import annotations
 
@@ -38,9 +36,8 @@ SERIAL_RATIO = 1.30  # 串行地板 / 重叠地板 超过这个 = 并行度没�
 
 def make(sig, n, direction, action_class, hypothesis, mechanism,
          expect_basis, todo, extra=None):
-    """造一条**拟做**候选。status 一律 proposed —— 见模块说明。
-
-    `n` 只用于 id 序号（`auto-<direction>-<n>`），不参与排序；排序看 priority。
+    """
+    造一条**拟做**候选。status 一律 proposed —— 见模块说明。
     """
     d = {
         "id": "auto-%s-%d" % (direction, n),
@@ -89,10 +86,11 @@ def make(sig, n, direction, action_class, hypothesis, mechanism,
 
 
 def propose(sig):
-    """信号 → 候选。**只出方向，不出变体**；变体由人/agent 实现后改成 pending。
+    """
+    信号 → 候选。**只出方向，不出变体**；变体由人/agent 实现后改成 pending。
 
-    返回 (proposals, skipped)。skipped 是「为什么没出题」的逐条原因 ——
-    它和 proposals 一样重要：**没有候选时，用户唯一需要知道的就是为什么**。
+        返回 (proposals, skipped)。skipped 是「为什么没出题」的逐条原因 ——
+        它和 proposals 一样重要：**没有候选时，用户唯一需要知道的就是为什么**。
     """
     out, skipped = [], []
     surfs = set(sig.get("surfaces") or [])
@@ -338,11 +336,8 @@ def _skipped_block(skipped):
 
 
 def render(sig, props, skipped):
-    """人读输出。**这是对外文本契约**：字段顺序与措辞被测试和文档引用，别顺手改。
-
-    文本骨架在 `instrument/prompts/explore.md`；本函数只把各段拼成 block 交给
-    模板。block 一律以换行收尾，模板末行不带换行 —— 故最后去掉一个尾换行，
-    与既有输出（`"\\n".join(...)`，无尾换行）逐字节一致。
+    """
+    人读输出。**这是对外文本契约**：字段顺序与措辞被测试和文档引用，别顺手改。
     """
     text = _render_template(
         "explore",

@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""基础层：常量 / PersistError / 原子写读 / 时间戳 / 账本去重键 / 源定位 / tag 工具。
-
-—— persist 分包（P3.4，行为零变化；门面 `engine/persist.py`）。
-本文件由 `Plugins/ops/engine/persist.py` 机械搬出：函数体逐字节不变，
-只新增 import；跨模块依赖用包内相对导入（加载方式见门面 `_load_package`）。
+"""
+基础层：常量 / PersistError / 原子写读 / 时间戳 / 账本去重键 / 源定位 / tag 工具。
 """
 from __future__ import annotations
 
@@ -99,10 +96,8 @@ def _load_json(path: Path, what: str):
 
 
 def _write_bytes(path: Path, data: bytes) -> None:
-    """原子写：同目录临时文件 + fsync + os.replace。
-
-    写失败（只读目录 / 路径被普通文件占住 / 无权限）会抛 OSError，
-    由 `persist_attempt` 显式转成 `errors`，**绝不吞掉**。
+    """
+    原子写：同目录临时文件 + fsync + os.replace。
     """
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(prefix=".persist-", dir=str(path.parent))
@@ -141,10 +136,8 @@ def _ts_is_newer(new, old):
 
 
 def _is_newer(src_ts, tgt_ts, src_mtime: float, tgt_mtime: float) -> bool:
-    """attempt 侧是否严格新于仓库侧。
-
-    优先比较显式时间戳；只要有一侧没有时间戳就退回 mtime
-    （staged 副本会保留仓库文件 mtime，所以「没改过」不会被误判成更新）。
+    """
+    attempt 侧是否严格新于仓库侧。
     """
     if src_ts is not None and tgt_ts is not None:
         cmp = _ts_is_newer(src_ts, tgt_ts)
@@ -164,12 +157,9 @@ def _record_impl_sha(rec: dict):
 
 
 def record_key(rec: dict) -> str:
-    """账本记录去重键：`ts + tag + impl_sha256`；没有 impl_sha256 用
-    `ts + tag + cand_ms` 兜底。
-
-    为什么要兜底而不是一律拼接：存量账本（2026-12 之前）没有 `code` 字段，
-    若强行取 `None` 会让同一 tag 同一秒的多条记录（不同 shape / 重测）互相
-    顶掉、丢数据。兜底键至少能区分测量值不同的记录。
+    """
+    账本记录去重键：`ts + tag + impl_sha256`；没有 impl_sha256 用
+        `ts + tag + cand_ms` 兜底。
     """
     if not isinstance(rec, dict):
         raise PersistError("账本记录不是 JSON 对象：%r" % (rec,))
@@ -198,10 +188,11 @@ def _card_dir_matches(name: str, card_name: str) -> bool:
 
 
 def _artifact_card_dirs(skill: Path, card_name: str):
-    """attempt 内所有属于这张卡的运行态目录（**按 cwd 名分开的各批都收**）。
+    """
+    attempt 内所有属于这张卡的运行态目录（**按 cwd 名分开的各批都收**）。
 
-    目录形态：`<skill>/.artifacts/<arm>/<卡>_<cwd名>/`。不同 cwd 名的账本
-    是不同批实验（OPS_RUN_ID = cwd 目录名），全部要回写、不能只取第一个。
+        目录形态：`<skill>/.artifacts/<arm>/<卡>_<cwd名>/`。不同 cwd 名的账本
+        是不同批实验（OPS_RUN_ID = cwd 目录名），全部要回写、不能只取第一个。
     """
     root = skill / ".artifacts"
     out = []

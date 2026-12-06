@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""opt_matrix —— 传统优化手段阶梯（P0–P3）的**可执行决策矩阵**。
+"""
+opt_matrix —— 传统优化手段阶梯（P0–P3）的**可执行决策矩阵**。
 
 ## 它和 escalation 的分工
 
@@ -9,15 +10,6 @@
 | `escalation.py` | **什么时候该晋级**（同层无进展 / 结构天花板 / 跳级）|
 | `opt_matrix.py`（本模块） | **每一层具体做什么、什么时候必须停**（传统手段的止损铁律）|
 | `p4-algorithmic.yaml` | P4 创新算法（数据加载重叠 / 等价变换 / 减少中间落地）|
-
-合起来覆盖 P0–P4 的完整手段阶梯：
-```
-P0 换库/编译/精度      ← 传统（本模块）
-P1 融合/消中间写回/消 launch
-P2 访存/并行度微调     ← 海光卡近死路，快速穿越
-P3 ISA/指令级          ← MFMA / shuffle / 向量化 / 软件流水
-P4 创新性算法          ← 另一个目录（p4-algorithmic.yaml）
-```
 
 ## 业主口径（2026-12-04）
 
@@ -82,11 +74,12 @@ def _load_bw_tiers() -> tuple:
 
 
 def bw_ceiling_for_m(m) -> float:
-    """按 M 取带宽利用率触顶阈值。**分档点之间线性插值**。
+    """
+    按 M 取带宽利用率触顶阈值。**分档点之间线性插值**。
 
-    · m 未知（None/0/解析失败）→ 用**最保守（最高）**阈值，不是最宽松的
-      （判据纪律：不知道就别轻易宣布触顶，但也别用低标准放行）
-    · m ≤ 第一档 → 第一档值；m ≥ 最后一档 → 最后一档值
+        · m 未知（None/0/解析失败）→ 用**最保守（最高）**阈值，不是最宽松的
+          （判据纪律：不知道就别轻易宣布触顶，但也别用低标准放行）
+        · m ≤ 第一档 → 第一档值；m ≥ 最后一档 → 最后一档值
     """
     tiers = _load_bw_tiers()
     if not tiers:
@@ -111,10 +104,11 @@ def bw_ceiling_for_m(m) -> float:
 
 
 def parse_m(shapes: dict, roofline: dict, card=None) -> int | None:
-    """解析该卡的 M。**解析不到返回 None**（不猜）。
+    """
+    解析该卡的 M。**解析不到返回 None**（不猜）。
 
-    来源优先级：`roofline.shape.M` → 卡 `shapes.yaml` 单档的 M →
-    形状名里的数字（`decode-m1`/`pub-2048`/`prefill-8k`）。
+        来源优先级：`roofline.shape.M` → 卡 `shapes.yaml` 单档的 M →
+        形状名里的数字（`decode-m1`/`pub-2048`/`prefill-8k`）。
     """
     import re as _re
     # ★ 2026-12-05：**`S` 也算 M**。decode/attention 类卡的 shapes.yaml 用
@@ -348,17 +342,10 @@ def _is_hygon(roofline: dict, card) -> bool:
 # 利用率（判据）
 # ══════════════════════════════════════════════════════════════════
 def _achievable_quality(src) -> str:
-    """achievable 分母的证据质量：`authoritative` / `lower_bound` / `unknown`。
+    """
+    achievable 分母的证据质量：`authoritative` / `lower_bound` / `unknown`。
 
-    ## 为什么（真臂 attempt-27 实测，2026-12-05 08:44）
-
-    该轮 roofline 把 achievable_tf 写成 **131.3 TF**，来源是
-    「torch matmul `[diag]` 0.0654ms」—— 这是**未调优实现**测出的**下界**，
-    而卡片 `roofline_inputs.json` 记录的权威值是 **213.9 TF**
-    （同形状 dense graph replay 实测可达，`same_shape_measured`）。
-    用下界当分母 → 93.47/131.3 = 71.2% ≥ 70% → **过早判 met**（业主同日自己
-    提交「还有约 3 倍空间」，与此矛盾）。仓库纪律：分母要用**高质量实现**实测，
-    不能挑一个更低的下界把达成率做高。
+        ## 为什么（真臂 attempt-27 实测，2026-12-05 08:44）
     """
     t = str(src or "").lower()
     if not t:
@@ -389,23 +376,24 @@ def _inputs_achievable(card_dir) -> dict:
 
 
 def achievable_reference(roof: dict, card_dir=None) -> dict:
-    """达成率 / `compute_util` 的**同形状可达分母**（schema 兼容，单一真源）。
+    """
+    达成率 / `compute_util` 的**同形状可达分母**（schema 兼容，单一真源）。
 
-    ## 为什么（2026-12-05 真臂 attempt-19 实测：误判物理触顶）
+        ## 为什么（2026-12-05 真臂 attempt-19 实测：误判物理触顶）
 
-    roofline schema 演进：
-      · **旧卡**：`achievable_tf` = 同形状实测可达（本卡 213.9）；
-      · **新卡**（derive 改判后）：`achievable_tf` = **同结构**实测上限
-        （本卡 90.0 = ceiling.occupancy_bound_tf），另给
-        `achievable_tf_dense_reference` = 同形状 dense 实测可达（213.9）。
-    旧消费方仍拿 `achievable_tf` 当分母 → `compute_util = 89.67/90 = 99.6%`
-    → `at_physical_ceiling` 判「物理触顶」→ **整卡停止优化**（真实 Claude
-    因此没跑 P0）。
+        roofline schema 演进：
+          · **旧卡**：`achievable_tf` = 同形状实测可达（本卡 213.9）；
+          · **新卡**（derive 改判后）：`achievable_tf` = **同结构**实测上限
+            （本卡 90.0 = ceiling.occupancy_bound_tf），另给
+            `achievable_tf_dense_reference` = 同形状 dense 实测可达（213.9）。
+        旧消费方仍拿 `achievable_tf` 当分母 → `compute_util = 89.67/90 = 99.6%`
+        → `at_physical_ceiling` 判「物理触顶」→ **整卡停止优化**（真实 Claude
+        因此没跑 P0）。
 
-    返回 `{tf, basis, structure_ceiling_tf}`：
-      · 有 `achievable_tf_dense_reference` → 用它（basis=…dense_reference）；
-      · 否则用 `achievable_tf`（旧卡兼容）；
-      · 都没有 → `tf=None`（不猜）。
+        返回 `{tf, basis, structure_ceiling_tf}`：
+          · 有 `achievable_tf_dense_reference` → 用它（basis=…dense_reference）；
+          · 否则用 `achievable_tf`（旧卡兼容）；
+          · 都没有 → `tf=None`（不猜）。
     """
     r = roof if isinstance(roof, dict) else {}
     ref = r.get("achievable_tf_dense_reference")
@@ -450,11 +438,12 @@ def _num_or_none(x):
 
 
 def utilizations(roofline: dict, card_dir=None) -> dict:
-    """算 HBM 带宽利用率与算力利用率。**算不出来就标 unknown，不猜。**
+    """
+    算 HBM 带宽利用率与算力利用率。**算不出来就标 unknown，不猜。**
 
-    返回 `{compute_util, bw_util, source, unknown}`：
-      · compute_util = achieved_tf / achievable_tf（roofline）
-      · bw_util      = bw_gbs / peak_bw_gbs（roofline 或 floor）
+        返回 `{compute_util, bw_util, source, unknown}`：
+          · compute_util = achieved_tf / achievable_tf（roofline）
+          · bw_util      = bw_gbs / peak_bw_gbs（roofline 或 floor）
     """
     out = {"compute_util": None, "bw_util": None, "source": [], "unknown": []}
 
@@ -485,12 +474,13 @@ def utilizations(roofline: dict, card_dir=None) -> dict:
 
 
 def at_physical_ceiling(roofline: dict, m=None) -> tuple:
-    """物理极限检查：命中任一 → 宣告触顶、停止调优。返回 `(bool, reason)`。
+    """
+    物理极限检查：命中任一 → 宣告触顶、停止调优。返回 `(bool, reason)`。
 
-    这是业主口径的**硬止损**：
-      · HBM 带宽实测 > **按 M 分档的阈值**（M=1→95%，M≥160→70%）
-      · TC 算力实测 > 75%
-    两者都算不出来 → 不判触顶（不猜），但会写进 `unknown` 提示先补数据。
+        这是业主口径的**硬止损**：
+          · HBM 带宽实测 > **按 M 分档的阈值**（M=1→95%，M≥160→70%）
+          · TC 算力实测 > 75%
+        两者都算不出来 → 不判触顶（不猜），但会写进 `unknown` 提示先补数据。
     """
     u = utilizations(roofline)
     _m = m if m is not None else parse_m({}, roofline)
@@ -512,13 +502,14 @@ def at_physical_ceiling(roofline: dict, m=None) -> tuple:
 # 阶段推荐
 # ══════════════════════════════════════════════════════════════════
 def recommend_stage(card, *, lib_perf=None, theoretical_limit=None) -> dict:
-    """按 Roofline 画像推荐当前该做哪一层、该做哪些动作、什么条件下必须停。
+    """
+    按 Roofline 画像推荐当前该做哪一层、该做哪些动作、什么条件下必须停。
 
-    返回：
-    ```
-    {"stage": "P0..P3"|"stop", "reason": str, "actions": [...],
-     "skip": [...], "ceiling": bool, "unknown": [...], "hygon": bool}
-    ```
+        返回：
+        ```
+        {"stage": "P0..P3"|"stop", "reason": str, "actions": [...],
+         "skip": [...], "ceiling": bool, "unknown": [...], "hygon": bool}
+        ```
     """
     card = Path(str(card))
     roof = _load_roofline(card)
@@ -594,9 +585,10 @@ def recommend_stage(card, *, lib_perf=None, theoretical_limit=None) -> dict:
 
 
 def traditional_plan(card, *, lib_perf=None, theoretical_limit=None) -> dict:
-    """业主给的纯传统自动化伪代码的落地版。
+    """
+    业主给的纯传统自动化伪代码的落地版。
 
-    顺序：物理极限 → P0 库 → P1 融合 → P2 访存（海光跳过 tiling）→ P3 指令。
+        顺序：物理极限 → P0 库 → P1 融合 → P2 访存（海光跳过 tiling）→ P3 指令。
     """
     card = Path(str(card))
     roof = _load_roofline(card)
@@ -626,10 +618,11 @@ def traditional_plan(card, *, lib_perf=None, theoretical_limit=None) -> dict:
 # 与 escalation / nextstep 的接口
 # ══════════════════════════════════════════════════════════════════
 def ceiling_blocks_escalation(card) -> tuple:
-    """物理触顶时**不该再晋级 P 层**（再往上也是白费）。
+    """
+    物理触顶时**不该再晋级 P 层**（再往上也是白费）。
 
-    返回 `(blocked, reason)`。这是 `escalation.required_level()` 的输入之一：
-    触顶 → 不该逼 agent 去试更高层，而应该收尾（stop/sediment）。
+        返回 `(blocked, reason)`。这是 `escalation.required_level()` 的输入之一：
+        触顶 → 不该逼 agent 去试更高层，而应该收尾（stop/sediment）。
     """
     card = Path(str(card))
     roof = _load_roofline(card)

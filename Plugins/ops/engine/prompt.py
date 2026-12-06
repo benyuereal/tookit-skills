@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""给 agent 的 prompt：**模板在 `instrument/prompts/student.md`**，本文件只填上下文。
-
-这样 prompt 的文本改动（对外契约）不再散落在 if/else 里；缺哪一段，对应的
-block 就是空串，模板里自然消失。
+"""
+给 agent 的 prompt：**模板在 `instrument/prompts/student.md`**，本文件只填上下文。
 """
 from __future__ import annotations
 
@@ -55,10 +53,8 @@ def render_student_prompt(records: list[IterationRecord], card: str = "",
                           extra_task_lines: list[str] | None = None,
                           round_instruction: str | None = None,
                           task_block: str = "") -> str:
-    """下一轮 prompt。段落由 block 生成；文本在 student.md 模板里。
-
-    `task_block`（D2）：本轮**唯一**的一件事（由 `task_split.next_task` 生成）。
-    空串时模板里的 `{{task_block}}` 渲染成空，这一段自然消失。
+    """
+    下一轮 prompt。段落由 block 生成；文本在 student.md 模板里。
     """
     task_lines = ["- 卡目录：`%s`" % card] if card else []
     task_lines += [str(x) for x in (extra_task_lines or [])]

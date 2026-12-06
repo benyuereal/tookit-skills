@@ -1,12 +1,8 @@
 # -*- coding: utf-8 -*-
-"""signals —— 采信号：把「判断需要哪些通用事实」集中取一次。
+"""
+signals —— 采信号：把「判断需要哪些通用事实」集中取一次。
 
 ## 为什么单独一个模块
-
-`scripts/tools/explore.py` 原来的 600 行里，前面 330 行全是**采数**（跑 derive 模型、
-读 runs/loop 的已达成耗时、扫 _common.py 找已实现变体、数方向预算、
-读 surfaces 白名单），后面才是「信号 → 候选」的规则。两者混在一个文件里的
-后果是：想知道「这张卡为什么没出候选」，只能把整个文件读一遍。
 
 拆开之后职责变成一句话：
   · **probe**：取事实。取不到的项显式记 None + 原因，**绝不猜一个数**。
@@ -14,8 +10,6 @@
     攻击面 / 为什么 / 怎么验收」。
 
 ## 纪律
-
-本模块不产出候选、不做判定。它唯一允许的"判断"是「这个信号有没有取到」。
 """
 from __future__ import annotations
 
@@ -55,10 +49,8 @@ SURFACES_FALLBACK = (
 
 
 def load_surfaces():
-    """可用的攻击面 id 列表。表读不到才用兜底（兜底也会被打印出来）。
-
-    只要 id 的调用方用这个（`explore.py` 等）；需要 `level` / `class` /
-    `transform` 的用 `load_surfaces_detail()`。
+    """
+    可用的攻击面 id 列表。表读不到才用兜底（兜底也会被打印出来）。
     """
     d = card.read_yaml(SURFACES, {})
     ss = d.get("surfaces") if isinstance(d, dict) else d
@@ -67,16 +59,17 @@ def load_surfaces():
 
 
 def load_surfaces_detail() -> list:
-    """攻击面**完整条目**（id / level / class / transform / legality …）。
+    """
+    攻击面**完整条目**（id / level / class / transform / legality …）。
 
-    ## 为什么需要（2026-12-04）
+        ## 为什么需要（2026-12-04）
 
-    生成侧要把 surface 变成候选，而候选必须带 `level`（P0–P4）——
-    `load_surfaces()` 只返回 id，level 在这一处被丢掉了，
-    于是「按层调度」在生成侧就断了（全仓候选 level 分布曾是 {None:75, P0:5}）。
+        生成侧要把 surface 变成候选，而候选必须带 `level`（P0–P4）——
+        `load_surfaces()` 只返回 id，level 在这一处被丢掉了，
+        于是「按层调度」在生成侧就断了（全仓候选 level 分布曾是 {None:75, P0:5}）。
 
-    返回 list[dict]；表读不到返回 []（**不编兜底** —— 兜底没有 level，
-    编一套假的 level 分布比没有更糟）。
+        返回 list[dict]；表读不到返回 []（**不编兜底** —— 兜底没有 level，
+        编一套假的 level 分布比没有更糟）。
     """
     d = card.read_yaml(SURFACES, {})
     ss = d.get("surfaces") if isinstance(d, dict) else d
@@ -87,10 +80,11 @@ _MM_MOD = None
 
 
 def _claimable_mode(mode) -> bool:
-    """口径能不能 claim —— 调 `scripts/tools/measure_mode.py::claimable`（唯一真源）。
+    """
+    口径能不能 claim —— 调 `scripts/tools/measure_mode.py::claimable`（唯一真源）。
 
-    与 `loop._claimable_mode` / `nextstep._claimable_mode` 同语义，**三处必须一起改**。
-    本模块被 explore/propose 按路径加载，不能 import loop（会拖起整套引擎）。
+        与 `loop._claimable_mode` / `nextstep._claimable_mode` 同语义，**三处必须一起改**。
+        本模块被 explore/propose 按路径加载，不能 import loop（会拖起整套引擎）。
     """
     global _MM_MOD
     m = str(mode or "")
@@ -110,16 +104,9 @@ def _claimable_mode(mode) -> bool:
 
 
 def _rec_shape_name(rec):
-    """记录属于哪个形状（`pub-2048` 这种档位名）。**与 `nextstep.rec_shape_name`
-    同语义，改一处必须改两处。**
-
-    为什么不直接 `import nextstep`：本模块被 `scripts/tools/explore.py` 按路径加载，
-    而 nextstep 会拖起整套引擎依赖（含 torch）；只为读一个字段不值。仓库里
-    `distill_knowledge._shape_of` / `scripts/brief.py` 也各有一份同逻辑副本。
-
-    账本里的 `shape` 有两种历史格式，都必须认：
-      · 字符串（2026-12-03 `e7757e7` 之后的写侧格式）：`'pub-2048'`；
-      · dict（之前的旧记录）：`{'_name': 'pub-2048', 'shape': ...}`，优先 `_name`。
+    """
+    记录属于哪个形状（`pub-2048` 这种档位名）。**与 `nextstep.rec_shape_name`
+        同语义，改一处必须改两处。**
     """
     s = rec.get("shape")
     if isinstance(s, dict):
@@ -131,13 +118,11 @@ def _rec_shape_name(rec):
 
 
 def achieved_us(card_dir, shape=None):
-    """从 runs/loop/*.jsonl 里取**已达到**的最小耗时（微秒）。没有就 None。
+    """
+    从 runs/loop/*.jsonl 里取**已达到**的最小耗时（微秒）。没有就 None。
 
-    只认 `measure_mode=event_isolated` 或未标注的记录：`back_to_back` 口径
-    永远不可 claim（见 loop.py 的口径说明），拿它算达成率等于自己骗自己。
-
-    `shape` 按档位名过滤（两种 `shape` 格式都认，见 `_rec_shape_name`）；
-    旧实现只读 dict 的 `shape` 键，字符串记录一进来就 `AttributeError`。
+        只认 `measure_mode=event_isolated` 或未标注的记录：`back_to_back` 口径
+        永远不可 claim（见 loop.py 的口径说明），拿它算达成率等于自己骗自己。
     """
     best = None
     for d in card.load_roofline_measurements(card_dir):
@@ -160,11 +145,8 @@ def achieved_us(card_dir, shape=None):
 
 
 def direction_budget(card_dir):
-    """每个方向还剩几次预算（2 次封方向）。返回 {direction: 剩余次数}。
-
-    注意这里数的是 `candidates[].status == refuted`，与 loop.py 的
-    `direction_table` 数 `directions[].refutes` 是两个来源。这个不一致是
-    **既有的**（见组件报告），本模块只做只读统计，不在这里悄悄改口径。
+    """
+    每个方向还剩几次预算（2 次封方向）。返回 {direction: 剩余次数}。
     """
     d = card.load_candidates(card_dir)
     refutes = {}
@@ -180,11 +162,8 @@ def direction_budget(card_dir):
 
 
 def available_variants(card_dir):
-    """这张卡现在**已实现**的变体名。三级回退，都拿不到就返回 (None, 原因)。
-
-    为什么要三级：`_common.VARIANTS` 是最干净的，但实测 9 张卡里只有一部分导出它
-    （op-flash-mla 就没有——它靠 `get_runner` 里的 `if name == "flash_mla"` 分派）。
-    没有变体清单，"先量一次基线"这条候选就写不出来，而它恰恰是空白卡唯一的破局点。
+    """
+    这张卡现在**已实现**的变体名。三级回退，都拿不到就返回 (None, 原因)。
     """
     card_dir = Path(card_dir)
     common = card_dir / "_common.py"
@@ -216,27 +195,18 @@ def available_variants(card_dir):
 
 @dataclass
 class Signals:
-    """`collect()` 的取数结果 —— **类型化对象，不是裸 dict**。
+    """
+    `collect()` 的取数结果 —— **类型化对象，不是裸 dict**。
 
-    ## 为什么改成对象（2026-12-04 业主指出）
+        ## 为什么改成对象（2026-12-04 业主指出）
 
-    原来是 35 处 `sig["x"] = ...` 写入 + 40 处 `sig.get("x")` 读取的裸 dict：
-      · 字段名拼错**不报错**，静默读成 None —— 今天实测到多处
-        （`ceiling_us` vs `ceiling`、`geometry` 铺平 vs 嵌套），
-        全都是「读不到 → 以为没有 → 流程停下」，而**每一步 exit 0**；
-      · 字段集合靠约定，没有地方能列出「这个 sig 到底有哪些字段」。
+        ## 与对外契约的关系
 
-    ## 与对外契约的关系
+        `explore --json` 的 `signals` 字段名**是契约**（测试与 agent 都在读）。
+        所以 `to_dict()` 只需输出**非 None** 的字段 —— 与旧 dict「写过才有」
+        的行为一致（旧代码从不写 None 到 dict 里，除少数显式 None 分支）。
 
-    `explore --json` 的 `signals` 字段名**是契约**（测试与 agent 都在读）。
-    所以 `to_dict()` 只需输出**非 None** 的字段 —— 与旧 dict「写过才有」
-    的行为一致（旧代码从不写 None 到 dict 里，除少数显式 None 分支）。
-
-    ## 兼容
-
-    `__getitem__` / `get` 保留：`propose.py` / `explore.py` 现在仍按
-    `sig["x"]` 读，逐处改成属性访问可以后做，**不阻塞今天的目标**。
-    但**新代码一律用属性**，dict 协议只作为过渡。
+        ## 兼容
     """
     card: str = ""
     shape: str = None
@@ -275,10 +245,8 @@ class Signals:
     missing: list = field(default_factory=list)
 
     def to_dict(self) -> dict:
-        """序列化 —— **只输出非 None 的字段**（与旧 dict「写过才有」一致）。
-
-        列表字段（surfaces/variants/missing）**总是输出**，因为旧代码
-        无条件给它们赋值（哪怕是空 list）。
+        """
+        序列化 —— **只输出非 None 的字段**（与旧 dict「写过才有」一致）。
         """
         _ALWAYS = ("card", "shape", "surfaces", "variants", "missing")
         out = {}
@@ -304,13 +272,14 @@ class Signals:
 
 
 def collect(card_dir, shape):
-    """把判断需要的通用事实集中取一次。取不到的项显式记 None + 原因。
+    """
+    把判断需要的通用事实集中取一次。取不到的项显式记 None + 原因。
 
-    返回的 dict 就是 `explore --json` 里的 `signals`，字段名是**对外契约**
-    （测试与 agent 都在读 `signals.roof` / `signals.achieved_us` / `signals.missing`）。
+        返回的 dict 就是 `explore --json` 里的 `signals`，字段名是**对外契约**
+        （测试与 agent 都在读 `signals.roof` / `signals.achieved_us` / `signals.missing`）。
 
-    地板只在这里取一次（`floor.resolve`），不再「先试 derive、失败再起子进程
-    调 floor.py」—— 那个顺序现在是 engine/floor.py 里的唯一实现。
+        地板只在这里取一次（`floor.resolve`），不再「先试 derive、失败再起子进程
+        调 floor.py」—— 那个顺序现在是 engine/floor.py 里的唯一实现。
     """
     card_dir = Path(card_dir)
     sig = Signals(card=card_dir.name, shape=shape)
@@ -416,27 +385,21 @@ def collect(card_dir, shape):
 
 
 def _floors_from_roof(roof):
-    """derive 产物里**没有 `floors_us`** 时，从它自己的数里拼出四条地板。
+    """
+    derive 产物里**没有 `floors_us`** 时，从它自己的数里拼出四条地板。
 
-    ## 为什么需要（2026-12-04 实测）
+        ## 为什么需要（2026-12-04 实测）
 
-    `explore` 对 `grouped_gemm` 模型打印「地板 内存 0.0µs / 算力 0.0µs …」——
-    因为该模型的 `to_roofline_json` 只输出 `binding_evidence`
-    （`compute_floor_us` / `padding_floor_us` / `grid_floor_us` /
-    `occupancy_floor_us`）与 `gap_evidence.memory.bytes_model`，**没有**
-    sparse_mla 风格的 `floors_us{memory,compute,overlap,serial}`。
-    `_roof_block` 读 `sig.floors_us` → 空 dict → `.get(k, 0)` → 0.0。
+        三条地板全都在产物里，只是没接线；这里按 derive 的口径换算，
+        **不发明数字**：
+          · compute = `binding_evidence.compute_floor_us`（flops / 同形状可达）
+          · memory  = 必要字节 / 同口径实测带宽（与 `gap_evidence.memory` 同一算法）
+          · overlap = max(memory, compute)   —— derive 的 overlap 定义
+          · serial  = memory + compute       —— derive 的 serial 定义
+        任一条凑不齐就返回空 dict（保持「算不出」而不是「0」）。
 
-    三条地板全都在产物里，只是没接线；这里按 derive 的口径换算，
-    **不发明数字**：
-      · compute = `binding_evidence.compute_floor_us`（flops / 同形状可达）
-      · memory  = 必要字节 / 同口径实测带宽（与 `gap_evidence.memory` 同一算法）
-      · overlap = max(memory, compute)   —— derive 的 overlap 定义
-      · serial  = memory + compute       —— derive 的 serial 定义
-    任一条凑不齐就返回空 dict（保持「算不出」而不是「0」）。
-
-    这与 `op-roofline/models/grouped_gemm.py::_three_axis_gaps` 里 Δm 的
-    建模口径同源（读 1870 / 写 1692 GB/s，constants.yaml 实测档）。
+        这与 `op-roofline/models/grouped_gemm.py::_three_axis_gaps` 里 Δm 的
+        建模口径同源（读 1870 / 写 1692 GB/s，constants.yaml 实测档）。
     """
     ev = (roof or {}).get("binding_evidence") or {}
     comp = ev.get("compute_floor_us")
@@ -458,10 +421,11 @@ def _floors_from_roof(roof):
 
 
 def _lds_ratio_from_roof(roof):
-    """`context.launch.lds_per_cta_kb` ÷ constants.yaml 的每 CU LDS（KB）。
+    """
+    `context.launch.lds_per_cta_kb` ÷ constants.yaml 的每 CU LDS（KB）。
 
-    grouped_gemm 把 LDS 放在上下文里（没有平铺 `lds_ratio`），而 surfaces 的
-    `lds-read-form` / `occupancy` 判据要的正是这个比值。读不到常量就返回 None。
+        grouped_gemm 把 LDS 放在上下文里（没有平铺 `lds_ratio`），而 surfaces 的
+        `lds-read-form` / `occupancy` 判据要的正是这个比值。读不到常量就返回 None。
     """
     kb = (((roof or {}).get("context") or {}).get("launch") or {}).get("lds_per_cta_kb")
     if not isinstance(kb, (int, float)) or isinstance(kb, bool) or kb <= 0:

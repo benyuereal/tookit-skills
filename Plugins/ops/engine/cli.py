@@ -1,24 +1,12 @@
 # -*- coding: utf-8 -*-
-"""cli —— explore / floor 的**薄 CLI 层**：只解析参数、打印、定退出码。
+"""
+cli —— explore / floor 的**薄 CLI 层**：只解析参数、打印、定退出码。
 
 ## 薄到什么程度
 
-本模块允许出现：argparse、print、json.dumps、写卡落盘、退出码。
-本模块**不允许**出现：判定口径、地板公式、候选规则 —— 那些在
-`floor.py` / `probe.py` / `propose.py` 里。
-
 ## 为什么 `scripts/tools/explore.py` 不直接写这些
 
-因为它还要能被 `python3 -I` 跑（脚本目录不进 sys.path）、被 importlib 按路径
-加载（测试）、被别的脚本当模块调。把「参数与打印」放在这里、把「怎么算」放在
-engine 里，三种加载方式就都只需要认识**一个**入口（`main_*`）。
-
 ## 为什么 advance 的 main 不在这里
-
-`scripts/advance.py` 的 `advance` 读模块级 `SURFACES_PATH`，而测试用
-monkeypatch 改的正是那个名字（见 test_advance 的 surfaces_file 夹具）。
-把它搬进 engine 会让补丁静默失效 —— 测试仍然"通过"，但测的东西已经不是
-真实路径了。所以编排骨架留在原文件，只把纯逻辑搬走。
 """
 from __future__ import annotations
 
@@ -45,10 +33,8 @@ def _engine(name):
 # ---------------------------------------------------------------- explore
 
 def explore_report(card, shape=None, limit=5):
-    """采信号 → 出题 → 截断。返回 {"signals", "proposals", "skipped"}。
-
-    这是 `explore` 这个**命令**的语义，不是「引擎」的语义：换一个前端
-    （比如 loop.py 的 next_step_hint）可以要 signals 但不要截断。
+    """
+    采信号 → 出题 → 截断。返回 {"signals", "proposals", "skipped"}。
     """
     probe = _engine("signals")
     propose = _engine("propose")
@@ -117,10 +103,8 @@ def main_explore(argv=None):
 # ---------------------------------------------------------------- floor
 
 def write_card(card_path, result, spec):
-    """把 floor 结果写进卡片。**没有 basis 就不写** —— 这是反作弊线。
-
-    只有数字没有依据的，等于把「算出来的」和「拍脑袋的」混在一起。
-    这是 CLI 的副作用（`--write-card`），所以它在 cli 层而不是 floor 计算层。
+    """
+    把 floor 结果写进卡片。**没有 basis 就不写** —— 这是反作弊线。
     """
     import time
     import yaml

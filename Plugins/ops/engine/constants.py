@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""constants —— 硬件/分母常量的**唯一 Python 入口**（P1-D，2026-12-06）。
+"""
+constants —— 硬件/分母常量的**唯一 Python 入口**（P1-D，2026-12-06）。
 
 ## 为什么要这个模块（P0-E 审计风险 2）
 
@@ -10,10 +11,6 @@
 （`achieved_tf` 三次跳变 89.67→102.49→54.73 的同源病灶之一）。
 
 ## 单源在哪（本模块不发明数值）
-
-import 时从仓库里的权威文件读；读不到才用本文件内的 `_FALLBACK`
-（同一处，仍然只有一份字面量）。`tests/test_constants_single_source.py`
-断言「YAML/校准文件 ↔ 本模块」一致，防的是**静默漂移**。
 
 | 取值 | 权威源 | 校准依据 |
 |---|---|---|
@@ -26,20 +23,7 @@ import 时从仓库里的权威文件读；读不到才用本文件内的 `_FALL
 
 **已作废值（只在这里留历史记录，任何计算不许再引用）**：
 
-* `1965`：2026-11-23 纯读标定读数（三次 1988/1946/1965 取最高）。
-  2026-11-26 起改 1870（同口径保守值）。拿最高读数当分母会系统性低估达成率。
-* `262144`：`elementwise.py` 把 CU 数乘进寄存器堆的错误推导（64 CU × …），
-  **不是** VGPR 预算。正确预算一是 196608（768 模式）、二是 65536（非 768 模式）。
-
 ## 消费纪律
-
-```python
-from constants import CU_COUNT, VGPR_BUDGET, LDS_BUDGET, WAVE_CAP_PER_CU
-from constants import bw_peak_gbs
-bw_peak_gbs("rw_2to1")     # 1730.0（GEMM：2 读 1 写）
-bw_peak_gbs("rw_1to1")     # 1680.0（elementwise / norm：读写各半）
-bw_mode_for_rw(2, 1)       # "rw_2to1"（按实际读写字节数选档）
-```
 
 **读写比不同必须换档**，不许拿纯读档当所有算子的分母（见 bw-ladder.yaml 的
 `2_read_only.note`：1965 的教训）。本模块是 `engine/` + `scripts/` 的单源；
@@ -260,14 +244,15 @@ def _norm_mode(mode) -> str:
 
 
 def bw_mode_for_rw(read_bytes, write_bytes) -> str:
-    """按**实际读写字节比**选 bw-ladder 档位 → mode 名。
+    """
+    按**实际读写字节比**选 bw-ladder 档位 → mode 名。
 
-    判据（对应 `op-atlas/bw-ladder.yaml` 的四次标定）：
-      · 只读 / 只写 → `read_only` / `write_only`
-      · 读写 ≈1:1（0.8~1.25，elementwise / norm 类）→ `rw_1to1`
-      · 读写 ≈2:1（1.5~3，GEMM 类）→ `rw_2to1`
-      · 更偏读（≥3）→ 纯读档；更偏写（≤0.5）→ 纯写档
-    比值落在档间时取**最近档**（报告里应同时写出实际比值，别只报档名）。
+        判据（对应 `op-atlas/bw-ladder.yaml` 的四次标定）：
+          · 只读 / 只写 → `read_only` / `write_only`
+          · 读写 ≈1:1（0.8~1.25，elementwise / norm 类）→ `rw_1to1`
+          · 读写 ≈2:1（1.5~3，GEMM 类）→ `rw_2to1`
+          · 更偏读（≥3）→ 纯读档；更偏写（≤0.5）→ 纯写档
+        比值落在档间时取**最近档**（报告里应同时写出实际比值，别只报档名）。
     """
     r = _num(read_bytes)
     w = _num(write_bytes)
