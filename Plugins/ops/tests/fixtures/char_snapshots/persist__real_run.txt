@@ -12,22 +12,15 @@
       "variants": {}
     },
     "base": {
-      "base": "impl-hip",
-      "champion": {
-        "ms": 0.1542,
-        "reason": "找不到冠军源码",
-        "source": null,
-        "status": "skipped",
-        "tag": "impl-hip"
-      },
-      "history_added": 1,
-      "history_total": 1,
-      "status": "written",
+      "base": "impl-kpack",
+      "history_added": 0,
+      "history_total": 12,
+      "status": "repo-newer",
       "ts": "<TS>",
-      "wrote": true
+      "wrote": false
     },
     "brief": {
-      "lines": 173,
+      "lines": 175,
       "status": "written",
       "wrote": true
     },
@@ -84,8 +77,25 @@
       "wrote": true
     },
     "promote_accepted": {
-      "reason": "没有记录级审计通过且快于当前基线的 ACCEPTED 记录",
-      "status": "no-op"
+      "base": {
+        "base": "impl-hip",
+        "evidence_kind": "independent_reference",
+        "ms": 0.1542,
+        "prev": "impl-kpack",
+        "record_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "shape": "pub-2048",
+        "source": "persist:promote_accepted",
+        "source_tag": "impl-hip",
+        "ts": "<TS>"
+      },
+      "impl": {
+        "impl_path": null,
+        "sha256": null,
+        "sha_matches_ledger": null,
+        "status": "skipped"
+      },
+      "prev": "impl-kpack",
+      "status": "written"
     },
     "receipts": {
       "added": [
@@ -112,15 +122,20 @@
     }
   },
   "dry_run": false,
-  "errors": [],
+  "errors": [
+    {
+      "reason": "读回验证失败：[\"base.ts='2026-12-02T15:34:02' 早于期望 '2026-12-05T03:56:53'\"]",
+      "what": "readback"
+    }
+  ],
   "finished_at": "<TS>",
-  "ok": true,
+  "ok": false,
   "readback": {
     "base_variant": "impl-hip",
     "evidence": "<TMP>/repo/Plugins/ops/skills/op-moe-layer-l1/runs/persist/readback_attempt-1.json",
     "expected": {
       "base_ts": "<TS>",
-      "history_records": 1,
+      "history_records": 12,
       "knowledge_updated": "<TS>",
       "ledger_keys": [
         "2026-12-02T15:34:02|impl-hip|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -134,8 +149,10 @@
       "receipts": 1
     },
     "ledger_n": 2,
-    "missing": [],
-    "ok": true,
+    "missing": [
+      "base.ts='2026-12-02T15:34:02' 早于期望 '2026-12-05T03:56:53'"
+    ],
+    "ok": false,
     "overlay": true,
     "reason": []
   },
@@ -146,6 +163,10 @@
       "what": "ledger"
     },
     {
+      "reason": "仓库 base.json ts='2026-12-05T03:56:53' 不早于 attempt ts='2026-12-02T16:00:00'（不倒退）",
+      "what": "base"
+    },
+    {
       "reason": "找不到冠军源码 'impl-hip'（查过 attempt 的 scripts/ baselines/ 与 _common.py::_load_impl_hip）—— 变体持久化跳过，不影响其它写回",
       "what": "champion"
     }
@@ -153,8 +174,8 @@
   "started_at": "<TS>",
   "warnings": [],
   "written": {
-    "base": true,
-    "history": 1,
+    "base": false,
+    "history": 0,
     "knowledge": true,
     "ledger": 2,
     "overlay": true,
