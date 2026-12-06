@@ -9,7 +9,9 @@
    被换成一调用就炸时仍然正常返回），不 print。
 2. **显式开启才追加**：``OPS_V2=prompt`` 时旧模板仍在前缀（逐字节），
    ``\\n\\n`` 之后追加 ``render_prompt`` 的整轮 prompt（≤100 行），且追加内容
-   含 instrument / upstream 缺口 rule_id / 工具 / 命令 / gate。
+   含 instrument / 任务卡（上游行 / 工具 / 命令 / gate）；真 blocked 时还须点名
+   上游缺口与统一 rule_id（FIX4：``upstream.<谓词>``，旧
+   ``executor.upstream.missing.<kind>`` 双轨命名不得回流）。
 3. **异常降级**：v2 栈抛 ``FileNotFoundError`` / 任意异常 → 输出与旧输出
    逐字节相同，不抛、不 print（不改 rc —— 本函数只返回 str，没有任何 rc 出口）。
 4. **长度上限**：伪渲染器返回超长 prompt → 附加段被裁到 ≤``MAX_PROMPT_LINES``
@@ -21,7 +23,9 @@ golden 来源：改动前的 v1 ``render_stage_block`` 对同一合成卡的输�
 """
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -30,14 +34,32 @@ import pytest
 REPO = Path(__file__).resolve().parents[3]
 OPS = REPO / "Plugins" / "ops"
 ENGINE = OPS / "engine"
+SKILLS = OPS / "skills"
+FIXTURES = OPS / "tests" / "fixtures" / "live_cards"
 if str(OPS) not in sys.path:
     sys.path.insert(0, str(OPS))
 if str(ENGINE) not in sys.path:
     sys.path.insert(0, str(ENGINE))
 
+from pipeline import blackboard as BB  # noqa: E402
 from pipeline import compose as CP  # noqa: E402
 from pipeline import render as R  # noqa: E402
 from pipeline import shadow  # noqa: E402
+
+
+def _frozen_moe_blackboard():
+    """FIX4 冻结 clean 夹具的 Blackboard（不读工作树卡目录）。
+
+    卡是活文档：工作树里 ``runs/`` 会让 shadow 派生 IMPL_CODE/RECEIPTS ⇒ 路由
+    从 implement 漂到 deliver/sediment；W2 只锁「真 blocked 时怎么渲染」，
+    输入用 FIX4 对账夹具（``fixtures/live_cards/clean__op-moe-layer-l1.json``）。
+    """
+    raw = json.loads(
+        (FIXTURES / "clean__op-moe-layer-l1.json").read_text(encoding="utf-8")
+    )
+    bb = BB.Blackboard.from_dict(raw["blackboard"])
+    assert bb.validate() == [], bb.validate()
+    return bb
 
 
 def _load(name: str, path: Path):
@@ -199,12 +221,51 @@ def test_prompt_mode_appends_v2_segment(tmp_path, monkeypatch, capsys):
     assert "## 4. 任务卡（Blackboard × TaskSpec 自动渲染）" in text
     # instrument 正文（objective/steps/acceptance/output_contract 至少出现）
     assert "objective：" in text
-    # upstream 缺口（rule_id 必须出现）
-    assert "上游" in text and "rule_id=" in text
+    # FIX4：任务卡上游行由 render 统一渲染（有候选时 render 出「上游：spec ✅」；
+    # 缺口 rule_id 只在真 blocked 时出现，见 test_prompt_mode_blocked_upstream_shows_rule_id）
+    assert "上游：" in text
     # 工具 / gate / 命令
     assert "工具（required）：" in text
     assert "gate：" in text
     assert "命令：" in text
+    captured = capsys.readouterr()
+    assert captured.out == "" and captured.err == "", "追加路径也不许 print"
+
+
+def test_prompt_mode_blocked_upstream_shows_rule_id(tmp_path, monkeypatch, capsys):
+    """真 blocked 时任务卡必须点名上游缺口与统一 rule_id（FIX4 P0-1）。
+
+    W2 分支（56c18bd，base ``5190cf6``）验收时，upstream 缺口来自 executor 按
+    「SPEC evidence 存在性」单独校验（R1 P1-9：与 decision 双轨），rule_id 是
+    ``executor.upstream.missing.<kind>``；FIX4 后 SPEC 属 external（放行），
+    缺口判据与 rule_id 统一成 ``upstream.<谓词>``。合成卡默认态（有 todo 候选、
+    缺 roofline）路由 analyze 且无缺口，故这里注入 FIX4 冻结夹具的 blocked 变体
+    （去待做候选 + 补一条账本记录 ⇒ 路由回 implement 且 upstream 缺口成立）。
+    """
+    card = _make_card(tmp_path)
+    legacy = _legacy(card)
+    frozen_bb = _frozen_moe_blackboard()
+    blocked_bb = dataclasses.replace(
+        frozen_bb,
+        candidates=[
+            dataclasses.replace(candidate, status="refuted")
+            for candidate in frozen_bb.candidates
+        ],
+        # 有账本记录（但无实现）→ 路由仍是 implement（否则会退到 direction）
+        ledger=dataclasses.replace(frozen_bb.ledger, total=1, other=1),
+        history=[],
+    )
+    assert blocked_bb.validate() == []
+    monkeypatch.setattr(
+        shadow, "build_blackboard", lambda card_path, **kwargs: blocked_bb)
+    monkeypatch.setenv("OPS_V2", "prompt")
+    out = SP.render_stage_block(card, dict(PLAN))
+    appended = _appended(out, legacy)
+    text = "\n".join(appended.splitlines())
+    # 上游缺口 + 统一 rule_id（FIX4 后不再有 executor.upstream.missing.*）
+    assert "上游：" in text
+    assert "rule_id=upstream.has_pending_candidates" in text
+    assert "executor.upstream.missing." not in text
     captured = capsys.readouterr()
     assert captured.out == "" and captured.err == "", "追加路径也不许 print"
 

@@ -11,9 +11,12 @@
 1. **v2 块 schema**：`ok/schema/signature(11 布尔)/decision/execution/prompt/blocked/
    notes/render_ms`；三张真实卡（moe / flash-mla / silu-mul）都能离线构建
    （卡是活文档：只锁字段形状与关键 rule_id，不写死 ms/候选数）。
-2. **关键 rule_id**：moe 卡的执行契约必须带
-   `executor.upstream.missing.route_decision` / `executor.upstream.missing.plan`
-   （来自 P5-A TaskSpec 静态 upstream，不随卡数据漂移）。
+2. **关键契约与 rule_id（FIX4 语义）**：moe 卡 FIX4 后 implement 可执行且无
+   blocked（producers 闭合，``execution.blocked=[]``）；真 blocked 时
+   decision / execution / 汇总三层必须用**同一个**统一 rule_id
+   （``upstream.<谓词>``），P5-A 式 ``executor.upstream.missing.<kind>``
+   双轨命名不得回流。状态输入用 FIX4 冻结夹具（``fixtures/live_cards``），
+   不随工作树 ``runs/`` 漂移（带 runs 的真卡会路由 deliver/sediment）。
 3. **纯只读**：`shadow_next` 前后卡面静态产物指纹不变；stdout 不 print。
 4. **降级不抛**：pipeline 不可用 / compose 抛错 / v2 模块缺失 → `{"ok": false, ...}`，
    旧字段与 rc 都不变。
@@ -31,6 +34,7 @@
 """
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import importlib.util
 import json
@@ -49,10 +53,31 @@ if str(OPS) not in sys.path:
 if str(ENGINE) not in sys.path:
     sys.path.insert(0, str(ENGINE))
 
+from pipeline import blackboard as BB  # noqa: E402 - 依赖上面的 sys.path 注入
+
 CARDS = ("op-moe-layer-l1", "op-flash-mla", "op-silu-mul")
 
 #: 用于接线测试的卡（构建最快；v2 块字段与 moe 同构）。
 WIRE_CARD = SKILLS / "op-flash-mla"
+
+#: FIX4 冻结对账夹具（黑板书 + 当时的 nextstep plan + expected）。
+FIXTURES = OPS / "tests" / "fixtures" / "live_cards"
+
+
+def _fixture_blackboard(env: str, card: str = "op-moe-layer-l1"):
+    """读 FIX4 冻结夹具 → (raw, Blackboard)。
+
+    **为什么不用真卡现算**：卡是活文档，工作树里 runs/ 会让 shadow 从
+    variants/bench_std 派生 IMPL_CODE ⇒ 路由从 implement 漂到 deliver/sediment
+    （W1 分支在干净 clone 上写断言、合入带 runs 的 main 后便红）。W1 锁的是
+    「卡面状态 → 契约」的映射，FIX4 已把该状态冻结成夹具（expected 含
+    compose_task/executable），用它做 hermetic 输入。
+    """
+    path = FIXTURES / ("%s__%s.json" % (env, card))
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    bb = BB.Blackboard.from_dict(raw["blackboard"])
+    assert bb.validate() == [], bb.validate()
+    return raw, bb
 
 #: 11 个状态布尔（P5-B decision.signature 的契约；W1 原样透传，不二次解释）。
 SIGNATURE_KEYS = {
@@ -202,18 +227,80 @@ def test_shadow_next_schema_on_real_cards(card_name):
         size, V2.MAX_BLOCK_BYTES)
 
 
-def test_shadow_next_moe_key_rule_ids():
-    """关键 rule_id：执行契约必须点名缺的 upstream（P5-A TaskSpec 静态声明）。"""
+def test_shadow_next_moe_task_contract_under_fix4(monkeypatch):
+    """moe 卡：FIX4 权威语义下 implement 可执行，且不再出现 P5-A 双轨 rule_id。
+
+    W1 分支（747240a，base ``ea3d60f``）验收时用的是 FIX4 之前的语义：
+    implement.upstream=(ROUTE_DECISION, PLAN)，executor 另按「evidence 存在性」
+    单独校验 → ``execution.blocked`` 报 ``executor.upstream.missing.route_decision``
+    / ``.plan``（R1 P1-9 点名的同一缺口三套 rule_id）。
+
+    FIX4（730879a，R1 P0-1/P1-9）把 upstream 判据与 rule_id 统一成
+    ``upstream.<谓词>``，ROUTE_DECISION/PLAN 都折算 ``has_pending_candidates``；
+    moe 卡上有待做候选 ⇒ 无缺口、命令可下发。权威夹具
+    ``fixtures/live_cards/clean__op-moe-layer-l1.json::expected`` 同样钉
+    ``compose_task=implement / compose_executable=true``（本用例直接消费它，
+    不在带 runs/ 的工作树上现算 —— 否则路由会漂到 deliver/sediment）。
+    """
+    raw, frozen_bb = _fixture_blackboard("clean")
+    expected = raw["expected"]
+    assert expected["compose_task"] == "implement"
+    assert expected["compose_kind"] == "agent"
+    assert expected["compose_executable"] is True
+    assert expected["compose_blocked"] == []
+    monkeypatch.setattr(V2, "build_blackboard", lambda card: frozen_bb)
+
     block = V2.shadow_next(SKILLS / "op-moe-layer-l1")
+    assert block["ok"] is True
     assert block["decision"]["task_type"] == "implement"
     assert block["execution"]["kind"] == "agent"
+    # FIX4：producers 闭合（has_pending_candidates=true）⇒ 没有 upstream 缺口
+    assert block["execution"]["executable"] is True
+    assert block["execution"]["blocked"] == []
+    assert block["decision"]["blocked"] == []
+    assert block["blocked"] == []
+    # 回归护栏：P5-A 式 executor.upstream.missing.<kind> 双轨命名不许回流
+    assert not any(
+        rule_id.startswith("executor.upstream.missing.") for rule_id in block["blocked"]
+    )
+
+
+def test_shadow_next_blocked_rule_ids_are_unified(monkeypatch):
+    """执行契约的 rule_id 必须与 decision 同源（FIX4 P0-1：只有 ``upstream.<谓词>``）。
+
+    冻结 clean 黑板书 + 去待做候选、补一条账本记录 ⇒ implement 的
+    ROUTE_DECISION/PLAN 折算成 ``has_pending_candidates=false``；
+    decision / execution / 汇总三层必须报**同一个** rule_id（不再各造一套名字）。
+    """
+    _, frozen_bb = _fixture_blackboard("clean")
+    blocked_bb = dataclasses.replace(
+        frozen_bb,
+        candidates=[
+            dataclasses.replace(candidate, status="refuted")
+            for candidate in frozen_bb.candidates
+        ],
+        # 有账本记录（但无实现）→ 路由仍是 implement（否则会退到 direction）
+        ledger=dataclasses.replace(frozen_bb.ledger, total=1, other=1),
+        history=[],
+    )
+    assert blocked_bb.validate() == []
+    monkeypatch.setattr(V2, "build_blackboard", lambda card: blocked_bb)
+
+    block = V2.shadow_next(SKILLS / "op-moe-layer-l1")
+    assert block["ok"] is True
+    assert block["decision"]["task_type"] == "implement"
+    decision_ids = [row["rule_id"] for row in block["decision"]["blocked"]]
+    assert "upstream.has_pending_candidates" in decision_ids
     assert block["execution"]["executable"] is False
-    ids = block["execution"]["blocked"]
-    assert "executor.upstream.missing.route_decision" in ids
-    assert "executor.upstream.missing.plan" in ids
-    # 汇总 blocked 必须包含执行契约的 rule_id（decision → execution → compose 顺序）
-    for rule_id in ids:
+    assert "upstream.has_pending_candidates" in block["execution"]["blocked"]
+    assert "upstream.has_pending_candidates" in block["blocked"]
+    # 三层同一个名字：decision / execution 的 rule_id 都必须进汇总
+    for rule_id in decision_ids + block["execution"]["blocked"]:
         assert rule_id in block["blocked"]
+    # 旧 P5-A 双轨命名不得回流
+    assert not any(
+        rule_id.startswith("executor.upstream.missing.") for rule_id in block["blocked"]
+    )
 
 
 # ---------------------------------------------------------------------------
