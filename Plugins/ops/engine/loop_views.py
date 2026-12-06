@@ -47,6 +47,7 @@ _agent_cmd = _OUTPUT._agent_cmd
 _c = _OUTPUT._c
 _json_child_stdio = _OUTPUT._json_child_stdio
 _json_line = _OUTPUT._json_line
+_json_dumps = _OUTPUT._json_dumps
 _nextstep = _OUTPUT._nextstep
 _want_json = _OUTPUT._want_json
 load_candidates = _OUTPUT.load_candidates
@@ -157,7 +158,7 @@ def cmd_enumerate(a):
         scs = load_scenarios()
         if not scs:
             if _want_json(a):
-                _json_line(json.dumps({"ok": False, "reason": "没有 scenarios.yaml"},
+                _json_line(_json_dumps({"ok": False, "reason": "没有 scenarios.yaml"},
                                       ensure_ascii=False))
             else:
                 print("没有 scenarios.yaml")
@@ -165,7 +166,7 @@ def cmd_enumerate(a):
         for s in scs:
             print("%-22s %s" % (s["id"], s.get("statement", "")))
         if _want_json(a):
-            _json_line(json.dumps({
+            _json_line(_json_dumps({
                 "card": a.card.name,
                 "scenarios": [{"id": s.get("id"), "statement": s.get("statement"),
                                "detect": s.get("detect"), "bound": s.get("bound")}
@@ -180,7 +181,7 @@ def cmd_enumerate(a):
     if not surfaces:
         print(_c("找不到 %s" % SURFACES_PATH, WARN), file=sys.stderr)
         if _want_json(a):
-            _json_line(json.dumps({"ok": False,
+            _json_line(_json_dumps({"ok": False,
                                    "reason": "找不到 %s" % SURFACES_PATH},
                                   ensure_ascii=False))
         return 2
@@ -226,7 +227,7 @@ def cmd_enumerate(a):
                 print("  # %s（%s/%s  %s）" % (stmt, cls, cost, law))
                 snippets.append({"id": sid, "direction": sid, "status": "pending"})
         if _want_json(a):
-            _json_line(json.dumps({"card": a.card.name, "new": snippets},
+            _json_line(_json_dumps({"card": a.card.name, "new": snippets},
                                   ensure_ascii=False))
         return 0
 
@@ -244,7 +245,7 @@ def cmd_enumerate(a):
           % (open_n, len(rows), sum(1 for r in rows if r[0] == "SEALED")))
     print("下一步：把选中的 id 填进 candidates.yaml 的 direction（可加 --new 直接出片段）")
     if _want_json(a):
-        _json_line(json.dumps({
+        _json_line(_json_dumps({
             "card": a.card.name,
             "surfaces": _surface_json_rows(rows, table),
             "scenarios": _scenarios_json(table),
@@ -332,7 +333,7 @@ def cmd_resume(a):
               "next": len(nxt), "blocked": len(blocked), "held": len(held)}
 
     if _want_json(a):
-        _json_line(json.dumps({"next": nxt, "blocked": blocked, "held": held,
+        _json_line(_json_dumps({"next": nxt, "blocked": blocked, "held": held,
                                "bench_ready": bench_ok,
                                "counts": counts}, ensure_ascii=False))
         return 0
@@ -378,7 +379,7 @@ def _enumerate_by_scenario(a):
     if s is None:
         print(_c("未知场景 %r；可用：%s" % (a.scenario, sorted(scs)), WARN))
         if _want_json(a):
-            _json_line(json.dumps({"ok": False, "reason": "unknown scenario",
+            _json_line(_json_dumps({"ok": False, "reason": "unknown scenario",
                                    "scenario": a.scenario,
                                    "available": sorted(scs)}, ensure_ascii=False))
         return 2
@@ -439,7 +440,7 @@ def _enumerate_by_scenario(a):
             out["engine_ref"] = s["engine_ref"]
         if s.get("dead_ends"):
             out["dead_ends"] = list(s["dead_ends"])
-        _json_line(json.dumps(out, ensure_ascii=False))
+        _json_line(_json_dumps(out, ensure_ascii=False))
     return 0
 
 
@@ -532,7 +533,7 @@ def cmd_next(a):
     plan = ns.plan_next(a.card)
     if _want_json(a):
         # 单行：调用方常用 `| tail -1 | json.tool` 取契约行。
-        _json_line(json.dumps(plan, ensure_ascii=False))
+        _json_line(_json_dumps(plan, ensure_ascii=False))
     else:
         _b = _budget_line()
         if _b:
@@ -794,7 +795,7 @@ def _cmd_do(a):
                 print("\n执行      %s" % ("已执行（--exec）" if want_exec
                                           else "未执行（加 --exec 才跑）"))
     if _want_json(a):
-        _json_line(json.dumps(out, ensure_ascii=False))
+        _json_line(_json_dumps(out, ensure_ascii=False))
     return rc
 
 
@@ -1304,7 +1305,7 @@ def cmd_status(a):
             print("\n" + _tools_txt)
     if _want_json(a):
         # 机器读的摘要：调 status 的人（driver/CI）不用解析上面那些中文行。
-        _json_line(json.dumps({
+        _json_line(_json_dumps({
             "card": card.name,
             "next": ({"action": _plan.get("action"), "reason": _plan.get("reason"),
                       "cmd": _plan.get("cmd")} if _plan else None),
@@ -1375,10 +1376,10 @@ def cmd_queue(a):
         for prob in probs:
             print(_c("caveat " + prob, WARN))
         if _want_json(a):
-            _json_line(json.dumps(_queue_json(d, done), ensure_ascii=False))
+            _json_line(_json_dumps(_queue_json(d, done), ensure_ascii=False))
         return 2
     if _want_json(a):
-        _json_line(json.dumps(_queue_json(d, done), ensure_ascii=False))
+        _json_line(_json_dumps(_queue_json(d, done), ensure_ascii=False))
     return 0
 
 

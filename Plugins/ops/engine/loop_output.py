@@ -8,6 +8,7 @@
 
 **纯搬运**：函数体与 loop.py 原实现逐字一致，只是换了物理位置。"""
 
+import datetime
 import json
 import os
 import re
@@ -243,6 +244,33 @@ def _json_line(obj):
     global _JSON_EMITTED
     print(obj, file=(_REAL_STDOUT if _REAL_STDOUT is not None else sys.stdout))
     _JSON_EMITTED = True
+
+
+def _json_default(o):
+    """`json.dumps(default=)`：YAML 日期 → ISO-8601 字符串。
+
+    PyYAML 会把**未加引号**的日期（`2026-12-05` / `2026-12-05 10:00:00`）解析成
+    `datetime.date` / `datetime.datetime`。卡内 candidates.yaml 的 refuted/stalled
+    段是原样进 `queue --json` 的，于是 `json.dumps` 抛
+    `TypeError: Object of type date is not JSON serializable`（C4 实测，FIX3）。
+
+    这里只把日期值转成 ISO-8601 字符串：字段名与结构都不变，非 JSON 输出不变。
+    其它无法序列化的类型仍然抛 TypeError —— 不隐藏真问题。
+    """
+    if isinstance(o, (datetime.date, datetime.datetime)):
+        return o.isoformat()
+    raise TypeError("Object of type %s is not JSON serializable"
+                    % type(o).__name__)
+
+
+def _json_dumps(obj, **kw):
+    """**输出**用 `json.dumps` 的统一入口：默认带 `_json_default`（日期 ISO 化）。
+
+    各调用点的 `ensure_ascii` 等参数不同（不能在这里统一改，否则会改变非 ASCII
+    输出的字节），所以其余 kwargs 原样透传；调用处不要再传 `default=`。
+    """
+    kw.setdefault("default", _json_default)
+    return json.dumps(obj, **kw)
 
 
 
