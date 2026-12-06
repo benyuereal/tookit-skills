@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""五类基础写回 step：账本 / receipts / 沉淀 / 知识 / roofline。
-
-—— persist 分包（P3.4，行为零变化；门面 `engine/persist.py`）。
-本文件由 `Plugins/ops/engine/persist.py` 机械搬出：函数体逐字节不变，
-只新增 import；跨模块依赖用包内相对导入（加载方式见门面 `_load_package`）。
+"""
+五类基础写回 step：账本 / receipts / 沉淀 / 知识 / roofline。
 """
 from __future__ import annotations
 
@@ -21,36 +18,16 @@ from .io import (
 # ── 常量（原 persist.py 行 473-500，逐字节搬移）
 # ─────────────────── 沉淀回写（2026-12-05）：闭环的最后一段
 #
-# ## 断点
-#
-# `_step_knowledge` 只回写 `knowledge/best_known.json` **一个文件**（见本文件
-# 顶部回写表第 3 行）。而 agent 的机制沉淀落在别处：
-#   · `kernels/COMPILE-FAQ.md` —— ISA 语义 / 编译坑（attempt-52 的
-#     「mmac 算的是 C = A @ Bᵀ、B 不需转置」本该写这里）
-#   · `knowledge/` 下其它 md —— 资源约束、已证伪假设
-# 这些**不在白名单里**，persist 结束就随 attempt 目录一起沉没。
-# 实测 attempt-52：`written.knowledge = false`，副本与主仓库的 COMPILE-FAQ
-# md5 相同（都没被更新过），brief 的 md5 不同（brief 由 _step_brief 重新生成）。
-#
 # ## 铁律：只回写「本轮新增/改动」的文档，不许整目录覆盖
 #
-# 覆盖式回写会把手工维护的内容冲掉（brief 就是引擎生成 + 人工段落混排的）。
 # 判据三条：
-#   ① 只认文档类后缀（.md/.txt）—— .hip/.cpp/.so 是交付物，不回写
-#   ② 只回写 attempt 里**比仓库新**的文件（mtime 比较）
-#   ③ 同名但内容不同且 attempt 更旧 ⇒ 跳过并记 skipped，不覆盖
-#
-# ## 为什么不用「整目录 diff 合并」
-#
-# 文档是人工可读文本，机器合并会破坏结构。宁可少回写，不可回写坏。
-#: 沉淀回写的目录（相对卡根）。
+# ① 只认文档类后缀（.md/.txt）—— .hip/.cpp/.so 是交付物，不回写
 SEDIMENT_DIRS = ("knowledge", "kernels")
 #: 只认这些后缀 —— 实现源码与编译产物不是沉淀。
 SEDIMENT_SUFFIXES = (".md", ".txt")
 
 
 def _step_ledger(ctx: dict) -> dict:
-    """账本：`.artifacts/*/<卡>_*/runs/loop/*.jsonl` + 卡内镜像 → 仓库卡，合并去重。"""
     tgt_dir = ctx["card_dir"] / LOOP_REL
     sources = []
     for d in ctx["artifact_dirs"]:
@@ -159,7 +136,6 @@ def _step_ledger(ctx: dict) -> dict:
 
 
 def _step_receipts(ctx: dict) -> dict:
-    """receipts：按文件名复制，同名同内容即跳过；同名不同内容显式失败。"""
     src_dir = ctx["attempt_card"] / RECEIPTS_REL
     tgt_dir = ctx["card_dir"] / RECEIPTS_REL
     src_files = sorted(p for p in src_dir.glob("*.json") if p.is_file()) \
@@ -209,10 +185,6 @@ def _step_receipts(ctx: dict) -> dict:
 
 
 def _step_sediment(ctx: dict) -> dict:
-    """把 attempt 里新增/更新的机制沉淀文档回写仓库卡。
-
-    返回 {"status", "wrote": [相对路径...], "skipped": [...]}。
-    """
     src_card = ctx["attempt_card"]
     tgt_card = ctx["card_dir"]
     wrote, skipped = [], []
@@ -272,7 +244,6 @@ def _step_sediment(ctx: dict) -> dict:
 
 
 def _step_knowledge(ctx: dict) -> dict:
-    """knowledge：**只在 attempt 的 `updated` 严格更新时**才覆盖仓库那份。"""
     src = ctx["attempt_card"] / KNOWLEDGE_REL / "best_known.json"
     tgt = ctx["card_dir"] / KNOWLEDGE_REL / "best_known.json"
     if not src.is_file():
@@ -327,12 +298,6 @@ def _step_knowledge(ctx: dict) -> dict:
 
 
 def _step_roofline(ctx: dict) -> dict:
-    """把账本最快成绩同步进 roofline.achieved_tf（修「判据永远 short」）。
-
-    根因：perf_targets 分母读 roofline.achieved_tf，roofline 只在 derive 时写；
-    derive 需要 roofline_inputs.measured_us，而该输入没有任何调用点 →
-    账本里更快的成绩从未反映，gate 永远 short（真臂 attempt-28~43 同一句提示）。
-    """
     import importlib.util as _ilu
     eng = Path(__file__).resolve().parents[1]
     try:

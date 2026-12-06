@@ -1,43 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""v2_shadow —— W1 接线：`next --json` 的 v2 只读影子块（默认 shadow，可关）。
-
-背景
-----
-`docs/design/V2-WIRING-PLAN.md`（main `ea3d60f`）W1：main 上 `pipeline.shadow` /
-`pipeline.compose` 已完整存在但**运行时零消费**（`loop_views` 内对 `OPS_V2/compose`
-的引用实测 = 0）。本模块是唯一接线点：
-
-    卡目录 → pipeline.shadow.build_blackboard(card)
-           → pipeline.compose.plan_next(bb)
-           → 摘要 dict（signature/decision/execution/prompt）
-           → `loop_views.cmd_next` 的 `next --json` 输出新增 `v2` 键
-
-旧字段一律不动（只加一个键、加在末尾，旧 JSON 除 `v2` 外逐字节相同）；
-`OPS_V2=off` 时**不输出**。
-
-三条边界（与 pipeline 包的只读纪律一致）
-----------------------------------------
-1. **纯只读**：只读卡产物与 prompt 模板；不写文件、不执行、不跑 GPU、不改 rc。
-2. **不抛不 print**：构建/组合失败一律降级成 ``{"ok": False, "error": ...}``；
-   本模块自己不 print（非法开关的告警由调用方 `loop_views` 打 stderr）。
-3. **不判停**：只复述 `compose.plan_next` 产出的执行契约；`next` 的 rc 仍由
-   `loop_views.cmd_next` 的旧逻辑算（v2 块不参与）。
-
-开关（`V2-WIRING-PLAN` §2；W1 只消费 shadow/next）
---------------------------------------------------
-================  ==========================================================
-`OPS_V2` 值       行为
-================  ==========================================================
-（未设）/ 空      `shadow`（默认）
-`shadow`          输出 `v2` 块（默认档）
-`next`            输出 `v2` 块（W2 才让 decision 成为权威；W1 与 shadow 同行为）
-`off`             不输出（最低回滚档）
-`prompt`          W2 档：W1 **不输出** + 调用方 stderr 告警（避免提前改 prompt 路径）
-其它非法值        回退 `shadow` + 调用方 stderr 告警（fail-safe）
-================  ==========================================================
-
-`mode_name()` / `mode_warning()` 只做解析与告警文案，不读文件、不写盘。
+"""
+v2_shadow —— W1 接线：`next --json` 的 v2 只读影子块（默认 shadow，可关）。
 """
 from __future__ import annotations
 
@@ -94,11 +58,6 @@ _compose_mod = None
 
 
 def _pipeline():
-    """惰性 import `pipeline.shadow` / `pipeline.compose`；失败抛出（调用方降级）。
-
-    为什么惰性：单文件部署/裁剪副本可能没有 `pipeline/` 包 —— 那时 `next` 仍要
-    能跑，本模块 import 也必须成功。两模块都是纯只读的（P1-B/P5-F 边界）。
-    """
     global _shadow_mod, _compose_mod
     if _shadow_mod is None or _compose_mod is None:
         if str(_OPS_DIR) not in sys.path:
@@ -110,18 +69,14 @@ def _pipeline():
     return _shadow_mod, _compose_mod
 
 
-# ---------------------------------------------------------------------------
 # 开关解析（纯函数，无副作用）
-# ---------------------------------------------------------------------------
 def _raw_mode() -> str:
     return (os.environ.get(V2_ENV) or "").strip().lower()
 
 
 def mode_name() -> str:
-    """归一后的开关值：``shadow`` / ``next`` / ``prompt`` / ``off``。
-
-    **非法值回退 ``shadow``（fail-safe）**：开关解析失败只许改变 v2 分支，
-    不许改变 `next` 的旧路径/rc —— 与 V2-WIRING-PLAN §2 的 fail-safe 一致。
+    """
+        归一后的开关值：``shadow`` / ``next`` / ``prompt`` / ``off``。
     """
     raw = _raw_mode()
     if not raw:
@@ -151,11 +106,8 @@ def mode_warning() -> str:
 # Blackboard 构建（唯一入口：pipeline.shadow.build_blackboard）
 # ---------------------------------------------------------------------------
 def build_blackboard(card):
-    """按路径加载 `pipeline.shadow.build_blackboard(card)` 构建只读 Blackboard。
-
-    :param card: 卡目录（str / Path；与 `loop.py -C` 同一个路径）。
-    :return: 合法 ``Blackboard``；任何失败 → ``{"ok": False, "error": "<类型>: <信息>"}``
-             （**不抛**：v2 影子块失败不许影响 `next`）。
+    """
+        按路径加载 `pipeline.shadow.build_blackboard(card)` 构建只读 Blackboard。
     """
     try:
         shadow_mod, _ = _pipeline()
@@ -164,15 +116,12 @@ def build_blackboard(card):
         return {"ok": False, "error": "%s: %s" % (type(exc).__name__, exc)}
 
 
-# ---------------------------------------------------------------------------
 # 摘要（compose.plan_next → JSON）
-# ---------------------------------------------------------------------------
 def _ms(t0: float) -> float:
     return round((time.perf_counter() - t0) * 1000.0, 1)
 
 
 def _rule_ids(rows) -> list[str]:
-    """阻塞项 → ``rule_id`` 列表（dict / 对象两种形态都收；保持原顺序）。"""
     out: list[str] = []
     for row in rows or ():
         if isinstance(row, dict):
@@ -185,11 +134,6 @@ def _rule_ids(rows) -> list[str]:
 
 
 def _blocked_brief(rows, *, limit: int = 6, text_limit: int = 200) -> list[dict]:
-    """阻塞项 → 短摘要（robot 消费只需要 rule_id / 满足方式 / 可重试）。
-
-    截断是**有意的**：v2 块 ≤2KB 是硬预算，长文案留在 compose 的完整 JSON 里
-    （需要全量时直接调 `pipeline.compose.plan_next`，不在 `next` 里塞正文）。
-    """
     out: list[dict] = []
     for row in list(rows or ())[:limit]:
         if isinstance(row, dict):
@@ -211,7 +155,6 @@ def _blocked_brief(rows, *, limit: int = 6, text_limit: int = 200) -> list[dict]
 
 
 def _summarize(result) -> dict:
-    """``ComposeResult`` → v2 块（JSON 安全；不嵌 prompt 正文）。"""
     data = result.to_json() if hasattr(result, "to_json") else {}
     sig = data.get("signature") or {}
     decision = data.get("decision") or {}
@@ -246,11 +189,8 @@ def _summarize(result) -> dict:
 
 
 def shadow_next(card) -> dict:
-    """`compose.plan_next(bb)` 的 JSON 摘要（**纯只读、不抛、不 print**）。
-
-    :return: 成功 ``{"ok": True, "schema": 1, "signature": {...}, "decision": {...},
-             "execution": {...}, "prompt": {...}, "blocked": [...], "notes": [...],
-             "render_ms": <float>}``；失败 ``{"ok": False, "error": "<类型>: <信息>"}``。
+    """
+        `compose.plan_next(bb)` 的 JSON 摘要（**纯只读、不抛、不 print**）。
     """
     try:
         bb = build_blackboard(card)
@@ -266,10 +206,8 @@ def shadow_next(card) -> dict:
 # 调用方入口：开关 + 降级 + 告警文案（loop_views 只负责塞进 JSON）
 # ---------------------------------------------------------------------------
 def next_block(card):
-    """`next --json` 的 ``v2`` 键 → ``(block | None, warning)``。
-
-    :return: ``(None, "")`` = 不输出（off）；``(None, 告警)`` = 未接线档（prompt）；
-             ``(dict, 告警)`` = 输出块（非法值告警，块已回退 shadow）。
+    """
+        `next --json` 的 ``v2`` 键 → ``(block | None, warning)``。
     """
     raw = _raw_mode()
     warn = mode_warning()

@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
-"""调度器：`_PLAN_STEPS` 顺序短路（原守卫链顺序 = 行为契约）。
-
-P3.2b（2026-12-06，P3.2-WIP 轨）：从 `engine/nextstep.py` **机械搬出**，只搬不改。
+"""
+调度器：`_PLAN_STEPS` 顺序短路（原守卫链顺序 = 行为契约）。
 """
 from __future__ import annotations
 
@@ -84,28 +83,6 @@ _PLAN_STEPS = (
 )
 def _plan_next_impl(card_dir, limit: int = MAX_LISTED, *, gates=None,
                     hooks=None) -> dict:
-    """算出下一步（12 类 task_type 判定器，ARCH-COORDINATOR §3）。
-
-    返回顶层字段（**老字段 `action`/`why`/`cmd` 全部保留**）：
-        task_type   12 类规范名：card / analyze / direction / implement / ab_test /
-                    ablate / isa / paired / claim / promote / deliver / sediment
-                    （另有 stop / fix 两个异常分支）
-        action      老字段：task_type 的兼容别名（ab_test→run、direction→explore、
-                    deliver→report；其余同名），老调用方不用改
-        why         为什么是这一步（一句话，含判据）
-        cmd         可直接复制执行的命令
-        upstream    该任务**消费**的产物（`<卡>/xxx` 口径）
-        downstream  该任务**产出**的产物
-        blocked_by  非空 = 该任务不可达（上游缺失/无效）；此时 cmd 是补上游的操作
-        detail      老字段：附加信息（tag / variant / problems / also / ...）
-        n_records / n_claimable / n_pending / n_proposed / n_refuted  老计数
-
-    判据全部是产物存在性（roofline 的 layer / candidates 的状态 / runs/loop 的
-    记录与 decision / claim 字段 / bench_std.json / knowledge），见各分支注释。
-
-    `gates`：{(判定函数, phase): gate(ctx) -> bool}，False 表示跳过该步；
-    `hooks`：传给 `_PlanCtx` 的注入函数（preflight / _real_hip_candidates）。
-    """
     ctx = _PlanCtx(card_dir, limit, hooks=hooks)
     for _fn, _phase in _PLAN_STEPS:
         if gates is not None:
@@ -115,8 +92,6 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED, *, gates=None,
         _plan = _fn(ctx) if _phase is None else _fn(ctx, _phase)
         if _plan is not None:
             # P4-C：所有出口统一挂 `blocked`（五字段可解释阻塞）。
-            # 放在**唯一出口**而不是各判定器里 —— 漏一个判定器就少一类阻塞，
-            # 而真臂只会看到「引擎什么都没说」。
             return _attach_blocked(_plan)
     raise AssertionError("_plan_next_impl: 守卫链没有出口（不应到达）")  # pragma: no cover
 

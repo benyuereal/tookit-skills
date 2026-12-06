@@ -1,66 +1,12 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""nextstep —— 「下一步做什么」的唯一策略实现。
-
-## 为什么要有它（2026-11-28 的结论）
-
-我们此前假设：把 loop.py 写进 CLAUDE.md 和 hook，agent 就会用它。
-实测 C 臂（toolkit-skills）收到「本插件强制」+ 五条硬规则后，仍然把
-「跑 loop.py」排在自己任务清单的第 4 位（前面是"自己建基准、自己出数"）。
-连续三轮、三张卡，`runs/loop/*.jsonl` 都是 0 条。
-
-原因不是它不会协调 —— 它自己建了 5 条任务清单并排序，协调能力强得很。
-原因是**我们给的是动词（status/queue/run），不是决策边**：
-从 `status` 的文字里推导"该跑哪个候选"要它自己合成策略，而合成我们的
-策略比执行它自己的计划贵得多。理性选择就是绕开。
-
-所以这一层要解决的是：**把"下一步"变成一个可以直接执行的结果**，
-而不是一段需要解读的状态。Claude Code 仍然是协调者（它是运行时，
-我们不可能替代它），但它每次只需要问一句：
-
-    loop.py -C <卡> next
-
-就能拿到 {action, why, cmd}，照做即可。策略留在引擎里，认知留给模型。
-
-## 决策顺序（为什么是这个顺序）
-
-1. **有实测却没有下一步** → 先看地板：贴地板就收工（继续抠是浪费预算）
-2. **没有可 claim 的实测** → 先跑基线（calibration）。没有基线，
-   后面任何"快了 x%"都没有分母 —— 这是六步循环的第 2 步，不能跳。
-3. **有可跑候选** → 跑它（六道门会再筛一遍，这里只挑"有变体"的）
-4. **有候选但变体没实现** → 实现它（这是唯一必须模型做的步骤）
-5. **队列空** → 出题（explore.py 从通用信号生成「拟做」）
-
-每一步都给出**可复制的命令**，不给"你应该考虑……"这种话。
-## 2026-12-02 扩成 12 类 task_type 判定器（ARCH-COORDINATOR §3）
-
-上面那套 7 类 action 是 11-28 的结论，只覆盖了「跑哪条 / 实现哪条 / 出题」。
-实测 C 臂真实会话只走到 12 个分支里的 5 个（implement/ab_test/claim/deliver/
-direction）—— 因为 `plan_next()` 从不建议 card/analyze/ablate/isa/paired/promote/
-sediment，agent 自然不会做。
-
-现在照 `docs/architecture/ARCH-COORDINATOR.md` §3 的 12 类 task_type 重写判定顺序，
-每个分支都返回 `task_type` + `upstream` + `downstream` + `blocked_by`
-（老字段 `action`/`why`/`cmd` 保留，`action` = task_type 的兼容别名）。
-判据一律是**产物存在性**（roofline 的 layer / candidates 状态 / runs/loop 的
-记录与 decision / claim 字段 / bench_std.json / knowledge），不是猜：
-
-    stop → card → analyze → direction → implement → ab_test
-         → ablate/isa → paired → claim → promote → deliver → sediment → 回到①
-
-两个硬闸门：
-  · `analyze`：缺 roofline.json、或 layer=measured/unknown → 禁止往下走；
-  · `ab_test`：变体没实现（upstream 缺失）→ 只能 implement，不许跳步跑实验。
-
+"""
+nextstep —— 「下一步做什么」的唯一策略实现。
 """
 # ══════════════════════════════════════════════════════════════════════════
 # P3.2b（2026-12-06）：判定层拆到 `engine/plan/` 包，本文件只剩门面：
-#   · public API：`plan_next` / `render` / `preflight` / `_real_hip_candidates`
-#     （后两者 + `_attach_required_actions` 保留在本文件是**兼容要求**：
-#      tests 直接 monkeypatch `nextstep.<名>`，函数 globals 必须是本模块命名空间）
-#   · 兼容 re-export：原 nextstep 顶层名字继续可从 `nextstep.<name>` 取到
-#   · 变异锚点 gate：`_analyze_gate`/`_ablate_gate`（test_nextstep_12 按源码文本变异）
-# ══════════════════════════════════════════════════════════════════════════
+#
+# tests 直接 monkeypatch `nextstep.<名>`，函数 globals 必须是本模块命名空间）
 from __future__ import annotations
 
 import json
@@ -248,7 +194,6 @@ _PREFLIGHT_CACHE: dict = {}
 
 
 def _finish(checks, problems, _key=None):
-    """preflight 的统一收尾：写缓存 + 返回。"""
     _res = {"ok": not problems, "checks": checks, "problems": problems}
     if _key is not None:
         _PREFLIGHT_CACHE[_key] = _res
@@ -256,10 +201,8 @@ def _finish(checks, problems, _key=None):
 
 
 def preflight(card: Path, cand: dict, *, has_history: bool = False) -> dict:
-    """这一条候选**能不能直接跑**。返回 {"ok": bool, "checks": [...], "problems": [...]}。
-
-    复用 loop.py 自己的六道门函数 —— 不在这里另写一套判据（那正是本仓反复
-    在消灭的"两份口径"）。跑在 1 秒内，不碰 GPU。
+    """
+        这一条候选**能不能直接跑**。返回 {"ok": bool, "checks": [...], "problems": [...]}。
     """
     # 缓存命中就直接返回（按卡路径 + 候选 id + 内容 hash + candidates.yaml mtime）
     try:
@@ -289,18 +232,10 @@ def preflight(card: Path, cand: dict, *, has_history: bool = False) -> dict:
     # 真的把 adapter 跑一次：名字在 VARIANTS 里 ≠ 能跑（占位符 reference
     # 会在这里被抓出来，而不是等第一次 run 炸掉）。
     #
-    # ★ 2026-12-04 fast path：**变体没注册就不 smoke**。
-    # 实测真卡 7 条候选让 plan_next 冷启动 3.9s（每条 smoke 一个子进程），
-    # 但其中多数候选的 variant 根本不在可跑清单里 —— smoke 必然失败，纯浪费。
     # 判据：variant 已在上面的 `v in vs` 检查里通过才 smoke。
     #
     # ★ 2026-12-04 修：**只跳过 smoke，不许跳过六道门**。
     # 性能提交（5a7e0ac）把 `has_history` 的提前返回放在六道门之前 →
-    # 「有账本」的卡永远不再做 preflight 门校验，`preflight().ok` 恒为 True。
-    # 后果实测（判定表行 8）：候选 direction 拼错（bottleneck_problems /
-    # budget_problems 都会报）但卡里有记录 → preflight 报 ok=True →
-    # plan_next 判 direction，`fix` 不可达。判定表行 8 要求「全部预检失败」
-    # 才推 fix —— 预检本身不能因为"有历史"而被阉掉。
     _smoke_skipped = False
     if not (v and v in vs):
         _smoke_skipped = True                 # 变体没注册：smoke 必然失败，跳过
@@ -341,12 +276,7 @@ def preflight(card: Path, cand: dict, *, has_history: bool = False) -> dict:
                 checks.append("六道门·%s 通过" % label)
         # ★ 2026-12-04：**纪律门也要自检**。
         #
-        # 原来这里只查上面三道，而 `loop.py run` 还会拒：
-        #   缺 cost_account / change_scope / expected_evidence /
-        #   precise_target_evidence
-        # 于是 `next` 打「已自检 ✓ 直接执行不会失败」，`run` 立刻拒四条 ——
         # **自检与门禁不是同一套判据**，这正是本仓反复在消灭的「两份口径」。
-        # 实测 op-silu-mul 的 vec4-single-pass：next 说可以，run 拒跑。
         for fn, label in (("cost_account_problems", "成本账"),
                           ("change_scope_problems", "改动范围"),
                           ("field_problems", "预期证据")):
@@ -378,13 +308,6 @@ def preflight(card: Path, cand: dict, *, has_history: bool = False) -> dict:
 
 
 def _real_hip_candidates(card, cands) -> list:
-    """真正交付了 HIP 实现的候选（声明 hip 且实现体不是 Triton 伪装）。
-
-    真臂 2026-12-05 实测：把 impl-fastmath 候选写成 `language: hip`
-    （实现是 Triton）就能让 next 以为「已有 hip 候选」→ 不再派强制换语言动作。
-    `run` 已被「声明与实现不符」门拦住，但 `next` 也必须同源判断，
-    否则方向指引被假声明带偏。
-    """
     out = []
     try:
         esc = _load("escalation")
@@ -417,23 +340,6 @@ def _real_hip_candidates(card, cands) -> list:
 
 
 def _attach_required_actions(card, plan: dict) -> dict:
-    """给 plan 的 `detail` 补 `required_actions` —— **本轮必做的动作清单**。
-
-    ## 为什么（真臂 attempt-11 实测，2026-12-05）
-
-    引擎当时已经把方向写进 `reason` 文案：「强制换语言 …」「候选 p2-occupancy
-    已登记但变体不可用 → 实现它」「这个赢只相对于题目基线，先换 base 重测」。
-    但那是**散文** —— agent 无视后照样用 `--allow-short` 收工。
-    方向要能被 Stop 钩子逐条对账，就必须机器可读；否则「给方向」在流程上
-    等于没做。
-
-    只在 `perf_targets.verdict == "short"` 时填充（达标/触顶/不可判定都不需要
-    额外「必做」）。动作种类：
-      · implement —— 路由层已选定的候选，先实现/测掉；
-      · language  —— 语言门要求换实现语言（Triton 在该层已到结构性天花板）；
-      · evidence  —— 瓶颈归因证据缺失（PMC / kernel_trace 没采过）；
-      · remeasure —— 可疑 INCONCLUSIVE（|Δ|≥1%）：加采样重测，不许当结论；\n      · perf      —— 性能目标的缺口说明（永远最后一条，给 Stop 钩子写 reason）。
-    """
     plan = dict(plan)
     det = dict(plan.get("detail") or {})
     ev = {}
@@ -472,11 +378,6 @@ def _attach_required_actions(card, plan: dict) -> dict:
                          "tools": ["kernel_trace", "pmc_counters"],
                          "why": "瓶颈归因证据缺失：性能未达标前至少采一次"})
         # 结构杠杆：已经贴住**当前结构上限**，再调参没有意义 → 方向是换结构。
-        #
-        # 真臂 attempt-12 实测：agent 自己算出「achieved 89.67 TF vs 结构上限
-        # 90 TF」，然后停在冠军交付上。它其实想对了（当前 grid 已满），但引擎
-        # 从来没把「这一步的杠杆是结构（grid/驻留/语言），不是参数」说清楚 ——
-        # 只能靠 agent 自己推。这里把它变成一条明确方向。
         _ceil = ev.get("ceiling_tf")
         _ach = ev.get("achieved_tf")
         if (isinstance(_ceil, (int, float)) and isinstance(_ach, (int, float))
@@ -513,16 +414,8 @@ def _attach_required_actions(card, plan: dict) -> dict:
     plan["detail"] = det
     return plan
 def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
-    """公开入口：12 类判定（实现见 `plan.decisions._plan_next_impl`）+ 结构化「本轮必做动作」。
-
-    比原实现只多两个 detail 字段（**不改 task_type/cmd 等对外契约**）：
-      · `detail.required_actions` —— Stop 钩子对账用的机器清单；
-      · `detail.perf_target`      —— 性能目标快照（仅 short 时给）。
-
-    `gates`/`hooks` 是门面 → 包的注入点：
-      · gates：两个「判定器还该不该跑」的兼容门（变异测试锚点，定义在本文件）；
-      · hooks：`preflight` / `_real_hip_candidates` 的函数体定义在本文件
-        （tests 会 monkeypatch `nextstep._load` 等），注入给 plan 包调用。
+    """
+    公开入口：12 类判定（实现见 `plan.decisions._plan_next_impl`）+ 结构化「本轮必做动作」。
     """
     _plan = _attach_required_actions(
         card_dir, _plan_next_impl(card_dir, limit, gates=_GATES,
@@ -551,7 +444,6 @@ def _purpose_policy_mod():
 
 
 def _plan_exempt_refs(plan, card_dir):
-    """计划引用了哪些 exempt-purpose 候选（返回 [(name, purpose)]；空 = 干净）。"""
     pp = _purpose_policy_mod()
     if pp is None or not isinstance(plan, dict):
         return []
@@ -579,11 +471,6 @@ def _plan_exempt_refs(plan, card_dir):
 
 
 def _plan_without_exempt(card_dir, limit):
-    """按「候选队列去掉豁免 purpose」重算一次计划（不改进程级缓存/不写盘）。
-
-    实现方式：临时包一层 `card.load_candidates`（plan 包内部读卡也走它）。
-    plan/ 包本身一行不改（P4-C 在改它；判据不该长在渲染层）。
-    """
     card_mod = _load("card")
     orig = getattr(card_mod, "load_candidates", None)
     pp = _purpose_policy_mod()
@@ -616,15 +503,6 @@ def _plan_without_exempt(card_dir, limit):
 
 
 def _purpose_exempt_guard(card_dir, plan, limit):
-    """next 的 purpose 闸门：豁免件不能成为「实现/claim/promote」的推荐对象。
-
-    行为：
-      · 计划没引用豁免候选项 → 原样返回（零开销路径）；
-      · 引用且 task_type 在主张/实现面 → 用「去掉豁免候选」的队列重算，
-        给出真正可执行的下一步（可能是正常候选的 ab_test/implement，也可能是
-        direction/stop）；重算失败则保留原计划（宁可少拦，不许弄崩 next）；
-      · 原计划与新计划的差异写进 `detail.purpose_guard`（可审计）。
-    """
     bad = _plan_exempt_refs(plan, card_dir)
     if not bad:
         return plan
@@ -658,7 +536,6 @@ def _purpose_exempt_guard(card_dir, plan, limit):
 #: 判定器搬进 `plan/` 后源码不再在本文件，故在门面保留两个「只放宽不放宽结论」的
 #: 前置门：返回 False 只说明该判定器此刻一定返回 None（等价剪枝），幂等、无副作用。
 def _analyze_gate(ctx) -> bool:
-    """analyze 判定器是否可以跑（False = 该 phase 一定返回 None）。"""
     rs = roofline_state(ctx.card)
     if not rs["done"]:
         return True
@@ -670,7 +547,6 @@ def _analyze_gate(ctx) -> bool:
 
 
 def _ablate_gate(ctx) -> bool:
-    """ablate 判定器是否可以跑（False = 该 phase 一定返回 None）。"""
     if ctx.champ is None:
         return False
     ab = ctx.ablate()
@@ -693,13 +569,6 @@ _PLACEHOLDER_RE = re.compile(r"\{\{(\w+)\}\}")
 
 
 def _fragments() -> dict:
-    """`next_step.md` 的命名片段（`<!-- name -->` 分隔）。
-
-    可选段落（self_checks/problems/...）在没有条目时必须**整段消失**，而
-    `{{key}}` 替换只能把值换成空串、删不掉它周围的标题文字 —— 所以标题与
-    条目前缀也留在模板里，按名字取片段后再填动态条目。占位符语义与
-    `instrument.render` 相同（`{{key}}`，缺失渲染成空串）。
-    """
     text = _TEMPLATE.read_text(encoding="utf-8")
     return {m.group(1): m.group(2).strip("\n")
             for m in _FRAGMENT_RE.finditer(text)}
@@ -710,11 +579,6 @@ def _fill(tpl: str, **ctx) -> str:
 
 
 def _block(frags: dict, title: str, item_tpl: str, items) -> str:
-    """一段「空行 + 标题 + 缩进条目」；items 为空就整段消失。
-
-    先套模板前缀再筛空串（与旧实现一致：前缀非空，所以原始空条目仍会
-    渲染成一行「  ✓ 」而不是被丢掉）。
-    """
     items = [x for x in (_fill(frags[item_tpl], item=str(v))
                          for v in (items or [])) if x]
     if not items:
@@ -731,10 +595,8 @@ def _status_line(plan: dict) -> str:
 
 
 def render(plan: dict) -> str:
-    """人读渲染。**第一行必须是下一步**，因为 agent 常常只读一行就行动。
-
-    文本全在 `instrument/prompts/next_step.md`（按 `<!-- name -->` 分片段）；
-    这里只把动态条目拼成各段，空段传空串（模板里自然消失）。
+    """
+    人读渲染。**第一行必须是下一步**，因为 agent 常常只读一行就行动。
     """
     act = plan.get("action")
     frags = _fragments()
@@ -798,14 +660,8 @@ def render(plan: dict) -> str:
     # ★ 2026-12-04：**关键字段不可为空**。空值 = 引擎 bug，不是「没有内容」。
     #
     # 实测（业主案例）：代码填 `ctx["reason"]`，模板写 `{{why}}` →
-    #   `为什么：` 后面是空的，exit 0、无 stderr。agent 读到一行空白的
-    #   「下一步」照样会行动 —— 静默失败比报错更贵。
     #
     # 只有 `label` / `action` / `reason` 三个是**每步都必须有**的：
-    #   · label/action 来自 `_LABELS` 兜底与 `mk()`，缺了说明判定器漏了字段；
-    #   · reason 是「为什么是这一步」的唯一载体，空 = 判了却没解释。
-    # `need`/`manual_steps`/`problems`/`self_checks`/`produces`/`on_failure`
-    # 等**本来就允许为空**（没有就整段消失），绝不在这里一刀切。
     _miss = _empty_critical(ctx)
     # 模板占位符在 ctx 里**根本没有对应键** → 渲染成空白（案例 1 的真根因）。
     # 只查「主片段里引用、但 ctx 没提供的键」；可选段落的值本来就是空串，
@@ -824,7 +680,6 @@ _MUST_NONEMPTY = ("label", "action", "reason")
 
 
 def _empty_critical(ctx: dict) -> list:
-    """渲染上下文里**必须有值却没有**的关键字段（已去重保序）。"""
     out = []
     for k in _MUST_NONEMPTY:
         v = ctx.get(k)
@@ -834,11 +689,6 @@ def _empty_critical(ctx: dict) -> list:
 
 
 def _orphan_placeholders(tpl: str, ctx: dict) -> list:
-    """模板里出现、但 ctx 没有对应键的 `{{key}}`（去重保序）。
-
-    这是案例 1 的**直接**根因：代码填 `ctx["reason"]`、模板写 `{{why}}`，
-    `_fill` 对缺键返回空串 —— 于是「为什么：」后面什么都没有，还 exit 0。
-    """
     out = []
     for m in _PLACEHOLDER_RE.finditer(tpl):
         k = m.group(1)
@@ -848,8 +698,6 @@ def _orphan_placeholders(tpl: str, ctx: dict) -> list:
 
 
 def _tell(plan: dict, missing: list, orphan: list = ()) -> None:
-    """把渲染自检的发现报到 stderr。不抛 —— `next` 仍要给出可读文本，
-    但**不再静默**：说清是「值空」还是「模板键在 ctx 里不存在」。"""
     _tt = plan.get("task_type") or plan.get("action") or "?"
     parts = []
     if missing:
@@ -865,13 +713,6 @@ def _tell(plan: dict, missing: list, orphan: list = ()) -> None:
 
 # ══════════════════════════════════════════════════════════════════════
 # 兼容层（P3.2b，**不是**新逻辑）：
-#  · `test_blackboard_fields` 用 AST 从本文件取 `TASK_TYPES`/`ACTION_ALIAS`
-#    字面量（不 import engine）；真源在 `plan.common`，此处同值副本 + import
-#    时断言防止漂移。
-#  · `test_force_hip` 断言本文件源码含 `fast_lane=` 与 `ctx_engine_path`：
-#    强制 HIP 快速公路的 `mk(..., fast_lane=...)` 出口已迁至
-#    `engine/plan/plans/authoring.py`；`ctx_engine_path` 由 plan.route 提供。
-# ══════════════════════════════════════════════════════════════════════
 from plan.common import (ACTION_ALIAS as _CANON_ACTION_ALIAS,
                          TASK_TYPES as _CANON_TASK_TYPES)
 

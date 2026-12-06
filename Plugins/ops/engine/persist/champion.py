@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""B4 冠军变体源码持久化：定位源码 / 复制 baselines / variants / 追加 _common.py 注册。
-
-—— persist 分包（P3.4，行为零变化；门面 `engine/persist.py`）。
-本文件由 `Plugins/ops/engine/persist.py` 机械搬出：函数体逐字节不变，
-只新增 import；跨模块依赖用包内相对导入（加载方式见门面 `_load_package`）。
+"""
+B4 冠军变体源码持久化：定位源码 / 复制 baselines / variants / 追加 _common.py 注册。
 """
 from __future__ import annotations
 
@@ -25,7 +22,6 @@ from .candidates import _ensure_candidate_entry
 
 
 def _impl_scan_dirs(ctx: dict) -> list:
-    """可能放实现源码的目录（**只列目录本身，不递归** —— 防泄漏底线）。"""
     roots = (ctx["attempt_card"] / "scripts", ctx["attempt_card"] / "baselines",
              ctx["attempt_card"], ctx["skill"] / "scripts", ctx["skill"],
              ctx["attempt"] / "scripts", ctx["attempt"])
@@ -44,13 +40,6 @@ def _impl_scan_dirs(ctx: dict) -> list:
 
 
 def _ledger_impl_sha(ctx: dict, tag: str, base_ms=None):
-    """账本里冠军 tag **真正被测源码**的 sha256（`five_tuple.impl_sha256` /
-    `code.impl_sha256`）。
-
-    为什么先看账本：agent 常把实现写在自己目录的 `scripts/xxx.py`（文件名不带
-    tag），账本里的 `five_tuple.impl_sha256` 才是**被测量那份**的指纹；按它反查
-    文件比按文件名猜可靠。返回 `{"sha256", "ms_hit"}` 或 None。
-    """
     files, seen = [], set()
     for d in ctx["artifact_dirs"]:
         for p in sorted((d / LOOP_REL).glob("*.jsonl")):
@@ -103,7 +92,6 @@ def _ledger_impl_sha(ctx: dict, tag: str, base_ms=None):
 
 
 def _resolve_impl_rel(ctx: dict, rel: str):
-    """把 `_common.py` 里声明的相对路径解析成 attempt 内真实 `.py`；找不到 None。"""
     rel = str(rel or "").replace("\\", "/").strip().strip('"').strip("'")
     if not rel or not rel.endswith(".py"):
         return None
@@ -129,12 +117,6 @@ def _resolve_impl_rel(ctx: dict, rel: str):
 
 
 def _declared_impl_candidates(ctx: dict, tag: str) -> list:
-    """从 attempt 卡 `_common.py::_load_<tag>()` 的函数体里解析源码路径。
-
-    覆盖本仓真实出现过的两类写法：
-      - `_load_impl_a`：`base / "impl.py"`（相对 `baselines/`）
-      - `_load_impl_c`：`_root / "scripts" / "moe_impl.py"`（相对 staged skill 根）
-    """
     common = ctx["attempt_card"] / COMMON_NAME
     if not common.is_file():
         return []
@@ -166,7 +148,6 @@ def _declared_impl_candidates(ctx: dict, tag: str) -> list:
 
 
 def _named_impl_candidates(ctx: dict, tag: str) -> list:
-    """按 tag 命名找实现文件：`scripts/<tag>.py` / `baselines/<tag>.py` / `<tag>.py`。"""
     stems = (_tag_file(tag), _tag_suffix(tag))
     out = []
     for d in _impl_scan_dirs(ctx):
@@ -181,7 +162,6 @@ def _named_impl_candidates(ctx: dict, tag: str) -> list:
 
 
 def _sha_scan_candidates(ctx: dict, tag: str, want_sha) -> list:
-    """按账本 sha 反查实现文件（只扫明确目录顶层的 impl*/moe*/kernels*/<tag>）。"""
     if not want_sha:
         return []
     pats = (_tag_file(tag) + ".py", _tag_suffix(tag) + ".py",
@@ -210,7 +190,6 @@ def _sha_scan_candidates(ctx: dict, tag: str, want_sha) -> list:
 
 
 def _entry_of_source(path: Path, default: str = "moe_layer") -> str:
-    """从源码 AST 取入口函数名：优先 `moe_layer`，否则第一个 ≥4 参数的顶层函数。"""
     try:
         tree = ast.parse(_read_bytes(path, "冠军源码").decode("utf-8", "replace"))
     except (PersistError, SyntaxError, ValueError):
@@ -227,7 +206,6 @@ def _entry_of_source(path: Path, default: str = "moe_layer") -> str:
 
 
 def _src_label(ctx: dict, path: Path) -> str:
-    """源码来源的相对标签（证据用；落不进 attempt/skill 时退回绝对路径）。"""
     for root, label in ((ctx["attempt"], "attempt"), (ctx["skill"], "skill")):
         try:
             rel = path.resolve().relative_to(root.resolve())
@@ -238,17 +216,6 @@ def _src_label(ctx: dict, path: Path) -> str:
 
 
 def _resolve_delivery_shim(ctx: dict, path: Path, tag: str):
-    """交付 shim → 真实实现体：`scripts/moe_layer_impl.py` 只是 exec 另一个文件。
-
-    ## 为什么（真臂 attempt-24 恢复事故，2026-12-05 10:20）
-
-    冠军源码定位选中了 arm 里的 `scripts/moe_layer_impl.py`（**交付入口 shim**：
-    拼 `skill/Plugins/...` 路径再 exec 真正的 `baselines/<tag>.py`）。
-    persist 把 shim 当实现写回仓库 → 在仓库里加载必失败
-    （`FileNotFoundError: <card>/skill/Plugins/...`），且 shim 的 sha 与真实
-    实现体的 sha 不同（证据链对不上）。判据：源码里同时出现 `exec_module`
-    和 `"skill"` 路径拼接 → 视为 shim，改取 attempt 卡 `baselines/<tag>.py`。
-    """
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
     except OSError:
@@ -268,7 +235,6 @@ def _resolve_delivery_shim(ctx: dict, path: Path, tag: str):
 
 
 def _find_champion_source(ctx: dict, tag: str, base_ms=None):
-    """定位冠军变体在 attempt 里的源码：账本 sha 命中 > loader 声明 > tag 命名。"""
     want = _ledger_impl_sha(ctx, tag, base_ms)
     want_sha = (want or {}).get("sha256")
     groups = (
@@ -306,7 +272,6 @@ def _find_champion_source(ctx: dict, tag: str, base_ms=None):
 
 
 def _validate_python_text(text: str, what: str) -> None:
-    """语法校验（不执行）：`_common.py` 改完先过这关，过不了就不写。"""
     try:
         compile(text, "<%s>" % what, "exec")
     except (SyntaxError, ValueError) as e:
@@ -314,11 +279,6 @@ def _validate_python_text(text: str, what: str) -> None:
 
 
 def _validate_python_file(path: Path) -> None:
-    """落盘后再用 `python3 -m py_compile` 验一次。
-
-    编译**临时副本**而不是卡内文件：直接 `py_compile` 会在卡里留 `__pycache__`，
-    违反本模块「不把运行态写进卡」的约定。
-    """
     import shutil
     import subprocess
     import sys
@@ -339,10 +299,6 @@ def _validate_python_file(path: Path) -> None:
 
 
 def _common_registration_state(text: str, tag: str):
-    """`_common.py` 里变体注册的三件事是否就位。
-
-    返回 `{variants, loader, branch, normal}`；`_common.py` 语法坏了返回 None。
-    """
     try:
         tree = ast.parse(text)
     except (SyntaxError, ValueError):
@@ -373,7 +329,6 @@ def _common_registration_state(text: str, tag: str):
 
 
 def _loader_source(fn_name: str, impl_file: str, entry: str, tag: str) -> str:
-    """生成 `_load_<tag>()` 追加块（照现有 `_load_impl_a` 的写法）。"""
     mod = "_" + _tag_suffix(tag)
     return (
         "\n\n"
@@ -397,13 +352,6 @@ def _loader_source(fn_name: str, impl_file: str, entry: str, tag: str) -> str:
 
 
 def _edit_common_text(text: str, tag: str, impl_file: str, entry: str):
-    """**只追加**地改 `_common.py`：VARIANTS 条目 + get_runner 分支 + `_load_<tag>`。
-
-    返回 `(新文本, 改动列表)`；已就位的部分跳过（幂等）。找不到锚点抛 PersistError
-    （调用方转成 skipped，**不写坏文件**、也不让整轮 persist 失败）。
-    **不删除/不改写已有行**：单行 `VARIANTS` 是「在开括号后插入一条」，其余都是
-    整行插入。
-    """
     state = _common_registration_state(text, tag)
     if state is None:
         raise PersistError("`_common.py` 不是合法 Python，拒绝在坏文件上追加")
@@ -491,7 +439,6 @@ def _edit_common_text(text: str, tag: str, impl_file: str, entry: str):
 
 def _register_champion_in_common(ctx: dict, tag: str, impl_file: str,
                                  entry: str) -> dict:
-    """在卡内 `_common.py` 注册冠军变体（幂等、备份、py_compile；只追加）。"""
     tgt = ctx["card_dir"] / COMMON_NAME
     text = None
     base_from = None
@@ -540,7 +487,6 @@ def _register_champion_in_common(ctx: dict, tag: str, impl_file: str,
 
 def _champion_pipeline(ctx: dict, tag: str, base_doc: dict,
                        candidate_purpose: str = "calibration") -> dict:
-    """B4 主体：定位源码 → 复制进卡 → 写注册文件 → 注册 `_common.py`。"""
     ms = base_doc.get("ms")
     base_ts = base_doc.get("ts")
     found = _find_champion_source(ctx, tag, ms)
@@ -628,11 +574,6 @@ def _champion_pipeline(ctx: dict, tag: str, base_doc: dict,
 
 
 def _persist_champion_variant(ctx: dict, base_doc: dict) -> dict:
-    """B4：晋升成功时把冠军变体**源码**持久化进卡（幂等；找不到源码只 skipped）。
-
-    写失败是真错误（显式进 `errors`），但**只影响冠军持久化这一步**：base.json
-    的写回已经成功，不让它被回滚/误判。找不到源码 → `skipped`，`ok` 仍为 True。
-    """
     tag = str(base_doc.get("base") or base_doc.get("source_tag") or "").strip()
     if not tag:
         ctx["skipped"].append({

@@ -1,27 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""`runs/ctx.json` + 从**产物**推导当前阶段。
-
-## 为什么这样设计（2026-12-03 真臂实测）
-
-跨 115 个真臂 transcript 的子命令使用分布：
-```
-run     223 次 (45%)   ← agent 的自然循环
-status  216 次 (44%)   ← agent 每轮必看
-claim    43 次
-next      2 次 (0.4%)  ← 几乎不用
-state     0 次         ← 独立状态机 0 次使用（失败教训）
-```
-
-**结论**：状态不能是「独立命令」。它必须是 `status`/`run` 的**自动副作用**，
-agent 不需要知道它的存在。
-
-## 两条铁律
-
-1. **phase 从产物推导，不存 json** —— 存了就会漂移（真臂 4 轮 task_type 不变的现场）
-2. **ctx.json 只存「产物推不出来的事实」** —— 轮次、重试次数、失败方案、当前 expect
-
-即使 `ctx.json` 丢了，phase 依然正确，只丢「试了几次」。
+"""
+`runs/ctx.json` + 从**产物**推导当前阶段。
 """
 
 from __future__ import annotations
@@ -98,24 +78,6 @@ def save_ctx(card, ctx: dict) -> Path | None:
 
 
 # ─────────────────────────── 工具使用台账（2026-12-05）
-#
-# ## 为什么需要
-#
-# 旧门禁 `_tool_gate` 只查「本轮 transcript 里有没有 mcp__ 调用」，两个硬伤：
-#   ① 「卡里已有数据」识别不了 —— attempt-56 被逼着重调 kernel_trace，
-#      而卡里 runs/pmc/ 已有 478 项、roofline.json 也有 pmc_crosscheck；
-#   ② 「本轮不需要」只能靠重试 marker 绕过 —— 零成本、无痕迹、不可审计。
-#
-# ## 铁律（与 ctx.py 既有两条一致）
-#
-# 台账只存「产物推不出来的事实」：**哪一轮用了什么工具、依据是什么文件、
-# 声明能用到第几轮、为什么够用**。数据本身不存（在 runs/ 里，用 mtime 核）。
-#
-# ## valid_until_iter 会被引擎强制失效
-#
-# agent 可以声明「这个数据能用到第 17 轮」，但引擎在判新鲜度时**额外检查
-# 候选方向是否变了**：方向变了说明改了算法，时间分布必然变，台账直接失效。
-# 这条防止 agent 声明「永久有效」来逃避重测。
 TOOL_LEDGER_KEY = "tool_ledger"
 #: 台账最多留几条（防无限膨胀；最近的在后面）。
 MAX_TOOL_ENTRIES = 30
@@ -128,23 +90,6 @@ KERNEL_SRC_SUFFIXES = (".hip", ".cpp", ".cu", ".cc", ".c")
 
 
 def _kernel_source_snapshot(card):
-    """kernels/ 下源码的 {文件名: sha256} 快照。
-
-    ## 为什么要它（2026-12-05 实测）
-
-    `tool_evidence_fresh` 原先只比对「候选方向指纹」（candidates.yaml 的
-    direction）。方向不变但**实现改了**的情况它完全看不见：
-      · 同一 direction 下调 tile / 改 swizzle / 换 LDS 布局
-      · 这些改动会让 PMC 的时间分布**整体变化**，旧数据不再代表当前实现
-
-    实测 op-moe-layer-l1：`kernels/moe_ops.cpp` 在 13:23 被改过，而
-    `runs/pmc/*.json` 的 `profiled_files` 只含 driver + impl.py + kernels.py，
-    **压根不覆盖 moe_ops.cpp** —— PMC 指纹始终不变，失效检测失灵。
-
-    所以台账自己在记录时刻快照一份源码 hash，判定时逐文件比对。
-    比依赖 PMC 的 profiled_files 更可靠：后者受采集脚本的覆盖范围限制，
-    前者由台账自己保证。
-    """
     out = {}
     try:
         kdir = Path(card) / "kernels"
@@ -164,7 +109,6 @@ def _kernel_source_snapshot(card):
 
 
 def _direction_fingerprint(card):
-    """候选方向的指纹（8 位）。读不到就返回 None（不因缺文件失效）。"""
     import hashlib
     try:
         p = Path(card) / "candidates.yaml"
@@ -180,51 +124,9 @@ def _direction_fingerprint(card):
         return None
 
 
-def record_tool_use(card, *, tool, evidence="", summary="", why="",
-                    valid_until_iter=None) -> dict:
-    """记一条工具使用。返回写入后的 ctx。
-
-    `evidence` 指向卡内证据文件（runs/pmc/... / runs/kernel-trace/...）。
-    `why` 是「为什么这份数据够用」——**空字符串允许**，但门禁会当成「未声明理由」。
-    """
-    ctx = load_ctx(card)
-    entry = {
-        "tool": str(tool or "")[:64],
-        "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "iter": int(ctx.get("iteration") or 0),
-        "evidence": str(evidence or "")[:300],
-        "summary": str(summary or "")[:400],
-        "why": str(why or "")[:400],
-        "valid_until_iter": (None if valid_until_iter is None
-                             else int(valid_until_iter)),
-        # 记录时刻的候选方向指纹：方向一变，时间分布必然变，台账自动失效。
-        "direction_fp": _direction_fingerprint(card),
-        # 记录时刻的 kernel 源码快照：**同方向但改了实现**时，方向指纹看不出来，
-        # 靠这份快照判。空 dict 表示卡里没有 kernels/（不因此失效）。
-        "source_snapshot": _kernel_source_snapshot(card),
-    }
-    led = list(ctx.get(TOOL_LEDGER_KEY) or [])
-    led.append(entry)
-    if len(led) > MAX_TOOL_ENTRIES:
-        led = led[-MAX_TOOL_ENTRIES:]
-    ctx[TOOL_LEDGER_KEY] = led
-    save_ctx(card, ctx)
-    return ctx
-
-
 def tool_evidence_fresh(card, tool, *, need_why=False) -> tuple:
-    """(是否可用, 理由, 条目)。
-
-    可用条件（**全部满足**）：
-      ① 台账里有该工具的条目
-      ② evidence 文件存在（台账说的文件真在卡里）
-      ③ 未过声明期限（valid_until_iter 为 None 视为「本轮内有效」，
-         即 iter 必须等于当前 iteration）
-      ④ 方向未变（台账记录时的 candidates 方向指纹 == 现在）
-      ⑤ 源码未变（台账记录时的 kernels/ 源码快照 == 现在 —— 同方向改实现也拦得住）
-      ⑥ need_why=True 时，why 不能为空
-
-    返回理由字符串，供门禁直接贴给 agent（说清为什么算/不算够用）。
+    """
+        (是否可用, 理由, 条目)。
     """
     import hashlib
     ctx = load_ctx(card)
@@ -291,11 +193,8 @@ def bump_iteration(card) -> dict:
 
 
 def record_failure(card, *, phase, plan, why) -> dict:
-    """记一次失败。**同 plan 不重复记**（否则重度重复的方案会刷屏）。
-
-    ★ 2026-12-03：让 `MAX_RETRY` 真生效 —— 之前它定义了但主循环没人读（摆设）。
-    同一 phase 失败超过 MAX_RETRY 次 → 在 ctx 里置 `suspended`，
-    `status` 会显示「已卡住」并建议换方向，而不是无限重试。
+    """
+    记一次失败。**同 plan 不重复记**（否则重度重复的方案会刷屏）。
     """
     c = load_ctx(card)
     c["retry"] = dict(c.get("retry") or {})
@@ -331,9 +230,6 @@ def _n_files(d: Path, pat="*") -> int:
 
 
 def _records(card) -> list:
-    """账本记录。**必须走 paths.db_dir** —— 账本在 `.artifacts` 里，
-    直接拼 `card/runs/loop` 会永远读到空（实测：本函数此前恒返回 []，
-    而消费方据此判「本卡没有记录」）。"""
     out = []
     try:
         sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -374,7 +270,6 @@ def _best_ms(recs) -> dict:
 
 
 def _must_beat(card) -> dict:
-    """门槛：题面 definition.json > knowledge/best_known.json 推算。"""
     try:
         for base in (Path(card), Path(card).parent, Path.cwd()):
             for d in [base] + list(base.glob("tasks/*")):
@@ -403,11 +298,6 @@ TASK2PHASE = {
 
 
 def _plan_phase(card) -> dict | None:
-    """调 `nextstep.plan_next` 拿权威判定，映射成 phase。
-
-    **这是 phase 的真源**：引擎说下一步做什么，就是当前处于哪个阶段。
-    失败（import 不到/抛异常）返回 None，由调用方降级。
-    """
     try:
         import importlib.util as _ilu
         p = Path(__file__).resolve().parent / "nextstep.py"
@@ -431,15 +321,8 @@ def _plan_phase(card) -> dict | None:
 
 
 def derive_phase(card) -> dict:
-    """推导当前阶段。
-
-    **真源是 `plan_next`**（12 类 task_type 的权威判定），我做映射：
-      card→BASELINE / analyze→PROFILING / direction→ANALYZING /
-      implement→GENERATING / ab_test→EVALUATING /
-      ablate|isa|paired|claim|promote→ABLATING / deliver|sediment→DELIVER
-
-    `plan_next` 不可用时降级为「从产物推断」（下面的 all_phases）。
-    返回 {"phase", "reason", "evidence", "all_phases", "authority"}
+    """
+        推导当前阶段。
     """
     card = Path(card)
     recs = _records(card)
@@ -524,9 +407,8 @@ def derive_phase(card) -> dict:
 # ──────────────────────────────────── 给 status 的一行
 
 def summary_line(card, width=110) -> str:
-    """`status` 第一屏的一行。**≤110 字符**（超长砍末尾）。
-
-    例：`第 2 轮 · EVALUATING · 已试 4 方向（2 失败）· 未达标 best=0.1946 must=0.1824`
+    """
+    `status` 第一屏的一行。**≤110 字符**（超长砍末尾）。
     """
     try:
         c = load_ctx(card)

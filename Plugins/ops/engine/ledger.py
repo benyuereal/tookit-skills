@@ -1,24 +1,6 @@
 # -*- coding: utf-8 -*-
-"""ledger —— 记账：候选计划、判死/停滞流水、overlay 与进度文件。
-
-## 为什么单独一个模块
-
-`scripts/advance.py` 原来的 1058 行里混着三种东西：
-  ① **纯数据结构与纯函数**（Cand/Top、parse_gain、replan、ledger_cites）
-  ② 读写运行时文件的记账动作（runs/loop/*.jsonl、overlay、progress.json）
-  ③ 编排骨架（advance 的 while 轮次、子进程调 loop.py、stop 判据）
-
-①② 与「谁在跑编排」无关：`explore --apply` 也要写 overlay，
-`check_diagnosis` 也要读流水，测试也要独立验证 replan 的七个分支。
-把它们留在 advance.py 里，等于逼着每个消费者 import 一个有子进程、
-有 GPU 假设、有 1000 行的编排器。这里只装 ①②，③ 留在 scripts/advance.py
-（原因见该文件 advance 的注释：它读模块级 SURFACES_PATH，测试用
-monkeypatch 改的就是那个名字，搬走会让补丁静默失效）。
-
-## 一条纪律
-
-本模块**不产生判定**：decision 是 loop.py 写的，这里只读；replan 是编排策略，
-它只按 EV 数值和 ledger 里已有的 verdict 做决定，绝不重算显著性。
+"""
+ledger —— 记账：候选计划、判死/停滞流水、overlay 与进度文件。
 """
 from __future__ import annotations
 
@@ -76,24 +58,8 @@ class Top(list):
 
 
 class RecordView:
-    """**只读的 dict 兼容层**：类型化记录对象仍然可以按旧方式 `r["key"]` 读。
-
-    ## 为什么需要它（而不是「全仓改成属性访问」）
-
-    这些返回值的读侧有三类：
-      ① 本模块内部（可以随意改）；
-      ② `scripts/advance.py` 的编排（可以改）；
-      ③ **测试与外部脚本**（`tests/test_advance.py` 的 7 条 replan 分支用例
-         就是 `r["action"]`）。
-
-    业主的硬约束是「不许为让测试通过而改测试期望值」——**期望值**不改，
-    也不去改动别人正在并行编辑的测试文件。方法：类作为内存表示（属性访问
-    是推荐写法、有 IDE 补全与拼写检查），同时实现 Mapping 的读协议
-    保旧代码不破。`to_dict()` 才是**序列化契约**，`__getitem__` 只是读取别名。
-
-    子类必须实现 `to_dict()`；这里的所有读协议都委托给它，因此
-    **不存在第二份字段映射**（加字段只需改 `to_dict` 与 dataclass 两处，
-    而不是「属性 + `__getitem__` + `get` + `keys`」四处）。
+    """
+        **只读的 dict 兼容层**：类型化记录对象仍然可以按旧方式 `r["key"]` 读。
     """
 
     def to_dict(self) -> dict:  # pragma: no cover - 抽象，子类实现
@@ -138,10 +104,8 @@ class RecordView:
 # ---------------------------------------------------------------- 读流水
 
 def read_records(card):
-    """读 `runs/loop/*.jsonl` —— 只读 loop.py 的产出，不产生任何判定。
-
-    只扫顶层（不进 `noise/`）：噪声记录已被 loop.py 隔离，把它们算进
-    「上一轮跑了什么」会让 replan 按一次没形成决策的测量改路线。
+    """
+    读 `runs/loop/*.jsonl` —— 只读 loop.py 的产出，不产生任何判定。
     """
     out = []
     d = Path(card) / "runs" / "loop"
@@ -161,19 +125,8 @@ def read_records(card):
 
 @dataclass
 class Judgement(RecordView):
-    """`judge()` 的返回：本轮账本新增记录的主判定。
-
-    ## 为什么从裸 dict 改成类（2026-12-04 业主指出）
-
-    `scripts/advance.py` 的 `run_advance` 用 `j["decision"]` 取值，测试也这么
-    读。这个形状只有一个生产者（`judge`），但**两个模块消费**（编排 + 测试），
-    且 `decision` 为 `None` 是合法值（「本轮没有新增记录」）—— 用 `.get()` 读取
-    时，「字段拼错」和「值为 None」无法区分。属性访问 + 默认值把这两种情况分开。
-
-    ## 字段语义
-      decision  本轮最后一条新增记录的 decision；没有新增记录时为 None
-      records   本轮新增的全部记录（**原样保留**，供报告/审计）
-      reason    「为什么是这个判定」的一句话（人读；不是机器判据）
+    """
+        `judge()` 的返回：本轮账本新增记录的主判定。
     """
     decision: str = None
     records: list = field(default_factory=list)
@@ -186,10 +139,8 @@ class Judgement(RecordView):
 
 
 def judge(card, before_len) -> Judgement:
-    """从 loop.py 的产出里读 decision。**不自己算显著性、不重判。**
-
-    loop.py 在一个 tag 下会为每个 variant×shape 各写一条记录；这里取本轮新增
-    记录的最后一条为主判定，并原样保留全部记录供报告。
+    """
+    从 loop.py 的产出里读 decision。**不自己算显著性、不重判。**
     """
     recs = read_records(card)
     new = recs[before_len:]
@@ -209,14 +160,8 @@ def confirm_record(card, before_len):
 # ---------------------------------------------------------------- plan
 
 def parse_gain(text):
-    """把 surfaces.yaml 的 `expected_gain` 文本解析成一个 0..1 的**代理值**。
-
-    这是 plan 的**简化版**（完整 EV 归 plan.py，后续阶段）。它不是 EV：
-    只用于排序与 replan 的塌缩判据。取值口径写死如下，避免「凭感觉」：
-      20~60%  → 区间中点 0.40
-      ≤15%    → 上界 0.15
-      ≈0      → 0.0
-      约 2×   → 1.0（2 倍加速 = 收益 100%）
+    """
+        把 surfaces.yaml 的 `expected_gain` 文本解析成一个 0..1 的**代理值**。
     """
     if not text:
         return 0.0
@@ -243,14 +188,8 @@ def sweep_key(cid):
 
 
 def build_plan(cands, surfaces, ledger=None):
-    """候选队列 + surfaces.yaml → top3（可能因 sweep 兄弟而多于 3）。
-
-    排序只按 `expected_gain` 解析出的代理值（简化版，不做完整 EV）。
-    只挑 pending 候选：loop.py 的登记门要求候选在队列里，plan 不越权发明候选。
-
-    `cands` / `surfaces` 由调用方传进来（而不是在这里读文件）：
-    调用方持有「从哪读」的知识（比如测试会 monkeypatch 路径常量），
-    读文件的方式一换，这里不用动。
+    """
+    候选队列 + surfaces.yaml → top3（可能因 sweep 兄弟而多于 3）。
     """
     surf = {str(s["id"]): s for s in (surfaces or []) if isinstance(s, dict) and s.get("id")}
     items = []
@@ -286,23 +225,8 @@ def build_plan(cands, surfaces, ledger=None):
 
 @dataclass(eq=False)
 class Citation(RecordView):
-    """「新 top1 为什么要换向」引用的上轮 verdict（`ledger_cites` 的返回值）。
-
-    ## 为什么从裸 dict 改成类（2026-12-04 业主指出）
-
-    这个形状在 `replan()` 里被造一次、在 `run_advance` 的报告与自检里被读
-    多次，字段名靠约定。三个字段里 `card` / `ts` **在候选自带 `cites` 的
-    情况下就是 None**（见 `ledger_cites` 的两条来源），读侧要自己兜底。
-
-    序列化是**对外契约**：`to_dict()` 的键顺序与改类之前完全一致
-    （`json.dumps` 逐字节相同，见 tests/test_ledger_types.py）。
-
-    ## 字段语义
-      tag      被引用的候选 id
-      verdict  上轮判定（`cited-by-candidate` = 候选自己写的理由，
-               否则是 runs/loop 记录里的 verdict/decision）
-      card     记录所属卡名；来源是候选自带 cites 时为 None
-      ts       记录时间戳；来源是候选自带 cites 时为 None
+    """
+        「新 top1 为什么要换向」引用的上轮 verdict（`ledger_cites` 的返回值）。
     """
     tag: str
     verdict: str
@@ -323,9 +247,8 @@ class Citation(RecordView):
 
     @classmethod
     def from_dict(cls, doc):
-        """从旧形状的 dict 读回来（历史数据/测试夹具兼容）。读不懂返回 None。
-
-        **保留原 dict 的键序**：再次 `to_dict()` 时逐字节还原。
+        """
+        从旧形状的 dict 读回来（历史数据/测试夹具兼容）。读不懂返回 None。
         """
         if not isinstance(doc, dict):
             return None
@@ -345,22 +268,8 @@ class Citation(RecordView):
 
 @dataclass(eq=False)
 class ReplanDecision(RecordView):
-    """`replan()` 的返回值（§6.3 防 EV 塌缩）。
-
-    ## 为什么从裸 dict 改成类（2026-12-04 业主指出）
-
-    `README`/编排器/自检都读 `result["action"]` 与 `result["reason"]`，
-    拼错 `"acton"` 不会报错、只会让 `action` 变成 `None` 再被判成「未知动作」。
-    五个分支（STOP×3 / CONTINUE_SAME / STALLED / CONTINUE_SWITCH）各写一份
-    dict，字段集**不一致**（只有 CONTINUE_SWITCH 有 `cited`）—— 这正是
-    类型化最有价值的地方：默认值把「没有引用」写成 `cited=None`。
-
-    ## 关键约束：`to_dict()` 必须与改类之前逐字节相同
-
-    `run_advance` 的 `report["replan"]` 与 `--json` 输出是**对外契约**。
-    键顺序固定为 `action / reason`，且 **只有 CONTINUE_SWITCH 才出现
-    `cited` 键**（旧 dict 的形状就是这样，见 tests/test_ledger_types.py 的
-    逐字节对比）。加键会让下游 `==` 断言与 JSON 快照全部变化。
+    """
+        `replan()` 的返回值（§6.3 防 EV 塌缩）。
     """
     action: str
     reason: str
@@ -378,12 +287,8 @@ class ReplanDecision(RecordView):
                    cited=Citation.from_dict(doc.get("cited")))
 
     def to_dict(self) -> dict:
-        """**逐字节等价的序列化**（键顺序与旧 dict 完全相同）。
-
-        - `action` / `reason` 恒在；
-        - `cited` **只在 CONTINUE_SWITCH 分支存在**（旧实现只有那一个分支
-          往 dict 里放了 cited）。其余分支不得凭空多一个 `"cited": null` ——
-          那会改变 `json.dumps` 的输出与下游 `==` 断言。
+        """
+        **逐字节等价的序列化**（键顺序与旧 dict 完全相同）。
         """
         d = {"action": self.action, "reason": self.reason}
         if self.action == self._SWITCH:
@@ -410,11 +315,8 @@ class ReplanDecision(RecordView):
 
 
 def ledger_cites(rejected, prev, ledger=None):
-    """新 top1 的取舍必须引用上一轮 verdict。返回 `Citation` 或 None。
-
-    两个来源：
-      1. rejected 条目显式 `cites` 了 prev.id（候选自己写的理由）
-      2. ledger（runs/loop 记录）里存在 prev.id 的 verdict（机器记录）
+    """
+    新 top1 的取舍必须引用上一轮 verdict。返回 `Citation` 或 None。
     """
     pid = getattr(prev, "id", None) or (prev.get("id") if isinstance(prev, dict) else None)
     if not pid:
@@ -482,27 +384,8 @@ _DIRECTION_STATEMENT = {
 
 
 def register_directions(card, direction_ids) -> list:
-    """把方向 id 登记进卡的 `candidates.yaml::directions` 段（幂等）。
-
-    ## 为什么必须自动登记（2026-12-04）
-
-    `loop.py run` 的校验是「候选的 direction 必须在卡自己的 directions 段里」，
-    而 bootstrap 建的卡只有 `baseline` 一个方向。于是 explore 出的题
-    **永远跑不了** —— 实测连撞两次：
-        「候选 X 的 direction=occupancy 不在 directions 段里（拼错？）」
-        「候选 X 的 direction=memory-path 不在 directions 段里」
-
-    这与 `propose` 的 action_class 词表不一致是同一类病：
-    **生成器产的东西，消费方不认**。
-
-    ## 边界
-
-      · 只登记**候选真的用到的**方向（不是把 surfaces 全抄一遍 ——
-        那会让方向预算分母虚高）；
-      · `status: open` —— 方向是「待探索的面」，不是结论；
-      · 幂等：已存在就不动（不覆盖 refutes 计数）。
-
-    返回**本次新登记**的 id 列表（空 = 没新增）。
+    """
+        把方向 id 登记进卡的 `candidates.yaml::directions` 段（幂等）。
     """
     from pathlib import Path as _P
     want = [str(d).strip() for d in (direction_ids or []) if str(d or "").strip()]
@@ -543,10 +426,8 @@ def register_directions(card, direction_ids) -> list:
 
 
 def write_overlay(card, entries):
-    """把生成的候选写进 runs/advance/overlay.yaml（**只新增，不覆盖**）。
-
-    loop.py 的 `load_candidates` 会合并它，并拒绝同 id 冲突。
-    这里也做一次同 id 检查：两次生成同名变体时应当停下，而不是让第二次静默赢。
+    """
+        把生成的候选写进 runs/advance/overlay.yaml（**只新增，不覆盖**）。
     """
     import sys
     card_io = _card()
@@ -588,27 +469,8 @@ def progress_path(card):
 
 @dataclass
 class BudgetSpend:
-    """**跨会话**的预算账（2026-12-04，断点续传的记账层）。
-
-    ## 为什么需要它（业主：「端点续传，不能每次都从最开始驱动引擎」）
-
-    现在 `OPBENCH_DEADLINE_TS` 是 harness **单次注入**的绝对时间戳：
-    第 2 次会话拿到的是一个**新的** deadline，引擎只知道「这次还剩多少」，
-    **不知道历史上已经花了多少**。于是：
-      · 无法判断「这张卡总共给了 900s×3，已用 2000s」
-      · 重新起会话时不知道该不该继续
-      · 报告里也说不出「这条结论花了多少预算换来」
-
-    这个类只记**事实**（每次会话花了多少秒、多少次），不猜「还剩多少」——
-    剩余由调用方用 total_budget_s - spent_s 算，且 total 未知（None）时
-    不假装知道（返回 None 而不是 0）。
-
-    ## 字段语义
-
-      sessions         第几次会话（从 1 起）
-      spent_s          累计**已用**秒数（含所有会话）
-      total_budget_s   业主/题面给的总预算；None = 未知，不许瞎设
-      last_at          最后一次会话的结束时间（人读/排期用）
+    """
+        **跨会话**的预算账（2026-12-04，断点续传的记账层）。
     """
     sessions: int = 0
     spent_s: float = 0.0
@@ -692,7 +554,6 @@ def advance_stage(state, stage):
 # ---------------------------------------------------------------- 内部
 
 def _card():
-    """按路径加载 card 模块（见 engine/loop.py::_engine 的说明）。"""
     import sys
     key = "_ops_engine_card"
     if key in sys.modules:
@@ -717,14 +578,6 @@ _REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
 def _real_card_dir(card_dir):
-    """workspace 副本路径 → **主仓**卡路径（DISPATCH-14 §1）。
-
-    为什么必须映射：scorecard 的 D4 只读 `<repo>/Plugins/ops/skills/<卡>/ledger.md`；
-    iterate/orchestrator 的 `card` 都是 workspace 里的副本，直接写等于没写
-    （2026-11-30 实测：ledger 有内容，D4 仍是 4 —— 「两处记账」第 4 次）。
-
-    只在「目录名形如 op-* 且主仓存在同名卡」时映射，否则原样返回。
-    """
     if card_dir is None:
         return None
     p = Path(str(card_dir)).resolve()
@@ -747,53 +600,8 @@ def _real_card_dir(card_dir):
 
 
 def _f(rec, key, default=None):
-    """兼容 dataclass（属性）与 dict（键）两种 record —— 两个入口各用一种。"""
     if isinstance(rec, dict):
         return rec.get(key, default)
     return getattr(rec, key, default)
 
 
-def append_round(card_dir, rec) -> None:
-    """把一轮写进 `<卡>/ledger.md` —— scorecard.py 的 D4 只认这个文件。
-
-    格式是契约（`scorecard.py::ledger_rounds`）：`### 轮 N` 标题 + 正文出现
-    adopt / refute / stalled 之一，两者取小才是轮次数。只追加，不改历史。
-
-    2026-11-30 DISPATCH-10：原先只有 orchestrator 写，**iterate 这条入口漏了**
-    （走 iterate 跑出来的轮次 D4 一分不认）。现在两个入口都调这里。
-    """
-    card_dir = _real_card_dir(card_dir)
-    if card_dir is None:
-        return
-    from pathlib import Path as _P
-    p = _P(str(card_dir)) / "ledger.md"
-    verdict = str(_f(rec, "verdict", "") or "")
-    round_no = _f(rec, "iter", None)
-    if round_no is None:
-        round_no = _f(rec, "round", 0)
-    try:
-        header = ""
-        if not p.is_file():
-            # 表头**不写**决策词：scorecard 统计全文出现次数，表头写成
-            # "adopt/refute/stalled 都在这"会让每个 ledger 白送 3 个决策词。
-            header = ("# %s 迭代台账\n\n"
-                      "> 由引擎自动追加（orchestrator / iterate）；每轮结论行必须带"
-                      "决策词，计分器只认这一行。请勿改写历史轮次。\n"
-                      % _P(str(card_dir)).name)
-        files = _f(rec, "changed_files", []) or []
-        with p.open("a", encoding="utf-8") as f:
-            if header:
-                f.write(header)
-            f.write("\n### 轮 %s（%s）\n" % (round_no, verdict))
-            f.write("- 判定：**%s**（%s）\n"
-                    % (_DECISION.get(verdict, "stalled"), verdict))
-            f.write("- 候选：`%s`\n" % (_f(rec, "candidate", "") or "—"))
-            f.write("- 改动：%s\n" % (", ".join(list(files)[:3]) or "无"))
-            f.write("- 测量：cand=%s ms / base=%s ms / vs_base=%s\n"
-                    % (_f(rec, "cand_ms"), _f(rec, "base_ms"), _f(rec, "vs_base")))
-            f.write("- claim：%s；噪声底 %s\n"
-                    % (_f(rec, "claim", "") or "—", _f(rec, "noise_floor")))
-    except OSError as e:
-        import sys as _s
-        print("[ledger] 写入失败（不影响本次运行）：%s: %s"
-              % (type(e).__name__, e), file=_s.stderr)

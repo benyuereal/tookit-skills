@@ -1,42 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""通用精度适配器（loop.py 的 ADAPTER_ACC 契约）—— 由 op_bootstrap 生成。
-
-## 为什么必须有它
-
-loop.py 的代码是：
-
-    if not a.no_acc and (card / acc_adapter).exists():
-
-**文件不存在时整块精度检查被静默跳过**，`acc_ok` 恒 False。实测 2026-11-28：
-两张 bootstrap 出来的新卡（op-gated-add / op-silu-mul）都能 `loop.py run` 出数，
-但记录里 `acc={} acc_ok=False`，于是永远只能给 `CALIBRATION_ONLY` /
-`ACCEPTED_NO_NUMERICS`，拿不出可 claim 的结论。**能跑 ≠ 能下结论。**
-
-## 契约
-
-    python3 -I bench/acc_probe.py <tag> [<tag>...] --json <out.json>
-
-输出：
-
-    {"qscale": {"1": {"ref_absmax": <float>, "rows": [
-        {"tag": "...", "max_abs": <float>, "mean_abs": <float>,
-         "cosine": <float>, "max_ulp": <float>, "nonfinite": 0}, ...]}}}
-
-`qscale` 是 sparse-mla 的历史遗留（logit 尺度）。本算子没有 logit 尺度，
-只报 "1" 一档 —— 但**保留这层结构**，因为 loop.py 的消费者按它取值，
-缺了这层 `acc` 会静默为空。
-
-## 判据用 ULP 而不是固定 max_abs
-
-bf16 只有 7 位尾数，ULP 随量级变（[0.5,1) 2^-8 / [1,2) 2^-7 / [2,4) 2^-6）。
-同一个张量里既有 0.1 量级也有 3.0 量级的元素，它们能达到的精度本来就差 32 倍，
-用统一绝对容差必然顾此失彼：要么放过真误差，要么冤杀正确实现。
-
-## 这个文件是**模板**
-
-`__CARD__` / `__OP__` 由 op_bootstrap 替换；其余逻辑与算子无关 ——
-它只依赖 `_common.py` 的三个约定：`build_inputs` / `reference` / `get_runner`。
+"""
+通用精度适配器（loop.py 的 ADAPTER_ACC 契约）—— 由 op_bootstrap 生成。
 """
 import argparse
 import os
@@ -61,7 +26,6 @@ import _common as C  # noqa: E402
 
 
 def _ulp_worst(got, ref):
-    """最差 ULP。多输出取最差那份 —— 一份合格掩盖不了另一份不合格。"""
     if isinstance(got, (tuple, list)):
         worst = 0.0
         for a, b in zip(got, ref):
@@ -80,7 +44,6 @@ def _ulp_worst(got, ref):
 
 
 def _stats(got, ref):
-    """max_abs / mean_abs / cosine，多输出取最差。"""
     if isinstance(got, (tuple, list)):
         w = {"max_abs": 0.0, "mean_abs": 0.0, "cosine": 1.0}
         for a, b in zip(got, ref):
@@ -103,12 +66,6 @@ def _nonfinite(got):
 
 
 def _call_ref(inp, params):
-    """调本卡的参考实现。
-
-    两种签名都要能吃：`reference(*inputs, params=...)`（本仓 bootstrap 卡的约定）
-    和 `reference(*inputs)`（老卡的写法）。猜错签名会让整份探针直接崩，
-    所以这里显式回落一次，而不是改卡。
-    """
     try:
         return C.reference(*inp, params=params)
     except TypeError:

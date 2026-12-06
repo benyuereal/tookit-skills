@@ -1,45 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""floor —— 「还能优化多少」只能有一个数，且只由一处算出来。
-
-## 为什么收口：三份实现会给出三个地板
-
-2026-11-27 实测，算「地板 / 剩余空间」这件事在仓库里被实现了三遍，各读各的：
-
-  · `scripts/advance.py::read_roofline()`        —— 只读 `<卡>/roofline.json`
-  · `scripts/floor.py::card_spec()`              —— 只读 `op-atlas/cards/<id>.yaml`
-                                                   的 `floor_inputs`
-  · `scripts/tools/explore.py::derive_floor()` /
-    `floor_via_script()`                         —— 先试 `op-roofline/derive.py`，
-                                                   失败再**起子进程**调 floor.py
-
-同一个算子、同一时刻，三处能给出不同的地板，而三个数都会进报告。
-「能不能再挖」这种判据出现三个数，等于没有判据。
-
-## 取数顺序（唯一）
-
-  ① **derive** —— `op-roofline/derive.py` 的算子模型。最准，因为它给的不只是
-     地板，还有 cta_per_cu / rounds / lds_ratio / serial_chain 这些几何量。
-     代价：要 contract.yaml 的 op 登记过模型，且必须给出档位形状。
-  ② **roofline** —— `<卡>/roofline.json`，derive 的离线产物。没有形状时的降级。
-  ③ **atlas** —— `op-atlas/cards/<id>.yaml` 的 `floor_inputs`，按访存模式的
-     通用地板。任何算子都能走通（只要 `bytes_mb` + `pattern` + `t_actual_us`）。
-
-`sources=` 让调用方声明它**信哪几层**，因为不是所有消费方都该吃 atlas 兜底 ——
-见 `scripts/advance.py` 的 at_floor 前置门：它只信 ①②。
-
-## 不抛异常，也不猜
-
-取不到就返回一个 `t_floor_us is None` 的 Floor，把缺什么写进 `missing`
-（"缺 roofline.json" / "contract.yaml 的 op=x 没登记模型" / "缺 floor_inputs"……）。
-**故意不返回 None**：返回 None 时 missing 就没地方挂了，而「为什么算不出」
-恰恰是这类工具最需要说清的事。用 `floor.ok` 判有没有数。
-
-## ③ 的算法是搬过来的，不是重写的
-
-`analyze()` 及其配套（带宽阶梯、两条腿取慢、launch 加性项、归约折扣、gate 分档）
-原本就在 `scripts/floor.py` 里，且带一整套 selftest 兜着。这次只搬位置，
-口径一个字没动 —— 重构不许顺手改判据。
+"""
+floor —— 「还能优化多少」只能有一个数，且只由一处算出来。
 """
 from __future__ import annotations
 
@@ -55,7 +17,6 @@ _ENGINE_DIR = Path(__file__).resolve().parent
 
 
 def _engine(name):
-    """按路径加载 engine/ 下的兄弟模块（见 engine/loop.py::_engine 的说明）。"""
     key = "_ops_engine_" + name
     if key in sys.modules:
         return sys.modules[key]
@@ -195,19 +156,8 @@ DERIVE_ARGS = {
 
 @dataclass
 class Floor:
-    """一个地板的**全部**可回答信息。
-
-    字段刻意分三组，因为它们的**可信度不同**，混在一起就会有人拿
-    `t_actual_us is None` 去当「这个算子没优化空间」：
-
-      来源组   source / bound / basis / geometry / detail —— 这个数从哪来
-      地板组   t_floor_us —— 理论最短时间（µs）
-      账目组   t_actual_us / efficiency / remaining / gate —— 实测与差距
-
-    `efficiency` = t_floor / t_actual（达成率，1.0 = 贴着地板）。
-    `remaining`  = t_actual / t_floor − 1（还剩多少空间，负数 = 判据错了）。
-    两个数方向相反，历史上被混用过（explore 里就同时用着两处的值），
-    所以这里把名字写全，谁用哪个一看就懂。
+    """
+        一个地板的**全部**可回答信息。
     """
     source: str = None                 # "derive" / "roofline" / "atlas" / None
     bound: str = None                  # compute / memory / mixed
@@ -239,24 +189,12 @@ class Floor:
 
 
 def _num(v):
-    """数字或 None。bool 要挡住：YAML 里 `launch_us: false` 会变成 0/1。"""
     if isinstance(v, bool) or not isinstance(v, (int, float)):
         return None
     return float(v)
 
 
 def _fill_accounting(f, t_floor=None, t_actual=None, efficiency=None, remaining=None):
-    """把 t_actual / efficiency / remaining / gate 补齐（能补多少补多少）。
-
-    为什么集中在一处：达成率与剩余空间是**两个方向相反的量**，历史上
-    explore 与 floor 各算一遍、混着用（explore 拿 floor 的 utilization 配
-    自己的 achieved，得到「18% 但 617µs」这种自相矛盾的行）。口径只有一份。
-
-    已经算好的 `efficiency` / `remaining` 会被原样采用而**不重算**：
-    `analyze()` 里的值是拿未取整的地板算的，而 `Floor.t_floor_us` 用的是
-    取整到 0.1µs 的数。重算会让 `--json` 的末位变（4.4101 → 4.4089），
-    这类「重构后数变了」的 diff 最难解释，也最容易掩盖真问题。
-    """
     if t_floor is not None:
         f.t_floor_us = t_floor
     if t_actual is not None:
@@ -328,12 +266,8 @@ def gate_of(remaining):
 
 
 def reduction_penalty(ladder, flag):
-    """归约类算子的带宽折扣。实测 rmsnorm 三实现 0.75~0.81，取 0.79。
-
-    不折扣会算出 +51% 这种成熟实现不可能达到的假空间——
-    2026-11-23 rmsnorm-fused 实测：我们 242.2 / lightop 197.4 / tilelang 204.5，
-    按纯 copy 地板 159.8 us 算分别是 +51.6% / +23.5% / +28.0%。
-    lightop 是厂商实现，不可能离地板 23%，说明纯 copy 档对归约算子取高了。
+    """
+    归约类算子的带宽折扣。实测 rmsnorm 三实现 0.75~0.81，取 0.79。
     """
     if not flag:
         return 1.0, ""
@@ -356,13 +290,8 @@ def compute_floor(flops, peak_tf):
 
 
 def analyze(spec, ladder):
-    """spec 字段：bytes_mb / pattern / flops / peak_tf(或 precision) / t_actual_us。
-
-    **两个地板都算，取更慢的那个当 binding。** 只算一个会给出方向相反的结论。
-
-    launch_us 是加性项：小 kernel 的耗时下界是「launch + 数据搬运」，
-    不是「数据搬运」。不加上它，topk（34.2 µs vs 43 µs launch 地板）会算出
-    负 remaining——那是判据本身错了，不是实现突破了物理。
+    """
+    spec 字段：bytes_mb / pattern / flops / peak_tf(或 precision) / t_actual_us。
     """
     t = spec.get("t_actual_us")
     launch = float(spec.get("launch_us") or 0.0)
@@ -428,10 +357,8 @@ def analyze(spec, ladder):
 
 
 def atlas_spec(card_id):
-    """从 atlas 卡的 `floor_inputs` 里取输入。缺字段就明确说缺什么，不猜。
-
-    返回 (spec, None) 或 (None, 原因)。`floor.py --card` 的 SKIP 行用的就是
-    这个原因串 —— 它是给人看的第一手线索，别改成 "N/A"。
+    """
+        从 atlas 卡的 `floor_inputs` 里取输入。缺字段就明确说缺什么，不猜。
     """
     p = ATLAS_CARDS / ("%s.yaml" % card_id)
     if not p.is_file():
@@ -467,10 +394,8 @@ def atlas_spec(card_id):
 # ------------------------------------------------------------------ ① derive 地板
 
 def derive_floor(card, shape, timeout=180):
-    """调 op-roofline/derive.py 拿地板与几何。跑不到就返回 (None, 原因)。
-
-    **不在这里自己算地板**：地板是 op-roofline 的职责（它带 constants.yaml 的
-    三层口径和模型），两处各算一遍必然对不上，而对不上的两个数会同时进报告。
+    """
+    调 op-roofline/derive.py 拿地板与几何。跑不到就返回 (None, 原因)。
     """
     if not shape:
         return None, "没给档位形状：derive 模型按形状算，不给形状就没有模型可用"
@@ -488,18 +413,9 @@ def derive_floor(card, shape, timeout=180):
     params = (shp[shape] or {}).get("params") or {}
     # ★ 2026-12-04 修：**带 `-C <卡>`**，让 derive 能读 `<卡>/roofline_inputs.json`。
     #
-    # 逐卡参数型模型（`grouped_gemm`）的输入不在 shapes.yaml 的 params 里，
-    # 而在卡内的 `roofline_inputs.json`（derive.py 只有 `-C` 路径会读它）。
-    # 原来只拼 `--s/--h/...` 通用开关，于是 grouped_gemm 直接 rc=1：
-    #   「需要显式参数 ['E','H','I','M','TOPK','route_counts','tile',
-    #     'cu_count','achievable_tf','measured_us']；通用 CLI 未提供这些开关」
     # 实测后果：`explore` 出不了题 → 方向生成环节结构性不可达。
     #
-    # 带 `-C` 是无害的：其它模型（sparse_mla/matmul/...）不读这个文件，
-    # 显式开关优先，行为不变。
     # `--shape` 必须传：derive 的 `-C` 路径按 `shapes[<shape>]` 浅合并参数，
-    # 不传 shape 就只拿到公共 kwargs，`M`/`measured_us` 永远缺（实测 rc=1：
-    # 「missing 2 required positional arguments: 'M' and 'measured_us'」）。
     args = [sys.executable, str(DERIVE), model, "--json",
             "-C", str(card), "--shape", str(shape)]
     mapping = DERIVE_ARGS.get(model) or {}
@@ -541,12 +457,6 @@ def _from_derive(card, shape):
     # `ceiling_us`（µs 口径）。两个 schema 从来没对上，于是 explore/floor
     # 对**所有** derive 模型都报「没有 ceiling_us」→ 方向生成结构性不可达。
     #
-    # 换算： µs = flops / (tf × 1e12) × 1e6
-    #   derive 输出里有 `flops`（8.59e9）和
-    #   `ceiling.max_tf_at_current_grid`（90.0），除一下就是 95.4 µs ——
-    #   与卡的 roofline.json 里 `t_floor_us` 一致，说明这个换算是模型的本意。
-    #
-    # 只取 `max_tf_at_current_grid`（当前网格下的上限），**不外推**到
     # 2 CTA/CU —— derive 自己的 `note` 写着「2 CTA/CU 无实测 ⇒ 不发布上限」。
     if t_floor is None:
         _ceil = roof.get("ceiling")
@@ -594,11 +504,8 @@ def _from_roofline(card):
 
 
 def resolve_atlas(card_id):
-    """只走 ③（atlas 卡 floor_inputs），返回 (Floor|None, 原因)。
-
-    为什么需要这个入口：`scripts/floor.py` 的 CLI 只拿到 atlas **卡 id**
-    （`--card gated-add`），拿不到 skill 目录，所以没法走完整的 `resolve()`。
-    没有它，CLI 就只好自己再调一遍 analyze —— 那就又变成两份实现了。
+    """
+    只走 ③（atlas 卡 floor_inputs），返回 (Floor|None, 原因)。
     """
     try:
         spec, why = atlas_spec(card_id)
@@ -627,14 +534,8 @@ def _from_atlas(card):
 
 
 def resolve(card, shape=None, sources=SOURCES):
-    """按 `sources` 的顺序取第一个算得出来的地板。返回 Floor（永远有对象）。
-
-    取不到时 `f.ok is False`，`f.missing` 里逐条写着「哪个来源、为什么不行」——
-    这是排查「为什么这张卡算不出地板」的唯一入口，别把它吞掉。
-
-    部分成功（有地板、没实测耗时）**不算失败**：`t_actual_us` 为 None，
-    remaining 也为 None。把「有上限没实测」和「连上限都没有」混成一个
-    `None` 是这类工具最常见的撒谎方式。
+    """
+        按 `sources` 的顺序取第一个算得出来的地板。返回 Floor（永远有对象）。
     """
     card = Path(card)
     missing = []
@@ -654,18 +555,7 @@ def resolve(card, shape=None, sources=SOURCES):
 
 # ------------------------------------------------------------------ 自检
 
-@dataclass(frozen=True)
-class CaliberCase:
-    """一条 floor 口径回归用例：输入 + 期望字段（+ 可选的人读输出）。"""
-
-    name: str
-    given: dict
-    expect: dict = field(default_factory=dict)
-    report: object = None          # callable(r) -> str
-
-
 def _fake_ladder():
-    """selftest 用的假阶梯：值固定，避免依赖真实标定。"""
     return {"layers": {
         "2_rw_1to1": {"achievable": 1200, "confidence": "high"},
         "2_read_only": {"achievable": 2000, "confidence": "high"},
@@ -675,108 +565,68 @@ def _fake_ladder():
     }}
 
 
-def _fake_ladder_with_reduction():
-    lad = _fake_ladder()
-    lad["layers"]["3_row_reduction"] = {"penalty_ratio": 0.79}
-    return lad
-
-
 # 268.4 MB / 1200 GB/s = 223.7 µs —— 地板本身，用算式而不是魔数
 _FLOOR_US = 268.4 / 1200 * 1000
-
-
-def caliber_cases():
-    """10 条口径用例里可单跑的 7 条；launch/归约是对比型，见 selftest。"""
-    return [
-        CaliberCase("贴地板", dict(bytes_mb=268.4, pattern="rw_1to1",
-                                   t_actual_us=_FLOOR_US),
-                    dict(gate="at_floor"),
-                    lambda r: "贴地板 → at_floor（remaining=%.3f）" % r["remaining"]),
-        CaliberCase("15%空间", dict(bytes_mb=268.4, pattern="rw_1to1",
-                                    t_actual_us=_FLOOR_US * 1.15),
-                    dict(gate="structural"),
-                    lambda r: "15%% 空间 → 结构变换（remaining=%.3f）" % r["remaining"]),
-        CaliberCase("40%空间", dict(bytes_mb=268.4, pattern="rw_1to1",
-                                    t_actual_us=_FLOOR_US * 1.40),
-                    dict(gate="headroom", advice_contains="先怀疑"),
-                    lambda r: "40%% 空间 → 先怀疑基线/天花板（remaining=%.3f）" % r["remaining"]),
-        CaliberCase("快过地板", dict(bytes_mb=268.4, pattern="rw_1to1",
-                                     t_actual_us=200.0),
-                    dict(gate="below_floor"),
-                    lambda r: "快过地板 → below_floor（remaining=%.3f）" % r["remaining"]),
-        CaliberCase("未标定模式", dict(bytes_mb=268.4, pattern="scatter_gather",
-                                       t_actual_us=100.0),
-                    dict(has_error=True),
-                    lambda r: "未标定模式 → 拒绝出数：%s" % r["error"]),
-        CaliberCase("算力绑定", dict(bytes_mb=100.7, pattern="rw_2to1",
-                                     flops=2 * 4096 ** 3, peak_tf=279.0,
-                                     t_actual_us=505.0),
-                    dict(binding="compute", gate="at_floor"),
-                    lambda r: ("算力绑定 → binding=compute（remaining=%.3f，"
-                               "带宽腿松 %.1fx）" % (r["remaining"], r["t_floor_us"] / 58.2))),
-        CaliberCase("带宽绑定", dict(bytes_mb=268.4, pattern="rw_1to1",
-                                     flops=1.0e9, peak_tf=279.0, t_actual_us=242.2),
-                    dict(binding="memory"),
-                    lambda r: "带宽绑定 → binding=memory（remaining=%.3f）" % r["remaining"]),
-    ]
-
-
-def _check_launch_additive(fake) -> None:
-    """launch 地板是加性项：小 kernel 的地板 = 搬运 + 43 µs，不是只算搬运。"""
-    no_l = analyze({"bytes_mb": 0.5, "pattern": "rw_1to1", "t_actual_us": 50.0}, fake)
-    w_l = analyze({"bytes_mb": 0.5, "pattern": "rw_1to1", "t_actual_us": 50.0,
-                   "launch_us": 43.0}, fake)
-    assert no_l["remaining"] > 50, "0.5MB/1200GB/s 的地板极小，remaining 必然爆表"
-    assert w_l["remaining"] < 1.0, "带 launch 后 remaining 应落回可用区间"
-    print("[ok] launch 加性项 → remaining %.0f%% → %.1f%%（不加会给出假空间）"
-          % (no_l["remaining"] * 100, w_l["remaining"] * 100))
-
-
-def _check_below_launch(fake) -> None:
-    """topk 那类「已低于空 kernel 地板」必须老实判 below_floor。"""
-    r = analyze({"bytes_mb": 0.05, "pattern": "rw_1to1", "t_actual_us": 34.2,
-                 "launch_us": 43.0}, fake)
-    assert r["gate"] == "below_floor", r
-    print("[ok] 低于 launch 地板 → 老实报 below_floor（topk 34.2us < 43us）")
-
-
-def _check_reduction_discount(fake) -> None:
-    """归约折扣必须真的放宽地板，否则成熟实现会算出 +50% 假空间。"""
-    a_no = analyze({"bytes_mb": 268.4, "pattern": "rw_1to1", "t_actual_us": 242.2}, fake)
-    a_red = analyze({"bytes_mb": 268.4, "pattern": "rw_1to1", "t_actual_us": 242.2,
-                     "is_reduction": True}, fake)
-    assert a_red["t_floor_us"] > a_no["t_floor_us"], "归约折扣应把地板放宽"
-    assert a_red["remaining"] < a_no["remaining"], "归约折扣应让 remaining 变小"
-    print("[ok] 归约折扣 0.79 → 地板 %.1f → %.1f us，remaining %+.1f%% → %+.1f%%"
-          % (a_no["t_floor_us"], a_red["t_floor_us"],
-             a_no["remaining"] * 100, a_red["remaining"] * 100))
+#: 口径自检用例：(名字, 输入, 期望 {字段: 值 | ("has_error", True) | ("advice", 子串)})。
+_CALIBER_CASES = (
+    ("贴地板", dict(bytes_mb=268.4, pattern="rw_1to1", t_actual_us=_FLOOR_US),
+     {"gate": "at_floor"}),
+    ("15%空间", dict(bytes_mb=268.4, pattern="rw_1to1", t_actual_us=_FLOOR_US * 1.15),
+     {"gate": "structural"}),
+    ("40%空间", dict(bytes_mb=268.4, pattern="rw_1to1", t_actual_us=_FLOOR_US * 1.40),
+     {"gate": "headroom", "advice_contains": "先怀疑"}),
+    ("快过地板", dict(bytes_mb=268.4, pattern="rw_1to1", t_actual_us=200.0),
+     {"gate": "below_floor"}),
+    ("未标定模式", dict(bytes_mb=268.4, pattern="scatter_gather", t_actual_us=100.0),
+     {"has_error": True}),
+    ("算力绑定", dict(bytes_mb=100.7, pattern="rw_2to1", flops=2 * 4096 ** 3,
+                      peak_tf=279.0, t_actual_us=505.0),
+     {"binding": "compute", "gate": "at_floor"}),
+    ("带宽绑定", dict(bytes_mb=268.4, pattern="rw_1to1", flops=1.0e9,
+                      peak_tf=279.0, t_actual_us=242.2),
+     {"binding": "memory"}),
+)
 
 
 def selftest():
     """不依赖真实卡片与 GPU 的口径自检（`floor.py --selftest`）。
 
-    守的是「两个地板取慢的」「launch 是加性项」「归约要打折」这些被真实事故
-    验证过的口径。**`assert` 在 `python -O` 下会被剥掉**——那时自检会静默
-    通过，所以先挡住这种运行方式（真 bug，不是风格问题）。
+    `python -O` 会剥掉 assert，selftest 将失效 ⇒ 直接拒跑。
     """
     if not __debug__:
         raise SystemExit("✗ `python -O` 会剥掉 assert，selftest 将失效；请用默认模式运行")
-
     fake = _fake_ladder()
-    for c in caliber_cases():
-        r = analyze(c.given, fake)
-        for key, want in c.expect.items():
+    for name, given, expect in _CALIBER_CASES:
+        r = analyze(given, fake)
+        for key, want in expect.items():
             if key == "has_error":
-                assert "error" in r, r
+                assert "error" in r, (name, r)
             elif key == "advice_contains":
-                assert want in r.get("advice", ""), r
+                assert want in r.get("advice", ""), (name, r)
             else:
-                assert r[key] == want, (c.name, key, r)
-        print("[ok] %s" % (c.report(r) if c.report else c.name))
-
-    red = _fake_ladder_with_reduction()
-    _check_launch_additive(red)
-    _check_below_launch(red)
-    _check_reduction_discount(red)
+                assert r[key] == want, (name, key, r)
+        print("[ok] %s（remaining=%.3f）" % (name, r.get("remaining", 0.0)))
+    red = _fake_ladder()
+    red["layers"]["3_row_reduction"] = {"penalty_ratio": 0.79}
+    # launch 加性项：0.5MB 地板极小，不加 launch 会给出假空间
+    no_l = analyze({"bytes_mb": 0.5, "pattern": "rw_1to1", "t_actual_us": 50.0}, red)
+    w_l = analyze({"bytes_mb": 0.5, "pattern": "rw_1to1", "t_actual_us": 50.0,
+                   "launch_us": 43.0}, red)
+    assert no_l["remaining"] > 50 and w_l["remaining"] < 1.0, (no_l, w_l)
+    print("[ok] launch 加性项 → remaining %.0f%% → %.1f%%"
+          % (no_l["remaining"] * 100, w_l["remaining"] * 100))
+    # 低于 launch 地板：老实报 below_floor
+    r = analyze({"bytes_mb": 0.05, "pattern": "rw_1to1", "t_actual_us": 34.2,
+                 "launch_us": 43.0}, red)
+    assert r["gate"] == "below_floor", r
+    print("[ok] 低于 launch 地板 → below_floor")
+    # 归约折扣应把地板放宽、remaining 变小
+    a_no = analyze({"bytes_mb": 268.4, "pattern": "rw_1to1", "t_actual_us": 242.2}, red)
+    a_red = analyze({"bytes_mb": 268.4, "pattern": "rw_1to1", "t_actual_us": 242.2,
+                     "is_reduction": True}, red)
+    assert a_red["t_floor_us"] > a_no["t_floor_us"], (a_no, a_red)
+    assert a_red["remaining"] < a_no["remaining"], (a_no, a_red)
+    print("[ok] 归约折扣 0.79 → 地板 %.1f → %.1f us"
+          % (a_no["t_floor_us"], a_red["t_floor_us"]))
     print("\nselftest PASS")
     return 0

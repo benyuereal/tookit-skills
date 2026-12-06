@@ -225,8 +225,6 @@ GROUPS = [
          "GPU 测量窗口前置检查（FIX10）：被占则快速拒测，给 rule_id/retry_hint/retry_after_s"),
         ("Plugins/ops/engine/perf_evidence.py",
          "性能证据门：按 direction 要求 PMC/ISA/trace 产物 + isa_expect 对账（有证据≠证据支持做法）"),
-        ("Plugins/ops/engine/mcp_tool_owners.py",
-         "MCP 工具归属表：20 条工具 → 门/简报/提示的消费方（防漏登）"),
         ("Plugins/ops/engine/perf_targets.py",
          "每张卡的**性能目标**：从该卡 roofline 推达标线（带宽利用率 / 算力利用率 / 达成率），供 nextstep 的收工门当硬判据 —— 跑赢基线不算交付"),
     ]),

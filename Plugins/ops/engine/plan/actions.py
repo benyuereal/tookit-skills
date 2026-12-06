@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
-"""动作/命令生成：工具注册表提示、instrument playbook、HIP 快速公路、必做动作。
-
-P3.2b（2026-12-06，P3.2-WIP 轨）：从 `engine/nextstep.py` **机械搬出**，只搬不改。
+"""
+动作/命令生成：工具注册表提示、instrument playbook、HIP 快速公路、必做动作。
 """
 from __future__ import annotations
 
@@ -19,12 +18,6 @@ from plan.common import (_ENGINE_DIR,
 
 
 def _instrument_command(name, /, **ctx):
-    """走 `instrument/prompts/commands.yaml` playbook 渲染命令。
-
-    **为什么必须走 playbook**（2026-12-03 业主指出）：
-    `cmd` 是给 agent 复制粘贴的，模板集中 `commands.yaml` 改一处全对；
-    硬编码在 if/else 里既难读也会漂移（`judge.py:180` 已在用这套）。
-    """
     import importlib.util as _ilu
     p = _OPS_DIR / "instrument" / "__init__.py"
     spec = _ilu.spec_from_file_location("_instrument_pb", str(p))
@@ -34,7 +27,6 @@ def _instrument_command(name, /, **ctx):
 
 
 def _has_instrument_command(name) -> bool:
-    """playbook 里有没有这条模板（没有就退回字面量，不抛异常）。"""
     try:
         import importlib.util as _ilu
         p = _OPS_DIR / "instrument" / "__init__.py"
@@ -47,7 +39,6 @@ def _has_instrument_command(name) -> bool:
 
 
 def _known_best_variant(card) -> str | None:
-    """`knowledge/best_known.json` 里记录的当前最强变体名（没有就 None）。"""
     try:
         d = json.loads((card / "knowledge" / "best_known.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -60,11 +51,6 @@ def _known_best_variant(card) -> str | None:
 
 
 def _route_perf_view(card):
-    """A4 路线门用的**冻结口径**（`perf_targets.roofline_view`）。
-
-    返回 view dict；模块不可用/抛错 → None（调用方按「不可判定」处理，
-    **不回落**到 roofline.json 的旧字段 —— ADR-001）。
-    """
     pt = _load("perf_targets")
     if pt is None:
         return None
@@ -75,29 +61,6 @@ def _route_perf_view(card):
 
 
 def _route_eval_hint(card, champ=None, cand=None) -> dict:
-    """A4（2026-12-03）· **路线分流门** —— achieved/achievable 太低时必须先做路线评估。
-
-    ## 为什么（真臂实测）
-
-    `SKILL.md §5.1` 写着：「achieved/achievable < 0.90 且 gap > 1.2 → 先评估手写 HIP
-    再 Triton」。但这只是**散文**，没有任何机器 gate。本卡实测 achieved 42%、
-    gap 2.39（规则明确命中），agent 却全程在 Triton 里调 tile —— 而那正是
-    `method_catalog §八` 记录的已知死路。
-
-    ## 判据
-
-    `ratio = perf_targets.roofline_view(card)["util"]`（= achieved/achievable，
-    ADR-001 冻结口径）；`gap = view["gap"]`。**卡片在 roofline.json 声明了
-    `gap`**（SKILL.md §5.1 的契约字段）且 `ratio < 0.90` 且 `gap > 1.2`
-    → 需要路线评估。比值不再直读 roofline.json 的存量字段：那些值一漂移
-    （54.73/102.49 那类）这道门就跟着误判（P1-D，2026-12-06）。
-
-    ## 产出
-
-    `{"needed": bool, "ratio":..., "gap":..., "reason":..., "cmd":...}`
-    **不依赖** `implementations/registry.yaml`（该文件当前不存在），
-    cmd 只给出「评估什么」的指引，结论由 agent 写进 candidates.yaml 的 `route_eval`。
-    """
     # ★ 死锁2 修复（2026-12-03）：**已评估过就放行**。
     # 原来 cmd 让 agent「评估完把结论写进 candidates.yaml 的 route_eval 再 next」，
     # 但这个函数**从不读 route_eval** → agent 写了也没用 → 死循环。
@@ -159,20 +122,12 @@ def _route_eval_hint(card, champ=None, cand=None) -> dict:
     }
 
 
-#: task_type → 该用哪些工具（**从 `tools/registry.py` 按 stage 生成**，2026-12-06 P0-B）。
+# : task_type → 该用哪些工具（**从 `tools/registry.py` 按 stage 生成**，2026-12-06 P0-B）。
 #
-# 历史（2026-12-03 真臂）：agent 36 次调用里 0 次用引擎工具，它想「逐 kernel 分解」
 # 时自己写了 /tmp/probe.py —— 而我们有 kernel_trace。所以提示必须回答
-# 「本步该用什么」，不是「有什么工具」。
 #
-# 以前这里是**手写**的 7 类 task_type × 12 条提示，与 toolbox TOOLS(17)、
-# MCP 注册表(20) 三套名字对不上（attempt-59 的 MCP 调用数就是这么变 0 的）。
-# 现在：历史 7 类的提示顺序保持原样（`registry.TASK_TOOL_OVERRIDES` 钉住），
 # 其余 task_type 按 stage 从 registry 取（`registry.TASK_STAGE` →
-# `registry.tools_for_stage`）—— stage 别名 analyze/profile/route/implement/
-# verify/sediment 都可直接当 task_type 查，渲染同一份数据。
 def _tool_registry():
-    """按路径加载 `Plugins/ops/tools/registry.py`（单一真源；缺了返回 None）。"""
     try:
         import importlib.util as _ilu
         p = _OPS_DIR / "tools" / "registry.py"
@@ -203,10 +158,6 @@ if _REGISTRY is not None:
 
 
 def _tools_hint(task_type: str, card=None) -> str:
-    """渲染「本步该用的工具」。空字符串 = 本步没有对应工具。
-
-    `card` 给了就连「这条工具现在该怎么跑」一起印出来 —— 见 `_tool_cmd`。
-    """
     items = _TOOLS_OF_TASK.get(str(task_type or ""))
     if not items:
         return ""
@@ -230,11 +181,6 @@ def _tools_hint(task_type: str, card=None) -> str:
 
 
 def _tool_cmd(tool_id: str, card) -> str:
-    """按 `toolbox.TOOLS` 渲染一条工具的**可复制命令**（绝对路径、{card} 已换）。
-
-    取不到（toolbox 模块不在 / id 不存在 / 渲染失败）就返回 ""——
-    宁可不给命令，也不给一条一跑就 FileNotFound 的假命令。
-    """
     try:
         import importlib.util as _ilu
         p = _ENGINE_DIR / "toolbox.py"
@@ -256,12 +202,6 @@ def _tool_cmd(tool_id: str, card) -> str:
 
 
 def _pending_segment_tag(card):
-    """已登记的 pending 分段 HIP 候选（impl-hip-gemm1/2）→ id；没有则空串。
-
-    2026-12-05 attempt-46：整层 impl-hip-native 走 dense-8×/rocBLAS，7.1x 慢；
-    而卡里早有 impl-hip-gemm1（P3/hip，PMC 靶 LDS 延迟）。语言晋升分支若仍派
-    整层脚手架，agent 就会去写整层——这里统一优先分段。
-    """
     for _c in (_load_candidates(card) or []):
         _cid = str(_c.get("id") or _c.get("variant") or "")
         _cl = str(_c.get("language") or "").strip().lower()
@@ -272,11 +212,6 @@ def _pending_segment_tag(card):
     return ""
 
 def _remeasure_actions(card, recs) -> list:
-    """账本里**可疑 INCONCLUSIVE** → `{"kind":"remeasure"...}` 动作（最多 3 条）。
-
-    只看每个 tag 的**最后一条**记录：最后一条仍是 `INCONCLUSIVE` 且 |Δ|≥1% →
-    说明它还没被重测干净；若之后已有 ACCEPTED/REJECTED 结论，就不再要求。
-    """
     last = {}
     for r in recs or []:
         if not isinstance(r, dict):

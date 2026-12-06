@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
-"""预检：可跑变体、smoke adapter、preflight（含缓存与指纹）。
-
-P3.2b（2026-12-06，P3.2-WIP 轨）：从 `engine/nextstep.py` **机械搬出**，只搬不改。
+"""
+预检：可跑变体、smoke adapter、preflight（含缓存与指纹）。
 """
 from __future__ import annotations
 
@@ -14,13 +13,8 @@ from plan.state import (_smallest_shape)
 
 
 def premise_hard_problems(card: Path, cand: dict) -> list:
-    """候选的**硬前提**不成立的机器判据（第二个合法 stop 理由的唯一依据）。
-
-    与 selfdev 共用同一份判据（单一实现），只看「已经能机器断定前提不成立」的两类：
-      · cost_account 判 neutral / net_negative  —— 契约 §3.1：不消耗实验轮次
-      · 撞已知硬结论（split-K / persistent / combine 融合 …），带边界条件的按
-        roofline.json 的 cta_per_cu 判 guard
-    **缺字段不算硬前提失败**：那是「还没填」，下一轮补上即可，不该判 stop。
+    """
+    候选的**硬前提**不成立的机器判据（第二个合法 stop 理由的唯一依据）。
     """
     sd = _load("selfdev")
     if sd is None or not isinstance(cand, dict):
@@ -37,14 +31,8 @@ def premise_hard_problems(card: Path, cand: dict) -> list:
 
 
 def implementable_variants(card: Path) -> set:
-    """这张卡现在**能跑**的变体名。
-
-    三条来源都要认（踩过：只认 VARIANTS 会把 op-fused-add-rmsnorm 的
-    `fa-rms-mr2` 当不存在，因为它在 HIP_VARIANTS 里）：
-      * `_common.VARIANTS`            —— 常规变体
-      * `_common.HIP_VARIANTS`        —— 手写 HIP；**要求 `<卡>/kernels/<so>` 存在**
-                                          （只登记不实现不算能跑）
-      * `runs/forged/*.py`            —— 现场生成的变体
+    """
+    这张卡现在**能跑**的变体名。
     """
     common = card / "_common.py"
     got = set()
@@ -56,11 +44,6 @@ def implementable_variants(card: Path) -> set:
         # 不收尾匹配「\n}」：单行字典会漏（实测测试夹具就是单行）。
         # 字典值里不含 }，所以第一个 } 就是收尾。
         #
-        # ★ 2026-12-04 修：**HIP_VARIANTS 的键只是登记，不是实现**。
-        # `_common.py` 自己的注释就写着「注册 ≠ 实现：kernels/<so> 不存在时
-        # 引擎认为还没实现」。原来这里把键直接算成「能跑」，于是 `next` 打
-        # 「✓ 变体 'silu-vec4' 已实现」，`run` 里 ab.py 却报
-        # 「未知变体 'silu-vec4'（可选 ref-heavy）」—— 又一次自检与门禁不一致。
         # 判据：`<卡>/kernels/<so>` 存在才算实现。
         m2 = re.search(r"^HIP_VARIANTS\s*=\s*\{(.*?)\}", src, re.M | re.S)
         if m2:
@@ -84,7 +67,6 @@ _COMMON_MOD_CACHE: dict = {}
 
 
 def _load_common_module(card: Path):
-    """加载卡的 `_common.py`（带缓存）。返回 (module, problems)。"""
     import importlib.util
     import sys as _sys
     common = card / "_common.py"
@@ -92,13 +74,8 @@ def _load_common_module(card: Path):
         return None, ["缺 _common.py"]
     # ★ key 必须是**内容哈希**，不能是 mtime。
     #
-    # 实测（2026-12-04 闭环模拟）：同一秒内改两次 `_common.py`（agent 连续 Edit
     # 或脚本批量改），mtime 相同 → 命中旧缓存 → 读到 VARIANTS=() 的旧模块
     # → preflight 判「变体不可跑」→ 推 fix → 修法又是改 _common.py
-    # → 又同秒 → **死循环**，而且每轮都"在推进"（动作不重复，状态不变）。
-    #
-    # `_common.py` 10-100KB，sha256 微秒级；它决定「哪些变体可跑」，
-    # 错一次就是死锁，不值得省这点时间。
     try:
         _raw = common.read_bytes()
         import hashlib as _hashlib
@@ -121,13 +98,8 @@ def _load_common_module(card: Path):
 
 
 def smoke_adapter(card: Path, variant: str) -> tuple[list, list]:
-    """**真的把 adapter 跑一次**（CPU、最小形状），返回 (checks, problems)。
-
-    为什么必须真跑：`implementable_variants` 只看名字在不在 VARIANTS 里。
-    新建卡（op_bootstrap）的 `build_inputs()` / `reference()` 是按设计留的
-    NotImplementedError 占位符，于是 `next` 会给出"直接执行不会失败"的
-    自信结论，而第一次 `run` 必然炸在 build_inputs（实测 2026-11-28）。
-    模型据此会认为引擎坏了，转回手搓测量 —— 闭环就断在这里。
+    """
+    **真的把 adapter 跑一次**（CPU、最小形状），返回 (checks, problems)。
     """
     checks, problems = [], []
     # ★ 2026-12-04：改用带缓存的加载器（原来每条候选都重新 exec，
@@ -177,12 +149,6 @@ def _cands_mtime(card) -> float:
 
 
 def _preflight_fingerprint(card) -> str:
-    """preflight 依赖的全部输入文件的指纹。
-
-    **必须覆盖** `_common.py`（决定哪些变体能跑）—— 只按 candidates.yaml 判会
-    在「改 _common.py 注册变体」之后仍返回旧结论，导致 fix 死循环
-    （2026-12-04 闭环模拟实测）。
-    """
     import hashlib as _h
     parts = []
     for rel in ("candidates.yaml", "_common.py", "contract.yaml", "bench/ab.py"):

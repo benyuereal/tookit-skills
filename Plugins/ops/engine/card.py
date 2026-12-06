@@ -1,35 +1,7 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""card —— 读算子卡的**唯一入口**（格式归一化只在这里发生）。
-
-## 为什么收口（这是修 bug，不是洁癖）
-
-`candidates.yaml` 在仓库里同时存在两种顶层格式：
-
-  · 老卡是 dict：`defaults / directions / candidates / refuted / stalled`
-  · 新工坊是**裸 list**：文件内容就是一串候选。实测 2026-11-27，9 张卡里 4 张
-    （op-gemm-bf16 / op-mqa-logits / op-fusion-rmsnorm-rope /
-     op-fusion-add-rmsnorm-quant）
-
-这个兼容原本只修在 `engine/loop.py::load_candidates()` 一处。后果不是「风格不统一」，
-而是**别的读卡点直接崩**：`scripts/tools/check_expect.py` 按字母序扫到第 5 张卡
-（`op-fusion-add-rmsnorm-quant`）就 `AttributeError: 'list' object has no attribute 'get'`，
-整轮扫描中止 —— 它后面所有卡（含任何新卡）的 expect 质量根本没被检查过。
-一个兼容补丁只修在**一个调用点**，等于只修了九分之一的读卡路径。
-
-所以这里把「读卡」收成唯一入口：谁来读卡都调这里，归一化只发生一次。
-新读卡点如果绕过本模块，`tests/` 之外没人拦得住 —— 但至少现在只有一处要改。
-
-## 边界（为什么判定不在这里）
-
-本模块只做 I/O 与 schema 归一化，**不做任何判定**：
-「这条候选能不能跑」是 `loop.py` 六道门的事（方向预算、bottleneck 归因、
-done_when 外部裁决……），读卡层一旦参与判定，就会出现「读卡层和门禁各有一份
-口径」的老问题 —— 这正是本轮重构要消灭的东西。
-
-缓存按 **(路径, mtime, size)** 失效：卡片是活文档，人/agent 在循环中途改它是
-正常操作 —— 只按路径缓存会让「改了没生效」变成最难查的一类 bug，而把
-mtime/size 放进 key 就能在文件真的变了时重新读（见 `load_candidates`）。
+"""
+card —— 读算子卡的**唯一入口**（格式归一化只在这里发生）。
 """
 from __future__ import annotations
 
@@ -56,18 +28,12 @@ _SECTIONS = (("defaults", dict), ("directions", list), ("candidates", list),
 
 
 def _as_path(card):
-    """接受 str / Path，统一成 Path。调用点传参习惯不统一（有 Path 有 str）。"""
     return card if isinstance(card, Path) else Path(str(card))
 
 
 def read_yaml(path, default=None):
-    """容错读 YAML：文件不存在或解析失败都返回 default。
-
-    故意不抛：卡片缺文件是**常态**（只有参与优化循环的卡才有
-    candidates.yaml；纯知识 skill 本来就没有），把「没有」当异常处理，
-    调用方就得为每个可选文件写一遍 try —— 实测那样写出来的第三份实现
-    会把 OSError 吞成空字典、把 ImportError 也吞成空字典，最后分不清
-    「没装 PyYAML」和「文件里就是空」。
+    """
+    容错读 YAML：文件不存在或解析失败都返回 default。
     """
     p = _as_path(path)
     try:
@@ -82,12 +48,6 @@ def read_yaml(path, default=None):
     # （ScannerError → MarkedYAMLError → YAMLError → Exception）。
     # 原来只捕 (OSError, ValueError)，于是**任何** YAML 语法错误都会穿透
     # 这个「容错读」函数直接抛出去 —— 契约写的是「解析失败返回 default」。
-    #
-    # 实测代价（op-mqa-logits，contract.yaml 第 31 行 `- **H=32...**` 被
-    # YAML 当成 alias 起始符）：`explore` / `loop.py next` 两条主流程都
-    # ScannerError 崩掉，rc≠0 —— 一张卡的一个笔记行让整条链走不动，而
-    # 这条笔记本来只是给人看的散文。修法是**这里**容错（下游本来就按
-    # 「没有 contract」处理），不靠在每张卡的 YAML 上加引号。
     try:
         d = yaml.safe_load(text)
     except OSError:
@@ -106,12 +66,6 @@ def read_yaml(path, default=None):
 
 
 def _tolerant_yaml(text):
-    """`scripts/opverify.parse_yaml` 的按路径加载；拿不到/解析失败返回 None。
-
-    为什么复用而不是在这里再写一份：卡片生成侧（op_bootstrap / 读 shapes 的
-    各脚本）用的就是它，两处解析口径必须同源（见 op-roofline/derive.py
-    的 `_read_shape_params`，它也走同一个解析器）。
-    """
     import importlib.util
     p = Path(__file__).resolve().parents[3] / "scripts" / "opverify.py"
     if not p.is_file():
@@ -131,12 +85,6 @@ def _tolerant_yaml(text):
 
 
 def _purpose_policy():
-    """`engine/purpose_policy.py` 的按路径加载（读卡层唯一的 purpose schema 判据）。
-
-    与 `_tolerant_yaml` 同一套路：本仓不是 package，`python3 -I` 下不能裸 import。
-    模块缺失时返回 None（单文件部署/被拷走的场景）：**不静默跳过校验**，而是让
-    调用方按「没有策略层」处理 —— 见 `normalize_candidates`。
-    """
     import importlib.util
     p = Path(__file__).resolve().parent / "purpose_policy.py"
     if not p.is_file():
@@ -165,16 +113,8 @@ def read_json(path, default=None):
 
 
 def normalize_candidates(d, path="<candidates>"):
-    """把 candidates.yaml 的两种顶层格式归一成同一套 dict。
-
-    这是**唯一**的兼容点。要做的事只有三件：
-      ① 裸 list → `{"candidates": [...]}`（新工坊写法）
-      ② 五个段补齐缺省（老卡只写 candidates 段是合法的）
-      ③ 既不是 dict 也不是 list ⇒ 明确报错（不许静默当空卡：
-         静默会让「文件写坏了」看起来像「这张卡没有候选」，白跑一整轮）
-
-    `<path>` 只用于报错信息 —— 定位不到文件的报错等于没报错，
-    实测过一次「必须是 dict 或 list」但不知道是哪张卡。
+    """
+        把 candidates.yaml 的两种顶层格式归一成同一套 dict。
     """
     if isinstance(d, list):
         d = {"candidates": d}
@@ -191,13 +131,8 @@ def normalize_candidates(d, path="<candidates>"):
             d[key] = ctor()
     # ---- purpose 白名单 / 豁免登记（P4-B，2026-12-06）----
     #
-    # 这是 **schema 校验**，不是运行判定：purpose 只允许
     # performance/ablation/calibration 三个值；非法值 fail-closed（否则
     # 「随便写个 purpose」就能绕过所有 purpose 相关豁免判据）。
-    # 豁免候选的 exempt_reason 在这一层强制登记（缺就自动补，不空着）。
-    #
-    # 为什么放在读卡层（唯一入口）：purpose 的消费方有 loop/nextstep/claim/
-    # promote/hooks 多处；只在某一处校验 = 其余入口看到的还是没登记的原因。
     _pp = _purpose_policy()
     if _pp is not None:
         try:
@@ -217,11 +152,8 @@ def normalize_candidates(d, path="<candidates>"):
 
 
 def flush_purpose_warnings(stream=None) -> int:
-    """真实运行路径的 purpose 提示唯一输出口（供 loop.py CLI 调用）。
-
-    纯函数/读卡路径只登记不打印（见 `purpose_policy.warn_once`）；这里是
-    「arm 里仍然看得见」的那一次投递，默认写 stderr（不污染 --json 的 stdout）。
-    返回写出的条数。
+    """
+    真实运行路径的 purpose 提示唯一输出口（供 loop.py CLI 调用）。
     """
     pp = _purpose_policy()
     flush = getattr(pp, "flush_warnings", None) if pp is not None else None
@@ -237,7 +169,6 @@ _CANDIDATES_CACHE: dict = {}
 
 
 def _yaml_stamp(p: Path):
-    """(mtime_ns, size) 或 None（文件不存在 / 读不到）。"""
     try:
         st = p.stat()
     except OSError:
@@ -246,24 +177,8 @@ def _yaml_stamp(p: Path):
 
 
 def load_candidates(card):
-    """读卡片的候选队列（归一化后），**并合并 runs/advance/overlay.yaml**。
-
-    overlay 是「多轮编排自动生成的候选」的登记处。它解决一个真实冲突：
-      · ENGINE.md 规定 advance **不许写卡片**（写范围只到 runs/）
-      · 但 loop.py 的登记门要求「候选必须在队列里」，否则拒绝跑
-    没有 overlay 时，自动生成的变体无法进入六道门 —— 要么绕过门（不可接受），
-    要么让 advance 去改 candidates.yaml（违反边界）。
-
-    overlay 只是**追加**，永远不能：
-      · 覆盖已存在的候选 id（重复即冲突，直接报错，不静默取其一）
-      · 改 refuted 清单（已判死的不能被 overlay 复活）
-      · 改 defaults / directions 的状态与计数
-    所以它不能让任何一条已经生效的约束失效。
-
-    每个 overlay 候选会打上 `_origin: advance-overlay`，记录里看得出来源。
-
-    没有 candidates.yaml 时返回**空壳**而不是报错：空白卡是合法状态
-    （bootstrap 刚建出来、或纯知识 skill），`status`/`queue` 要能照常跑。
+    """
+        读卡片的候选队列（归一化后），**并合并 runs/advance/overlay.yaml**。
     """
     card = _as_path(card)
     p = card / CANDIDATES
@@ -286,7 +201,6 @@ def load_candidates(card):
 
 
 def _merge_overlay(d, ov):
-    """把 overlay 里的候选追加进 d["candidates"]，冲突即报错。"""
     if not ov.is_file():
         return d
     o = read_yaml(ov, {})
@@ -324,11 +238,8 @@ _TOL_PATHS = (("tolerance", "vs_fp32_ref", "max_abs"), ("tolerance", "max_abs"))
 
 
 def contract_tol(contract, default=2e-3):
-    """从已读出的 contract dict 里取 max_abs 容差；没有就返回 default。
-
-    单独一个纯函数（不读文件）是刻意的：调用方已经读好 contract 时不必再读一遍，
-    而「容差在哪几个键下」这件事只该有**一处**知道 —— 原先 loop.py 与
-    bench 适配器各写了一份键路径，改 schema 时必漏一处。
+    """
+    从已读出的 contract dict 里取 max_abs 容差；没有就返回 default。
     """
     for path in _TOL_PATHS:
         node = contract
@@ -342,27 +253,8 @@ def contract_tol(contract, default=2e-3):
 
 
 def e2e_cmd(card) -> str:
-    """卡的**端到端质量门命令**（声明式）。没声明返回 ""。
-
-    ## 为什么要有这个读取器
-    `ACCEPTED_NUMERICS_PENDING_E2E` 的含义是「微基准数对了、端到端没测」。
-    要让它能转正，必须有一个**可执行的外部命令**来裁决端到端 —— 而不是让
-    模型口述「我觉得端到端没问题」（那正是本仓反复在消灭的假结论）。
-
-    命令由**卡声明**，引擎只负责跑和记账。两处来源，先命中先用：
-
-      ① `<卡>/contract.yaml` 的 `e2e:` 字段（推荐 —— 与 gates 同一份契约）
-         写法：
-             e2e: python3 -I scripts/opcheck.py robustness --contract "$OPS_CARD/contract.yaml" ...
-      ② `<卡>/candidates.yaml` 的 `defaults.e2e`（临时覆盖/逐轮微调）
-
-    ## 执行约定（与 `done_when` 同一套，见 `loop.evaluate_e2e_gate`）
-    cwd = 仓库根；环境变量 `OPS_CARD` / `OPS_REPO_ROOT` / `OPS_VARIANT` 可用；
-    rc=0 才算过；超时（124）按失败算。
-
-    ## 为什么不在这里给默认命令
-    「端到端」的语义逐卡不同（MoE 层是整层前向；GEMM 是端到端模型的某一段）。
-    给一个通用默认命令等于**编造一个假门**——那比没有门更糟。
+    """
+        卡的**端到端质量门命令**（声明式）。没声明返回 ""。
     """
     # ① contract.yaml::e2e
     try:
@@ -400,10 +292,8 @@ def load_shapes(card):
 
 
 def load_variants(card):
-    """读 variants.yaml 的 `variants:` 列表。缺文件返回 []。
-
-    这里只把「列表」取出来；元素是不是 dict、有没有 role 由消费方判 ——
-    读卡层对元素做 schema 校验的话，一张老卡里一个畸形元素会让整张卡读不出来。
+    """
+    读 variants.yaml 的 `variants:` 列表。缺文件返回 []。
     """
     d = read_yaml(_as_path(card) / VARIANTS, {})
     vs = d.get("variants") if isinstance(d, dict) else d
@@ -411,11 +301,8 @@ def load_variants(card):
 
 
 def load_directions(card):
-    """读 directions 段。裸 list 卡没有这一段 ⇒ []（不是错误）。
-
-    先走 load_candidates 是刻意的：overlay 不能加方向，但归一化与
-    「文件写坏了要报错」这两件事必须与其它读卡路径完全一致，
-    否则 `load_directions()` 会把一张写坏的卡读成「没有方向」。
+    """
+    读 directions 段。裸 list 卡没有这一段 ⇒ []（不是错误）。
     """
     return [d for d in (load_candidates(card).get("directions") or [])
             if isinstance(d, dict)]
@@ -428,12 +315,8 @@ def load_roofline(card):
 
 
 def load_roofline_measurements(card):
-    """读 runs/loop/*.jsonl 里 loop.py 落的实测记录（按文件名序）。
-
-    之所以放在 card.py 而不放回 loop.py：用它的地方（explore 的达成率、
-    advance 的 judge）都只读不写，而 loop.py 的写记录路径要读模块级
-    开关（MEMORY_WRITE）—— 读与写在这里是两件事，混在一个模块里
-    会让「只想读一下记录」的脚本被迫连带加载记账逻辑。
+    """
+    读 runs/loop/*.jsonl 里 loop.py 落的实测记录（按文件名序）。
     """
     import json
     d = _as_path(card) / "runs" / "loop"
@@ -457,10 +340,8 @@ def load_roofline_measurements(card):
 
 
 def atlas_id(card):
-    """卡片目录名 → atlas 卡 id（`op-gated-add` → `gated-add`）。
-
-    atlas 卡文件名去掉 `op-` 前缀是这个仓库的约定（see op_bootstrap）。
-    两处各写一遍 `name.startswith("op-")` 的话，第三处一定会漏掉前缀判断。
+    """
+    卡片目录名 → atlas 卡 id（`op-gated-add` → `gated-add`）。
     """
     n = _as_path(card).name
     return n[3:] if n.startswith("op-") else n

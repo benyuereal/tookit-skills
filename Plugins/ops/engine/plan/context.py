@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
-"""`_PlanCtx`：一次 plan 判定的上下文（原 `_plan_next_impl` 前置计算 + 共享状态）。
-
-P3.2b（2026-12-06，P3.2-WIP 轨）：从 `engine/nextstep.py` **机械搬出**，只搬不改。
+"""
+`_PlanCtx`：一次 plan 判定的上下文（原 `_plan_next_impl` 前置计算 + 共享状态）。
 """
 from __future__ import annotations
 
@@ -53,29 +52,12 @@ from plan.tasks import (_candidate_of,
 #
 # `_plan_next_impl`（1956 行 / CC463）→ 上下文 `_PlanCtx` + 12 类判定器 + 调度器。
 #
-# **只搬代码，不改行为**（P3-SPLIT-PLAN §2/§4.3）。拆分方式与原守卫链的一一对应：
-#   · `_PlanCtx`：原函数 2913–3216 行的前置计算（卡/账本/路由/冠军/`mk` 工厂），
-#     加上原函数里夹在判定之间、被多处读取的共享状态（pending / premise_rejected
-#     / done_variants / todo / runnable）。
-#   · `plan_<task>(ctx, phase)`：12 类 task_type 各自的判定函数。原函数是一条
-#     40 段串行守卫链，**同一个 task_type 会在不同位置出现**（stop 有 6 个出口、
-#     deliver 有 4 个……），所以每个判定函数按原出现顺序分 phase；调度器
-#     `_PLAN_STEPS` 的顺序 = 原守卫链顺序 = 行为不变的关键。
-#   · `_prepare_*`：原函数里夹在判定之间的**只计算、不判定**的阶段（预算字段、
-#     候选预筛、冠军链变量、收尾字段）。
-#   · `_plan_next_impl` 只剩调度器：建 ctx → 按 `_PLAN_STEPS` 顺序短路。
+# · `_plan_next_impl` 只剩调度器：建 ctx → 按 `_PLAN_STEPS` 顺序短路。
 #
-# 为什么保留 phase 而不是「一个 task 一个函数只调一次」：原函数的判定顺序是
 # 行为契约（例如「预算告急先交付」必须发生在「方向层」之前）。按 task 分组会
-# 改变顺序；phase 让「按 task 归类代码」与「按原顺序求值」同时成立。
-# ══════════════════════════════════════════════════════════════════════════
 
 
 class _PlanCtx:
-    """一次 `plan_next()` 判定的上下文（原 `_plan_next_impl` 的前置计算 + 共享状态）。
-
-    生命周期 = 一次 `plan_next` 调用；不跨调用缓存，不写盘。
-    """
 
     def __init__(self, card_dir, limit=MAX_LISTED, hooks=None):
         card = Path(card_dir).resolve()
@@ -93,8 +75,6 @@ class _PlanCtx:
         #
         # 实测 check_reachability.py 夹具用 `status: todo`，而原实现只认
         # `== "pending"` → pending 空 → 三用例（fix/sediment/stop）全掉进 direction。
-        # 真卡历史与 surfaces/methods 骨架也用 `todo`，所以放宽的是代码而非夹具
-        #（业主明令：不许为让测试过而改测试期望值）。
         _PENDING_STATES = ("pending", "todo")
         pending = [c for c in cands.get("candidates") or []
                    if isinstance(c, dict)
@@ -107,9 +87,7 @@ class _PlanCtx:
         calib = [r for r in recs if claimable(r)]
         # ★ 2026-12-05：**瓶颈路由是层级调度的唯一权威**（`escalation.route_level`）。
         #
-        # 只在这里算一次，pick / skip / todo / ab_test 全部读同一个结论 —— 修的就是
         # 「next 按旧判据派 P0、run 按新路由拒 P0」的两套语义（本仓最贵的那类 bug：
-        # 引擎给出的指令被自己的强制门拒绝，agent 怎么做都错）。
         #
         # `kind == "unknown"`（没有任何可核瓶颈信号）时**必须完全退化旧行为**：
         # 旧卡/夹具没有 roofline.bound 时语义一个字节都不许变（兼容性关键）。
@@ -125,7 +103,6 @@ class _PlanCtx:
         _route_done_cache = {}
 
         def _route_done(level: str) -> bool:
-            """该层是否走完（新判据，card-aware）—— 每个 level 每次只算一次。"""
             if not level:
                 return False
             if level not in _route_done_cache:
@@ -158,45 +135,22 @@ class _PlanCtx:
 
         # 「拦住整条链」的理由容器（mk() 读它并并入 why/detail）。必须在冠军判定
         # **之前**定义：C3 在下面就可能往里写 champ_blocked_by。
-        #   · ablate_blocked_by  —— fix-a-orphan：methods 不足的欠账；
-        #   · promote_blocked_by —— 死锁 C：首轮冠军跳过 promote 的理由；
-        #   · champ_blocked_by   —— 死锁 C3：冠军链被弱基线记录挡住的原因。
         _doc = {"ablate_blocked_by": None, "promote_blocked_by": None,
                 "champ_blocked_by": None}
 
         # ★ 2026-12-04 修「冠军选错」：**冠军只从本轮记录里选**。
         #
         # 上面那句注释已经写明「证据只认本轮账本」，但 `champion_of(recs)` 传的是
-        # **合并后**的记录（本轮 + 卡内历史）。实测 attempt-9：
-        #   本轮账本（.artifacts）: impl-a INCONCLUSIVE ×2
-        #   卡内历史（staging 带入）: impl-b ACCEPTED_NUMERICS_PENDING_E2E 0.1755
-        #   ⇒ 冠军选了 impl-b，而 impl-b **不在 candidates.yaml 队列里** →
-        #     deliver/promote 全部 `拒绝跑 impl-b：不在队列里` → 后半段永久走不到。
-        #
-        # 现在：有本轮记录就只用本轮的；一条都没有（老卡/首次诊断）才回落全量，
-        # 且回落时标 `champion_scope`，让报告能看出「这是历史冠军不是本轮成果」。
+        # ⇒ 冠军选了 impl-b，而 impl-b **不在 candidates.yaml 队列里** →
         _run_recs = round_records(card)
         _champ_pool = _run_recs if _run_recs else recs
         champ = champion_of(_champ_pool)
         # ★ 死锁 C（C1）：没有真正冠军时，给冠军链一个**合法起步点**。
         #
-        # 2026-12-05 修（**死锁 E**：sediment 之后冠军链永久不可达）：
-        #
-        # 原条件是 `not has_current_best(card)` —— 只在「卡里根本没有当前最强」时
         # 允许起步。可 `nextstep` 自己又规定「队列空 + 有记录 + 没沉淀 → sediment」，
-        # 于是：
-        #   ① 新卡跑出 ACCEPTED_VS_TASK_BASELINE → 自动当冠军 ✅
-        #   ② 队列空 → 推 sediment → knowledge 里有了当前最强
-        #   ③ 再回来：has_current_best 为真 → 自动晋升**被禁用**
-        #   ④ 而账本里那条记录**正是** knowledge 里那个变体（它就是被沉淀的那条）
-        #   ⇒ 冠军恒为 None，ablate/claim/promote/deliver 全部不可达。
-        # 实测 op-silu-mul：3 条 ACCEPTED_VS_TASK_BASELINE，distill 之后彻底卡死。
+        # ① 新卡跑出 ACCEPTED_VS_TASK_BASELINE → 自动当冠军 ✅
         #
         # 判据修正：**「本轮复现了 knowledge 的已知最优」也是合法起步点**。
-        # 它与被禁的那类假胜利有本质区别 —— 假胜利是「比当前最强慢却自称 ACCEPTED」，
-        # 这里要求 `cand_ms <= 当前最强`（含等号，允许测量噪声内的复现）。
-        # 仍然要求 `is_first_champion()` 的四条（判定名/五元组/显著/精度），
-        # 不放宽任何一条。
         first_champ = None
         if champ is None:
             _cur_best = current_best_card(card, know)
@@ -291,14 +245,6 @@ class _PlanCtx:
             d["task_type"] = task_type
             d["reason"] = why
             # ★ 2026-12-04 修：**老字段 `why` 必须继续给出**。
-            #
-            # a850bb0 把这里的 `d["why"]` 改成了 `d["reason"]`，但：
-            #   · `plan_next` 的 docstring 明确承诺「老字段 action/why/cmd 全部保留」；
-            #   · `ctx.py:243` / `stage_prompt.py:156` 仍 `plan.get("why")` —— 读的人不是报错，
-            #     而是**静默拿到空串**（阶段提示里的 block_reason 变成「—」）；
-            #   · `test_nextstep_12.py` 的 12 类夹具（含 `isa`）全部 KeyError。
-            # 这不是「改测试期望」能修的：删掉 why 等于**对外契约静默破坏**。
-            # 两份都写（同值），`reason` 是主名，`why` 是兼容别名。
             d["why"] = why
             d["cmd"] = cmd
             d["upstream"] = list(upstream or [])
@@ -344,16 +290,6 @@ class _PlanCtx:
             return d
 
         def _perf_gate_plan(head, tag, *, upstream=None, downstream=None, **kw):
-            """性能目标门的**唯一出口**：未达标 → 「继续优化」的 implement；否则 None。
-
-            为什么复用 `implement` 而不是新造 action：继续压 = **写新实现**（换结构 /
-            抬驻留 / 换指令），与 ⑨ implement 的语义完全一致；新造 action 要同时改
-            12 类契约、`ctx.TASK2PHASE`、账本写入和可达性用例，收益只是换个词。
-            区别放在文案与 detail：`perf_gate=True` + `perf_gap` + `perf_targets`。
-
-            返回 `(plan|None, why, ev)`：plan=None 表示**可以停**（达标 / 触顶 /
-            不可判定），why 由调用方写进 stop 文案。
-            """
             blocked, why, ev = _perf_gate(card)
             if not blocked:
                 return None, why, ev
@@ -471,10 +407,8 @@ class _PlanCtx:
         return self._e2e
 
     def premise_state(self):
-        """③c-1 premise 驱动的判定中间量（原实现在同一 if 里算一次）。
-
-        返回 dict：`active`（该分支是否命中）、`repairable`、`hard_hit`、
-        `first_cand`/`first_problems`（命中时可用的第一条）。
+        """
+        ③c-1 premise 驱动的判定中间量（原实现在同一 if 里算一次）。
         """
         if self._premise_ready:
             return self._premise
@@ -535,11 +469,8 @@ class _PlanCtx:
         return best
 
     def perf_gate(self, head, tag, **kw):
-        """`_perf_gate_plan` 的缓存放法。
-
-        原实现每个收工路径只调一次；拆成 implement/stop 两个 phase 后两边都要读
-        同一份结论（stop 文案要用 why/ev），按 `head` 缓存避免二次求值。
-        返回 `(plan|None, why, ev)`，语义与 `_perf_gate_plan` 完全一致。
+        """
+        `_perf_gate_plan` 的缓存放法。
         """
         key = (head, tag)
         if key not in self._perf_gates:
@@ -556,13 +487,10 @@ class _PlanCtx:
 
 
 
-# ══════════════════════════════════════════════════════════════════════════
 # 共享计算阶段（只算，不返回 plan）—— 原函数里夹在判定之间的预处理
-# ══════════════════════════════════════════════════════════════════════════
 
 
 def _prepare_candidates(ctx) -> None:
-    """原 L3406–3436：已封方向过滤 + 硬前提预筛 + 已完成变体集合（可能有 stderr 诊断）。"""
     card, cands, recs = ctx.card, ctx.cands, ctx.recs
     pending, proposed = ctx.pending, ctx.proposed
     premise_rejected = []                  # (cand, [硬前提问题])
@@ -598,7 +526,6 @@ def _prepare_candidates(ctx) -> None:
 
 
 def _prepare_budget(ctx) -> None:
-    """原 L3440–3487 的预算计算段（只算 `_budget_low/_left_s/_budget_critical`）。"""
     _budget_low = False
     try:
         import os as _os
@@ -618,13 +545,7 @@ def _prepare_budget(ctx) -> None:
     # ★★ 2026-12-04 A 条件重写（业主复核：原实现 A 完全没生效）
     #
     # 实测复现：真卡（队列 7 条候选 + 有冠军）伪造剩余 10s/900s → 仍返回 implement。
-    # 真实原因（比业主描述更具体）：`_budget_low` **只出现在 stop 的 why 文案里**
-    #   `"；预算已不足 20%%" if _budget_low`
-    # 从未参与任何一个 `if` 条件；而且 C 分支的 `_queue_empty` / `champ is None`
     # 是硬必要条件 → A 在真卡上永远进不来。
-    #
-    # A 的正确语义（业主原话）：「无更高优先级」不是「队列空」，
-    # 而是**剩下的预算跑不完一条有价值的实验**。
     #
     # 所以 A 必须是**独立的、优先的**分支：不看队列空不空，只看预算够不够。
     _left_s = None
@@ -644,7 +565,6 @@ def _prepare_budget(ctx) -> None:
 
 
 def _prepare_champion(ctx) -> None:
-    """原 L4216–4221：冠军链头部变量（tag/cand/c_ms/_head/last_round）。"""
     if ctx.champ is None:
         return
     champ, cid = ctx.champ, ctx.cid
@@ -661,7 +581,6 @@ def _prepare_champion(ctx) -> None:
 
 
 def _prepare_closing(ctx) -> None:
-    """原 L4764–4769：收尾三分支的 `_queue_empty` / `_has_run`。"""
     card = ctx.card
     pending, proposed = ctx.pending, ctx.proposed
     recs = ctx.recs

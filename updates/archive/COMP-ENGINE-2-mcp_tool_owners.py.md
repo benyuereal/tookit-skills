@@ -1,0 +1,80 @@
+# COMP-ENGINE-2: engine/mcp_tool_owners.py（归档）
+
+> 原为 tools/registry.py 的**只读兼容 shim**（20 条旧工具名 → SPECS）。
+> 判据：全仓 0 import / 0 `_engine()` 加载；唯一测试 `test_mcp_tool_owners.py`
+> 已在 COMP-TESTS 收敛时删除；registry.py 的 validate() 独自守着同一条不变量。
+
+```python
+# -*- coding: utf-8 -*-
+"""
+MCP 工具归属表 —— **只读兼容 shim**（2026-12-06 P0-B 起）。
+"""
+from __future__ import annotations
+
+import importlib.util
+import sys
+from pathlib import Path
+
+_REG = None
+
+
+def _registry():
+    global _REG
+    if _REG is not None:
+        return _REG
+    p = Path(__file__).resolve().parents[1] / "tools" / "registry.py"
+    if not p.is_file():
+        raise RuntimeError("工具单一真源缺失：%s（2026-12-06 P0-B 起在 tools/registry.py）" % p)
+    key = "_ops_tool_registry_owners"
+    m = sys.modules.get(key)
+    if m is None:
+        spec = importlib.util.spec_from_file_location(key, str(p))
+        m = importlib.util.module_from_spec(spec)
+        sys.modules[key] = m
+        spec.loader.exec_module(m)
+    _REG = m
+    return _REG
+
+
+def _build():
+    out = {}
+    for s in _registry().SPECS:
+        if not s.mcp_name:
+            continue                       # 纯脚本工具（derive_hip_plan）没 MCP 名
+        names = (s.mcp_name,) + tuple(s.mcp_aliases)
+        for name in names:
+            out[name] = {
+                # 2026-12-05 业主要求「注册到 MCP 的工具都要能真调用」——registry
+                # 的 validate() 守着这条（所有 MCP 工具都有 cmd 或 handler）。
+                "executes": True,
+                "owner_gate": s.owner_gate,
+                "owners": tuple(s.owners),
+                "note": s.prompt,
+            }
+    return out
+
+
+#: name → {"executes": bool, "owner_gate": str, "owners": (...), "note": str}
+#: （旧字段 executes/owners/note 全保留；新增 owner_gate 供证据门测试用）
+TOOLS = _build()
+
+
+def executes(name: str) -> bool:
+    return bool(TOOLS.get(str(name), {}).get("executes"))
+
+
+def real_tools():
+    return sorted(n for n, v in TOOLS.items() if v.get("executes"))
+
+
+def doc_tools():
+    return sorted(n for n, v in TOOLS.items() if not v.get("executes"))
+
+
+def summary_line() -> str:
+    if not doc_tools():
+        return "工具 %d 个：全部真执行（%s）" % (len(TOOLS), "、".join(real_tools()))
+    return ("工具 %d 个：真执行 %d（%s）· 只给说明 %d（%s）"
+            % (len(TOOLS), len(real_tools()), "、".join(real_tools()),
+               len(doc_tools()), "、".join(doc_tools())))
+```
