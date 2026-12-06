@@ -92,6 +92,8 @@ GROUPS = [
         ("scripts/coordinate.py", "进程级协调者：在不依赖模型自觉性时验证引擎能否闭环（非产品主路）"),
     ]),
     ("③ 判「对不对 / 算不算数」", [
+        ("scripts/coverage_check.py",
+         "覆盖率守门（T2）：读 coverage json，按阈值表检查关键模块，红则 rc≠0"),
         ("scripts/opcheck.py", "算子卡的共用检查模板：正确性 / padding / 边界，别再给每张卡抄一份测试"),
         ("scripts/opverify.py", "按 contract.yaml 判定一次 run 是否通过（done_when 的外部裁决点）"),
         ("scripts/check_semantics.py", "比较两个实现前，先断言它们干的活是一样的"),
