@@ -1,0 +1,11 @@
+{
+  "kernel": "_ZN5gfx933fwd22sparse_attn_fwd_kernelINS0_14KernelTemplateILi576ELb0EEEEEv19SparseAttnFwdParams",
+  "launches": 11,
+  "grbm_min": 189521,
+  "tcc_hit": 2098774,
+  "tcc_miss": 950919,
+  "touched_bytes": 390360704,
+  "dram_read_bytes": 121717632,
+  "l2_hit_rate": 0.6881918934135337,
+  "sector_bytes": 128
+}

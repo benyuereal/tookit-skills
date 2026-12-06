@@ -1,0 +1,16 @@
+{
+  "env": {
+    "device": "BW1101"
+  },
+  "rows": {
+    "L6_torch_tiny": 5.665792035870254,
+    "L5_bound_op": 11.616592993959785,
+    "L0_lambda_kwarg": 14.557283953763545,
+    "L1_entry_kwarg": 14.511478948406875,
+    "L2_entry_default": 14.468209468759596,
+    "L3_inline_manual": 14.251065091229975
+  },
+  "entry_overhead_us": 2.94069095980376,
+  "entry_overhead_vs_tiny_us": 8.89149191789329,
+  "ratio_over_bare_us": 1.2531457339800762
+}

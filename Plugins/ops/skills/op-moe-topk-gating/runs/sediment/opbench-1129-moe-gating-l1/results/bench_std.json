@@ -1,0 +1,38 @@
+{
+  "task": "moe-gating-topk-softmax",
+  "shapes": [
+    {
+      "uuid": "pub-decode-128",
+      "axes": {
+        "E": 64,
+        "TOPK": 8,
+        "M": 128
+      },
+      "median_ms": 0.019600000232458115,
+      "min_ms": 0.01583999954164028,
+      "iters": 50,
+      "warmup": 10,
+      "l2_flush_bytes": 33554432
+    },
+    {
+      "uuid": "pub-prefill-8192",
+      "axes": {
+        "E": 64,
+        "TOPK": 8,
+        "M": 8192
+      },
+      "median_ms": 0.02848000079393387,
+      "min_ms": 0.023360000923275948,
+      "iters": 50,
+      "warmup": 10,
+      "l2_flush_bytes": 33554432
+    }
+  ],
+  "denominator": {
+    "peak_id": "peak_achievable:read",
+    "value_gbs": 1870.0
+  },
+  "impl": "scripts/gating_impl.py:gating_topk_softmax  —  aiter.topk_softmax(need_renorm=False) 单 kernel 融合，softmax 后取 top-8 原始概率（不归一化）",
+  "comparable": false,
+  "comparable_reason": "pre-stamp"
+}

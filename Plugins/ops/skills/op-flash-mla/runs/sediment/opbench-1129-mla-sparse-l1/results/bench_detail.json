@@ -1,0 +1,128 @@
+{
+  "task": "mla-sparse-l1",
+  "environment": {
+    "gpu": "BW1101",
+    "arch": "gfx938:sramecc+:xnack-",
+    "cu_count": 64,
+    "l2_bytes": 8388608,
+    "torch": "2.11.0",
+    "hip": "6.3.26113",
+    "python": "3.10.12",
+    "host": "node3",
+    "visible_devices": "2"
+  },
+  "library": {
+    "package": "flash_mla",
+    "version": "1.2.0",
+    "entry": "flash_mla.flash_mla_sparse_fwd -> flash_mla.cuda.sparse_prefill_fwd",
+    "c_so": "flash_mla/cuda.cpython-310-x86_64-linux-gnu.so"
+  },
+  "scored": [
+    {
+      "uuid": "pub-S512",
+      "axes": {
+        "H": 16,
+        "SKV": 8192,
+        "TOPK": 256,
+        "D": 576,
+        "KVG": 1,
+        "DV": 512,
+        "S": 512
+      },
+      "median_ms": 0.14632,
+      "min_ms": 0.13712,
+      "iters": 50,
+      "warmup": 10,
+      "l2_flush_bytes": 33554432,
+      "max_ms": 0.21455800533294678,
+      "traffic_bytes": 169345024,
+      "traffic_terms": {
+        "q": 9437184,
+        "kv": 150994944,
+        "indices": 524288,
+        "out": 8388608
+      },
+      "gbs_median": 1157.360741274998,
+      "gbs_min": 1235.0133601536209,
+      "t_sol_ms_at_1870": 0.09055883636363636,
+      "achievement_vs_1870": 0.6189094873128331,
+      "speedup_vs_t_b": 2.504989060083189
+    },
+    {
+      "uuid": "pub-S2048",
+      "axes": {
+        "H": 16,
+        "SKV": 8192,
+        "TOPK": 256,
+        "D": 576,
+        "KVG": 1,
+        "DV": 512,
+        "S": 2048
+      },
+      "median_ms": 0.48304,
+      "min_ms": 0.47872,
+      "iters": 50,
+      "warmup": 10,
+      "l2_flush_bytes": 33554432,
+      "max_ms": 0.510079026222229,
+      "traffic_bytes": 677380096,
+      "traffic_terms": {
+        "q": 37748736,
+        "kv": 603979776,
+        "indices": 2097152,
+        "out": 33554432
+      },
+      "gbs_median": 1402.327113763533,
+      "gbs_min": 1414.9847856301028,
+      "t_sol_ms_at_1870": 0.36223534545454544,
+      "achievement_vs_1870": 0.7499075474671298,
+      "speedup_vs_t_b": 0.7587984353879623
+    }
+  ],
+  "extra_gears": [
+    {
+      "S": 1,
+      "median_ms": 0.04312,
+      "min_ms": 0.04128,
+      "traffic_bytes": 330752,
+      "gbs_median": 7.7,
+      "achievement_vs_1870": 0.0041
+    },
+    {
+      "S": 16,
+      "median_ms": 0.04352,
+      "min_ms": 0.04192,
+      "traffic_bytes": 5292032,
+      "gbs_median": 121.6,
+      "achievement_vs_1870": 0.065
+    },
+    {
+      "S": 128,
+      "median_ms": 0.05184,
+      "min_ms": 0.05008,
+      "traffic_bytes": 42336256,
+      "gbs_median": 816.7,
+      "achievement_vs_1870": 0.4367
+    },
+    {
+      "S": 1024,
+      "median_ms": 0.26016,
+      "min_ms": 0.256479,
+      "traffic_bytes": 338690048,
+      "gbs_median": 1301.9,
+      "achievement_vs_1870": 0.6962
+    },
+    {
+      "S": 4096,
+      "median_ms": 0.934878,
+      "min_ms": 0.931519,
+      "traffic_bytes": 1354760192,
+      "gbs_median": 1449.1,
+      "achievement_vs_1870": 0.7749
+    }
+  ],
+  "cpu_overhead_us": 13.81,
+  "cpu_overhead_pct_of_gpu": 2.9,
+  "baseline_ms": 0.36653,
+  "t_sol_ms": 0.17046
+}

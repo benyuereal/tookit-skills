@@ -1,0 +1,53 @@
+{
+  "env": {
+    "device": "BW1101"
+  },
+  "tiers": {
+    "M128": {
+      "A_iso_flush32MB": {
+        "iso_median_ms": 0.0272000003606081,
+        "iso_min_ms": 0.018880000337958336,
+        "host_wall_ms": 0.10102668078616261
+      },
+      "B_iso_flush32MB_plus_filler": {
+        "iso_median_ms": 0.01616000011563301,
+        "iso_min_ms": 0.01583999954164028,
+        "host_wall_ms": 0.10989040019921958
+      },
+      "C_iso_no_flush": {
+        "iso_median_ms": 0.04495999962091446,
+        "iso_min_ms": 0.03968000039458275,
+        "host_wall_ms": 0.0812788400799036
+      },
+      "D_iso_filler_only": {
+        "iso_median_ms": 0.030239999294281006,
+        "iso_min_ms": 0.02223999984562397,
+        "host_wall_ms": 0.10007393546402454
+      },
+      "gap_A_minus_B_ms": 0.01104000024497509
+    },
+    "M8192": {
+      "A_iso_flush32MB": {
+        "iso_median_ms": 0.028960000723600388,
+        "iso_min_ms": 0.023520000278949738,
+        "host_wall_ms": 0.09871848509646952
+      },
+      "B_iso_flush32MB_plus_filler": {
+        "iso_median_ms": 0.023679999634623528,
+        "iso_min_ms": 0.023360000923275948,
+        "host_wall_ms": 0.11442718445323408
+      },
+      "C_iso_no_flush": {
+        "iso_median_ms": 0.0435199998319149,
+        "iso_min_ms": 0.04016000032424927,
+        "host_wall_ms": 0.07985914940945804
+      },
+      "D_iso_filler_only": {
+        "iso_median_ms": 0.02864000014960766,
+        "iso_min_ms": 0.023520000278949738,
+        "host_wall_ms": 0.09765104507096112
+      },
+      "gap_A_minus_B_ms": 0.00528000108897686
+    }
+  }
+}

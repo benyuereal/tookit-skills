@@ -1,0 +1,92 @@
+{
+  "task": "norm-fused-add-rmsnorm-l1",
+  "environment": {
+    "gpu": "BW1101",
+    "arch": "",
+    "torch": "2.11.0",
+    "hip": "6.3.26113",
+    "python": "3.10.12",
+    "host": "node3"
+  },
+  "scored": [
+    {
+      "uuid": "pub-8192",
+      "axes": {
+        "H": 4096,
+        "M": 8192
+      },
+      "median_ms": 0.1636,
+      "min_ms": 0.16288,
+      "iters": 50,
+      "warmup": 10,
+      "l2_flush_bytes": 33554432,
+      "max_ms": 0.20271800458431244,
+      "bytes": 268435456,
+      "gbs_median": 1640.8035432595454,
+      "gbs_min": 1648.0565466012565,
+      "ulp_out": 1,
+      "ulp_residual_out": 0
+    }
+  ],
+  "extra_gears": [
+    {
+      "M": 1,
+      "median_ms": 0.0392,
+      "min_ms": 0.0344,
+      "gbs_median": 0.8359183574328569,
+      "gbs_min": 0.9525581071852617,
+      "ulp_out": 0,
+      "ulp_residual_out": 0
+    },
+    {
+      "M": 32,
+      "median_ms": 0.03944,
+      "min_ms": 0.0336,
+      "gbs_median": 26.586612286369597,
+      "gbs_min": 31.207620160368872,
+      "ulp_out": 0,
+      "ulp_residual_out": 0
+    },
+    {
+      "M": 512,
+      "median_ms": 0.03152,
+      "min_ms": 0.02896,
+      "gbs_median": 532.2720858181253,
+      "gbs_min": 579.3237424309776,
+      "ulp_out": 1,
+      "ulp_residual_out": 0
+    },
+    {
+      "M": 2048,
+      "median_ms": 0.0456,
+      "min_ms": 0.04496,
+      "gbs_median": 1471.6855892197605,
+      "gbs_min": 1492.6348880301668,
+      "ulp_out": 1,
+      "ulp_residual_out": 0
+    },
+    {
+      "M": 16384,
+      "median_ms": 0.31728,
+      "min_ms": 0.316319,
+      "gbs_median": 1692.104517546905,
+      "gbs_min": 1697.2452840615463,
+      "ulp_out": 1,
+      "ulp_residual_out": 0
+    }
+  ],
+  "cpu_overhead_us": 13.5,
+  "cpu_overhead_pct_of_gpu": 8.2,
+  "traffic_model": {
+    "formula": "4 * M * H * 2 bytes",
+    "terms": [
+      "read x",
+      "read residual",
+      "write out",
+      "write residual_out"
+    ],
+    "note": "weight is H elems = 8 KB, L2-resident, excluded",
+    "m8192_bytes": 268435456
+  },
+  "t_sol_at_denominator_ms": 0.1988410785185185
+}

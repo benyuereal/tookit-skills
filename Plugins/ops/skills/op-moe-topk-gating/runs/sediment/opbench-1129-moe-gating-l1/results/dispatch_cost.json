@@ -1,0 +1,43 @@
+{
+  "env": {
+    "device": "BW1101",
+    "torch": "2.11.0"
+  },
+  "rows": [
+    {
+      "path": "torch_tiny_kernel",
+      "host_us_per_call": 5.450224038213491,
+      "over_torch_tiny_us": 0.0
+    },
+    {
+      "path": "aiter_via_gating_impl",
+      "host_us_per_call": 15.180712100118399,
+      "over_torch_tiny_us": 9.730488061904907
+    },
+    {
+      "path": "aiter_direct_public",
+      "host_us_per_call": 11.822281870990992,
+      "over_torch_tiny_us": 6.3720578327775
+    },
+    {
+      "path": "aiter_via_dispatcher",
+      "host_us_per_call": 10.976945981383324,
+      "over_torch_tiny_us": 5.526721943169832
+    },
+    {
+      "path": "torch_split",
+      "host_us_per_call": 42.28838626295328,
+      "over_torch_tiny_us": 36.83816222473979
+    },
+    {
+      "path": "torch_softmax_only",
+      "host_us_per_call": 6.924117915332317,
+      "over_torch_tiny_us": 1.473893877118826
+    },
+    {
+      "path": "triton_gating",
+      "host_us_per_call": 45.29089806601405,
+      "over_torch_tiny_us": 39.84067402780056
+    }
+  ]
+}

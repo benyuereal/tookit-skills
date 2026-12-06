@@ -1,0 +1,24 @@
+{
+  "pub-S512": {
+    "sparse_mla_fwd (wrapper)": {
+      "median_ms": 0.15504,
+      "min_ms": 0.1488
+    },
+    "cuda.sparse_prefill_fwd (raw)": {
+      "median_ms": 0.13008,
+      "min_ms": 0.12848
+    },
+    "bit_exact": true
+  },
+  "pub-S2048": {
+    "sparse_mla_fwd (wrapper)": {
+      "median_ms": 0.50096,
+      "min_ms": 0.4968
+    },
+    "cuda.sparse_prefill_fwd (raw)": {
+      "median_ms": 0.47472,
+      "min_ms": 0.4688
+    },
+    "bit_exact": true
+  }
+}

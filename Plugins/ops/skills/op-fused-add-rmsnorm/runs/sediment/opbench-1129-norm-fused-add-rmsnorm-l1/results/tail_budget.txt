@@ -1,0 +1,29 @@
+per-gear, body (kernel-only, T_cpu amortized):
+       M      body_ms     floor_ms body/floor   T_cpu_us
+       1     0.014384     0.004752     302.7%        5.0
+      32     0.014840     0.004880     304.1%        9.5
+     256     0.014512     0.006536     222.0%       11.3
+     512     0.014440     0.012440     116.1%       10.9
+    1024     0.024632     0.022728     108.4%        6.2
+    2048     0.044320     0.042048     105.4%        6.2
+    4096     0.083416     0.081304     102.6%        6.0
+    8192     0.162840     0.160064     101.7%        5.8
+   16384     0.317312     0.315344     100.6%        6.2
+   32768     0.628592     0.627056     100.2%        6.8
+
+At the scored gear (M=8192):
+  body 0.162840 ms vs floor 0.160064 ms  ->  gap 0.002776 ms (1.7%)
+  i.e. the kernel's entire remaining headroom at this gear is 1.7%;
+  everything else is the denominator (1350) being below this machine's real 2R:2W streaming rate (~1690 GB/s).
+
+Denominator sanity, same machine, same pattern:
+  mandated denominator          1350 GB/s
+  measured pure-stream 2R:2W    1677 GB/s  (T256 V1, best of 9 configs)
+  -> the mandated denominator is 80% of what the hardware actually does
+  a kernel exactly AT the hardware floor would score 124%.
+
+Small-M tail: where a serving loop actually loses time
+  M=   1: kernel body  14.38 us, entry cost   5.0 us -> 26% of the measured latency is Python/launch, 0% is bandwidth
+  M=  32: kernel body  14.84 us, entry cost   9.5 us -> 39% of the measured latency is Python/launch, 0% is bandwidth
+  M= 256: kernel body  14.51 us, entry cost  11.3 us -> 44% of the measured latency is Python/launch, 0% is bandwidth
+  M= 512: kernel body  14.44 us, entry cost  10.9 us -> 43% of the measured latency is Python/launch, 0% is bandwidth

@@ -1,0 +1,106 @@
+{
+  "env": {
+    "device": "BW1101",
+    "torch": "2.11.0"
+  },
+  "tiers": {
+    "pub-decode-128": {
+      "M": 128,
+      "aiter-topk-softmax": {
+        "event_isolated_median_ms": 0.025439999997615814,
+        "event_isolated_min_ms": 0.019200000911951065,
+        "b2b_amortized_median_ms": 0.014831980466842651,
+        "b2b_amortized_min_ms": 0.014601579904556274,
+        "cudagraph_device_median_ms": 0.012608000636100769,
+        "cudagraph_device_min_ms": 0.012559999525547028,
+        "launch_overhead_ms": 0.012831999361515046,
+        "launch_floor_ratio": 16.06060841243109
+      },
+      "torch-split": {
+        "event_isolated_median_ms": 0.08207999914884567,
+        "event_isolated_min_ms": 0.08032000064849854,
+        "b2b_amortized_median_ms": 0.06316152095794678,
+        "b2b_amortized_min_ms": 0.06298553943634033,
+        "cudagraph_device_median_ms": 0.058111900091171266,
+        "cudagraph_device_min_ms": 0.05772789716720581,
+        "launch_overhead_ms": 0.023968099057674407,
+        "launch_floor_ratio": 51.81818887365691
+      }
+    },
+    "pub-prefill-8192": {
+      "M": 8192,
+      "aiter-topk-softmax": {
+        "event_isolated_median_ms": 0.02864000014960766,
+        "event_isolated_min_ms": 0.023520000278949738,
+        "b2b_amortized_median_ms": 0.020102360248565675,
+        "b2b_amortized_min_ms": 0.02004796028137207,
+        "cudagraph_device_median_ms": 0.02006399929523468,
+        "cudagraph_device_min_ms": 0.0195360004901886,
+        "launch_overhead_ms": 0.008576000854372979,
+        "launch_floor_ratio": 18.080810824603947
+      },
+      "torch-split": {
+        "event_isolated_median_ms": 0.3240790069103241,
+        "event_isolated_min_ms": 0.31919899582862854,
+        "b2b_amortized_median_ms": 0.30615964889526365,
+        "b2b_amortized_min_ms": 0.30538843154907225,
+        "cudagraph_device_median_ms": 0.3021116018295288,
+        "cudagraph_device_min_ms": 0.30097570419311526,
+        "launch_overhead_ms": 0.02196740508079531,
+        "launch_floor_ratio": 204.59536262437334
+      }
+    },
+    "extra-M64": {
+      "M": 64,
+      "aiter-topk-softmax": {
+        "event_isolated_median_ms": 0.02536000031977892,
+        "event_isolated_min_ms": 0.018719999119639397,
+        "b2b_amortized_median_ms": 0.015001579523086547,
+        "b2b_amortized_min_ms": 0.014719979763031006,
+        "cudagraph_device_median_ms": 0.01308799982070923,
+        "cudagraph_device_min_ms": 0.01252799928188324,
+        "launch_overhead_ms": 0.01227200049906969,
+        "launch_floor_ratio": 16.01010355791146
+      },
+      "torch-split": {
+        "event_isolated_median_ms": 0.080400001257658,
+        "event_isolated_min_ms": 0.07919900119304657,
+        "b2b_amortized_median_ms": 0.061094322204589845,
+        "b2b_amortized_min_ms": 0.06079994201660156,
+        "cudagraph_device_median_ms": 0.05607990026473999,
+        "cudagraph_device_min_ms": 0.05542399883270264,
+        "launch_overhead_ms": 0.024320100992918016,
+        "launch_floor_ratio": 50.75758398896336
+      }
+    },
+    "extra-M2048": {
+      "M": 2048,
+      "aiter-topk-softmax": {
+        "event_isolated_median_ms": 0.024320000782608986,
+        "event_isolated_min_ms": 0.019200000911951065,
+        "b2b_amortized_median_ms": 0.014927979707717896,
+        "b2b_amortized_min_ms": 0.014719979763031006,
+        "cudagraph_device_median_ms": 0.012751999497413635,
+        "cudagraph_device_min_ms": 0.012639999389648438,
+        "launch_overhead_ms": 0.011568001285195351,
+        "launch_floor_ratio": 15.35353809733122
+      },
+      "torch-split": {
+        "event_isolated_median_ms": 0.1319200024008751,
+        "event_isolated_min_ms": 0.12703999876976013,
+        "b2b_amortized_median_ms": 0.11381108283996583,
+        "b2b_amortized_min_ms": 0.11323185920715333,
+        "cudagraph_device_median_ms": 0.11019190549850463,
+        "cudagraph_device_min_ms": 0.1090878963470459,
+        "launch_overhead_ms": 0.02172809690237046,
+        "launch_floor_ratio": 83.28284200180762
+      }
+    }
+  },
+  "floor": {
+    "graph_empty_1_median_ms": 0.003200000151991844,
+    "graph_empty_1_min_ms": 0.0028480000793933867,
+    "graph_empty_2_median_ms": 0.004783999919891357,
+    "graph_incremental_per_kernel_ms": 0.001583999767899513
+  }
+}

@@ -1,0 +1,12 @@
+=== moe_fuse_gate_per_gourp_topk(g,bias,1,8,0,0,1.0)
+  FAIL RuntimeError: moe_fuse_gate_per_gourp_topk supports SparkV1 30B (128 slots, group=1, topk_per_group=7, pad=0, shared=0/1) or SparkV1 300B (256 slots, group=2, topk_per_group=7, pad=2, shared=0/2)
+=== moe_fused_gate_sqrtsoftplus(g,None,8,0,True,1.0,False)
+  FAIL TypeError: moe_fused_gate_sqrtsoftplus(): incompatible function arguments. The following argument types are supported:
+    1. (arg0: torch.Tensor, arg1: torch.Tensor, arg2: typing.SupportsInt, arg3: typing.SupportsInt, arg4: bool, arg5: typing.SupportsFloat, arg6: bool) -> list[torch.Tensor]
+
+Invoked with: tensor([[-0.9247, -0.4253, -2.6438,  ...,  0.1210,  0.4730, -1.0823],
+        [-0.0334, -0.9734,  0.955
+=== topk(g,8)
+  OK -> ['Tensor(128, 8)', 'Tensor(128, 8)']
+=== topk(g,8,-1)
+  OK -> ['Tensor(128, 8)', 'Tensor(128, 8)']

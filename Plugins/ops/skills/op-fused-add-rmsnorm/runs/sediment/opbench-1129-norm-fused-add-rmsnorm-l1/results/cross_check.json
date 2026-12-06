@@ -1,0 +1,17 @@
+{
+  "tolerance": {
+    "max_ulp": 2.0,
+    "cosine": 0.99999,
+    "rtol": 0.02,
+    "atol": 0.01,
+    "evidence_kind": "vendor_library",
+    "calibrated_at": "2026-11-29T04:33:17",
+    "shapes": [
+      "tiny"
+    ],
+    "calibration_cmd": "python3 -I /tmp/opbench-run/arm-C/norm-fused-add-rmsnorm-l1/attempt-1/skill/Plugins/ops/engine/judge.py generate --card /tmp/opbench-run/arm-C/norm-fused-add-rmsnorm-l1/attempt-1/skill/Plugins/ops/skills/op-fused-add-rmsnorm --out /tmp/opbench-run/arm-C/norm-fused-add-rmsnorm-l1/attempt-1/skill/Plugins/ops/skills/op-fused-add-rmsnorm/judge",
+    "sha256": "80142b85f524da69c90a16c863e86528d576394119c7eaeac1a61993517aeec6"
+  },
+  "failures": [],
+  "verdict": "PASS"
+}

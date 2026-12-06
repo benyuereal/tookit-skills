@@ -1,0 +1,27 @@
+shape M=128 E=64 K=8  gating_dtype=torch.float32
+Callback: Queue 0x7f574c600000 aborting with error : HSA_STATUS_ERROR_EXCEPTION: An HSAIL operation resulted in a hardware exception. code: 0x1016
+>>>>>>>> KERNEL VMFault !!!! <<<<<<
+
+>>>>>>>> PID: 2854253, SIGNAL: 0 !!!! <<<<<<
+
+>>>>>>>> FOR DEVICE 0x559e90ebc160 <<<<<<
+
+
+===========================================================================================
+=========> HOSTQUEUE <0x559ecc71ff50>: VMFault HSA QUEUE ANALYSIS <=========
+HOSTQUEUE <0x559ecc71ff50>: base_address 0x7f574c600000
+HOSTQUEUE <0x559ecc71ff50>: hsa queue id 1, stream id 0
+HOSTQUEUE <0x559ecc71ff50>: get hsa queue W/R ptr: write index: 29, read index: 28
+
+HOSTQUEUE <0x559ecc71ff50>: >>>>>>>> DUMP AQL 0x7f6126c1c000 PACKET WITH INDEX 28 <<<<<<<<<
+HOSTQUEUE <0x559ecc71ff50>: >>>>>>>> MATCH KERNEL COMMAND <<<<<<<<<
+HOSTQUEUE <0x559ecc71ff50>: header: 0xb02
+HOSTQUEUE <0x559ecc71ff50>: setup: 3
+HOSTQUEUE <0x559ecc71ff50>: workgroup: x:256, y:1, z:1
+HOSTQUEUE <0x559ecc71ff50>: grid: x:256, y:1, z:1
+HOSTQUEUE <0x559ecc71ff50>: group_segment_size: 0
+HOSTQUEUE <0x559ecc71ff50>: private_segment_size: 0
+HOSTQUEUE <0x559ecc71ff50>: completion_signal: 0x0
+HOSTQUEUE <0x559ecc71ff50>: kernel_object: 0x7f5f56f32cc0
+HOSTQUEUE <0x559ecc71ff50>: device id: 0
+timeout: the monitored command dumped core

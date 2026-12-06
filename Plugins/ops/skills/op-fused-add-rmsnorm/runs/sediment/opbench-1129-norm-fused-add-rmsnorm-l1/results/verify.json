@@ -1,0 +1,14 @@
+{
+  "input_not_mutated": true,
+  "accuracy_ok": true,
+  "stability_medians_ms": [
+    0.17080000042915344,
+    0.17183949798345566,
+    0.1712000072002411
+  ],
+  "stability_spread_pct": 0.6069001368797555,
+  "cpu_overhead_us": 13.917486649006605,
+  "cpu_overhead_bad_us": 2036.3539597019553,
+  "impl_parses": true,
+  "positional_order_ok": true
+}

@@ -1,0 +1,117 @@
+{
+  "env": {
+    "device": "BW1101",
+    "torch": "2.11.0"
+  },
+  "rows": [
+    {
+      "M": 128,
+      "ops": {
+        "empty": {
+          "graph_ms": 0.0032159999012947083,
+          "iso_median_ms": 0.00687999976798892,
+          "bytes": 0,
+          "effective_gbs": 0.0,
+          "over_empty_ms": -0.0001120001077651975
+        },
+        "copy_Mx64_fp32": {
+          "graph_ms": 0.004575999826192856,
+          "iso_median_ms": 0.00687999976798892,
+          "bytes": 65536,
+          "effective_gbs": 14.321678865649059,
+          "over_empty_ms": 0.0012479998171329503
+        },
+        "sum_dim-1": {
+          "graph_ms": 0.00692799985408783,
+          "iso_median_ms": 0.012799999676644802,
+          "bytes": 32768,
+          "effective_gbs": 4.7297922474212255,
+          "over_empty_ms": 0.003599999845027924
+        },
+        "softmax": {
+          "graph_ms": 0.010576000064611435,
+          "iso_median_ms": 0.012160000391304493,
+          "bytes": 65536,
+          "effective_gbs": 6.196671671673993,
+          "over_empty_ms": 0.007248000055551529
+        },
+        "topk_k8": {
+          "graph_ms": 0.043359899520874025,
+          "iso_median_ms": 0.0591995008289814,
+          "bytes": 40960,
+          "effective_gbs": 0.9446516355574421,
+          "over_empty_ms": 0.04003189951181412
+        },
+        "aiter_fused": {
+          "graph_ms": 0.013152000308036805,
+          "iso_median_ms": 0.020479999482631683,
+          "bytes": 40960,
+          "effective_gbs": 3.114355158201337,
+          "over_empty_ms": 0.009824000298976898
+        },
+        "triton_fused": {
+          "graph_ms": 0.00692799985408783,
+          "iso_median_ms": 0.06335999816656113,
+          "bytes": 40960,
+          "effective_gbs": 5.912240309276532,
+          "over_empty_ms": 0.003599999845027924
+        }
+      }
+    },
+    {
+      "M": 8192,
+      "ops": {
+        "empty": {
+          "graph_ms": 0.0030559999868273735,
+          "iso_median_ms": 0.00687999976798892,
+          "bytes": 0,
+          "effective_gbs": 0.0,
+          "over_empty_ms": -0.00027200002223253233
+        },
+        "copy_Mx64_fp32": {
+          "graph_ms": 0.006703999638557434,
+          "iso_median_ms": 0.009119999594986439,
+          "bytes": 4194304,
+          "effective_gbs": 625.6420385044248,
+          "over_empty_ms": 0.003375999629497528
+        },
+        "sum_dim-1": {
+          "graph_ms": 0.02542400062084198,
+          "iso_median_ms": 0.03248000144958496,
+          "bytes": 2097152,
+          "effective_gbs": 82.48709678998378,
+          "over_empty_ms": 0.022096000611782074
+        },
+        "softmax": {
+          "graph_ms": 0.021904000639915468,
+          "iso_median_ms": 0.024960000067949295,
+          "bytes": 4194304,
+          "effective_gbs": 191.48575043212685,
+          "over_empty_ms": 0.01857600063085556
+        },
+        "topk_k8": {
+          "graph_ms": 0.2928956985473633,
+          "iso_median_ms": 0.2893590033054352,
+          "bytes": 2621440,
+          "effective_gbs": 8.950080226514814,
+          "over_empty_ms": 0.2895676985383034
+        },
+        "aiter_fused": {
+          "graph_ms": 0.020095999538898467,
+          "iso_median_ms": 0.023679999634623528,
+          "bytes": 2621440,
+          "effective_gbs": 130.4458628656841,
+          "over_empty_ms": 0.01676799952983856
+        },
+        "triton_fused": {
+          "graph_ms": 0.06696000099182128,
+          "iso_median_ms": 0.1107189990580082,
+          "bytes": 2621440,
+          "effective_gbs": 39.14934231139261,
+          "over_empty_ms": 0.06363200098276138
+        }
+      }
+    }
+  ],
+  "empty_graph_ms": 0.003328000009059906
+}

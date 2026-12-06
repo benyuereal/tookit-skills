@@ -1,0 +1,76 @@
+{
+  "S512 full-valid distinct": {
+    "flash_mla": {
+      "max_abs": 0.003279566764831543,
+      "cosine": 0.9999977350234985,
+      "ok": false
+    },
+    "boltops": {
+      "max_abs": 0.003279566764831543,
+      "cosine": 0.9999977350234985,
+      "ok": false
+    }
+  },
+  "S512 50% tail-pad": {
+    "flash_mla": {
+      "max_abs": 0.0035401582717895508,
+      "cosine": 0.9999977350234985,
+      "ok": false
+    },
+    "boltops": {
+      "max_abs": 0.0035401582717895508,
+      "cosine": 0.9999978542327881,
+      "ok": false
+    }
+  },
+  "S512 1-valid-slot": {
+    "flash_mla": {
+      "max_abs": 0.0,
+      "cosine": 1.0,
+      "ok": true
+    },
+    "boltops": {
+      "max_abs": 0.0,
+      "cosine": 1.0,
+      "ok": true
+    }
+  },
+  "S512 50% head-pad": {
+    "flash_mla": {
+      "max_abs": 0.0035401582717895508,
+      "cosine": 0.9999977350234985,
+      "ok": false
+    },
+    "boltops": {
+      "max_abs": 0.0035401582717895508,
+      "cosine": 0.9999978542327881,
+      "ok": false
+    }
+  },
+  "S128 half >=SKV sentinel": {
+    "flash_mla": {
+      "max_abs": 0.0023531317710876465,
+      "cosine": 0.9999977350234985,
+      "ok": false
+    },
+    "boltops": {
+      "max_abs": 0.0022894740104675293,
+      "cosine": 0.9999978542327881,
+      "ok": false
+    }
+  },
+  "S1 topk=1": {
+    "flash_mla": {
+      "error": "RuntimeError: Assertion error (/builds/dcutoolkit/deeplearing/flashmla/csrc/gfx93/prefill/sparse/instantiations/../phase1_hip.cuh:1413): Assertion `params.topk % (2*B_TOPK) == 0` failed."
+    },
+    "boltops": {
+      "max_abs": 0.0,
+      "cosine": 0.9999998807907104,
+      "ok": true
+    }
+  },
+  "determinism": {
+    "flash_mla": true,
+    "boltops": true
+  }
+}
