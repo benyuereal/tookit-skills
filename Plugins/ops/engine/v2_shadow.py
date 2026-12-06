@@ -210,7 +210,7 @@ def _blocked_brief(rows, *, limit: int = 6, text_limit: int = 200) -> list[dict]
     return out
 
 
-def _summarize(result, t0: float) -> dict:
+def _summarize(result) -> dict:
     """``ComposeResult`` → v2 块（JSON 安全；不嵌 prompt 正文）。"""
     data = result.to_json() if hasattr(result, "to_json") else {}
     sig = data.get("signature") or {}
@@ -238,12 +238,10 @@ def _summarize(result, t0: float) -> dict:
             "available": bool(prompt.get("available")),
             "lines": int(prompt.get("lines") or 0),
             "chars": int(prompt.get("chars") or 0),
-            "sha256": str(prompt.get("sha256") or ""),
         },
         # 汇总阻塞 rule_id（decision → execution → compose，ComposeResult 的顺序）
         "blocked": _rule_ids(data.get("blocked")),
         "notes": [str(x) for x in (data.get("notes") or ())][:8],
-        "render_ms": _ms(t0),
     }
 
 
@@ -254,13 +252,12 @@ def shadow_next(card) -> dict:
              "execution": {...}, "prompt": {...}, "blocked": [...], "notes": [...],
              "render_ms": <float>}``；失败 ``{"ok": False, "error": "<类型>: <信息>"}``。
     """
-    t0 = time.perf_counter()
     try:
         bb = build_blackboard(card)
         if isinstance(bb, dict) and bb.get("ok") is False:
             return {"ok": False, "error": str(bb.get("error") or "build_blackboard failed")}
         _, compose_mod = _pipeline()
-        return _summarize(compose_mod.plan_next(bb), t0)
+        return _summarize(compose_mod.plan_next(bb))
     except Exception as exc:  # noqa: BLE001 - 任何异常都降级成 error dict，不抛
         return {"ok": False, "error": "%s: %s" % (type(exc).__name__, exc)}
 

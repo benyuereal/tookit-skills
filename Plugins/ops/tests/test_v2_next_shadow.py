@@ -213,12 +213,12 @@ def test_shadow_next_schema_on_real_cards(card_name):
     assert prompt["available"] is True
     assert prompt["lines"] >= 1
     assert prompt["chars"] >= prompt["lines"]
-    assert len(prompt["sha256"]) == 64
+    assert "sha256" not in prompt  # 输出确定性：不得含耗时/路径相关哈希
 
-    # 汇总 blocked 是 rule_id 列表；render_ms 是正数
+    # 汇总 blocked 是 rule_id 列表；v2 块必须确定性（不含耗时字段）
     assert isinstance(block["blocked"], list)
     assert all(isinstance(r, str) and r for r in block["blocked"])
-    assert isinstance(block["render_ms"], (int, float)) and block["render_ms"] >= 0
+    assert "render_ms" not in block
 
     # JSON 往返 + 预算（W1：≤2KB，不嵌 prompt 正文）
     assert json.loads(json.dumps(block, ensure_ascii=False)) == block
