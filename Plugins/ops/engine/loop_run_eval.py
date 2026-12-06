@@ -400,7 +400,7 @@ def _record_variant(a, ctx, run, v, _dec, _recs_by_tag):
     append_record(card, _rec)
     _recs_by_tag.setdefault(v["tag"], []).append(_rec)
 
-def run_evaluate(a, ctx):
+def evaluate(a, ctx):
     """判定+记账驱动：按 ab 结果逐变体判定（_decide_variant）并写账本（_record_variant）。"""
     ab = ctx['ab']
     print("\n%-14s %-9s %-8s %s" % ("tag", "skv", "Δ%", "判定"))

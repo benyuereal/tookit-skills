@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""loop run 的阶段函数（门层）：run_precheck / run_resolve_base。P3.3b 从 cmd_run 逐段搬出，函数体未改（只加 ctx 进出）。"""
+"""loop run 的阶段函数（门层）：precheck / run_resolve_base。P3.3b 从 cmd_run 逐段搬出，函数体未改（只加 ctx 进出）。"""
 
 import os
 import sys
@@ -60,7 +60,7 @@ load_allowed_actions = _GATES.load_allowed_actions
 load_candidates = _OUTPUT.load_candidates
 
 
-def run_precheck(a, ctx):
+def precheck(a, ctx):
     """门·一（状态/队列/预算/天花板）：bump 轮次、任务卡守卫、analysis 模板、基线完整性、候选载入与回归校验、已证伪拒绝、瓶颈/done_when/层/预算/天花板门。"""
     # ★ 状态累积（2026-12-03）：run 一进来就 bump 轮次，**agent 不需要知道**。
     # 放在入口而不是末尾：cmd_run 有 20+ 个 early return，放末尾只覆盖成功路径。
@@ -230,7 +230,7 @@ def run_precheck(a, ctx):
     return None
 
 
-def run_resolve_base(a, ctx):
+def resolve_base(a, ctx):
     """门·二（base 角色/自测/冠军/自研预检）+ 测量计划：base 解析与注入、自比/冠军重测守卫、校准角色、bench 适配器、selfdev 预检、变体映射、bench 参数、GPU/env/命令构造。"""
     card = ctx['card']
     cands = ctx['cands']

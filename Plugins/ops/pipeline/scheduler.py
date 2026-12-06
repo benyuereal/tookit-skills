@@ -16,7 +16,7 @@ P0-D 交付了 ``Blackboard``（状态）+ ``contracts.StageSpec``（形状）�
    已经算好的 ``nextstep.plan``）。唯一 IO 是延迟 import ``pipeline.stop_policy``
    读阈值（import 期已由 P1-A 完成单源化，不重算）。
 2. 不改 ``loop.py`` / ``nextstep.py`` / ``persist`` / ``hooks``；影子只产出报告，
-   真实流转仍由 loop/nextstep 决定（``run_shadow`` 把两边 diff 一起给出）。
+   真实流转仍由 loop/nextstep 决定（``shadow_decision`` 把两边 diff 一起给出）。
 3. 失败**不回退到原地重试到死**：``Fallback`` 契约在 ``stage_registry`` 的
    StageSpec 里（S4 失败→S2、S1 口径矛盾→S0）；本文件只负责**识别失败信号并
    执行该契约**。
@@ -604,7 +604,7 @@ def task_type_mapping() -> list[dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# 影子入口：run_shadow(bb, card)
+# 影子入口：shadow_decision(bb, card)
 # ---------------------------------------------------------------------------
 def _card_name(card: Any) -> str:
     """从 card 入参取卡名（**只做纯文本处理，不读盘**）。"""
@@ -615,7 +615,7 @@ def _card_name(card: Any) -> str:
     return _single_line(Path(str(card)).name, 120)
 
 
-def run_shadow(bb: Blackboard, card: Any = None) -> dict[str, Any]:
+def shadow_decision(bb: Blackboard, card: Any = None) -> dict[str, Any]:
     """跑一次 scheduler 影子：``next_stage(bb)`` + 与 plan 的对账（**纯函数**）。
 
     :param bb: P0-D/P2-A 的 ``Blackboard``（可由 ``pipeline.shadow.build_blackboard``

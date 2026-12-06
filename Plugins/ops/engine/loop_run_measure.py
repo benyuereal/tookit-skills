@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""loop run 的阶段函数（测量/交付层）：run_measure / run_deliver。P3.3b 从 cmd_run 逐段搬出，函数体未改（只加 ctx 进出）。"""
+"""loop run 的阶段函数（测量/交付层）：measure / run_deliver。P3.3b 从 cmd_run 逐段搬出，函数体未改（只加 ctx 进出）。"""
 
 import json
 import subprocess
@@ -49,7 +49,7 @@ repeat_measure = _LEDGER.repeat_measure
 write_bench_std = _OUTPUT.write_bench_std
 
 
-def run_measure(a, ctx):
+def measure(a, ctx):
     """测量：HCU 采样 + repeat_measure 起 bench 子进程（返回首份 ab；失败 rc=1）。"""
     card = ctx['card']
     cmd = ctx['cmd']
@@ -86,7 +86,7 @@ def run_measure(a, ctx):
     return None
 
 
-def run_deliver(a, ctx):
+def deliver(a, ctx):
     """交付/口径：收据 + bench_std（判定前先落盘）+ 精度探针 + 容差/主口径参数。"""
     card = ctx['card']
     d = ctx['d']

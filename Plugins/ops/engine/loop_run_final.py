@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""loop run 的阶段函数（交付/归因层）：run_finalize / run_record_state。P3.3b 从 cmd_run 逐段搬出，函数体未改（只加 ctx 进出）。"""
+"""loop run 的阶段函数（交付/归因层）：finalize / run_record_state。P3.3b 从 cmd_run 逐段搬出，函数体未改（只加 ctx 进出）。"""
 
 import json
 import sys
@@ -51,7 +51,7 @@ read_records = _LEDGER.read_records
 write_report = _IMPL.write_report
 
 
-def run_finalize(a, ctx):
+def finalize(a, ctx):
     """交付/归因：bench_std 判定对账、方向证伪回写、合计判定、基线晋升、报告+证据门、下一步提示、JSON 契约行。"""
     card = ctx['card']
     worst = ctx['worst']
@@ -181,7 +181,7 @@ def run_finalize(a, ctx):
             "records": _recs_by_tag,
         }, ensure_ascii=False))
 
-def run_record_state(a, ctx):
+def record_state(a, ctx):
     """状态累积：轮次/阶段/失败门槛记账（失败不影响 rc）。"""
     _recs_by_tag = ctx['_recs_by_tag']
     # ★ 状态累积（2026-12-03）：每次 run 自动产生状态，**agent 不需要知道**。

@@ -174,15 +174,15 @@ def cmd_run(a):
     拆分前后对账见 `updates/handoff/P3.3b-WIP-NOTES.md`。
 
     阶段与旧行段对应：
-      1. `run_precheck`      状态/模板/基线完整性/候选队列/回归拒绝/瓶颈·done_when·
+      1. `precheck`      状态/模板/基线完整性/候选队列/回归拒绝/瓶颈·done_when·
                              层·预算·天花板门（旧 168–322）
-      2. `run_resolve_base`  base 角色/自比/冠军/校准/bench 适配器/自研预检 +
+      2. `resolve_base`  base 角色/自比/冠军/校准/bench 适配器/自研预检 +
                              变体映射/bench 参数/GPU 选择（旧 324–487）
-      3. `run_measure`       HCU 采样 + repeat_measure 起 bench 子进程（旧 488–507）
-      4. `run_deliver`       收据 + bench_std（判定前落盘）+ 精度探针/容差（旧 509–692）
-      5. `run_evaluate`      逐变体判定 `_decide_variant` + 记账 `_record_variant`（旧 695–996）
-      6. `run_finalize`      bench_std 判定对账/方向证伪回写/晋升/报告/JSON（旧 997–1116）
-      7. `run_record_state`  轮次/阶段/失败门槛状态累积（旧 1117–1144）
+      3. `measure`       HCU 采样 + repeat_measure 起 bench 子进程（旧 488–507）
+      4. `deliver`       收据 + bench_std（判定前落盘）+ 精度探针/容差（旧 509–692）
+      5. `evaluate`      逐变体判定 `_decide_variant` + 记账 `_record_variant`（旧 695–996）
+      6. `finalize`      bench_std 判定对账/方向证伪回写/晋升/报告/JSON（旧 997–1116）
+      7. `record_state`  轮次/阶段/失败门槛状态累积（旧 1117–1144）
     """
     _gates = _MODS["run_gates"]
     _measure = _MODS["run_measure"]
@@ -201,10 +201,10 @@ def cmd_run(a):
                     # 必须进 order：下面 `order.index(decision)` 遇到表外值会 ValueError。
                     "ACCEPTED",
                     "ACCEPTED_BITEXACT"]
-    rc = _gates.run_precheck(a, ctx)
+    rc = _gates.precheck(a, ctx)
     if rc is not None:
         return rc
-    rc = _gates.run_resolve_base(a, ctx)
+    rc = _gates.resolve_base(a, ctx)
     if rc is not None:
         return rc
     # `_V2C`（变体→候选 id 反查表）的真源赋值仍发生在门面：旧实现是在这段门里
@@ -214,19 +214,19 @@ def cmd_run(a):
         # P3.3 回归修复（集成分支单独 commit 合并而来）：_cid_of 在 loop_base.py，
         # 读 loop_base._V2C；只写门面 globals() 会让候选反查恒 None。
         _MODS["base"]._V2C = ctx["_v2c_run"]
-    rc = _measure.run_measure(a, ctx)
+    rc = _measure.measure(a, ctx)
     if rc is not None:
         return rc
-    rc = _measure.run_deliver(a, ctx)
+    rc = _measure.deliver(a, ctx)
     if rc is not None:
         return rc
-    rc = _eval.run_evaluate(a, ctx)
+    rc = _eval.evaluate(a, ctx)
     if rc is not None:
         return rc
-    rc = _final.run_finalize(a, ctx)
+    rc = _final.finalize(a, ctx)
     if rc is not None:
         return rc
-    rc = _final.run_record_state(a, ctx)
+    rc = _final.record_state(a, ctx)
     if rc is not None:
         return rc
     return 0

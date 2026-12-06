@@ -2,7 +2,7 @@
 
 - 日期：2026-12-06
 - 交付：`Plugins/ops/pipeline/stage_registry.py`（新，7 StageSpec）、
-  `Plugins/ops/pipeline/scheduler.py`（新，`next_stage` / `run_shadow`）、
+  `Plugins/ops/pipeline/scheduler.py`（新，`next_stage` / `shadow_decision`）、
   `Plugins/ops/tests/test_stage_registry.py`（17 项）、
   `Plugins/ops/tests/test_scheduler_shadow.py`（22 项）
 - 状态：**影子，不接入任何运行时路径**。`loop.py` / `nextstep.py` / `persist` /
@@ -74,7 +74,7 @@ stage_prompt 接入 scheduler 时一次做（见 §5 残留）。
 from pipeline import scheduler as SCH
 
 dec = SCH.next_stage(bb)        # 纯函数：Blackboard -> StageDecision
-rep = SCH.run_shadow(bb, card)  # 影子报告（dict，JSON 可往返）
+rep = SCH.shadow_decision(bb, card)  # 影子报告（dict，JSON 可往返）
 ```
 
 `StageDecision`（`to_dict()` JSON 可往返）：
@@ -85,7 +85,7 @@ action(contracts.Action) / gate / fallback`。
 （执行 StageSpec.fallback：S4→S2、S1→S0）/ `back_edge`（S5 性能未达标→S4）/
 `finish`（停判/终态）/ `blocked`（缺入口产物 / 黑板非法 / 停判 blocked）。
 
-`run_shadow(bb, card)` 报告键：`policy, shadow, card, stage, next_stage,
+`shadow_decision(bb, card)` 报告键：`policy, shadow, card, stage, next_stage,
 task_type, kind, should_advance, blocked, reasons, action, gate, fallback,
 mapping, compare`。`card` 可以是卡名（str/Path，只用文件名）或
 `{"name": ..., "plan": nextstep.plan_next() 的结果}`；**不读卡、不跑 plan_next
@@ -152,7 +152,7 @@ action.kind / cmd / n_pending / blocked`，每项 `match` 或 `explained`（非 
 2. **双渲染对账**（P1-B 已有）：brief/status/stage 三视图用 `Blackboard.render`
    + `stage_spec=registry.get_spec(bb.stage)` 渲染，与旧输出 diff；行数上限
    `≤60` 由 render 的 clip 保证。`OPS_SCHED=0` 回旧路。
-3. **scheduler 影子**：`rep = SCH.run_shadow(bb, {"name": card, "plan": plan})`
+3. **scheduler 影子**：`rep = SCH.shadow_decision(bb, {"name": card, "plan": plan})`
    写 `runs/scheduler/<ts>.json` 并只打印一行摘要；**不执行 action、不改账本**。
    对账指标：`compare.ok`、`stage match`、`n_pending` 差异。
 4. **动作建议接管**（`OPS_SCHED=1`，diff 收敛后）：`loop.py next` 的「下一步」

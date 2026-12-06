@@ -9,9 +9,9 @@ scheduler 的任务是「把 Blackboard 变成下一步 stage 决策」，且**�
 
 1. **决策契约**：``next_stage()`` 输出合法（StageId / reasons 单行 / Action
    可校验 / JSON 往返）；同一 Blackboard 两次调用逐字节相同。
-2. **纯函数**：``run_shadow()`` 前后卡面产物指纹不变、``bb`` 不被改、不 print。
+2. **纯函数**：``shadow_decision()`` 前后卡面产物指纹不变、``bb`` 不被改、不 print。
 3. **与 ``nextstep.plan_next`` 对账**：用两张真实卡（moe / flash-mla）跑 plan_next
-   → ``run_shadow(bb, {"name","plan"})``；每个 diff 必须 ``match`` 或带解释
+   → ``shadow_decision(bb, {"name","plan"})``；每个 diff 必须 ``match`` 或带解释
    （stage 是硬字段：两边指向同一 stage 即为一致）。并锁
    **implement / ab_test / claim 三类 task_type 的映射表**（registry 与
    scheduler 两个方向自洽）。
@@ -174,28 +174,28 @@ def test_real_card_decision_has_expected_shape(card_name):
 # 2. 纯函数 / 影子边界
 # ---------------------------------------------------------------------------
 @pytest.mark.parametrize("card_name", CARDS)
-def test_run_shadow_is_pure_and_deterministic(card_name, capsys):
+def test_shadow_decision_is_pure_and_deterministic(card_name, capsys):
     item = _fixture(card_name)
     bb, card, plan = item["bb"], item["card"], item["plan"]
     before_files = _snapshot(card)
     before_bb = bb.to_dict()
 
-    report = SCH.run_shadow(bb, {"name": card_name, "plan": plan})
+    report = SCH.shadow_decision(bb, {"name": card_name, "plan": plan})
     after_files = _snapshot(card)
     after_bb = bb.to_dict()
     captured = capsys.readouterr()
 
-    assert before_files == after_files, "run_shadow 改了卡面产物（违反只读契约）"
-    assert before_bb == after_bb, "run_shadow 改了 Blackboard（必须纯函数）"
+    assert before_files == after_files, "shadow_decision 改了卡面产物（违反只读契约）"
+    assert before_bb == after_bb, "shadow_decision 改了 Blackboard（必须纯函数）"
     assert captured.out == "" and captured.err == "", "阶段决策不许 print（影子只返回 dict）"
-    assert SCH.run_shadow(bb, {"name": card_name, "plan": plan}) == report, \
+    assert SCH.shadow_decision(bb, {"name": card_name, "plan": plan}) == report, \
         "同一输入两次 shadow 报告必须相同"
 
 
 @pytest.mark.parametrize("card_name", CARDS)
-def test_run_shadow_report_contract(card_name):
+def test_shadow_decision_report_contract(card_name):
     item = _fixture(card_name)
-    rep = SCH.run_shadow(item["bb"], {"name": card_name, "plan": item["plan"]})
+    rep = SCH.shadow_decision(item["bb"], {"name": card_name, "plan": item["plan"]})
     missing = [key for key in REPORT_KEYS if key not in rep]
     assert not missing, "影子报告缺字段：%r" % missing
     assert rep["shadow"] is True and rep["policy"] == SCH.POLICY_ID
@@ -206,7 +206,7 @@ def test_run_shadow_report_contract(card_name):
     json.loads(json.dumps(rep, ensure_ascii=False))  # 报告必须可落盘
 
     # 没有 plan 的入参也必须是合法报告（影子只算阶段）
-    bare = SCH.run_shadow(item["bb"], card_name)
+    bare = SCH.shadow_decision(item["bb"], card_name)
     assert bare["compare"]["plan_task_type"] is None
     assert bare["compare"]["ok"] is True
     assert bare["reasons"]
@@ -218,7 +218,7 @@ def test_run_shadow_report_contract(card_name):
 @pytest.mark.parametrize("card_name", CARDS)
 def test_compare_plan_explains_every_diff(card_name):
     item = _fixture(card_name)
-    rep = SCH.run_shadow(item["bb"], {"name": card_name, "plan": item["plan"]})
+    rep = SCH.shadow_decision(item["bb"], {"name": card_name, "plan": item["plan"]})
     compare = rep["compare"]
 
     assert compare["ok"] is True, "对账有没解释的 diff：%r" % (
@@ -249,7 +249,7 @@ def test_compare_plan_explains_every_diff(card_name):
 def test_diff_items_cover_action_and_pending(card_name):
     """diff 必须覆盖「动作层 + 候选数」两类真实差异（否则对账只是走过场）。"""
     item = _fixture(card_name)
-    rep = SCH.run_shadow(item["bb"], {"name": card_name, "plan": item["plan"]})
+    rep = SCH.shadow_decision(item["bb"], {"name": card_name, "plan": item["plan"]})
     diffs = {diff["key"]: diff for diff in rep["compare"]["diffs"]}
     assert {"stage", "task_type", "action.kind", "cmd", "n_pending", "blocked"} <= set(diffs)
     if not diffs["stage"]["match"]:
@@ -397,7 +397,7 @@ def test_stay_decision_uses_stage_tool():
 def test_shadow_reasons_are_human_readable(card_name):
     """推进/阻塞原因必须可读（给 handoff 抄）：包含 stage id 或 gate id。"""
     item = _fixture(card_name)
-    rep = SCH.run_shadow(item["bb"], {"name": card_name, "plan": item["plan"]})
+    rep = SCH.shadow_decision(item["bb"], {"name": card_name, "plan": item["plan"]})
     text = " ".join(rep["reasons"])
     assert any(token in text for token in ("s4_implement", "s5_verify", "s6_sediment",
                                            "出口门", "性能目标", "停判", "缺入口"))
