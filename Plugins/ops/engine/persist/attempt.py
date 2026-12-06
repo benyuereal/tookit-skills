@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""12 步落盘编排入口 persist_attempt + 单步执行/汇总。
+"""13 步落盘编排入口 persist_attempt + 单步执行/汇总。
 
 —— persist 分包（P3.4，行为零变化；门面 `engine/persist.py`）。
 本文件由 `Plugins/ops/engine/persist.py` 机械搬出：函数体逐字节不变，
@@ -22,6 +22,7 @@ from .steps_basic import (
     _step_roofline, _step_sediment,
 )
 from .candidates import _step_candidates_merge, _step_direction_counts, _step_overlay
+from .assets import _step_card_assets
 from .base import _step_accepted_variants, _step_base, _step_promote_accepted
 from .brief import _step_brief
 from .readback import _expected_from_detail, verify_readback
@@ -148,7 +149,7 @@ def persist_attempt(attempt_dir, card_name, *, dry_run=False, repo_root=None) ->
         ctx["artifact_dirs"] = []
     report["artifact_dirs"] = [str(d) for d in ctx["artifact_dirs"]]
 
-    # ── ③ 五类产物逐个写回（每步失败显式记错，不静默跳过）
+    # ── ③ 产物逐个写回（每步失败显式记错，不静默跳过）
     for name, fn in (("ledger", _step_ledger),
                      # roofline 的 achieved_tf 要跟着账本走（否则 perf gate 永远 short）
                      ("roofline", _step_roofline),
@@ -161,6 +162,10 @@ def persist_attempt(attempt_dir, card_name, *, dry_run=False, repo_root=None) ->
                      # 机制沉淀文档回写（COMPILE-FAQ.md 等）：必须排在 brief 之前 ——
                      # brief 派生自刚写回的账本/知识/沉淀。
                      ("sediment", _step_sediment),
+                     # agent 卡资产（contract.yaml 的 e2e 门 / *_adapter.py）：
+                     # 不在上面任何一类里，attempt-66 实测静默丢失 → run --e2e
+                     # 下一轮无法转正（见 assets.py 模块头）。
+                     ("card_assets", _step_card_assets),
                      ("base", _step_base),
                      # ★ ACCEPTED（非冠军）实现也要记住：冠军管线只管 base，
                      #   实测 attempt-22 的 impl-kpack（-4.1%）就是这样丢的。
