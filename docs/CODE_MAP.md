@@ -44,7 +44,7 @@
 | 查「这个操作以前谁做过」 | `scripts/atlas_query.py` / `scripts/recall.py` | 图谱查询 / 跨卡检索 |
 | 算分：深度/覆盖/质量 | `scripts/scorecard.py` / `scripts/depth.py` | 三维可机检 |
 
-## 四、全量清单（按角色分组，共 161 个文件）
+## 四、全量清单（按角色分组，共 163 个文件）
 
 ### ① 驱动一次优化（入口）
 
@@ -63,6 +63,8 @@
 | `Plugins/ops/engine/loop_actions.py` | loop 的一次性动作子命令：probe/record/claim/report/impl-broken/direction-refuted/stalled/refute/verify/adopt/toolbox + e2e 门（P3.3 附加层，计划 §3.2） |
 | `Plugins/ops/engine/loop_run_gates.py` | loop run 的门阶段（P3.3b）：run_precheck（状态/候选队列/预算/天花板门）+ run_resolve_base（base 角色/自比/冠军/自研预检 + 测量计划） |
 | `Plugins/ops/engine/loop_run_measure.py` | loop run 的测量/交付阶段（P3.3b）：run_measure（HCU 采样 + repeat_measure）+ run_deliver（收据/bench_std/精度探针） |
+| `Plugins/ops/engine/loop_run_eval.py` | loop run 的判定/记账阶段（P3.3b）：run_evaluate + 单变体 _decide_variant/_record_variant |
+| `Plugins/ops/engine/loop_run_final.py` | loop run 的交付/归因阶段（P3.3b）：run_finalize（bench_std 判定对账/方向证伪回写/晋升/报告/JSON）+ run_record_state |
 | `Plugins/ops/engine/strategy.py` | 优化策略分情况：baseline 后端（triton/cuda/hip/vendor）+ 性能等级（util）→ hip-rewrite / port-then-optimize / native-tune / vendor-tune |
 | `Plugins/ops/engine/deliverable.py` | 交付物校验（bench_std/口径/引擎指纹） |
 | `Plugins/ops/engine/paths.py` | 仓库/卡/产物路径解析 |
