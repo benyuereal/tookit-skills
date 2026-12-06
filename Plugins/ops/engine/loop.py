@@ -7108,9 +7108,21 @@ def _retired_paired(a):
 
 
 def _retired_ablate(a):
-    print("ERROR: ablate 能力已下线（engine/ablate.py 删除）；"
-          "归因请用 attribution 记录/人工 analysis.md", file=sys.stderr)
-    return 2
+    """ablate 转发到 engine/ablate.py（**只编排，不判定**）。
+
+    ABLATION-DIAG（2026-12-07）：COMP-ENGINE 曾把 engine/ablate.py 当 dead
+    module 删掉，只留下这个 rc=2 的墓碑，但 `plan.plans.plan_ablate` 仍在
+    正常派发 `loop.py ... ablate --champion <tag>` —— 于是 next 每轮都叫 agent
+    去跑一条**注定 rc=2**的命令，`runs/ablate/` 永远为空（线上 op-moe-layer-l1
+    就是这么卡住的）。这里恢复编排层，但**判据仍然只有一份**：
+    真正的归因数字全部由 scripts/tools/ablate.py 计算。
+    """
+    mod = _engine("ablate")
+    if mod is None or not hasattr(mod, "cmd_ablate"):
+        print("ERROR: engine/ablate.py 不可用（部署裁剪？）—— 归因请直接用 "
+              "scripts/tools/ablate.py --card <卡> --spec <spec.yaml>", file=sys.stderr)
+        return 2
+    return mod.cmd_ablate(a)
 
 
 def main():

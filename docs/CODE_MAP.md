@@ -44,7 +44,7 @@
 | 看硬件还能榨多少 | `scripts/pmc.py` / `probe_pattern.py` / `isa_probe.py` | PMC / 访存上限 / 汇编 |
 | 查「这个操作以前谁做过」 | `scripts/recall.py` | 跨卡检索 |
 
-## 四、全量清单（按角色分组，共 130 个文件）
+## 四、全量清单（按角色分组，共 131 个文件）
 
 ### ① 驱动一次优化（入口）
 
@@ -74,6 +74,7 @@
 | `Plugins/ops/engine/receipts.py` | 测量收据的唯一实现：写/读/校验；没收据的数字不能 claim（diagnostic vs claimable 的界） |
 | `Plugins/ops/engine/decisions.py` | 判定字符串的唯一解释处：is_accepted() 排除 ACCEPTED_VS_TASK_BASELINE（只赢题目基线不算接受，防假胜利从冠军层漏回） |
 | `Plugins/ops/engine/cli.py` | explore / floor 的薄 CLI 层：只解析参数、打印、定退出码 |
+| `Plugins/ops/engine/ablate.py` | 消融流水线：champion 逐项删方法 → 引擎测 → 自动生成 ablate spec（归因仍由 scripts/tools/ablate.py 算） |
 | `Plugins/ops/engine/_loader.py` | 按路径加载模块的唯一实现（sys.modules 缓存；失败清理缓存） |
 | `Plugins/ops/engine/guard.py` | 命令级守卫：测量只能走 loop.py run；只读查看放行（D1 的代码级强制） |
 | `Plugins/ops/engine/nextstep.py` | 唯一的策略实现：算出「下一步做什么」（run/implement/explore/fix/stop） |
@@ -81,6 +82,7 @@
 | `Plugins/ops/engine/toolbox.py` | 引擎工具清单的唯一真源：TOOLS 表（id/what/when/cmd）+ 按 stage 渲染（status 用它把已有工具暴露给 agent） |
 | `Plugins/ops/engine/persist.py` | 写回通道（P0 有状态）：attempt 收尾把账本/receipts/knowledge/base/overlay 幂等回写仓库卡 + 读回验证；失败显式、防泄漏 |
 | `Plugins/ops/engine/strategy_memory.py` | 策略记忆数据层：knowledge/strategy_memory.json 的唯一读写入口（load/append/query/as_refuted）；method_options 的死路过滤读它 |
+| `Plugins/ops/engine/ablate.py` | 冠军 top-2 消融**编排**（只编排不判定）：挑改动→生成 spec→调 scripts/tools/ablate.py 单一判据→缺件记 None→落 runs/ablate；下游 selfdev.derive_ablation_evidence 消费 |
 | `Plugins/ops/engine/contract.py` | 迭代契约：IterationRecord / Backend 接缝 / 判定与噪声策略 |
 | `Plugins/ops/engine/prompt.py` | 给 agent 的结构化 prompt（反馈块 + 落卡硬约束） |
 | `Plugins/ops/engine/purpose_policy.py` | purpose 豁免策略的唯一实现：白名单/加载期校验/自动登记/补登提示队列（ablation/calibration 不参与 claim） |
