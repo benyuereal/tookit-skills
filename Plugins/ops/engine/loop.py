@@ -63,6 +63,42 @@ ADAPTER_ACC = """bench/acc_probe.py --json 必须输出：
 MAX_IMPL_FAILS = 3          # 同一实现连挂 N 次 ⇒ 这个实现判死（方向预算不动）
 MAX_DIRECTION_REFUTES = 2   # 同一方向**机制上**被证伪 N 次 ⇒ 封方向（stalled 不计）
 
+#: 拒绝文案的 rule_id（P4-C 契约）：拒绝必须带机器可读规则号，agent 才不用
+#: 读 engine/ 源码反推。attempt-67 实测 rule_id_coverage=0.5：hook 侧 4/8 有
+#: `[gate.xxx]`，引擎侧 3 条拒绝没有 —— metrics 只能按中文文案归类，不稳定。
+#: 命名对齐 `engine/plan/blocked.py::RULES` 与 `pipeline/rules.py` 的命名空间
+#: （`gate.*`），同一件事在 hook / 引擎 / next --json 里用同一个名字。
+RULE_PURPOSE_EXEMPT = "gate.purpose_exempt"
+RULE_OUT_OF_QUEUE = "gate.out_of_queue"
+RULE_BOTTLENECK = "gate.bottleneck"
+RULE_DONE_WHEN = "gate.done_when"
+RULE_ESCALATION = "gate.escalation"
+RULE_LANGUAGE = "gate.language"
+RULE_DIRECTION_BUDGET = "gate.direction_budget"
+RULE_IMPL_REFUTED = "gate.impl_refuted"
+RULE_ACTION_CLASS = "gate.action_class"
+RULE_BASE_ROLE = "gate.base_role"
+RULE_SELF_COMPARE = "gate.self_compare"
+RULE_CHAMPION_REMEASURE = "gate.champion_remeasure"
+RULE_BENCH_ADAPTER = "gate.bench_adapter"
+RULE_SELFDEV = "gate.selfdev"
+RULE_COST_ACCOUNT = "gate.cost_account"
+RULE_VARIANT_MAPPING = "gate.variant_mapping"
+
+
+def _reject(rule_id, msg):
+    """统一拒绝文案：`[rule_id] 拒绝跑：<原文>`（幂等：已带同一前缀不重复加）。
+
+    只加前缀、不改原文 —— 拒绝理由的措辞是给 agent 看的，改文案会让既有
+    测试/账本对不上；`[rule_id]` 是给 metrics / status --json 消费的机器字段。
+    """
+    rid = str(rule_id or "").strip()
+    text = str(msg or "")
+    if not rid:
+        return text
+    prefix = "[%s] " % rid
+    return text if text.startswith(prefix) else prefix + text
+
 # ══════════════════════════════════════════════════════════════════════
 # P3.3 → COMP-ENGINE：loop_*.py 已合并回本文件（单文件承载 loop 主体）。
 # 外部按模块名取实现的旧写法由下面的兼容映射兜底，不再有 loop_*.py 文件。
@@ -2560,9 +2596,10 @@ def _check_base_role(card, defaults, calibration=False):
                      "本轮只作校准（CALIBRATION_ONLY），不计收益。"
                      % base, WARN))
             return
-        print(_c("拒绝跑：基线 %s 的 role=correctness_only —— 它是未优化的参考实现，"
-                 "打赢它没有工程意义。换一个 role=competitor 的实现作基线。"
-                 % base, WARN))
+        print(_c(_reject(RULE_BASE_ROLE,
+                         "拒绝跑：基线 %s 的 role=correctness_only —— 它是未优化的参考实现，"
+                         "打赢它没有工程意义。换一个 role=competitor 的实现作基线。"
+                         % base), WARN))
         raise SystemExit(2)
 def _cid_of(variant):
     """变体名 → 候选 id 的反查。没有映射就返回 None。"""
@@ -6186,9 +6223,13 @@ def refuted_verdicts(refuted, declared, tags, force=False, dir_table=None,
             if _scope and _cur and _scope == _cur:
                 # change_scope 逐字相同 = 同一个改动再跑一遍，不是新候选
                 if not force:
+                    # kind=direction 的 block 归方向轴（gate.direction_budget）：
+                    # 它不是「这个实现判死」，而是「方向已被证伪 + 改动逐字相同」，
+                    # 消费方按 rule_id 归类时不该把它算成 impl 级判死。
                     blocks.append(
-                        "拒绝重跑 %s：方向已证伪，且 change_scope 与已证伪对象逐一相同"
-                        "（%r）—— %s" % (tag, _cur, why))
+                        _reject(RULE_DIRECTION_BUDGET,
+                                "拒绝重跑 %s：方向已证伪，且 change_scope 与已证伪对象逐一相同"
+                                "（%r）—— %s" % (tag, _cur, why)))
                     continue
                 forced.add(str(tag))
                 caveats.append((str(tag),
@@ -6215,7 +6256,8 @@ def refuted_verdicts(refuted, declared, tags, force=False, dir_table=None,
         # 实现级判死（含老卡 kind 缺省）+ claim/未知 kind：保持旧行为
         if not force:
             label = {"impl": "实现已判死", "claim": "主张已判死"}.get(kind, "已判死")
-            blocks.append("拒绝重跑 %s：%s —— %s" % (tag, label, why))
+            blocks.append(_reject(RULE_IMPL_REFUTED,
+                                  "拒绝重跑 %s：%s —— %s" % (tag, label, why)))
             continue
         forced.add(str(tag))
     return blocks, forced, caveats
@@ -6308,7 +6350,7 @@ def precheck(a, ctx):
                     _why = ("purpose=calibration 的认证复测不允许这些交付参数："
                             "它们会写 best/主张（report/e2e/promote-to-card）；"
                             "认证数字只能走 bench_std 且会被对账成不可 claim")
-                print(_c("拒绝跑：" + _why + "（本次带了 %s）"
+                print(_c(_reject(RULE_PURPOSE_EXEMPT, "拒绝跑：" + _why + "（本次带了 %s）")
                          % "、".join("--" + k.replace("_", "-") for k in _denied),
                          WARN))
                 return 2
@@ -6368,17 +6410,19 @@ def precheck(a, ctx):
                       "要把它当优化候选，仍需正式写进 candidates.yaml。"
                       % "、".join(_added), flush=True)
                 continue
-            print(_c("拒绝跑 %s：不在 candidates.yaml 的队列里。先把它写进队列"
-                     "（带 direction + expect），再跑 —— 没登记的实验记账无从谈起。" % tag, WARN))
+            print(_c(_reject(RULE_OUT_OF_QUEUE,
+                             "拒绝跑 %s：不在 candidates.yaml 的队列里。先把它写进队列"
+                             "（带 direction + expect），再跑 —— 没登记的实验记账无从谈起。"
+                             % tag), WARN))
             return 2
     # 第 3 步（定位瓶颈）没做 ⇒ 拒跑。这是 6 步循环里唯一原本零机检的一步，
     # 不拦的话 agent 可以直接列候选改代码，跳过「卡在算力还是内存」的判断。
     for prob in bottleneck_problems(cands, tags=set(a.tags), card=card):
-        print(_c("拒绝跑：" + prob, WARN))
+        print(_c(_reject(RULE_BOTTLENECK, "拒绝跑：" + prob), WARN))
         return 2
     # 已 adopted 但没写 done_when ⇒ 它的「完成」没有任何外部裁决点，不许再跑
     for prob in done_when_problems(cands, tags=set(a.tags)):
-        print(_c("拒绝跑：" + prob, WARN))
+        print(_c(_reject(RULE_DONE_WHEN, "拒绝跑：" + prob), WARN))
         return 2
     # 方向预算不可计 / 已封 ⇒ 这个 tag 的「2 次封方向」约束保护不到它，fail-closed
     # ★ 强制晋升门（2026-12-04）：已判走完的层不许再跑；该换语言就换语言。
@@ -6399,14 +6443,19 @@ def precheck(a, ctx):
     if _esc is not None:
         for _t in _esc_tags:
             for _p in _esc.gate_problems(card, str(_t)):
-                print(_c("拒绝跑：" + _p, WARN))
+                # 晋升门两个轴分属不同规则：语言轴有自己的 rule_id（gate.language，
+                # 与 blocked.py 目录 / hooks 同一名字），P 轴（强制晋升/跳级）用
+                # gate.escalation。按文本前缀判，判据单一实现留在 escalation.py。
+                _rid = (RULE_LANGUAGE if "【语言轴" in str(_p)
+                        else RULE_ESCALATION)
+                print(_c(_reject(_rid, "拒绝跑：" + _p), WARN))
                 return 2
     if _deliver_only and _adopted:
         print("[gate] %s 已是 adopted 且本次只取交付物（--bench-std/--deliver）"
               "⇒ 不受层门约束：补账不产生新结论" % "、".join(sorted(_adopted)),
               flush=True)
     for prob in budget_problems(cands, tags=set(a.tags) - forced):
-        print(_c("拒绝跑：" + prob, WARN))
+        print(_c(_reject(RULE_DIRECTION_BUDGET, "拒绝跑：" + prob), WARN))
         return 2
     if forced:
         print(_c("caveat --force 重跑已判死项：%s（这次不一样的理由必须写进记录）"
@@ -6420,8 +6469,9 @@ def precheck(a, ctx):
         offenders, undeclared = _ceiling_action_problems(declared, a.tags, allowed)
         if offenders:
             for tag, cls in offenders:
-                print(_c("拒绝跑 %s：动作类 %r 不在允许集合 %s 内"
-                         % (tag, cls, sorted(allowed)), WARN))
+                print(_c(_reject(RULE_ACTION_CLASS,
+                                 "拒绝跑 %s：动作类 %r 不在允许集合 %s 内"
+                                 % (tag, cls, sorted(allowed))), WARN))
             print("原因：本卡 roofline 判定天花板为 %r ⇒ 只有 %s 类改动可能有效。"
                   % (bound, sorted(allowed)))
             print("要越界请先改 roofline.json 的 bound（需附新的推导），"
@@ -6453,15 +6503,16 @@ def precheck(a, ctx):
             _opts = "\n".join(
                 "      %-22s # %s" % (a, _hint.get(a, "（见 docs）"))
                 for a in sorted(allowed))
-            print(_c("拒绝跑 %s：未声明 action_class，天花板约束无法生效。\n"
-                     "  bound=%r 允许这些值：\n%s\n"
-                     "  照抄这个形状（选**一个**最贴近本候选的）：\n"
-                     "    - id: %s\n"
-                     "      action_class: %s\n"
-                     "  不声明 = 绕过天花板约束，而「绕过」和「没约束」在结果上"
-                     "无法区分 —— 那条约束就等于不存在。"
-                     % (", ".join(undeclared), bound, _opts,
-                        undeclared[0], sorted(allowed)[0]), WARN))
+            print(_c(_reject(RULE_ACTION_CLASS,
+                             "拒绝跑 %s：未声明 action_class，天花板约束无法生效。\n"
+                             "  bound=%r 允许这些值：\n%s\n"
+                             "  照抄这个形状（选**一个**最贴近本候选的）：\n"
+                             "    - id: %s\n"
+                             "      action_class: %s\n"
+                             "  不声明 = 绕过天花板约束，而「绕过」和「没约束」在结果上"
+                             "无法区分 —— 那条约束就等于不存在。"
+                             % (", ".join(undeclared), bound, _opts,
+                                undeclared[0], sorted(allowed)[0])), WARN))
             return 2
     ctx.update({
         'card': card,
@@ -6499,7 +6550,7 @@ def resolve_base(a, ctx):
                                       explicit=getattr(a, "base_impl", None),
                                       promoted=_read_promoted_base(card))
     except BaseContractError as _e:
-        print(_c("拒绝跑：%s" % _e, WARN))
+        print(_c(_reject(RULE_BASE_ROLE, "拒绝跑：%s" % _e), WARN))
         return 2
     _inj_ok, _inj_why = _apply_base_to_defaults(d, _base_res)
     if not _inj_ok:
@@ -6518,7 +6569,7 @@ def resolve_base(a, ctx):
     _selfcmp = _self_compare_problem(a.tags, _base_res.get("base"),
                                      getattr(a, "base_impl", None))
     if _selfcmp:
-        print(_c("拒绝跑：" + _selfcmp, WARN))
+        print(_c(_reject(RULE_SELF_COMPARE, "拒绝跑：" + _selfcmp), WARN))
         return 2
     # ★ champion 重测守卫（换弱 base 也不行）
     _promoted = _read_promoted_base(card) or {}
@@ -6530,7 +6581,7 @@ def resolve_base(a, ctx):
         a.tags, declared, _champ_tag, force=bool(getattr(a, "force", False)),
         e2e=getattr(a, "e2e", None))
     if _champ_prob:
-        print(_c("拒绝跑：" + _champ_prob, WARN))
+        print(_c(_reject(RULE_CHAMPION_REMEASURE, "拒绝跑：" + _champ_prob), WARN))
         return 2
     _calib = bool(a.tags) and all(
         (declared.get(t) or {}).get("purpose") == "calibration" for t in a.tags)
@@ -6538,9 +6589,12 @@ def resolve_base(a, ctx):
 
     bench = card / d.get("bench", "bench/ab.py")
     if not bench.exists():
-        print(_c("拒绝跑：本卡没有 A/B 适配器 %s（卡片需自带 `bench/ab.py`，契约见本文件 ADAPTER_AB）。"
-                 "改用卡片自己的 bench/opcheck 命令跑，再用 `impl-broken` / `direction-refuted` 记账。"
-                 % bench, WARN))
+        print(_c(_reject(RULE_BENCH_ADAPTER,
+                         "拒绝跑：本卡没有 A/B 适配器 %s（卡片需自带 `bench/ab.py`，"
+                         "契约见本文件 ADAPTER_AB）。"
+                         "改用卡片自己的 bench/opcheck 命令跑，再用 `impl-broken` / "
+                         "`direction-refuted` 记账。"
+                         % bench), WARN))
         return 2
     # ---- 自研层纪律前置校验（吸收纪律 1/2/4 + §10.5 四字段）
     # cost_account 判负的候选在这里就被判 refuted，**不消耗实验轮次**。
@@ -6548,10 +6602,15 @@ def resolve_base(a, ctx):
         card, cands, list(a.tags), forced)
     if _sd_problems:
         for _p in _sd_problems:
-            print(_c("拒绝跑：" + _p, WARN))
+            # 自研层纪律里 cost_account 有自己的规则号（blocked.py 同名），
+            # 其余（fusion 五问 / change_scope / 字段完整性）归 gate.selfdev。
+            _rid = (RULE_COST_ACCOUNT if "cost_account" in str(_p)
+                    else RULE_SELFDEV)
+            print(_c(_reject(_rid, "拒绝跑：" + _p), WARN))
         return 2
     if _sd_refuted:
-        print(_c("本批含 cost_account 判负项：已判 refuted，未跑实验。", WARN))
+        print(_c(_reject(RULE_COST_ACCOUNT,
+                         "本批含 cost_account 判负项：已判 refuted，未跑实验。"), WARN))
         return 2
     # skv 是 sparse-mla 的扫描维度，不是所有卡的必需项。
     # 没声明 sweep 的卡（rmsnorm 等）用 [None]，适配器自己输出 skv: 0 占位。
@@ -6599,9 +6658,10 @@ def resolve_base(a, ctx):
     a.tags = tags
     unmapped = [t for t in tags if t not in vmap]
     if unmapped:
-        print(_c("拒绝跑：候选 %s 没声明 variant（候选 id ≠ 变体名，"
-                 "在 candidates.yaml 里加 `variant: <已实现的变体名>`）"
-                 % ",".join(unmapped), WARN))
+        print(_c(_reject(RULE_VARIANT_MAPPING,
+                         "拒绝跑：候选 %s 没声明 variant（候选 id ≠ 变体名，"
+                         "在 candidates.yaml 里加 `variant: <已实现的变体名>`）"
+                         % ",".join(unmapped)), WARN))
         return 2
     variants_arg = ",".join(vmap[t] for t in tags)
     # 变体名 → 候选 id。**只登记本次要跑的 tag**：同一变体可能被多个候选复用
