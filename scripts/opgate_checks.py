@@ -146,27 +146,53 @@ def direct_measure_scripts(cmd):
     return hits
 
 
+# shell 元字符：候选 tag 是卡内 candidate id / variant 名，不会含这些字符。
+# run 的 tag 必须在任何管道/重定向/命令分隔符之前；碰到它们即参数列表结束
+# （之后的 token 是文件名/管道目标，不是 tag —— attempt-66 就栽在 `2>&1` 上）。
+_SHELL_META_CHARS = frozenset("<>|&;")
+# 只打印帮助、不会真正执行任何 tag 的选项（argparse 的 -h/--help）。
+_HELP_FLAGS = ("--help", "-h")
+
+
 def _loop_run_tag(cmd):
-    """从 `loop.py … run <tag>` 里抠出 tag；不是 run 或没 tag 返回 None。"""
+    """从 `loop.py … run <tag>` 里抠出 tag；不是 run / 只是帮助 / 没 tag 返回 None。
+
+    只取 `run` 后的**第一个非选项 token**，且它必须出现在任何 shell 分隔符
+    （`|`/`&&`/`;`…）或重定向（`2>&1`/`>log`/`<in`…）之前：
+
+    - 分隔符/重定向 token 里含 `<>|&;` ⇒ 参数列表在此结束（后面不是 tag）；
+    - `--help` / `-h` ⇒ 只打印帮助、不执行任何 tag，整条命令返回 None；
+    - `-C/--card <卡>` 先跳过选项和它的值（卡路径不是 tag）。
+
+    attempt-66 实测（ATTEMPT-66-DIAGNOSIS §5.4/§9-1）：`loop.py run --help 2>&1`
+    曾被解析成 tag=`2>&1` → `gate.run_target` 误拦，agent 因此不再敢试 `run`。
+    """
     toks = tokens_of(cmd)
     for i, tok in enumerate(toks):
         if os.path.basename(tok) not in LOOP_ENTRY_NAMES:
             continue
         j = i + 1
         while j < len(toks):
-            if toks[j] in _CARD_FLAGS:
+            cur = toks[j]
+            if cur in _CARD_FLAGS:          # -C <卡>：跳过选项和它的值
                 j += 2
                 continue
-            if toks[j] == "run":
+            if cur == "run":
                 k = j + 1
+                tag = None
                 while k < len(toks):
-                    if toks[k] in _CARD_FLAGS:
+                    arg = toks[k]
+                    if arg in _CARD_FLAGS:
                         k += 2
                         continue
-                    if not toks[k].startswith("-"):
-                        return toks[k]
+                    if arg in _HELP_FLAGS:
+                        return None         # 帮助请求：不算 run 任何 tag
+                    if any(ch in _SHELL_META_CHARS for ch in arg):
+                        break               # `2>&1` / `>log` / `| head`：列表结束
+                    if tag is None and not arg.startswith("-"):
+                        tag = arg
                     k += 1
-                return None
+                return tag
             j += 1
     return None
 
