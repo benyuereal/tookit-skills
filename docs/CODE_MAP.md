@@ -44,7 +44,7 @@
 | 看硬件还能榨多少 | `scripts/pmc.py` / `probe_pattern.py` / `isa_probe.py` | PMC / 访存上限 / 汇编 |
 | 查「这个操作以前谁做过」 | `scripts/recall.py` | 跨卡检索 |
 
-## 四、全量清单（按角色分组，共 130 个文件）
+## 四、全量清单（按角色分组，共 131 个文件）
 
 ### ① 驱动一次优化（入口）
 
@@ -74,6 +74,7 @@
 | `Plugins/ops/engine/receipts.py` | 测量收据的唯一实现：写/读/校验；没收据的数字不能 claim（diagnostic vs claimable 的界） |
 | `Plugins/ops/engine/decisions.py` | 判定字符串的唯一解释处：is_accepted() 排除 ACCEPTED_VS_TASK_BASELINE（只赢题目基线不算接受，防假胜利从冠军层漏回） |
 | `Plugins/ops/engine/cli.py` | explore / floor 的薄 CLI 层：只解析参数、打印、定退出码 |
+| `Plugins/ops/engine/ablate.py` | 消融流水线：champion 逐项删方法 → 引擎测 → 自动生成 ablate spec（归因仍由 scripts/tools/ablate.py 算） |
 | `Plugins/ops/engine/_loader.py` | 按路径加载模块的唯一实现（sys.modules 缓存；失败清理缓存） |
 | `Plugins/ops/engine/guard.py` | 命令级守卫：测量只能走 loop.py run；只读查看放行（D1 的代码级强制） |
 | `Plugins/ops/engine/nextstep.py` | 唯一的策略实现：算出「下一步做什么」（run/implement/explore/fix/stop） |
@@ -139,8 +140,9 @@
 | `scripts/innovate.py` | P0–P3 全失效后的算法级重写候选：gate（P0–P3 否证）+ precondition 三态判定，只排序、不判定 |
 | `scripts/fmla_patch.py` | 给 FlashMLA-das 打 d=512 支持补丁 |
 | `scripts/minimal_repro.py` | kernel 崩了/算错了，用递减实验定位到根因 |
-| `scripts/tools/ablate.py` | 消融归因（纯读：不跑 bench / 不写 runs/ / 不改卡片） |
+| `scripts/tools/ablate.py` | 消融归因（纯读：不跑 bench / 不写 runs/ / 不改卡片）—— **判据唯一实现**（3×MAD） |
 | `scripts/attribution.py` | 阶段消融的 CLI：menu 出本轮该试的轴 / prompt 给 agent / record 写账本 / show 读回 |
+| `Plugins/ops/engine/ablate.py` | 冠军 top-2 归因的**编排**（FRAMEWORK-ABSORB 恢复）：找记录 → 生成 spec → 调 scripts/tools/ablate.py 单一判据 → 缺件记 None → 落 runs/ablate/*.jsonl（next 的 ablate 派发靠它才跑得通） |
 
 ### ⑦ 评分与治理（深度 / 覆盖 / 质量）
 

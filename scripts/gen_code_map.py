@@ -139,8 +139,12 @@ GROUPS = [
         ("scripts/innovate.py", "P0–P3 全失效后的算法级重写候选：gate（P0–P3 否证）+ precondition 三态判定，只排序、不判定"),
         ("scripts/fmla_patch.py", "给 FlashMLA-das 打 d=512 支持补丁"),
         ("scripts/minimal_repro.py", "kernel 崩了/算错了，用递减实验定位到根因"),
-        ("scripts/tools/ablate.py", "消融归因（纯读：不跑 bench / 不写 runs/ / 不改卡片）"),
+        ("scripts/tools/ablate.py", "消融归因（纯读：不跑 bench / 不写 runs/ / 不改卡片）—— **判据唯一实现**（3×MAD）"),
         ("scripts/attribution.py", "阶段消融的 CLI：menu 出本轮该试的轴 / prompt 给 agent / record 写账本 / show 读回"),
+        ("Plugins/ops/engine/ablate.py",
+         "冠军 top-2 归因的**编排**（FRAMEWORK-ABSORB 恢复）：找记录 → 生成 spec → 调 "
+         "scripts/tools/ablate.py 单一判据 → 缺件记 None → 落 runs/ablate/*.jsonl"
+         "（next 的 ablate 派发靠它才跑得通）"),
     ]),
     ("⑦ 评分与治理（深度 / 覆盖 / 质量）", [
         ("scripts/self_iteration.py", "「自我迭代能力」评分器（六步链路是否接通）"),

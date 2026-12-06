@@ -7107,10 +7107,21 @@ def _retired_paired(a):
     return 2
 
 
-def _retired_ablate(a):
-    print("ERROR: ablate 能力已下线（engine/ablate.py 删除）；"
-          "归因请用 attribution 记录/人工 analysis.md", file=sys.stderr)
-    return 2
+def _cmd_ablate(a):
+    """ablate 能力已恢复（FRAMEWORK-ABSORB）：编排在 engine/ablate.py，
+    归因判据仍然只有 scripts/tools/ablate.py 一份实现。
+
+    为什么不是 `return 2`：`next --json` 在冠军已定、`runs/ablate` 为空时**必然**
+    派发 `loop.py ... ablate --champion <tag>`；退役后那条命令恒失败，
+    于是 attempt-66/68/69/70/71 的日志里 ablate 出现 0 次、`runs/ablate/*.jsonl`
+    一条都没新增 —— 「归因没被用」的第一因是它跑不通，不是 agent 不想用。
+    """
+    mod = _engine("ablate")
+    if mod is None:
+        print("ERROR: engine/ablate.py 缺失（被删了？）—— 归因入口不可用",
+              file=sys.stderr)
+        return 2
+    return mod.cmd_ablate(a)
 
 
 def main():
@@ -7386,6 +7397,9 @@ def main():
                     help="归因基准 tag（默认从冠军记录/方法推断）")
     ab.add_argument("--limit", type=int, default=2,
                     help="只做 top-2 改动（硬上限 2，控制成本）")
+    ab.add_argument("--write-spec", default=None, dest="write_spec",
+                    help="只生成 scripts/tools/ablate.py 的 spec 到该路径"
+                         "（不调判据、不落账 —— 给「先看清单再测」用）")
     ab.add_argument("--json", action="store_true", dest="json_out",
                     help="机器可读输出（{ok,action,champion,status,changes,...}）")
 
@@ -7418,7 +7432,7 @@ def main():
                "diagnose": lambda x: _engine("selfdev").cmd_diagnose(x),
                "toolbox": lambda x: _cmd_toolbox(x),
                "paired": _retired_paired,
-               "ablate": _retired_ablate}[a.cmd]
+               "ablate": _cmd_ablate}[a.cmd]
     if not _want_json(a):
         try:
             return handler(a) or 0

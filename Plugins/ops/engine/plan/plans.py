@@ -552,6 +552,38 @@ def plan_implement(ctx, phase="main"):
         _ran_no_data = (int(ab.get("records") or 0) > 0
                         and int(ab.get("measurable_n") or 0) == 0)
         if not _ran_no_data:
+            # ★ 2026-12-07（FRAMEWORK-ABSORB）：**测了但不可 claim** 也是断点。
+            #
+            # attempt-70 实测：runs/ablate 有 7 条记录、measurable_n=2，
+            # 但每一项 claimable=False（跨 measure_mode / baseline 漂移）——
+            # 真正的归因 0 条。这时不能「什么都不说」（agent 会以为归因做完了），
+            # 也不能原地重跑 ablate（同一批记录会得到同一个结论）。
+            # 可执行出路只有一条：**消融件要和冠军同口径、共用一个 baseline**
+            # 重测。这正是「归因结果没有反馈到决策」的修补点。
+            if int(ab.get("claimable_n") or 0) == 0 and int(ab.get("blocked_n") or 0) > 0:
+                _ms = [str(m.get("id")) for m in methods if isinstance(m, dict)][:3]
+                _tags = ["`%s-no-%s`" % (tag, m) for m in _ms]
+                return mk(
+                    "implement",
+                    _head + "，`ablate` 跑过、也测到了数，但**没有一项可 claim**"
+                    "（%s）—— 归因还没成立，不能拿它当「哪个改动有效」的证据。"
+                    "重跑 ablate 只会得到同一结论：问题在**测量口径**，"
+                    "不在编排。先把消融件与冠军对齐到同一口径、同一 baseline 再测"
+                    % ab["reason"],
+                    "",
+                    upstream=[_rel(cid, "runs/ablate/*.jsonl"),
+                              _rel(cid, "runs/loop/*.jsonl")],
+                    downstream=[_rel(cid, "runs/ablate/*.jsonl")],
+                    tag=tag, champion_ms=c_ms, methods=len(methods),
+                    ablate_status="not_claimable",
+                    manual_steps=_manual(
+                        "给 %s 各跑一次**与冠军同 measure_mode** 的 run"
+                        % "、".join(_tags),
+                        "同批测量里冠军与消融件必须共用同一次 baseline 重测"
+                        "（`loop.py run` 的 `base_source=retested`），"
+                        "跨口径（event_isolated vs event_batched）的比值不可 claim",
+                        "测完重跑 `loop.py ablate --champion %s`，"
+                        "要求 status=ok 或至少一项 claimable=True" % tag))
             return None
         _ms = [str(m.get("id")) for m in methods if isinstance(m, dict)][:3]
         # ★ 2026-12-05：**先查这些方法在冠军实现里有没有痕迹**。
