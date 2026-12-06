@@ -160,9 +160,23 @@ $ python3 -m pytest Plugins/ops/tests/test_fix14_engine_rule_id.py \
 `test_gates.py::test_gate_s1_scenarios` 在**干净 main clone 上同样红**（已知基线红，
 SC1 快照类，非本轨引入；两次运行均复现）。
 
-### 5.5 容器全量
+### 5.5 容器全量（0 NEW）
 
-见 §6。
+对照组：干净 `main` clone `/workspace/replay14-base`（`1af2b9a`，**零改动**），
+与本分支跑同一条命令：
+
+```text
+$ cd <clone> && OPBENCH_SKILL_ROOT=<clone> \
+      python3 -m pytest Plugins/ops/tests Plugins/ops/hooks tests -q -p no:cacheprovider
+分支  replay14 (7ed3033)  : 1 failed, 433 passed, 1 skipped, 135 deselected  (43.2s)
+基线  replay14-base (1af2b9a): 1 failed, 419 passed, 1 skipped, 135 deselected  (44.3s)
+失败集合 diff            : SAME_FAILURES（各 1 条，逐条相同）
+```
+
+- 唯一红是 `Plugins/ops/tests/test_gates.py::test_gate_s1_scenarios`
+  （SC1/快照类，干净 main 上同样红）⇒ **0 NEW**。
+- 新增 14 passed = 本轨两个测试文件（10 + 4），与基线差额一致。
+- `135 deselected` 是 `pytest.ini` 默认 marker 过滤（env/slow），两组一致。
 
 ## 6. 未做 / 边界
 
