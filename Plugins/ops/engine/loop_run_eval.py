@@ -2,10 +2,12 @@
 # -*- coding: utf-8 -*-
 """loop run 的阶段函数（判定/记账层）：run_evaluate + 单变体判定/记账。P3.3b 从 cmd_run 逐段搬出，函数体未改（只加 ctx 进出）。"""
 
+import json
 import sys
 import time
 import os
 import sys
+from statistics import median
 from pathlib import Path
 # ---- P3.3b：兄弟模块加载（复用 engine/_loader.py 的唯一实现）----
 _ENGINE_DIR = Path(__file__).resolve().parent
@@ -30,6 +32,7 @@ _IMPL = _sibling("loop_impl")
 _PROMOTE = _sibling("loop_promote")
 _VIEWS = _sibling("loop_views")
 _ACTIONS = _sibling("loop_actions")
+_CALIBER = _sibling("caliber")
 _engine = _sibling  # loop.py::_engine 的同实现（按路径加载）
 
 # ---- 跨模块名字（纯搬运：定义仍在原模块，这里只做名字引用）----
@@ -54,7 +57,310 @@ _significant = _GATES._significant
 _variant_backend = _OUTPUT._variant_backend
 append_record = _LEDGER.append_record
 apply_e2e_decision = _ACTIONS.apply_e2e_decision
+db_dir = _OUTPUT.db_dir
 decide = _GATES.decide
+
+
+# ══════════════════════════════════════════════════════════════════════
+# P4-A（2026-12-06）：脏采样熔断 —— 基准改成「该 base 自己的历史」
+# ══════════════════════════════════════════════════════════════════════
+#
+# 问题（attempt-64 真臂 thinking）：
+#   旧实现 `_base_health()` 拿「同 shape 全部记录里**最快的 base_ms**」当可信性
+#   基准 —— 那通常是**冠军当分母**时测出的数。弱 base 不可能落在冠军 3% 以内，
+#   于是每轮都熔断；而「冠军不能当 base（防重测）」又让 agent 换不回去 ⇒
+#   无解死锁，弱 base 永远产不出可 claim 的校准/结论（attempt-64 原文：
+#   "circuit breaker compares base measurement to the CHAMPION's best, not the
+#   base's own best. That's a bug/mismatch"）。
+#
+# 新语义（三层）：
+#   ① contended 采样（窗口被占 / bench_std.window.contention=dirty / HCU 超阈）
+#      → `INCONCLUSIVE_DIRTY`：**不消耗方向 refute、不写 best、不撤已有
+#      claimable bench_std 记录**；安静窗口重测可通过（retry_hint 写清楚）。
+#   ② base 自身可信性基准 = **该 base 自己**同 variant / 同 shape / 同口径的
+#      近期中位数（窗口 BASE_HISTORY_WINDOW 条；无历史才退回同轮重复测量方差
+#      base_mad）；**不与冠军/全局最好比**。
+#   ③ 校准/复测允许 base 慢于冠军：校准本来就不声称收益，不再被冠军水位卡住。
+
+INCONCLUSIVE_DIRTY = "INCONCLUSIVE_DIRTY"
+
+#: 脏采样子类（写进记录 `dirty_kind`，便于区分「窗口被占」vs「base 自己漂」）
+DIRTY_CONTENDED = "contended"
+DIRTY_BASE_DRIFT = "base_drift"
+DIRTY_BASE_NOISY = "base_noisy"
+
+#: base 相对**自己**近期中位数的熔断阈值（%）。沿用旧实现的 3%，只换基准。
+BASE_DRIFT_PCT = 3.0
+#: 历史窗口条数：取最近的这么多条同 base / 同 shape / 同口径记录
+BASE_HISTORY_WINDOW = 8
+#: 无历史时的同轮方差上限（base_mad/base_ms）；与 judge 的 noise_cutoff 同源
+BASE_MAD_CUTOFF = 0.05
+#: HCU 占用阈值（%）：与 caliber.CONTENTION_PCT 同源，不另起一套阈值
+CONTENTION_PCT = getattr(_CALIBER, "CONTENTION_PCT", 20)
+
+
+def _ensure_dirty_order(order):
+    """把 `INCONCLUSIVE_DIRTY` 插进判定序，返回**新 list**（不改 loop.py 的 order 表）。
+
+    P4-A 只允许改本文件（+ 新测试），而 `order.index(decision)` 遇到表外值会
+    ValueError。这里在判定本地扩展顺序，并写回 `ctx['order']`，让同一轮后续
+    比较看到一致的表。位置放在 `INCONCLUSIVE` **之前**：脏采样的结论比
+    「噪声内没测清」更弱（连数字都不可信），worst 应优先报它。
+    """
+    seq = list(order or [])
+    if INCONCLUSIVE_DIRTY in seq:
+        return seq
+    if "INCONCLUSIVE" in seq:
+        seq.insert(seq.index("INCONCLUSIVE"), INCONCLUSIVE_DIRTY)
+    else:
+        seq.insert(0, INCONCLUSIVE_DIRTY)
+    return seq
+
+
+def _ledger_roots(card):
+    """候选账本根（按优先级去重）。
+
+    真臂把账本放在 `.artifacts/<arm>/<op>_<run>/runs/loop`（paths.db_dir 已处理），
+    但单测/出仓卡/迁移期还可能在 `<card>/runs/loop`、`<cwd>/runs/loop` —— 与旧
+    `_base_health()` 的多根策略保持一致，避免「历史查不到」误判成无历史。
+    """
+    roots = []
+    try:
+        roots.append(Path(str(db_dir(card))))
+    except Exception:                                   # noqa: BLE001
+        pass
+    roots.append(Path(str(card)) / "runs" / "loop")
+    roots.append(Path.cwd() / "runs" / "loop")
+    out = []
+    for r in roots:
+        if r not in out:
+            out.append(r)
+    return out
+
+
+def _read_ledger_records(card):
+    """读本卡账本（旧→新、去重）。坏行/读不到一律跳过（fail-open，不拦跑）。"""
+    out, seen, seq = [], set(), 0
+    for rd in _ledger_roots(card):
+        if not rd.is_dir():
+            continue
+        try:
+            files = sorted(rd.glob("*.jsonl"))
+        except OSError:
+            continue
+        for f in files:
+            try:
+                lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                continue
+            for i, ln in enumerate(lines):
+                ln = ln.strip()
+                if not ln:
+                    continue
+                try:
+                    r = json.loads(ln)
+                except ValueError:
+                    continue
+                if not isinstance(r, dict) or "tag" not in r:
+                    continue
+                key = (str(f), i)
+                if key in seen:
+                    continue
+                seen.add(key)
+                seq += 1
+                r = dict(r)
+                r["_ledger_seq"] = seq
+                out.append(r)
+    out.sort(key=lambda r: (str(r.get("ts") or ""), r.get("_ledger_seq") or 0))
+    return out
+
+
+def _base_history(card, shape, base_variant, measure_mode=None):
+    """**该 base 自己**在同 shape / 同口径下的历史 base_ms（旧→新）。
+
+    过滤规则（缺一不可）：
+      · shape 全等（hygon：Shapes are never silently resized）；
+      · `base_variant` 全等 —— 这正是 P4-A 的修复点：旧 `_base_health()` 不区分
+        base 是谁，拿全 shape 最快值（通常是冠军水位）当基准；
+      · measure_mode 全等（同口径；任一侧缺 measure_mode 时不卡这条）；
+      · `base_health.ok is False` 的脏窗口记录**不进历史**（不能把坏数当基准）。
+    `base_variant` 未知 / 老记录缺该字段 ⇒ 返回空历史（改用同轮方差兜底），
+    **绝不拿「不知道是谁的 base」去比** —— 那正是无解死锁的来源。
+    """
+    empty = {"n": 0, "values": [], "best": None, "median": None, "source": "none"}
+    want_shape = str(shape or "")
+    want_base = str(base_variant or "").strip()
+    if not want_base:
+        return empty
+    vals = []
+    for r in _read_ledger_records(card):
+        if str(r.get("shape") or "") != want_shape:
+            continue
+        if str(r.get("base_variant") or "") != want_base:
+            continue
+        if measure_mode and r.get("measure_mode"):
+            if str(r.get("measure_mode")) != str(measure_mode):
+                continue
+        bh = r.get("base_health")
+        if isinstance(bh, dict) and bh.get("ok") is False:
+            continue
+        try:
+            rb = float(r.get("base_ms"))
+        except (TypeError, ValueError):
+            continue
+        if rb > 0:
+            vals.append(rb)
+    window = vals[-BASE_HISTORY_WINDOW:]
+    if not window:
+        return empty
+    return {"n": len(window), "values": window, "best": min(window),
+            "median": float(median(window)), "source": "ledger"}
+
+
+def _contended_evidence(ctx, ab, run):
+    """本轮采样是否落在 contended 窗口。返回原因列表（空 = 没发现争用证据）。
+
+    证据来源（只要一条命中就算 contended —— 都是「这个数不能当结论」的硬信号）：
+      · ab.py / 卡适配器自报的 preflight.idle=False 或 contended=True；
+      · 五元组 stamp 的 `window.contention == "dirty"`（caliber 按 HCU 采样算的）；
+      · 测量前后 HCU 采样 > CONTENTION_PCT（与 caliber 同阈值，不另起一套）。
+    """
+    ctx = ctx or {}
+    ev = []
+    if isinstance(ab, dict):
+        pf = ab.get("preflight")
+        if isinstance(pf, dict) and pf.get("idle") is False:
+            ev.append("ab.preflight.idle=False")
+        if ab.get("contended") is True:
+            ev.append("ab.contended=True")
+        win = ab.get("window")
+        if isinstance(win, dict) and str(win.get("contention") or "") == "dirty":
+            ev.append("ab.window.contention=dirty")
+    if isinstance(run, dict):
+        win = run.get("window")
+        if isinstance(win, dict) and str(win.get("contention") or "") == "dirty":
+            ev.append("run.window.contention=dirty")
+    doc = ctx.get("_doc")
+    if isinstance(doc, dict):
+        win = doc.get("window")
+        if isinstance(win, dict) and str(win.get("contention") or "") == "dirty":
+            ev.append("bench_std.window.contention=dirty（%s）"
+                      % (win.get("reason") or "HCU 采样超阈"))
+    try:
+        hcu = list(ctx.get("_hcu") or [])
+    except TypeError:
+        hcu = []
+    for s in hcu:
+        try:
+            v = float(s)
+        except (TypeError, ValueError):
+            continue
+        if v > CONTENTION_PCT:
+            ev.append("测量前后 HCU 采样 %d%% > %d%%" % (int(v), CONTENTION_PCT))
+            break
+    return ev
+
+
+def _dirty_retry_hint(kind):
+    """脏采样 → 可执行的重测提示（写进记录 retry_hint，next/人读都用得上）。"""
+    if kind == DIRTY_CONTENDED:
+        return ("等 GPU 安静（HCU≤%d%%；别与其它 arm/任务并行）后重测 base 与候选；"
+                "本轮 INCONCLUSIVE_DIRTY 不消耗方向 refute、不写 best、"
+                "不撤已有 claimable 记录。" % CONTENTION_PCT)
+    if kind == DIRTY_BASE_DRIFT:
+        return ("先查卡是否被别的任务占用 / 频率是否掉档，再在安静窗口**重测 base**；"
+                "重测结果与该 base 自身历史中位数差 ≤%.1f%% 后再测候选"
+                "（本轮不出结论）。" % BASE_DRIFT_PCT)
+    return ("本轮 base 重复测量方差过大（MAD 超阈）：加采样（--rounds/--repeat）"
+            "后重测 base 与候选，别拿这一轮下结论。")
+
+
+def base_trust(card, shape, base_variant, run, ctx=None, measure_mode=None):
+    """本轮 base 可信性（P4-A 新基准）。返回 dict（ok/kind/reason/retry_hint/…）。
+
+    判据顺序（先归因，再比较）：
+      ① contended 采样 → 本轮所有结论不可信（INCONCLUSIVE_DIRTY），重测即可；
+      ② 有该 base 自身历史 → 与**自己的近期中位数**比，偏离 >3% 熔断；
+      ③ 无历史 → 用同轮重复测量方差（base_mad/median > 5% 熔断）；
+      ④ 都没有 → fail-open（不误伤首轮 / 新 base）。
+    **不与冠军/全局最好比** —— 校准/复测允许 base 慢于冠军。
+    """
+    out = {"ok": True, "kind": "clean", "source": "none", "n": 0,
+           "history_ms": None, "median_ms": None, "deviation_pct": None,
+           "deviation_vs_best_pct": None, "mad_rel_pct": None,
+           "reason": "", "retry_hint": "", "evidence": []}
+    if not isinstance(run, dict):
+        return out
+    try:
+        base_ms = float(run.get("base_ms"))
+    except (TypeError, ValueError):
+        return out
+    if base_ms <= 0:
+        return out
+    # 同轮方差：无论有没有历史都算出来（写记录，供审计/重测建议）
+    try:
+        mad = float(run.get("base_mad") or 0.0)
+    except (TypeError, ValueError):
+        mad = 0.0
+    if mad > 0:
+        out["mad_rel_pct"] = round(mad / base_ms * 100.0, 3)
+    # ① contended 优先：数字都不可信，先别谈 base 漂不漂
+    ev = _contended_evidence(ctx, (ctx or {}).get("ab") if isinstance(ctx, dict) else None, run)
+    if ev:
+        out.update({"ok": False, "kind": DIRTY_CONTENDED, "evidence": ev,
+                    "reason": "测量窗口有争用证据（%s）" % "；".join(ev),
+                    "retry_hint": _dirty_retry_hint(DIRTY_CONTENDED)})
+        return out
+    # ② 该 base **自己**的历史（同 variant / 同 shape / 同口径）
+    hist = _base_history(card, shape, base_variant, measure_mode)
+    out.update({"source": hist["source"], "n": hist["n"],
+                "history_ms": hist["best"], "median_ms": hist["median"]})
+    if hist["n"]:
+        ref = hist["median"]
+        if ref and ref > 0:
+            out["deviation_pct"] = round((base_ms / ref - 1.0) * 100.0, 3)
+        if hist["best"] and hist["best"] > 0:
+            out["deviation_vs_best_pct"] = round(
+                (base_ms / hist["best"] - 1.0) * 100.0, 3)
+        if (out["deviation_pct"] is not None
+                and out["deviation_pct"] > BASE_DRIFT_PCT):
+            out.update({
+                "ok": False, "kind": DIRTY_BASE_DRIFT,
+                "reason": ("本次 base %.5f ms 比**它自己**近期中位数 %.5f ms"
+                           "（同 base/同 shape/同口径，近 %d 条）慢 %.2f%% > %.1f%%"
+                           % (base_ms, ref, hist["n"],
+                              out["deviation_pct"], BASE_DRIFT_PCT)),
+                "retry_hint": _dirty_retry_hint(DIRTY_BASE_DRIFT)})
+        return out
+    # ③ 无历史 → 同轮重复测量方差（R1：噪声底必须是同一次测量的重复 spread）
+    if (out["mad_rel_pct"] is not None
+            and out["mad_rel_pct"] > BASE_MAD_CUTOFF * 100.0):
+        out.update({
+            "ok": False, "kind": DIRTY_BASE_NOISY,
+            "reason": ("该 base 无历史，且本轮 base MAD/median=%.1f%% > %.0f%% —— "
+                       "重复测量方差过大，分母不可信"
+                       % (out["mad_rel_pct"], BASE_MAD_CUTOFF * 100.0)),
+            "retry_hint": _dirty_retry_hint(DIRTY_BASE_NOISY)})
+    return out
+
+
+def _base_trust_for_run(card, shape, base_variant, run, ctx):
+    """`base_trust` 的本轮缓存（同 shape/base_ms/口径 只扫一次账本）。"""
+    ab = (ctx or {}).get("ab") if isinstance(ctx, dict) else None
+    measure_mode = (ab or {}).get("measure_mode") if isinstance(ab, dict) else None
+    key = (str(shape or ""), str(base_variant or ""),
+           str((run or {}).get("base_ms")), str(measure_mode))
+    if not isinstance(ctx, dict):
+        return base_trust(card, shape, base_variant, run, ctx,
+                          measure_mode=measure_mode)
+    cache = ctx.setdefault("_base_trust_cache", {})
+    if key in cache:
+        return cache[key]
+    out = base_trust(card, shape, base_variant, run, ctx,
+                     measure_mode=measure_mode)
+    cache[key] = out
+    return out
+
 
 
 def _decide_variant(a, ctx, run, v, state):
@@ -64,7 +370,11 @@ def _decide_variant(a, ctx, run, v, state):
     tol = ctx['tol']
     primary = ctx['primary']
     stress_mult = ctx['stress_mult']
-    order = ctx['order']
+    # P4-A：本文件新增 INCONCLUSIVE_DIRTY；order 表定义在 loop.py（本轮不改文件），
+    # 在判定入口本地扩展并写回 ctx，保证 order.index() 不 ValueError。
+    order = _ensure_dirty_order(ctx['order'])
+    if order is not ctx['order']:
+        ctx['order'] = order
     _base_res = ctx['_base_res']
     declared = ctx['declared']
     card = ctx['card']
@@ -108,29 +418,37 @@ def _decide_variant(a, ctx, run, v, state):
     _as = (_as.get("_name") or _as.get("shape")) if isinstance(_as, dict) else _as
     _run_shape = str(_rs or _as or "")
     _base_meta = _base_record_fields(_base_res, _run_shape)
-    # ── P0（2026-12-05）：脏分母硬阻断 ──
+    # ── P4-A（2026-12-06）：脏采样硬阻断 —— 基准 = **该 base 自己的历史** ──
     #
-    # 背景：`_base_health()` 早就算出「本次重测分母比历史最好慢 >3%」并写进
-    # 账本，但**全仓没有任何一处读它做阻断**（审计实测：174 条账本里 4 条
-    # `base_health.ok=False` 仍判 ACCEPTED，分母偏离 5%~207%）。
-    # 后果是 Δ 里混着分母漂移：「-5.7% 加速」实际是分母慢了 5% 造成的。
+    # 旧实现（P0）读 `_base_health()`：基准是「同 shape **全部**记录里最快的
+    # base_ms」，通常是**冠军当分母**时的数 ⇒ 弱 base 永远超 3%、永远熔断；
+    # 而「冠军不能当 base（防重测）」又让 agent 换不回去 ⇒ 无解死锁
+    # （attempt-64 实测：agent 算出 base 必须落在冠军 3% 内，写
+    #  "circuit breaker compares base measurement to the CHAMPION's best,
+    #   not the base's own best. That's a bug/mismatch"）。
     #
-    # 铁律：分母不可信 ⇒ 本轮**不产出任何可声称的结论**。判定强制
-    # INCONCLUSIVE（比 REJECTED 弱——方向没被证伪，只是这一轮测不准），
-    # 且 why 里带明偏离量，让 agent 知道该重测而不是换方向。
-    #
-    # 刻意放在**降级之前**：降级只在「已判 ACCEPTED」时有意义；脏分母下
-    # 连 ACCEPTED 都不该出现。校准轮（_cal）不受影响——它本来就不声称收益。
-    _bh = _base_health(card, _run_shape, run["base_ms"])
-    if not _cal and (_bh or {}).get("ok") is False:
+    # 新基准见 `base_trust()`：contended → INCONCLUSIVE_DIRTY；否则只跟该 base
+    # **自己**同 variant / 同 shape / 同口径的近期中位数比（无历史才用同轮
+    # 重复测量方差 base_mad）。三条硬约束：
+    #   · 不消耗方向 refute：`_falsified_of(INCONCLUSIVE_DIRTY)` 为 None，
+    #     且 `_bump_direction_refutes()` 只认 REJECTED_*；
+    #   · 不写 best：best 跟踪只认 ACCEPTED_*；
+    #   · 不撤已有 claimable bench_std 记录：本轮脏数不是新 claim，旧 claimable
+    #     行按「对不上本轮记录 ⇒ unmatched ⇒ 保留」处理（见 deliverable 模块）。
+    # 校准轮不再被冠军水位卡住 —— 校准本来就不声称收益，弱但稳定的 base 校准
+    # 是合法产出（P4-A 要求 ③）。
+    _trust = _base_trust_for_run(card, _run_shape,
+                                 (_base_res or {}).get("base"), run, ctx)
+    if _trust.get("ok") is False:
         _dec0 = decision
-        decision = "INCONCLUSIVE"
-        why = ("脏分母熔断：本次 base %.5f ms 比历史最好 %s ms 慢 %s%% —— "
-               "Δ=%.1f%% 不可信，本轮不出结论（原判定 %s）。"
-               "请重测 base（窗口空闲时重跑），不要据此换方向。"
-               % (run["base_ms"], _bh.get("history_ms"),
-                  _bh.get("deviation_pct"), v.get("delta_pct") or 0.0, _dec0))
-        print(_c("  [脏分母熔断] %s：%s" % (v["tag"], _bh.get("reason")), WARN))
+        _kind = _trust.get("kind") or "dirty"
+        decision = INCONCLUSIVE_DIRTY
+        why = ("脏采样熔断[%s]：%s —— Δ=%.1f%% 不可信，本轮不出结论（原判定 %s）。%s"
+               % (_kind, _trust.get("reason") or "",
+                  v.get("delta_pct") or 0.0, _dec0,
+                  _trust.get("retry_hint") or ""))
+        print(_c("  [脏采样:%s] %s：%s"
+                 % (_kind, v["tag"], _trust.get("reason") or ""), WARN))
     _dec0 = decision
     if not _cal and _should_downgrade(_dec0, _base_meta, v.get("ms")):
         _known = _base_meta["base_known_best"]
@@ -162,7 +480,10 @@ def _decide_variant(a, ctx, run, v, state):
         if _e2e_info.get("tail"):
             print(_c("  [e2e] rc=%s 尾部：\n%s"
                      % (_e2e_info.get("rc"), _e2e_info["tail"]), WARN))
-    if not _cal and (worst is None or order.index(decision) < order.index(worst)):
+    # 校准记录一般不参与 worst（它不声称收益）；但**脏采样**是「这一轮没测准」，
+    # 必须让合计判定看见（否则脏校准轮会被误报成 CALIBRATION_ONLY）。
+    if ((not _cal or decision == INCONCLUSIVE_DIRTY)
+            and (worst is None or order.index(decision) < order.index(worst))):
         worst = decision
     # 记录本轮最好的可接受实现，跑完后晋升为下一轮基线。
     # **降级判定不晋升**：只赢题目基线的实现不能当下一轮的分母，
@@ -189,6 +510,7 @@ def _decide_variant(a, ctx, run, v, state):
         'shape_key': shape_key,
         '_run_shape': _run_shape,
         '_base_meta': _base_meta,
+        '_base_trust': _trust,
         '_e2e_info': _e2e_info,
         '_dec0': _dec0,
         '_cal': _cal,
@@ -220,6 +542,7 @@ def _record_variant(a, ctx, run, v, _dec, _recs_by_tag):
     _e2e_info = _dec['_e2e_info']
     _dec0 = _dec['_dec0']
     _cal = _dec['_cal']
+    _base_trust = _dec.get('_base_trust') or {}
     _rec = {
         "ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "card": card.name,
         "tag": v["tag"], "skv": run.get("skv"),
@@ -244,6 +567,10 @@ def _record_variant(a, ctx, run, v, _dec, _recs_by_tag):
         # （对 0.2880 实际是 -0.5%，只能 inconclusive）。
         # 这里记下「本次 base 相对历史最好偏离多少」，超 3% 标 suspect。
         "base_health": _base_health(card, _run_shape, run["base_ms"]),
+        # ★ P4-A（2026-12-06）：`base_health` 是旧口径（基准=冠军水位，只作历史
+        # 诊断保留）；**熔断实际依据**是 `base_trust`（基准=该 base 自己历史 +
+        # contended 分类）。下游读「这一轮 base 可不可信」请用 base_trust。
+        "base_trust": _base_trust,
         "fm_ms": run.get("fm_ms"), "fm_ratio": run.get("fm_ratio"),
         "cand_ms": v.get("ms"), "mad": v.get("mad"),
         "delta_pct": v.get("delta_pct"), "ratio_vs_base": v.get("ratio_vs_base"),
@@ -389,6 +716,22 @@ def _record_variant(a, ctx, run, v, _dec, _recs_by_tag):
             print("[record] 五元组仍缺：%s" % ", ".join(_ft_miss), file=sys.stderr)
     except Exception as _fe:                  # noqa: BLE001
         print("[record] 五元组合并失败：%s" % _fe, file=sys.stderr)
+    # ★ P4-A：脏采样（INCONCLUSIVE_DIRTY）→ 机器可读的重测提示 + 明确不可 claim。
+    #   · `falsified` 映射里 INCONCLUSIVE_DIRTY → None（不消耗方向 refute）；
+    #   · best 跟踪只认 ACCEPTED_*（不会写 best）；
+    #   · 已有 claimable bench_std 记录不动（本轮脏数不是新 claim；对不上本轮
+    #     记录的旧档由 deliverable.finalize_bench_std 按 unmatched 保留）。
+    if decision == INCONCLUSIVE_DIRTY:
+        _dk = _base_trust.get("kind") if isinstance(_base_trust, dict) else None
+        _rec["needs_remeasure"] = True
+        _rec["dirty_kind"] = _dk
+        _rec["retry_hint"] = (_base_trust.get("retry_hint")
+                              if isinstance(_base_trust, dict) else None)
+        _rec["claimable"] = False
+        print(_c("脏采样不产出结论：%s（%s）→ INCONCLUSIVE_DIRTY，不计 refute / "
+                 "不写 best；%s"
+                 % (v["tag"], _dk or "?", _rec["retry_hint"] or ""), WARN),
+              flush=True)
     # ★ 可疑 INCONCLUSIVE：标 needs_remeasure，next 会生成重测动作；
     #   记录里留痕（不伪造结论，只是把"必须加采样"写成机器可读）。
     if _is_suspect_inconclusive(decision, _rec.get("delta_pct")):
