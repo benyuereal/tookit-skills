@@ -1,7 +1,10 @@
 # 怎么用这套东西做算子优化
 
-> 写给**用的人**（不是改代码的人）。改代码看 `updates/handoff/HANDOFF-2026-11-25.md`。
+> 写给**用的人**（不是改代码的人）。改代码看 `docs/architecture/ENGINE.md`；
+> v2 流程设计（State→Task→Decision、12 TaskSpec、prompt 三层）看
+> [`docs/design/2026-12-06-pipeline-blackboard-design.md`](../design/2026-12-06-pipeline-blackboard-design.md)。
 > 本文回答三件事：从哪进、怎么驱动、什么时候该找别的东西。
+> 文档地图：[`docs/INDEX.md`](../INDEX.md)；测试怎么跑：[`TESTING.md`](TESTING.md)。
 
 **目录**
 
@@ -13,6 +16,7 @@
 - [五、三个最容易踩的坑（用的时候会碰到）](#五三个最容易踩的坑用的时候会碰到)
 - [六、怎么判断「这套东西是好的」](#六怎么判断这套东西是好的)
 - [六点五、如果是要交给评测方测](#六点五如果是要交给评测方测)
+- [六点六、怎么跑测试（三层，顺序不能错）](#六点六怎么跑测试三层顺序不能错)
 - [七、速查表](#七速查表)
 - [八、展开说明（从 `CLAUDE.md` 搬出的原文）](#八展开说明从-claudemd-搬出的原文)
 
@@ -217,6 +221,20 @@ python3 -I scripts/card_sync.py --check           # 只查（CI 用）
 
 还有一份「三条硬指标 + 三种假成功」的判定表。
 
+## 六点六、怎么跑测试（三层，顺序不能错）
+
+> 完整规则（在哪跑 / 什么顺序 / 怎么排查 / 基线数字）见 [`TESTING.md`](TESTING.md)。
+> 这里只记三句话：**单元测试在容器里先跑，E2E 最后跑，真臂另开 GPU 窗口。**
+
+| 层 | 什么时候跑 | 命令（仓库根） |
+|---|---|---|
+| ① 单元测试（先） | 改完代码、push 前；**只在容器内跑**（本地 Mac 结果不作为依据） | `bash scripts/run_unit_container.sh --fast`（快速道）<br>`bash scripts/run_unit_container.sh`（全量） |
+| ② E2E（后） | 单元全绿之后、交付/合并之前 | `bash scripts/run_unit_container.sh --e2e` |
+| ③ 真臂（单独窗口） | 独占 GPU、无其他人跑批时 | 见 [`OPBENCH-USAGE.md`](OPBENCH-USAGE.md) 与 `/workspace/claude-session` 的 attempt 记录 |
+
+**为什么不能并跑**：真臂要独占 GPU 才量得准；E2E 会调 `loop.py` 起子进程；单元测试是全量里最便宜的一层。
+顺序错了，要么数字脏，要么时间白花。三层测试的分工（L0–L3）见 [`../judgment/TESTING.md`](../judgment/TESTING.md)。
+
 ## 七、速查表
 
 | 我想… | 命令 |
@@ -232,6 +250,11 @@ python3 -I scripts/card_sync.py --check           # 只查（CI 用）
 | 查技术债 | `docs/judgment/DEBT.md`（D1–D11） |
 | 查架构边界 | `docs/architecture/ENGINE.md` |
 | 查历史决策 | `updates/engineering-iteration/roadmap-history/` |
+| 跑单元测试（先） | `bash scripts/run_unit_container.sh --fast` |
+| 跑 E2E（最后） | `bash scripts/run_unit_container.sh --e2e` |
+| 查测试流程 | `docs/operations/TESTING.md` |
+| 查全仓文档地图 | `docs/INDEX.md` |
+| 查 v2 流程设计 | `docs/design/2026-12-06-pipeline-blackboard-design.md` |
 
 ---
 
@@ -319,3 +342,5 @@ python3 -I scripts/check_schema_fields.py <文件> --field <新字段名>
 | 历史决策为什么那么定 | `updates/engineering-iteration/roadmap-history/` |
 | 交给评测方测 | `docs/operations/OPBENCH-USAGE.md` |
 | 其他 DCU 域（环境/推理/故障排查） | `AGENTS.md` |
+| 测试怎么跑（单元容器内 / E2E / 真臂） | `docs/operations/TESTING.md` |
+| 全仓文档地图 | `docs/INDEX.md` |
