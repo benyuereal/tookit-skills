@@ -11,6 +11,21 @@
 # 3. 输出机器可读的 collected/passed/failed/skipped/耗时，失败退出码非 0 ——
 #    不给「看起来跑完了」留空间。
 #
+# FIX13：真臂在测量期间**自动避让**（`docs/operations/GPU-WINDOW.md`）
+# ------------------------------------------------------------------
+# 真臂（`toolkit-opbench/harness/launch.py`）起跑时会在 `/tmp/opbench-gpu-exclusive.json`
+# 写一个**独占标记**（内含 arm/task/device/pid/ts）。只要这个标记**活跃**（持有进程还在），
+# 本脚本就自动：
+#   * 给 pytest 追加 `-m "not gpu and not env"`（GPU/环境类用例一律不跑）；
+#   * 即使显式给了 `--gpu` / `--e2e --gpu` 也降级为「不跑 GPU 用例」；
+#   * 在头部打印持有者 + 「怎么查 / 怎么等」两行命令。
+#
+# 为什么必须自动：attempt-67 实测 `rule_id=gpu.busy`（samples 100,100,0）**不是外部
+# 租户**，是我们自己的后台 pytest / roofline 子进程在真臂测量时占卡。真臂那一轮
+# 因此 0 记录（白烧 30 分钟）。只靠「人记得加 -m」不够，必须在入口挡。
+#
+# 逃逸（**仅调试**）：`OPS_TEST_IGNORE_GPU_MARK=1` 或 `--ignore-gpu-mark`。
+#
 # 用法
 # ----
 #   scripts/run_unit_container.sh                 # = --full（全量单元，默认）
@@ -19,6 +34,7 @@
 #   scripts/run_unit_container.sh --paths Plugins/ops/tests Plugins/ops/hooks
 #   scripts/run_unit_container.sh --e2e           # E2E（-m "not gpu"）
 #   scripts/run_unit_container.sh --e2e --gpu     # 显式含 GPU 用例（仅在干净窗口）
+#   scripts/run_unit_container.sh --gpu-window    # 只查「现在能不能跑 GPU」并退出
 #
 # 选项
 # ----
@@ -27,6 +43,8 @@
 #   --paths A [B..] 指定 pytest 路径（覆盖默认单元路径；不再自动排除 tests/e2e）
 #   --e2e           只跑 tests/e2e（单元跑完后才跑）
 #   --gpu           允许 gpu marker 用例（默认 -m "not gpu"；真臂窗口才加）
+#   --gpu-window    只调用 scripts/gpu_window.py --status 并按其退出码退出（0 可用/3 被占）
+#   --ignore-gpu-mark  忽略真臂独占标记（**仅调试**；会让测试压住真臂测量）
 #   --no-collect    跳过 `--collect-only`（省一次收集，collected 数改从 junit 推）
 #   --out DIR       指定产物目录（默认 /tmp/c4-test-artifacts/<mode>-<时间戳>）
 #   --dry-run       只打印将要执行的环境与命令，不跑
@@ -43,6 +61,8 @@
 # 环境变量
 # --------
 #   OPS_REPO / OPS_CONTAINER / OPS_SSH_HOST / OPS_TEST_ARTIFACTS
+#   OPBENCH_GPU_MARK            真臂独占标记路径（默认 /tmp/opbench-gpu-exclusive.json）
+#   OPS_TEST_IGNORE_GPU_MARK=1  忽略独占标记（仅调试）
 set -u -o pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
@@ -51,6 +71,8 @@ HOST="${OPS_SSH_HOST:-}"
 INSIDE=0
 E2E=0
 GPU=0
+GPU_WINDOW_ONLY=0
+IGNORE_GPU_MARK=0
 MODE="full"            # full | fast
 NO_COLLECT=0
 DRY=0
@@ -60,7 +82,7 @@ PATHS=()
 HAVE_PATHS=0
 
 usage() {
-    sed -n '2,60p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,68p' "$0" | sed 's/^# \{0,1\}//'
 }
 
 die() { echo "✗ $*" >&2; exit 2; }
@@ -84,6 +106,8 @@ while [ $# -gt 0 ]; do
             ;;
         --e2e) E2E=1; shift ;;
         --gpu) GPU=1; shift ;;
+        --gpu-window) GPU_WINDOW_ONLY=1; shift ;;
+        --ignore-gpu-mark) IGNORE_GPU_MARK=1; shift ;;
         --no-collect) NO_COLLECT=1; shift ;;
         --out) [ $# -ge 2 ] || die "--out 需要目录参数"; OUT_DIR="$2"; shift 2 ;;
         --dry-run) DRY=1; shift ;;
@@ -112,6 +136,8 @@ if [ "$IN_CONTAINER" = 0 ]; then
     [ "$MODE" = "fast" ] && FWD+=(--fast)
     [ "$E2E" = 1 ] && FWD+=(--e2e)
     [ "$GPU" = 1 ] && FWD+=(--gpu)
+    [ "$GPU_WINDOW_ONLY" = 1 ] && FWD+=(--gpu-window)
+    [ "$IGNORE_GPU_MARK" = 1 ] && FWD+=(--ignore-gpu-mark)
     [ "$NO_COLLECT" = 1 ] && FWD+=(--no-collect)
     [ -n "$OUT_DIR" ] && FWD+=(--out "$OUT_DIR")
     [ "$HAVE_PATHS" = 1 ] && FWD+=(--paths "${PATHS[@]}")
@@ -146,6 +172,45 @@ fi
 [ -f "$REPO/pytest.ini" ] || die "$REPO 里没有 pytest.ini —— 不像本仓库根"
 cd "$REPO" || die "cd $REPO 失败"
 
+# ---- FIX13：真臂独占标记 → 自动避让 --------------------------------------
+# 判定交给 scripts/gpu_window.py（唯一实现：读标记 + hy-smi + arm 进程）；
+# 这里只消费它的退出码，并打印「谁占着 / 怎么等」。0=可用 3=被占。
+GPU_MARK_BUSY=0
+GPU_MARK_LINE=""
+if [ "$IGNORE_GPU_MARK" = 1 ] || [ "${OPS_TEST_IGNORE_GPU_MARK:-0}" = "1" ]; then
+    GPU_MARK_LINE="（已显式忽略真臂独占标记：OPS_TEST_IGNORE_GPU_MARK/--ignore-gpu-mark）"
+elif [ -f "$REPO/scripts/gpu_window.py" ] && command -v python3 >/dev/null 2>&1; then
+    _gw_out="$(python3 -I "$REPO/scripts/gpu_window.py" --status --quiet \
+               --device "${OPS_GPU:-0}" 2>&1)"; _gw_rc=$?
+    if [ "$_gw_rc" = "3" ]; then
+        GPU_MARK_BUSY=1
+        GPU_MARK_LINE="$_gw_out"
+    elif [ "$_gw_rc" != "0" ]; then
+        # 查不到（脚本坏了 / 环境异常）→ 不静默放行也不阻塞，打 WARN 继续
+        GPU_MARK_LINE="[WARN] gpu_window.py --status rc=$_gw_rc：${_gw_out:-无输出}"
+    fi
+fi
+
+if [ "$GPU_WINDOW_ONLY" = 1 ]; then
+    if [ "$GPU_MARK_BUSY" = 1 ]; then
+        echo "GPU 窗口：被占（测试请加 -m \"not gpu and not env\"）"
+        [ -n "$GPU_MARK_LINE" ] && echo "  $GPU_MARK_LINE"
+        echo "  等窗口：python3 -I scripts/gpu_window.py --wait"
+        exit 3
+    fi
+    echo "GPU 窗口：可用"
+    [ -n "$GPU_MARK_LINE" ] && echo "  $GPU_MARK_LINE"
+    exit 0
+fi
+
+if [ "$GPU_MARK_BUSY" = 1 ]; then
+    # 显式要求 GPU 也被降级：真臂正在测量，任何 GPU 用例都会污染它的数。
+    if [ "$GPU" = 1 ]; then
+        echo "[FIX13] 真臂独占标记活跃 —— 忽略 --gpu，本轮不跑 GPU 用例"
+        GPU=0
+    fi
+fi
+
 # ---- 组 pytest 参数 -------------------------------------------------------
 BASE_PATHS=()
 FILTER=()
@@ -168,6 +233,29 @@ else
     [ "$MODE" = "fast" ] && FILTER=(-m "not slow and not env")
     # E2E 单独跑（最后跑）——单元跑法不收集它
     IGNORE=(--ignore=tests/e2e)
+fi
+
+# FIX13：真臂在跑 → 无论哪种模式都追加 `not gpu and not env`。
+# 用「追加表达式」而不是覆盖：--fast 的 `not slow and not env` 里 env 已排除，
+# 追加后仍成立；E2E 的 `not gpu` 同理。同一选项重复出现时 pytest 取**最后**一个，
+# 所以这里必须是一次性拼好，不能各写一个 -m。
+if [ "$GPU_MARK_BUSY" = 1 ]; then
+    if [ "${#FILTER[@]}" -gt 0 ]; then
+        _expr="${FILTER[1]}"
+        # 幂等拼接：表达式里已经有该子句就不重复（`--e2e` 的 `not gpu`、
+        # `--fast` 的 `not env` 都可能已经在了；重复不影响语义但会误导人）。
+        case "$_expr" in
+            *"not gpu"*) : ;;
+            *) _expr="$_expr and not gpu" ;;
+        esac
+        case "$_expr" in
+            *"not env"*) : ;;
+            *) _expr="$_expr and not env" ;;
+        esac
+        FILTER=(-m "$_expr")
+    else
+        FILTER=(-m "not gpu and not env")
+    fi
 fi
 
 # ---- 产物目录 -------------------------------------------------------------
@@ -204,6 +292,17 @@ echo " 路径=${BASE_PATHS[*]}"
 [ "${#FILTER[@]}" -gt 0 ] && echo " 过滤=${FILTER[*]}"
 [ "${#IGNORE[@]}" -gt 0 ] && echo " 排除=${IGNORE[*]}"
 echo " 产物=$ART"
+if [ "$GPU_MARK_BUSY" = 1 ]; then
+    echo "---------------------------------------------------------------"
+    echo " ⚠ FIX13：真臂正在独占 GPU（见 docs/operations/GPU-WINDOW.md）"
+    [ -n "$GPU_MARK_LINE" ] && echo "   $GPU_MARK_LINE"
+    echo "   → 本轮自动加 -m \"not gpu and not env\"（GPU/环境用例不会压住真臂测量）"
+    echo "   → 查窗口：python3 -I scripts/gpu_window.py --status"
+    echo "   → 等窗口：python3 -I scripts/gpu_window.py --wait"
+    echo "---------------------------------------------------------------"
+elif [ -n "$GPU_MARK_LINE" ]; then
+    echo " 窗口：$GPU_MARK_LINE"
+fi
 echo "=============================================================="
 
 PYTEST=( "$PY" -m pytest -q "${BASE_PATHS[@]}" "${IGNORE[@]}" "${FILTER[@]}" )
@@ -319,6 +418,7 @@ printf 'failed    : %s\n' "${P_FAILED:-0}"
 printf 'skipped   : %s\n' "${P_SKIPPED:-0}"
 [ "${P_ERRORS:-0}" != "0" ] && printf 'errors    : %s\n' "$P_ERRORS"
 printf 'duration  : %ss\n' "${P_DUR:-0}"
+[ "$GPU_MARK_BUSY" = 1 ] && printf 'gpu_mark  : busy（已自动 -m "not gpu and not env"）\n'
 [ -n "$FAILED_LIST" ] && { echo "failed 列表（≤10）："; printf '  - %s\n' $FAILED_LIST; }
 
 if [ "$RC" -ne 0 ]; then

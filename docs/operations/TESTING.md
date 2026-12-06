@@ -199,19 +199,29 @@ kernel 编译/测量，单臂预算 30–60 分钟、消耗 API token 与 GPU �
   （`bench_abba.sh` 同款判据），白烧预算；
 - 测试若也在跑 `loop.py run`（E2E-4），会和真臂抢同一张卡。
 
-**窗口检查清单（开跑前逐条过）**
+**窗口检查清单（FIX13 起由工具统一回答，别再手敲 `ps`+`hy-smi`）**
 
 ```bash
-# 1) GPU 空闲：目标卡 HCU 持续 < 10~20%，且 VRAM 无明显占用
-hy-smi
-# 2) 没有别人的真臂/pytest 在跑（尤其别抢同一张卡）
-ps aux | grep -E "harness.launch|pytest|claude" | grep -v grep
-# 3) 只占一张卡：HIP_VISIBLE_DEVICES / OPS_GPU 指定（默认 0；不要一次占多张）
-# 4) 起跑前记 sclk / 窗口状态（复现时要知道当时的帧率）
+# 一条命令判定「现在能不能跑 GPU」（rc=0 可用 / rc=3 被占；--json 给脚本）
+python3 -I scripts/gpu_window.py --status
+# 被占就等安静窗口（默认 600s 超时，退出码仍按 0/3）
+python3 -I scripts/gpu_window.py --wait --timeout 900
+
+# 我要占一段跑长测量（写标记 → 跑命令/睡 N 秒 → 结束自动释放）
+python3 -I scripts/gpu_window.py --hold --seconds 300 --task <task> --arm C
 ```
 
+判据（业主 2026-12-06 明确指令）：**没有活跃独占标记 + 没有真臂进程 +
+`hy-smi` 连续 2 次 HCU < 10%** = 可用窗口，**任何人可以直接跑 GPU**。
+独占标记只护「真臂正在测量」这一段，不是禁止别人用卡（细节见
+[`GPU-WINDOW.md`](GPU-WINDOW.md)）。
+
+真臂起跑时 `toolkit-opbench/harness/launch.py` 会自己写
+`/tmp/opbench-gpu-exclusive.json`，跑完删；**它被占时 `scripts/run_unit_container.sh`
+会自动加 `-m "not gpu and not env"`**（连 `--gpu` / `--e2e --gpu` 也会降级），
+所以「真臂期间别跑 GPU 用例」这条纪律现在是机器执行的，不靠人记。
+
 跑批命令、预算参数与结果目录见 [`OPBENCH-USAGE.md`](OPBENCH-USAGE.md)。
-真臂期间**不要**再跑单元/E2E 的 GPU 用例。
 
 ---
 

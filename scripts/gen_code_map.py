@@ -127,6 +127,7 @@ GROUPS = [
         ("scripts/tools/isa_probe.py", "让 agent 自己能看汇编，而不是靠人肉查一次"),
         ("scripts/env_probe.py", "跑任何 kernel/bench 之前，先确认环境真的能用"),
         ("scripts/gpu_guard.py", "这块卡现在能不能用来做测量"),
+        ("scripts/gpu_window.py", "统一回答「现在能不能跑 GPU」：独占标记 + hy-smi 采样 + arm 进程（FIX13；--status/--wait/--hold）"),
         ("scripts/lang_select.py", "这个算子、这个场景，该用什么语言实现"),
     ]),
     ("⑥ 造实现（forge / 骨架 / 设计空间）", [

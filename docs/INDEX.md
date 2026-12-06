@@ -55,7 +55,7 @@
 | [`workflow/`](workflow/README.md) | 从需求到交付的标准动作与规格 | `WORKFLOW.md`（鸟瞰）、`OPTIMIZATION-SOP.md`（规格）、`BRIEF.md`（简报契约）、`STAGED-ATTEMPT.md` |
 | [`ladder/`](ladder/README.md) | 还能往哪压：P0–P4 × 语言轴 | `TRADITIONAL-MATRIX.md`、`ESCALATION.md`、`PERF-TARGETS.md`、`P4-ALGORITHMS.md` |
 | [`judgment/`](judgment/README.md) | 什么算过：判定表、契约、测试、规范、债 | `JUDGMENT-TABLE.md`、`DATA-CONTRACT-AUDIT.md`、`TESTING.md`、`STANDARDS.md`、`EVALS.md`、`DEBT.md`、`ABLATION-BY-STAGE.md` |
-| [`operations/`](operations/README.md) | 怎么跑起来、怎么交付、怎么跑测试、怎么发版 | `HOW-TO-USE.md`、`TESTING.md`（三层测试流程：单元容器内先跑 / E2E 最后 / 真臂单独窗口）、`OPBENCH-USAGE.md`、`TMP-DIRS.md`、`RELEASE-CHECKLIST.md` |
+| [`operations/`](operations/README.md) | 怎么跑起来、怎么交付、怎么跑测试、怎么发版 | `HOW-TO-USE.md`、`TESTING.md`（三层测试流程：单元容器内先跑 / E2E 最后 / 真臂单独窗口）、**`GPU-WINDOW.md`（谁能占卡 / 怎么等窗口 / 测试怎么自动避让）**、`OPBENCH-USAGE.md`、`TMP-DIRS.md`、`RELEASE-CHECKLIST.md` |
 | [`design/`](design/2026-12-06-pipeline-blackboard-design.md) | P0–P5 重构设计、验收、清理与评审报告（见 §三–§七） | `2026-12-06-pipeline-blackboard-design.md`（v2.1 总设计） |
 | [`adr/`](adr/ADR-001-roofline-denominator.md) | 已冻结的架构决策 | `ADR-001-roofline-denominator.md`（roofline 分母口径） |
 | [`reference/hbird-gemm/`](reference/hbird-gemm/NOTICE.md) | 上游实现参考（共享，不随卡复制） | `NOTICE.md` |
