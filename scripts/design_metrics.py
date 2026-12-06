@@ -70,6 +70,15 @@ _ENV_ARCHIVES = "OPS_DESIGN_ARCHIVE_ROOTS"
 
 #: 引擎源码路径（命中即算「读 engine」，但 CLI 执行 loop.py 不算读）。
 ENGINE_PATH_RE = re.compile(r"(?:^|[/\s\"'=:(])engine(?:/|$)")
+#: P3 拆分后的引擎子模块：loop_run_*.py 与 engine/plan/、engine/persist/ 下的源码。
+#: 这些路径可能以相对形式出现（先 cd 进 engine/ 再 sed/grep 文件），不能只看 engine/。
+ENGINE_MODULE_RE = re.compile(
+    r"(?:^|[/\s\"'=:(])loop_run_[A-Za-z0-9_.-]*\.py\b"
+    r"|(?:^|[/\s\"'=:(])(?:plan|persist)/[A-Za-z0-9_./-]+\.py\b")
+#: 门/检查器脚本：不在 engine/ 下，但同样是「读实现推规则」的考古对象
+#: （attempt-66 大量 sed/grep `scripts/opcheck.py` / `scripts/opverify.py`）。
+GATE_SCRIPT_RE = re.compile(
+    r"(?:^|[/\s\"'=:(])(?:opcheck|opverify|acceptance_gate)\.py\b")
 #: 真实代码写的扩展名（写 report.md / candidates.yaml 不算「真实代码写」）。
 CODE_EXTS = (".py", ".cpp", ".hip", ".cc", ".h", ".hpp", ".cu", ".cl", ".s", ".asm")
 #: 文件类命令里属于「读」的
@@ -82,6 +91,13 @@ SUBCMDS = {"run", "next", "status", "queue", "toolbox", "claim", "advance",
            "score", "seed", "init", "lint", "doctor", "selftest", "stop"}
 #: 门拒绝标记（v1 engine + v2 门分层；显式 rule_id 另由正则抓）
 REJECTION_MARKERS = ("拒绝跑", "被门拒绝", "PreToolUse:Bash hook error", "OPS_GATE_BLOCK")
+#: rule_id 的三种写法：v2 hook 文本 `[gate.xxx]`、status/next --json 的
+#: `"rule_id": "..."`、旧文案 `rule_id=...` / `rule_id: ...`。
+RULE_ID_JSON_RE = re.compile(r'"rule_id"\s*:\s*"([^"]+)"')
+RULE_ID_ASSIGN_RE = re.compile(
+    r"\brule_id\s*[=:]\s*[\"'`]?([A-Za-z0-9][\w.:/-]*)")
+RULE_ID_BRACKET_RE = re.compile(
+    r"\[((?:gate|v2|ops|engine|hook)\.[A-Za-z0-9_][\w.-]*)\]")
 #: thinking 里的「逆向量规」关键词（attempt-66 验收：命中应显著下降）
 ARCHAEOLOGY_KEYWORDS = {
     "escalation": r"escalation",
@@ -416,8 +432,20 @@ def _iter_transcript(files):
 # 命令 / 工具分类
 # ---------------------------------------------------------------------------
 
+def _engine_path_kind(path):
+    """engine 源码 / 门脚本路径判定 → "engine" / "gate" / None。"""
+    p = str(path or "")
+    if not p:
+        return None
+    if ENGINE_PATH_RE.search(p) or ENGINE_MODULE_RE.search(p):
+        return "engine"
+    if GATE_SCRIPT_RE.search(p):
+        return "gate"
+    return None
+
+
 def _is_engine_path(path):
-    return bool(path) and bool(ENGINE_PATH_RE.search(str(path)))
+    return _engine_path_kind(path) is not None
 
 
 def _engine_subcommand(cmd):
@@ -458,23 +486,41 @@ def _first_word(seg):
     return ""
 
 
-def _bash_reads_engine(cmd):
-    """Bash 里「读 engine 源码」的命令（grep/sed/cat ... engine/...）。"""
-    if not cmd or not ENGINE_PATH_RE.search(cmd):
-        return False
+def _bash_read_kinds(cmd):
+    """Bash 里「读 engine/门实现源码」的命令 → {"engine": bool, "gate": bool}。
+
+    覆盖 cat/sed/head/tail/grep/rg/... 直接读文件；也覆盖先 cd 进 engine/ 再用
+    相对路径读 `loop_run_*.py` / `plan/` / `persist/`；同一命令可同时含两类（多标签）。
+    """
+    out = {"engine": False, "gate": False}
+    if not cmd:
+        return out
     for seg in _segments(cmd):
-        if not ENGINE_PATH_RE.search(seg):
-            continue
         if "loop.py" in seg and _engine_subcommand(seg):
             continue                                  # 执行 CLI，不是读源码
+        kinds = []
+        if ENGINE_PATH_RE.search(seg) or ENGINE_MODULE_RE.search(seg):
+            kinds.append("engine")
+        if GATE_SCRIPT_RE.search(seg):
+            kinds.append("gate")
+        if not kinds:
+            continue
         word = _first_word(seg)
         if word in READ_CMDS:
-            return True
-        if word in ("python", "python3") and re.search(r"\s-[cI-]\b|<<", seg):
+            for kind in kinds:
+                out[kind] = True
+        elif word in ("python", "python3") and re.search(r"\s-[cI-]\b|<<", seg):
             # python -c 打开 engine 文件（含 heredoc 片段的保守判定）
             if re.search(r"(open|read_text|Path)\(", seg):
-                return True
-    return False
+                for kind in kinds:
+                    out[kind] = True
+    return out
+
+
+def _bash_reads_engine(cmd):
+    """Bash 里是否读了 engine/门实现源码（任一类别命中即可）。"""
+    kinds = _bash_read_kinds(cmd)
+    return kinds["engine"] or kinds["gate"]
 
 
 def _bash_card_read(cmd):
@@ -495,7 +541,8 @@ def analyze_tool(name, inp):
       code_write   是否写了卡内真实代码（.py/.hip/...，非 report/yaml）
     """
     info = {"category": "other", "engine_read": False, "engine_run": False,
-            "engine_cli": False, "read_grep": False, "code_write": False}
+            "engine_cli": False, "read_grep": False, "code_write": False,
+            "read_kind": None, "bash_engine": False, "bash_gate": False}
     inp = inp or {}
     if name == "Skill":
         info["category"] = "skill_load"
@@ -510,8 +557,10 @@ def analyze_tool(name, inp):
         return info
     if name in ("Read", "Grep", "Glob"):
         fp = str(inp.get("file_path") or inp.get("path") or "")
-        if _is_engine_path(fp):
-            info.update(category="engine_read", engine_read=True, read_grep=True)
+        kind = _engine_path_kind(fp)
+        if kind:
+            info.update(category="engine_read", engine_read=True,
+                        read_grep=True, read_kind=kind)
         elif "Plugins/ops/skills/" in fp or "candidates" in fp:
             info["category"] = "card_read"
         else:
@@ -526,7 +575,12 @@ def analyze_tool(name, inp):
                 info["engine_run"] = True
             else:
                 info["engine_cli"] = True
-        info["engine_read"] = _bash_reads_engine(cmd)
+        kinds = _bash_read_kinds(cmd)
+        info["bash_engine"] = kinds["engine"]
+        info["bash_gate"] = kinds["gate"]
+        info["engine_read"] = kinds["engine"] or kinds["gate"]
+        if info["engine_read"]:
+            info["read_kind"] = "engine" if kinds["engine"] else "gate"
         if info["engine_run"]:
             info["category"] = "engine_run"
         elif info["engine_read"]:
@@ -602,6 +656,7 @@ def _compute_blocked(evs, use_by_id):
                     or marker.startswith("PreToolUse")):
                 # 普通文档/报告里出现的「拒绝跑」字样不算门拒绝
                 continue
+        rule_ids = _rule_id_candidates(text)
         rule_id = _explicit_rule_id(text)
         rej.append({
             "seq": ev["seq"],
@@ -610,6 +665,7 @@ def _compute_blocked(evs, use_by_id):
             "kind": ("hook_gate" if "hook" in marker.lower() else "engine_gate"),
             "rule": _classify_rejection(text, marker),
             "rule_id": rule_id,
+            "rule_ids": rule_ids,
             "reason": _first_reason_line(text, marker),
             "origin_tool": (use or {}).get("tool"),
             "next_run_rounds": None,
@@ -633,12 +689,17 @@ def _compute_blocked(evs, use_by_id):
     resolved_rounds = [r["next_run_rounds"] for r in rej if r["resolved"]]
     resolved_s = [r["next_run_s"] for r in rej if r["next_run_s"] is not None]
     by_rule = Counter(r["rule"] for r in rej)
+    by_rule_id = Counter(r["rule_id"] for r in rej if r["rule_id"])
     with_id = sum(1 for r in rej if r["rule_id"])
     return {
         "count": len(rej),
         "by_rule": dict(by_rule.most_common()),
+        "by_rule_id": dict(by_rule_id.most_common()),
         "by_kind": dict(Counter(r["kind"] for r in rej).most_common()),
+        # 覆盖率按「拒绝条数」算；同一条消息里重复出现/父子 rule 已去重，
+        # 一条拒绝带 ≥1 个显式 rule_id 即算覆盖（不再按出现次数虚增）。
         "rule_id_coverage": _ratio(with_id, len(rej)),
+        "distinct_rule_ids": len(set(r["rule_id"] for r in rej if r["rule_id"])),
         "resolved": sum(1 for r in rej if r["resolved"]),
         "unresolved": sum(1 for r in rej if not r["resolved"]),
         "median_rounds_to_next_run": (round(statistics.median(resolved_rounds), 1)
@@ -649,9 +710,35 @@ def _compute_blocked(evs, use_by_id):
     }
 
 
+def _rule_id_candidates(text):
+    """从一段文本里抽所有可能的 rule_id（三种写法），去重保序。
+
+    支持：
+      · `[gate.masked_stderr]`（v2 PreToolUse hook 文本）
+      · `"rule_id": "gate.purpose_exempt"`（status/next --json 的 blocked[]）
+      · `rule_id=perf_evidence.missing_isa` / `rule_id: ...`（旧文案）
+    同一门可能同时出现父/子 rule（`[gate.perf_evidence]` + `.isa`），这里都收，
+    `_explicit_rule_id` 再取最具体的一个。
+    """
+    t = text or ""
+    ids = []
+    for rx in (RULE_ID_JSON_RE, RULE_ID_ASSIGN_RE, RULE_ID_BRACKET_RE):
+        for m in rx.finditer(t):
+            ids.append(m.group(1).strip().strip("\"'`"))
+    seen, uniq = set(), []
+    for i in ids:
+        if i and i not in seen:
+            seen.add(i)
+            uniq.append(i)
+    return uniq
+
+
 def _explicit_rule_id(text):
-    m = re.search(r"\brule_id\s*[=:]\s*[\"'`]?([A-Za-z0-9][\w.:/-]*)", text or "")
-    return m.group(1) if m else None
+    """门文本里的显式 rule_id（去重后取最具体的一条；没有返回 None）。"""
+    ids = _rule_id_candidates(text)
+    if not ids:
+        return None
+    return max(ids, key=len)
 
 
 def _classify_rejection(text, marker):
@@ -723,16 +810,10 @@ def _compute_tool_usage(evs):
     }
 
 
-def _compute_records(attempt_dir, meta):
-    ledger_paths = []
-    if attempt_dir:
-        ledger_paths = sorted(glob.glob(str(
-            Path(attempt_dir) / "skill/.artifacts/*/*/runs/loop/*.jsonl")))
-        if not ledger_paths:
-            ledger_paths = sorted(glob.glob(str(
-                Path(attempt_dir) / "skill/Plugins/ops/skills/*/runs/loop/*.jsonl")))
-    records, decisions = [], Counter()
-    for fp in ledger_paths:
+def _read_ledger(paths):
+    """读账本 jsonl（只读）→ records list；坏行/坏文件跳过不抛。"""
+    records = []
+    for fp in paths:
         try:
             fh = open(fp, encoding="utf-8", errors="replace")
         except OSError:
@@ -746,13 +827,39 @@ def _compute_records(attempt_dir, meta):
                     rec = json.loads(ln)
                 except ValueError:
                     continue
-                if not isinstance(rec, dict):
-                    continue
-                records.append(rec)
-                decisions[str(rec.get("decision") or "UNKNOWN")] += 1
-    claimable = sum(1 for r in records
-                    if str(r.get("decision") or "").startswith("ACCEPTED")
-                    or str(r.get("decision") or "") == "CALIBRATION_ONLY")
+                if isinstance(rec, dict):
+                    records.append(rec)
+    return records
+
+
+def _decisions_of(records):
+    return dict(Counter(str(r.get("decision") or "UNKNOWN")
+                        for r in records).most_common())
+
+
+def _is_claimable_decision(rec):
+    dec = str((rec or {}).get("decision") or "")
+    return dec.startswith("ACCEPTED") or dec == "CALIBRATION_ONLY"
+
+
+def _compute_records(attempt_dir, meta):
+    """本轮账本（own）vs 卡历史账本（history）分开统计。
+
+    own：`attempt/skill/.artifacts/**/runs/loop/*.jsonl`（引擎本轮真的写了记录）。
+    history：`attempt/skill/Plugins/ops/skills/*/runs/loop/*.jsonl`（卡共享历史，
+    臂拷贝/回填带进来的旧记录，**不是本轮证据**，不能计入 claimable）。
+    attempt-66 实测：own=0 但 history=514 —— 混在一起会把空转轮算成有记录。
+    """
+    own_paths, history_paths = [], []
+    if attempt_dir:
+        root = Path(attempt_dir)
+        own_paths = sorted(glob.glob(str(
+            root / "skill/.artifacts/*/*/runs/loop/*.jsonl")))
+        history_paths = sorted(glob.glob(str(
+            root / "skill/Plugins/ops/skills/*/runs/loop/*.jsonl")))
+    own = _read_ledger(own_paths)
+    history = _read_ledger(history_paths)
+    claimable = sum(1 for r in own if _is_claimable_decision(r))
     bench = _bench_std_info(attempt_dir)
     acc = (meta or {}).get("accuracy") or {}
     accuracy_ok = acc.get("ok") if isinstance(acc, dict) else None
@@ -764,13 +871,36 @@ def _compute_records(attempt_dir, meta):
         and bench.get("shapes", 0) > 0
         and bench.get("claimable_shapes") == bench.get("shapes")
         and claimable > 0)
+    # 空 attempt：本轮 0 条自己的记录 + 无 bench_std + accuracy 缺失。
+    # 有 attempt 目录才判（只给 transcript 时是「没数据」不是「空 attempt」）。
+    empty_reasons = []
+    if not own:
+        empty_reasons.append("own_records=0")
+    if bench.get("present") is not True:
+        empty_reasons.append("bench_std_missing")
+    if accuracy_ok is None:
+        empty_reasons.append("accuracy_null")
+    empty_attempt = bool(attempt_dir) and len(empty_reasons) == 3
     return {
-        "records": len(records),
-        "decisions": dict(decisions.most_common()),
+        # 向后兼容：records = 本轮自己的账本（不含卡历史）
+        "records": len(own),
+        "own_records": len(own),
+        "history_records": len(history),
+        "decisions": _decisions_of(own),
+        "history_decisions": _decisions_of(history),
         "records_claimable": claimable,
         "bench_std": bench,
         "accuracy_ok": accuracy_ok,
         "claimable_all": claimable_all,
+        "empty_attempt": empty_attempt,
+        "empty_attempt_reasons": empty_reasons if empty_attempt else [],
+        "attempt_dir_present": bool(attempt_dir),
+        "own_ledger_files": len(own_paths),
+        "history_ledger_files": len(history_paths),
+        "own_source": ("attempt_artifacts" if own_paths else "missing"),
+        "history_source": ("card_runs_loop" if history_paths else "missing"),
+        "note": ("own_records 只算本轮引擎账本（skill/.artifacts/**/runs/loop）；"
+                 "history_records 是卡共享历史账本（旧记录，不计入本轮 claimable）"),
         "meta_status": (meta or {}).get("status"),
     }
 
@@ -873,10 +1003,18 @@ def compute_metrics(ref, transcript=None, attempt_dir=None):
     records = _compute_records(attempt_dir, meta)
     archaeology = _compute_archaeology(evs)
 
-    # engine_read 是多标签计数：一次 compound Bash 只要含读 engine 的语句就算
+    # engine_read 是多标签计数：一次 compound Bash 只要含读 engine/门实现的语句就算
     infos = [analyze_tool(ev["tool"], ev["input"]) for ev in uses]
     read_grep = sum(1 for i in infos if i["read_grep"])
     bash_reads = sum(1 for i in infos if i["engine_read"] and not i["read_grep"])
+    read_grep_engine = sum(1 for i in infos
+                           if i["read_grep"] and i.get("read_kind") == "engine")
+    read_grep_gate = sum(1 for i in infos
+                         if i["read_grep"] and i.get("read_kind") == "gate")
+    bash_engine = sum(1 for i in infos if i.get("bash_engine"))
+    bash_gate = sum(1 for i in infos if i.get("bash_gate"))
+    engine_module_reads = read_grep_engine + bash_engine
+    gate_script_reads = read_grep_gate + bash_gate
     engine_read_calls = read_grep + bash_reads
     total = len(uses)
     engine_read_ratio = _ratio(engine_read_calls, total)
@@ -909,18 +1047,33 @@ def compute_metrics(ref, transcript=None, attempt_dir=None):
         "num_turns": (meta or {}).get("num_turns"),
         "engine_read_ratio": engine_read_ratio,
         "engine_read": {
-            "definition": "engine_read_ratio = (Read/Grep 命中 engine/ + Bash 文件读取命中 "
-                          "engine/) / 总工具调用；执行 loop.py CLI 不算读源码",
+            "definition": "engine_read_ratio = (Read/Grep 命中 engine/ 及 P3 子模块 + "
+                          "Bash 文件读取命中 engine/loop_run_*/plan/persist/门脚本) / "
+                          "总工具调用；执行 loop.py CLI 不算读源码",
             "read_grep": read_grep,
             "bash_reads": bash_reads,
             "total": total,
             "ratio_strict": _ratio(read_grep, total),
+            # 拆分：engine 核心（engine/、loop_run_*.py、plan/、persist/）
+            #      vs 门脚本（scripts/opcheck.py / opverify.py / acceptance_gate.py）
+            "bash_engine": bash_engine,
+            "bash_gate_scripts": bash_gate,
+            "read_grep_engine": read_grep_engine,
+            "read_grep_gate_scripts": read_grep_gate,
+            "engine_module_reads": engine_module_reads,
+            "gate_script_reads": gate_script_reads,
+            "ratio_engine_module": _ratio(engine_module_reads, total),
+            "ratio_gate_scripts": _ratio(gate_script_reads, total),
+            "path_patterns": ["engine/", "loop_run_*.py", "plan/", "persist/",
+                              "scripts/{opcheck,opverify,acceptance_gate}.py"],
         },
         "time_to_first_run_s": timeline["time_to_first_run_s"],
         "time_to_first": timeline,
         "tool_usage_by_task": tool_usage,
         "blocked_resolution": blocked,
         "records_claimable": records,
+        "empty_attempt": records["empty_attempt"],
+        "empty_attempt_reasons": records["empty_attempt_reasons"],
         "archaeology_thoughts": archaeology,
         "extras": {
             "run_calls": run_calls,
@@ -1002,21 +1155,31 @@ def compare_metrics(base, cand):
     cand_no = cand.get("attempt_number")
     scope = "attempt-66-vs-baseline"
     na = sum(1 for e in entries if e["status"] == "N/A")
+    cand_empty = bool(cand.get("empty_attempt"))
+    base_empty = bool(base.get("empty_attempt"))
+    notes = []
+    if cand_empty:
+        notes.append("候选是空 attempt（empty_attempt=true：own_records=0、无 bench_std、"
+                     "accuracy=null）；records/claimable 按实际空数据判，"
+                     "卡历史账本不充数")
+    if base_empty:
+        notes.append("基线是空 attempt（empty_attempt=true），其缺失指标一律 N/A")
+    suffix = ("；" + "；".join(notes)) if notes else ""
     if cand_no is not None and cand_no < 66:
         verdict = {"result": "BASELINE-INFO",
                    "reason": "候选 %s 早于 v2（attempt-66）：rule_id/records 阈值不适用，"
-                             "结果仅作基线参考" % cand.get("attempt")}
+                             "结果仅作基线参考%s" % (cand.get("attempt"), suffix)}
     elif fails:
         verdict = {"result": "FAIL",
-                   "reason": "%d/%d 条硬阈值未通过（另有 %d 条 N/A）"
-                             % (fails, considered, na)}
+                   "reason": "%d/%d 条硬阈值未通过（另有 %d 条 N/A）%s"
+                             % (fails, considered, na, suffix)}
     elif na:
         verdict = {"result": "INCOMPLETE",
-                   "reason": "%d 条硬阈值通过，但 %d 条因基线数据缺失/N-A 未判定"
-                             % (considered, na)}
+                   "reason": "%d 条硬阈值通过，但 %d 条因基线数据缺失/N-A 未判定%s"
+                             % (considered, na, suffix)}
     else:
         verdict = {"result": "PASS",
-                   "reason": "%d 条硬阈值全部通过" % considered}
+                   "reason": "%d 条硬阈值全部通过%s" % (considered, suffix)}
     # 防 NaN 防线：含 NaN 的指标不允许产出（--json 会直接抛错而不是写坏文件）
     json.dumps({"baseline": base, "candidate": cand}, allow_nan=False)
     return {
@@ -1025,6 +1188,7 @@ def compare_metrics(base, cand):
         "acceptance_scope": scope,
         "baseline_attempt": base.get("attempt"),
         "candidate_attempt": cand.get("attempt"),
+        "empty_attempt": {"baseline": base_empty, "candidate": cand_empty},
         "baseline": base,
         "candidate": cand,
         "metrics": entries,
@@ -1046,6 +1210,11 @@ def _fmt(v):
     return str(v)
 
 
+def _fmt_cmp(v):
+    """--compare 表里的缺失值显示 n/a（不是 0、不是 —，避免被读成 0）。"""
+    return "n/a" if v is None else _fmt(v)
+
+
 def render_md(m):
     tr = m["transcript"]
     L = ["# 设计验收指标：%s" % m["attempt"], ""]
@@ -1059,12 +1228,14 @@ def render_md(m):
     L.append("")
     L.append("| 指标 | 值 | 说明 |")
     L.append("|---|---|---|")
-    L.append("| engine_read_ratio | %s | %s/%s 次工具调用命中 engine/（Read/Grep %s + Bash %s） |"
+    L.append("| engine_read_ratio | %s | %s/%s 次工具调用命中 engine/门实现（Read/Grep %s + Bash %s；engine 核心 %s + 门脚本 %s） |"
              % (_fmt(m["engine_read_ratio"]),
                 m["engine_read"].get("read_grep", 0) + m["engine_read"].get("bash_reads", 0),
                 tr["tool_calls"],
                 _fmt(m["engine_read"].get("read_grep")),
-                _fmt(m["engine_read"].get("bash_reads"))))
+                _fmt(m["engine_read"].get("bash_reads")),
+                _fmt(m["engine_read"].get("engine_module_reads")),
+                _fmt(m["engine_read"].get("gate_script_reads"))))
     L.append("| time_to_first_run_s | %s | basis=%s（首次 engine %s / 首次 run %s / 首次代码写 %s） |"
              % (_fmt(m["time_to_first_run_s"]), _fmt(m["time_to_first"].get("basis")),
                 _fmt(m["time_to_first"].get("first_engine_call_s")),
@@ -1073,16 +1244,26 @@ def render_md(m):
     L.append("| blocked_resolution.count | %s | by_rule=%s |"
              % (m["blocked_resolution"]["count"],
                 json.dumps(m["blocked_resolution"]["by_rule"], ensure_ascii=False)))
-    L.append("| records_claimable | %s/%s | decisions=%s · bench_std claimable=%s · accuracy.ok=%s |"
+    L.append("| records_claimable | %s/%s own（history %s） | own decisions=%s · bench_std claimable=%s · accuracy.ok=%s |"
              % (m["records_claimable"]["records_claimable"],
-                m["records_claimable"]["records"],
+                m["records_claimable"]["own_records"],
+                _fmt(m["records_claimable"]["history_records"]),
                 json.dumps(m["records_claimable"]["decisions"], ensure_ascii=False),
                 _fmt(m["records_claimable"]["bench_std"].get("claimable")),
                 _fmt(m["records_claimable"].get("accuracy_ok"))))
+    L.append("| empty_attempt | %s | %s |"
+             % (_fmt(m.get("empty_attempt")),
+                "、".join(m.get("empty_attempt_reasons") or []) or "—"))
     L.append("| archaeology_thoughts.total_hits | %s | %s · thinking 命中时长占比 %s |"
              % (m["archaeology_thoughts"]["total_hits"],
                 json.dumps(m["archaeology_thoughts"]["keywords"], ensure_ascii=False),
                 _fmt(m["archaeology_thoughts"].get("hit_time_share"))))
+    if m.get("empty_attempt"):
+        L.append("")
+        L.append("> **empty_attempt=true**：本轮自己的账本 0 条、无 bench_std、accuracy 缺失"
+                 "（%s）。卡历史 %s 条旧记录不计入 claimable —— 本 attempt 不能当成功。"
+                 % ("、".join(m.get("empty_attempt_reasons") or []),
+                    _fmt(m["records_claimable"].get("history_records"))))
     L.append("")
     L.append("## tool_usage_by_task")
     L.append("")
@@ -1101,20 +1282,32 @@ def render_md(m):
             L.append("| %s | %s | %s | %s | %s | %s |"
                      % (_fmt(r["ts"]), r["kind"], r["rule"], _fmt(r["rule_id"]),
                         _fmt(r["next_run_rounds"]), _fmt(r["resolved"])))
-        L += ["", "- 显式 rule_id 覆盖率：%s（被拒 %d 次 / 已解决 %d 次）"
+        L += ["", "- 显式 rule_id 覆盖率：%s（被拒 %d 次 / 已解决 %d 次；去重后 %s 个 rule_id：%s）"
               % (_fmt(m["blocked_resolution"]["rule_id_coverage"]),
                  m["blocked_resolution"]["count"],
-                 m["blocked_resolution"]["resolved"])]
+                 m["blocked_resolution"]["resolved"],
+                 _fmt(m["blocked_resolution"].get("distinct_rule_ids")),
+                 json.dumps(m["blocked_resolution"].get("by_rule_id") or {},
+                            ensure_ascii=False))]
     else:
         L.append("- 未检测到门拒绝")
     L.append("")
     L.append("## records_claimable 明细")
     L.append("")
     b = m["records_claimable"]["bench_std"]
-    L.append("- records=%s · claimable=%s · decisions=%s"
-             % (m["records_claimable"]["records"],
-                m["records_claimable"]["records_claimable"],
-                json.dumps(m["records_claimable"]["decisions"], ensure_ascii=False)))
+    rc = m["records_claimable"]
+    L.append("- own records=%s（本轮账本 %s 个文件，source=%s）· history records=%s"
+             "（卡历史 %s 个文件，source=%s）"
+             % (_fmt(rc["own_records"]), _fmt(rc.get("own_ledger_files")),
+                _fmt(rc.get("own_source")), _fmt(rc["history_records"]),
+                _fmt(rc.get("history_ledger_files")), _fmt(rc.get("history_source"))))
+    L.append("- empty_attempt=%s（reasons=%s）"
+             % (_fmt(m.get("empty_attempt")),
+                json.dumps(m.get("empty_attempt_reasons") or [], ensure_ascii=False)))
+    L.append("- own decisions=%s · claimable=%s · history decisions=%s"
+             % (json.dumps(rc["decisions"], ensure_ascii=False),
+                _fmt(rc["records_claimable"]),
+                json.dumps(rc.get("history_decisions") or {}, ensure_ascii=False)))
     L.append("- bench_std：present=%s · claimable=%s · shapes=%s/%s · file=%s"
              % (_fmt(b.get("present")), _fmt(b.get("claimable")),
                 _fmt(b.get("claimable_shapes")), _fmt(b.get("shapes")),
@@ -1137,13 +1330,19 @@ def render_compare_md(cmp):
     L.append("- 验收范围：`%s`；**结论：%s**（%s）"
              % (cmp["acceptance_scope"], cmp["verdict"]["result"],
                 cmp["verdict"]["reason"]))
+    ea = cmp.get("empty_attempt") or {}
+    if ea.get("baseline") or ea.get("candidate"):
+        L.append("- 空 attempt：基线=%s · 候选=%s（口径：own_records=0 + 无 bench_std + "
+                 "accuracy=null；卡历史 records 不计入 claimable）"
+                 % (_fmt(ea.get("baseline")), _fmt(ea.get("candidate"))))
     L.append("")
     L.append("| 指标 | 基线 | 候选 | 变化 | 目标 | 结论 |")
     L.append("|---|---|---|---|---|---|")
     for e in cmp["metrics"]:
-        rel = "—" if e["rel_pct"] is None else "%+.1f%%" % e["rel_pct"]
+        rel = ("n/a" if (e["rel_pct"] is None or e["baseline"] is None
+                         or e["candidate"] is None) else "%+.1f%%" % e["rel_pct"])
         L.append("| %s | %s | %s | %s | %s | %s |"
-                 % (e["metric"], _fmt(e["baseline"]), _fmt(e["candidate"]),
+                 % (e["metric"], _fmt_cmp(e["baseline"]), _fmt_cmp(e["candidate"]),
                     rel, e["target"], e["status"]))
     L += ["", "> 注：attempt-64 是 v2 前动机基线（任务背景称约 48% 时间在读 engine 源码，"
           "该口径未留档；本脚本按**调用数**口径复算是 10%）；attempt-65 是 P3 拆分后的回归轮"
