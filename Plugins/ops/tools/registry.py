@@ -1,74 +1,12 @@
 # -*- coding: utf-8 -*-
-"""ToolRegistry —— 工具**单一注册表**（20 条 ToolSpec，2026-12-06 P0-B）。
-
-设计依据：`docs/design/2026-12-06-pipeline-blackboard-design.md` §7
-（"ToolRegistry（单一来源，20 工具归一）"）。
-
-## 为什么有这个文件
-
-2026-12-06 盘点：同一批工具存在**三份互不一致的清单**：
-
-| 来源 | 数量 | 问题 |
-|---|---|---|
-| `engine/toolbox.py::TOOLS` | 17 | 少了 `toolbox_list` / `engine_status`，且没有 stage 语义 |
-| `engine/mcp_tool_owners.py` | 20 | 名字是另一套：`measure_mode_help` / `ablate_help` / `explore_surfaces` |
-| `nextstep._TOOLS_OF_TASK` | 6 类 task / 12 条提示 | 手写，与上面两套都对不上 |
-
-后果不是"清单不好看"，而是**工具植入不可靠**：给 agent 的命令、提示里劝它
-调的工具、门要求的证据产物，三处可以各说各话（attempt-59 的 MCP 工具使用数
-是 0，根因之一就是提示里给的名字在 MCP 服务端根本不存在）。
-
-本文件是**唯一真源**：5 个消费点（MCP 注册 / toolbox 列表 / nextstep 提示 /
-brief 读数行 / gate 需要的 artifact 集合）全部从这里派生或对着它校验。
-`tests/test_tool_registry.py` 是那条 CI 锁。
-
-## 归并规则（设计 §7.1）
-
-1. 以 MCP 名为主键。`measure_mode_help` → `measure_mode`、`ablate_help` →
-   `ablate`：`help` 由 `loop.py toolbox --show <id>` 渲染，**不再单独占 id**。
-   MCP 服务端仍注册旧名（`mcp_name` / `mcp_aliases`），因为
-   `toolkit-opbench/harness/arms/c.py` 的 CLAUDE.md 表里写死了旧名 ——
-   改注册名会静默打断在跑的臂。等 harness 侧同步后再切 canonical。
-2. `explore_surfaces` 并入 `explore`：`surfaces` 是 `explore` 的子命令
-   （`loop.py enumerate`）；旧 MCP 名保留为 alias。
-3. `toolbox_list` / `engine_status` 不是性能工具：归 `meta` 类，
-   `stages` 为空 ⇒ 不参与任何 stage 强制，只在状态页/清单里出现。
-4. 每条 ToolSpec 只声明**事实**（id / mcp / stage / 产物 / 新鲜度 / 成本 /
-   一句话用途 / 消费它的 gate / 展示字段），展示层（toolbox 的 when/what/cmd）
-   也从这里取，不许再抄一份。
-
-## Freshness（产物新鲜度判据）
-
-- `source_sha`：产物必须带**被测源码 sha256**（perf_evidence 的过期判据；
-  PMC / ISA / trace / ATT 都按这条）
-- `ttl_24h`：24h 内有效（本仓库当前没有工具用，占位以统一枚举）
-- `none`：不是可复用产物（一次性查询 / 说明）
-
-## 新增工具的正确姿势
-
-1. 在本文件加一条 ToolSpec；
-2. 脚本放 `scripts/tools/<id>.py`（或登记 `card_path`），保证
-   `python3 -I <脚本> --help` 可跑；
-3. 若是 MCP 工具：在 `scripts/mcp_toolbox_server.py` 写 handler + `@_tool()`
-   （注册名必须等于本表 `mcp_name` 或 `mcp_aliases`，否则 import 即报错）；
-4. 跑 `pytest tests/test_tool_registry.py Plugins/ops/tests/test_mcp_tool_owners.py`。
-
-**不许**在别处再手写工具清单（`mcp_tool_owners.py` 已改成只读兼容 shim）。
-"""
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-# ─────────────────────────────────────────────────────────── 枚举
-#: 流水线阶段（设计 §6 的 S0–S6；`select`/`plan` 是 S3 的两半）。
-#: 这就是 ToolSpec.stages 的合法取值。
 STAGES = ("intake", "profile", "route", "select", "plan", "implement",
           "verify", "sediment")
 
-#: nextstep 的 task_type → 流水线阶段（含历史别名 analyze/direction/ab_test/isa/claim）。
-#: 需求原文：「按 stage 别名 analyze/profile/route/implement/verify/sediment 渲染」。
 TASK_STAGE = {
-    # 历史 task_type（12 类判定器）
     "card": "intake",
     "analyze": "profile",
     "direction": "route",
@@ -81,8 +19,6 @@ TASK_STAGE = {
     "promote": "sediment",
     "deliver": "sediment",
     "sediment": "sediment",
-    # stage 名本身也可直接当 task_type 查（"至少覆盖 analyze/profile/route/
-    # implement/verify/sediment 别名"）
     "intake": "intake",
     "profile": "profile",
     "route": "route",
@@ -91,9 +27,6 @@ TASK_STAGE = {
     "verify": "verify",
 }
 
-#: 历史 7 类 task_type 的提示**逐字保留**（这些是 agent 读数最多的入口：
-#: 「为什么该用它」是每条 task 的实测理由，不是工具通用说明，所以连文案一起钉住）。
-#: 新 task_type / stage 别名按 stage 从 registry 取（文案用 ToolSpec.prompt）。
 TASK_TOOL_OVERRIDES = {
     "ablate": (
         ("ablate", "消融：回答「哪个改动真有效」"),
@@ -111,25 +44,18 @@ TASK_TOOL_OVERRIDES = {
     ),
 }
 
-#: 每条提示最多露几条（超过 agent 不读；与 toolbox.MAX_TOOLS 同源精神）。
 TASK_HINT_MAX = 2
 
-#: 产物种类（collects 的合法取值）。门只认 pmc/isa/trace 三种（perf_evidence）。
 ARTIFACT_KINDS = ("pmc", "trace", "isa", "att", "stack", "plan", "design",
                   "bench", "ablation", "diagnosis", "closed_loop", "calib",
                   "sediment", "status", "none")
 
-#: 新鲜度判据（见模块 docstring）。
 FRESHNESS = ("source_sha", "ttl_24h", "none")
 
-#: 成本档（agent 预算有限，贵的工具要明说）。
 COSTS = ("cheap", "mid", "expensive")
 
-#: toolbox 的三个历史 stage（`loop.py status` 的判定）。
 TOOLBOX_STAGES = ("no_candidate", "has_candidate", "has_champion")
 
-#: 每个 toolbox stage 的工具**显示顺序**（=「先用什么 → 再用什么」）。
-#: 归并后单一来源：toolbox 的 STAGE_ORDER / 每条工具的 stages 都从这里生成。
 TOOLBOX_STAGE_ORDER = {
     "no_candidate": (
         "distill_knowledge",   # 0 条记录时先看历史，别把「本轮没账本」当「没历史」
@@ -160,8 +86,6 @@ TOOLBOX_STAGE_ORDER = {
     ),
 }
 
-#: 在哪条 stage 的 brief 里读哪条产物（brief 的「工具读数行」从这生成）。
-#: (tool_id, 人读标签) —— 标签必须与 `scripts/brief.py` 现有渲染逐字一致。
 BRIEF_READINGS = (
     ("pmc_counters", "PMC 读数"),
     ("pmc_counters", "PMC 对照"),
@@ -170,12 +94,9 @@ BRIEF_READINGS = (
     ("derive_hip_plan", "推导区间"),
 )
 
-
 @dataclass(frozen=True)
 class ToolSpec:
-    """一条工具的唯一声明（设计 §7.1 要求 8 个字段 + 展示层所需字段）。"""
 
-    # ── 设计要求的 8 个字段 ─────────────────────────────
     id: str                       # 引擎内唯一 id（= `loop.py toolbox --show <id>`）
     mcp_name: str | None          # MCP 注册名（None = 纯脚本工具）
     stages: tuple                 # 归属流水线阶段（STAGES 子集；meta 为空）
@@ -185,10 +106,6 @@ class ToolSpec:
     prompt: str                   # 一句话用途（生成提示用）
     owner_gate: str               # 消费该产物的 gate 名（"" = 无门）
 
-    # ── 展示 / 兼容层（toolbox / MCP / mcp_tool_owners shim 用）──
-    #: toolbox 的 `what` 列（历史文案，逐字保留 —— 它进 agent 提示词，
-    #: 改一个字都等于改 benchmark，`test_prompt_templates` 逐字节守着）。
-    #: 为空时退回 `prompt`。
     what: str = ""
     mcp_aliases: tuple = ()       # 兼容旧 MCP 名（只增不改；见 docstring 规则 1）
     owners: tuple = ()            # mcp_tool_owners 的归属标签（gate:/brief:/status:/manual:）
@@ -203,15 +120,12 @@ class ToolSpec:
     card_path: str | None = None  # 卡内脚本相对路径（per-card 工具，如 derive_hip_plan）
     meta: bool = False            # True = 不是性能工具（toolbox_list / engine_status）
 
-    # ── 派生 ──────────────────────────────────────────
     @property
     def toolbox_stages(self) -> tuple:
-        """该工具在 toolbox 的三个历史 stage 里出现的位置（从 TOOLBOX_STAGE_ORDER 生成）。"""
         return tuple(st for st in TOOLBOX_STAGES
                      if self.id in TOOLBOX_STAGE_ORDER.get(st, ()))
 
     def path_or_card(self) -> str:
-        """展示用路径：仓库脚本 / 卡内脚本 / （engine 内建）。"""
         if self.path:
             return self.path
         if self.card_path:
@@ -219,7 +133,6 @@ class ToolSpec:
         return "(engine 内建)"
 
     def to_toolbox(self) -> dict:
-        """转成 `engine/toolbox.py::TOOLS` 的 dict 形状（历史字段不变）。"""
         return {
             "id": self.id,
             "path": self.path or "",
@@ -238,11 +151,7 @@ class ToolSpec:
             "card_scoped": bool(self.card_path),
         }
 
-
-# ─────────────────────────────────────────────────────────── 20 条 ToolSpec
-#: **声明顺序** = `loop.py toolbox --all` 的显示顺序（17 条性能工具 → 2 meta → 1 per-card 脚本）。
 SPECS = (
-    # ────────────────────────────── 知识 / 卡（before / after run）
     ToolSpec(
         id="distill_knowledge",
         what='从账本蒸馏历史最好成绩',
@@ -269,7 +178,6 @@ SPECS = (
         path="scripts/tools/card_doctor.py",
         cmd="python3 -I scripts/tools/card_doctor.py --card {card}",
     ),
-    # ────────────────────────────── 方向（route）
     ToolSpec(
         id="explore",
         what='队列空时从通用信号出题',
@@ -311,7 +219,6 @@ SPECS = (
         path="scripts/tools/method_options.py",
         cmd="python3 -I scripts/tools/method_options.py --roofline {card}/roofline.json",
     ),
-    # ────────────────────────────── 算理 / 预期（intake / verify）
     ToolSpec(
         id="check_means",
         what='手工候选先写清算理再开跑',
@@ -338,7 +245,6 @@ SPECS = (
         path="scripts/tools/check_expect.py",
         cmd="python3 -I scripts/tools/check_expect.py --skill {card}",
     ),
-    # ────────────────────────────── 证据三件套（profile / verify）
     ToolSpec(
         id="isa_probe",
         what='反汇编：看 kernel 编成了什么',
@@ -380,7 +286,6 @@ SPECS = (
         # 保留 registry 条目与 CLI 形状，去掉 engine 实现路径（toolbox 文件行不再指向空气）。
         cmd="python3 -I scripts/tools/ablate.py --card {card} --spec ...",
     ),
-    # ────────────────────────────── 归因 / 闭环（verify / sediment）
     ToolSpec(
         id="check_diagnosis",
         what='诊断必须带「假设→判定」四字段',
@@ -420,7 +325,6 @@ SPECS = (
         path="scripts/tools/compare_bench.py",
         cmd="python3 -I scripts/tools/compare_bench.py A.json B.json",
     ),
-    # ────────────────────────────── profiler 深度能力（profile）
     ToolSpec(
         id="kernel_trace",
         what='每次 launch 的 grid/耗时/占用',
@@ -493,7 +397,6 @@ SPECS = (
         template="pmc_counters",
         tool="rocprofiler XML（gfx_metrics.xml / metrics.xml）",
     ),
-    # ────────────────────────────── meta（不参与 stage 强制）
     ToolSpec(
         id="toolbox_list",
         mcp_name="toolbox_list",
@@ -518,7 +421,6 @@ SPECS = (
         cmd="python3 -I Plugins/ops/engine/loop.py -C {card} status --json",
         meta=True,
     ),
-    # ────────────────────────────── per-card 脚本工具（select/plan）
     ToolSpec(
         id="derive_hip_plan",
         mcp_name=None,                    # 卡内脚本，没有 MCP（设计 §7.2 S3 明确）
@@ -533,36 +435,21 @@ SPECS = (
     ),
 )
 
-
-# ─────────────────────────────────────────────────────────── 查询 API
-#: id → ToolSpec（含 meta / per-card）
 BY_ID = {s.id: s for s in SPECS}
 
-#: MCP 注册名 → ToolSpec（含 alias；旧名映射到归并后的 canonical spec）
 BY_MCP = {s.mcp_name: s for s in SPECS if s.mcp_name}
 BY_MCP.update({a: s for s in SPECS for a in s.mcp_aliases})
 
-
 def ids() -> tuple:
-    """全部 20 个 canonical id（声明顺序）。"""
     return tuple(s.id for s in SPECS)
 
-
 def by_id(tool_id) -> ToolSpec | None:
-    """按 canonical id 取；**不猜、不做模糊匹配**。"""
     return BY_ID.get(str(tool_id or "").strip())
 
-
 def by_mcp_name(name) -> ToolSpec | None:
-    """按 MCP 注册名取（含兼容 alias）。"""
     return BY_MCP.get(str(name or "").strip())
 
-
 def mcp_names() -> tuple:
-    """MCP 服务端应注册的全部名字（primary + 兼容 alias，声明顺序）。
-
-    当前 = 20（与 2026-12-05 的 MCP 工具集合**逐名相同**，改名会打断 harness）。
-    """
     out = []
     for s in SPECS:
         if s.mcp_name:
@@ -570,28 +457,17 @@ def mcp_names() -> tuple:
         out.extend(s.mcp_aliases)
     return tuple(out)
 
-
 def stage_tools(stage: str) -> tuple:
-    """某个流水线 stage 的工具（按声明顺序）。"""
     st = str(stage or "").strip()
     return tuple(s.id for s in SPECS if st in s.stages)
 
-
 def tools_for_stage(stage: str) -> tuple:
-    """某个流水线 stage 的 ToolSpec（按声明顺序）。"""
     return tuple(s for s in SPECS if str(stage or "") in s.stages)
 
-
 def task_stage(task_type) -> str | None:
-    """nextstep task_type → 流水线 stage；未知返回 None。"""
     return TASK_STAGE.get(str(task_type or "").strip())
 
-
 def task_tools(task_type):
-    """nextstep 的 task_type → [(tool_id, prompt)]（历史 7 类保持原样，其余按 stage）。
-
-    返回 None = 该 task_type 没有工具提示（`_tools_hint` 返回空串）。
-    """
     tt = str(task_type or "").strip()
     if not tt:
         return None
@@ -609,34 +485,21 @@ def task_tools(task_type):
     out = [(spec.id, spec.what or spec.prompt) for spec in tools_for_stage(st)]
     return out[:TASK_HINT_MAX] or None
 
-
 def toolbox_stage_ids(stage: str) -> tuple:
-    """toolbox 某历史 stage 的 id 顺序（从 TOOLBOX_STAGE_ORDER 生成）。"""
     return tuple(TOOLBOX_STAGE_ORDER.get(str(stage or ""), ()))
 
-
 def tools_collecting(kind: str) -> tuple:
-    """产出某类 artifact 的工具 id。"""
     k = str(kind or "").strip()
     return tuple(s.id for s in SPECS if s.collects == k)
 
-
 def artifact_tool(kind: str) -> ToolSpec | None:
-    """artifact 种类 → **证据门认可**的生产者（`owner_gate` 非空优先）。"""
     k = str(kind or "").strip()
     cands = [s for s in SPECS if s.collects == k and s.owner_gate]
     if not cands:
         cands = [s for s in SPECS if s.collects == k]
     return cands[0] if cands else None
 
-
 def gate_artifacts() -> dict:
-    """gate → 它需要的 artifact 种类（从 ToolSpec.owner_gate 生成）。
-
-    当前唯一消费方是 `engine/perf_evidence.py`（性能证据门）。它要求
-    pmc / isa / trace 三类产物 —— 这里由 registry 生成，测试对着门校验，
-    防止「门要一个工具没接上的证据种类」。
-    """
     out: dict[str, tuple] = {}
     for s in SPECS:
         if not s.owner_gate:
@@ -644,45 +507,32 @@ def gate_artifacts() -> dict:
         out.setdefault(s.owner_gate, ())
         if s.collects not in out[s.owner_gate]:
             out[s.owner_gate] = out[s.owner_gate] + (s.collects,)
-    # 稳定顺序：与 ToolSpec 声明顺序一致
     order = ("pmc", "isa", "trace")
     for g, kinds in out.items():
         out[g] = tuple(k for k in order if k in kinds) + tuple(
             k for k in kinds if k not in order)
     return out
 
-
 def evidence_tools() -> tuple:
-    """产物被性能证据门认可的工具 id。"""
     return tuple(s.id for s in SPECS if s.owner_gate == "perf_evidence")
 
-
 def brief_readings() -> tuple:
-    """brief 的「工具读数行」来源：((tool_id, label), ...)。"""
     return BRIEF_READINGS
 
-
 def brief_tools() -> tuple:
-    """brief 读数涉及的工具 id（去重、声明顺序）。"""
     out = []
     for tid, _label in BRIEF_READINGS:
         if tid not in out:
             out.append(tid)
     return tuple(out)
 
-
 def meta_ids() -> tuple:
-    """meta 工具（不参与 stage 强制）。"""
     return tuple(s.id for s in SPECS if s.meta)
 
-
 def toolbox_tools() -> list:
-    """转成 `engine/toolbox.py::TOOLS`（20 条，含 meta / per-card）。"""
     return [s.to_toolbox() for s in SPECS]
 
-
 def summary() -> str:
-    """一行摘要（status / mcp_tool_owners.summary_line 用）。"""
     return ("工具 %d 个（MCP 注册名 %d 个：%d primary + %d 兼容 alias；"
             "meta %d 个不参与 stage 强制）"
             % (len(SPECS), len(mcp_names()),
@@ -690,14 +540,7 @@ def summary() -> str:
                len(mcp_names()) - len([s for s in SPECS if s.mcp_name]),
                len(meta_ids())))
 
-
-# ─────────────────────────────────────────────────────────── 自检
 def validate() -> bool:
-    """全量自检（测试与 `python3 -I registry.py --check` 都调它）。
-
-    失败即抛 AssertionError —— 这是 CI 一致性的**第一道**锁：字段缺失、
-    枚举越界、id/mcp 重复、归并规则被改回去，都会在这里红。
-    """
     ids_seen, mcp_seen = set(), set()
 
     def _need(cond, msg):
@@ -724,19 +567,16 @@ def validate() -> bool:
         for name in ((s.mcp_name,) if s.mcp_name else ()) + tuple(s.mcp_aliases):
             _need(name not in mcp_seen, "MCP 名重复：%s" % name)
             mcp_seen.add(name)
-    # 归并规则：help / surfaces 不许再单独占 id
     for legacy in ("measure_mode_help", "ablate_help", "explore_surfaces"):
         _need(legacy not in ids_seen, "归并规则失效：%s 又成了独立 id" % legacy)
         _need(by_mcp_name(legacy) is not None, "兼容 MCP 名丢了：%s" % legacy)
     _need(by_mcp_name("measure_mode_help").id == "measure_mode", "help 归并错")
     _need(by_mcp_name("ablate_help").id == "ablate", "help 归并错")
     _need(by_mcp_name("explore_surfaces").id == "explore", "surfaces 归并错")
-    # meta 类不参与 stage 强制
     for mid in meta_ids():
         _need(by_id(mid).stages == (), "%s: meta 工具不该有 stages" % mid)
         _need(all(mid not in v for v in TOOLBOX_STAGE_ORDER.values()),
               "%s: meta 工具不该进 toolbox stage" % mid)
-    # toolbox 顺序表只能引用真实 id，且覆盖每个含 toolbox stage 的工具
     for stage, seq in TOOLBOX_STAGE_ORDER.items():
         _need(stage in TOOLBOX_STAGES, "未知 toolbox stage：%s" % stage)
         _need(len(seq) == len(set(seq)), "TOOLBOX_STAGE_ORDER[%s] 有重复 id" % stage)
@@ -746,22 +586,18 @@ def validate() -> bool:
         for s in SPECS:
             if s.toolbox_stages and stage in s.toolbox_stages:
                 _need(s.id in seq, "%s 漏了 %s" % (stage, s.id))
-    # nextstep：历史 7 类必须仍有提示；stage 别名必须能渲染
     for tt in ("analyze", "direction", "implement", "ab_test", "ablate",
                "isa", "claim"):
         _need(task_tools(tt) is not None, "nextstep 提示丢了：%s" % tt)
     for st in ("profile", "route", "implement", "verify", "sediment"):
         _need(task_tools(st) is not None, "stage 别名渲染不了：%s" % st)
-    # 证据门：三件套必须真执行且登记 owner_gate
     _need(set(evidence_tools()) == {"pmc_counters", "isa_probe", "kernel_trace"},
           "证据门工具集合漂了：%s" % (evidence_tools(),))
     _need(gate_artifacts().get("perf_evidence") == ("pmc", "isa", "trace"),
           "证据门 artifact 集合漂了：%s" % (gate_artifacts().get("perf_evidence"),))
-    # brief 读数：每个标签都必须指向存在的工具
     for tid, _label in BRIEF_READINGS:
         _need(tid in ids_seen, "brief 读数引用了不存在的工具：%s" % tid)
     return True
-
 
 def _main(argv=None) -> int:
     import json
@@ -786,7 +622,6 @@ def _main(argv=None) -> int:
         return 0
     print("用法: python3 -I registry.py [--check|--json]", file=sys.stderr)
     return 2
-
 
 if __name__ == "__main__":
     import sys

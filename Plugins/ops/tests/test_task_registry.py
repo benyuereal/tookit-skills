@@ -22,8 +22,9 @@
 8. **loader 幂等**：``load_all() is load_all()``；clear_cache 后重新加载得到相等结果。
 9. **工具三向一致**：``ToolBinding.tool`` 在 ``tools/registry.py`` 存在且
    ``collects`` 与 ToolSpec.collects 一致（``none`` → None）。
-10. **gate/hook 可解析**：gate id 在 ``stage_registry.GATES``；hook 函数在
-    ``hooks/ops_gate.py`` 存在且逐字等于 ``HOOK_GATE_HINTS[gate]``。
+10. **gate/hook 可解析**：gate id 在 ``pipeline/gates.py::GATES``；hook 函数在
+    ``hooks/ops_gate.py`` 存在且逐字等于 ``HOOK_GATE_HINTS[gate]``（stage 机删除后
+    门判定层的单一来源，见 docs/design/DELSTAGE.md）。
 11. **12 类一致**：TaskType 12 值 = ``nextstep.TASK_TYPES``（AST，不 import engine）
     = ``ACTION_KIND_BY_TASK`` 的 12 个 task 键。
 12. **prompt_key 5 组合 + 优先级**（真实 Blackboard）：stop > blocked >
@@ -57,8 +58,26 @@ if str(OPS) not in sys.path:
 
 from pipeline import blackboard as BB  # noqa: E402
 from pipeline import contracts as C  # noqa: E402
-from pipeline import stage_registry as SR  # noqa: E402
+from pipeline import gates as G  # noqa: E402
 from pipeline import task_registry as TR  # noqa: E402
+
+def _tools_registry():
+    """按路径加载 ``tools/registry.py``（stage 机删除后工具清单的唯一真源）。"""
+    key = "_delstage_tools_registry"
+    if key in sys.modules:
+        return sys.modules[key]
+    spec = importlib.util.spec_from_file_location(key, str(OPS / "tools" / "registry.py"))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[key] = module
+    try:
+        spec.loader.exec_module(module)
+    except BaseException:
+        del sys.modules[key]
+        raise
+    return module
+
+
+TOOLS = _tools_registry()
 
 TASK_VALUES = tuple(member.value for member in TR.TaskType)
 TASK_DIRS = {path.name for path in TASKS_ROOT.iterdir() if path.is_dir()}
@@ -462,11 +481,11 @@ def test_registry_validate_detects_missing_instrument():
 def test_gate_mapping_and_resolvable():
     assert {task.value: spec.gate for task, spec in TR.TASKS.items()} == EXPECTED_GATE
     for spec in TR.TASKS.values():
-        assert spec.gate in SR.GATES, "gate 未注册：%r" % spec.gate
-        assert callable(SR.GATES[spec.gate])
+        assert spec.gate in G.GATES, "gate 未注册：%r" % spec.gate
+        assert callable(G.GATES[spec.gate])
 
 
-def test_hook_gates_exist_and_copy_stage_registry_hints():
+def test_hook_gates_exist_and_copy_gate_hints():
     tree = _ast(HOOKS / "ops_gate.py")
     names = {
         node.name for node in tree.body
@@ -476,14 +495,14 @@ def test_hook_gates_exist_and_copy_stage_registry_hints():
         assert spec.hook_gates
         missing = [name for name in spec.hook_gates if name not in names]
         assert not missing, "%s 的 hook 门不存在：%s" % (spec.task_type.value, missing)
-        assert spec.hook_gates == SR.HOOK_GATE_HINTS[spec.gate], (
+        assert spec.hook_gates == G.HOOK_GATE_HINTS[spec.gate], (
             "%s 的 hook_gates 与 HOOK_GATE_HINTS 漂移" % spec.task_type.value
         )
 
 
 @pytest.mark.parametrize("task_value", TASK_VALUES)
 def test_tools_come_from_registry(task_value):
-    registry = SR.TOOLS
+    registry = TOOLS
     assert Path(registry.__file__).resolve() == (OPS / "tools" / "registry.py").resolve()
     specs_by_id = {spec.id: spec for spec in registry.SPECS}
     task = TR.TASKS[TR.TaskType(task_value)]
@@ -813,8 +832,9 @@ def test_task_registry_not_wired_into_runtime_yet():
         ENGINE / "loop.py",
         ENGINE / "nextstep.py",
         ENGINE / "persist.py",
-        OPS / "pipeline" / "scheduler.py",
-        OPS / "pipeline" / "stage_registry.py",
+        # DELSTAGE：stage 机 scheduler.py 已删除；门判定层 gates.py 是该层现存的
+        # 运行时代用品，也不许被 task_registry 反向接线。
+        OPS / "pipeline" / "gates.py",
         HOOKS / "ops_gate.py",
     ]
     for path in runtime_files:
