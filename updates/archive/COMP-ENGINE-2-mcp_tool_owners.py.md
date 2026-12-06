@@ -1,3 +1,10 @@
+# COMP-ENGINE-2: engine/mcp_tool_owners.py（归档）
+
+> 原为 tools/registry.py 的**只读兼容 shim**（20 条旧工具名 → SPECS）。
+> 判据：全仓 0 import / 0 `_engine()` 加载；唯一测试 `test_mcp_tool_owners.py`
+> 已在 COMP-TESTS 收敛时删除；registry.py 的 validate() 独自守着同一条不变量。
+
+```python
 # -*- coding: utf-8 -*-
 """
 MCP 工具归属表 —— **只读兼容 shim**（2026-12-06 P0-B 起）。
@@ -70,3 +77,4 @@ def summary_line() -> str:
     return ("工具 %d 个：真执行 %d（%s）· 只给说明 %d（%s）"
             % (len(TOOLS), len(real_tools()), "、".join(real_tools()),
                len(doc_tools()), "、".join(doc_tools())))
+```
