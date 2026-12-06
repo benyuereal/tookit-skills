@@ -11,11 +11,18 @@
 用法（接入点：cmd_status 顶部）：
     from stage_prompt import render_stage_block
     print(render_stage_block(card, plan))
+
+W2（2026-12-06，分支 wip/w2-prompt）：**逐字节兼容的 v2 附加段**。
+默认（未设 ``OPS_V2=prompt``）输出与 v1 完全一致；只有显式 ``OPS_V2=prompt``
+才在旧模板之后追加一段 ``pipeline.render.render_prompt`` 的渲染结果（≤100 行，
+v2 的整轮 prompt）。构造链：``shadow.build_blackboard`` → ``compose.plan_next``
+→ ``prompt``。缺文件 / 渲染异常一律**降级为旧输出**（不抛、不 print、不改 rc）。
 """
 
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -245,6 +252,68 @@ def build_fields(
     }
 
 
+# ---------------------------------------------------------------------------
+# W2：v2 prompt 附加段（OPS_V2=prompt；默认 off ⇒ v1 输出逐字节不变）
+# ---------------------------------------------------------------------------
+#: 开关环境变量 / 灰度取值（只有显式 ``OPS_V2=prompt`` 才追加，其余一律旧输出）。
+_V2_ENV = "OPS_V2"
+_V2_MODE = "prompt"
+#: v2 附加段行数上限（与 ``pipeline.compose.MAX_PROMPT_LINES`` 同源，见测试）。
+_V2_MAX_LINES = 100
+#: 附加段抬头（一行；让读的人知道这是 shadow 段、旧模板仍是主内容）。
+_V2_HEADER = "## v2 prompt（shadow：OPS_V2=prompt；旧模板为主内容，异常自动降级）"
+
+
+def _v2_enabled() -> bool:
+    """只有 ``OPS_V2=prompt`` 才开启；env 读不到/取值非法一律视为未开启。"""
+    try:
+        return str(os.environ.get(_V2_ENV, "")).strip().lower() == _V2_MODE
+    except Exception:                                    # noqa: BLE001
+        return False
+
+
+def _render_v2_segment(
+    card: Path,
+    plan: Optional[Dict[str, Any]] = None,
+    *,
+    max_lines: int = _V2_MAX_LINES,
+) -> str:
+    """v2 附加段：Blackboard → ``compose.plan_next`` → 整轮 prompt（≤max_lines 行）。
+
+    **纯附加、失败即降级**：缺 ``pipeline/`` 包 / 缺 prompt 模板 / Blackboard 非法 /
+    渲染异常，一律返回空串（调用方原样返回旧模板）。不抛、不 print、不写盘、不改 rc。
+    行数上限取 ``compose.MAX_PROMPT_LINES``（render 预算同源，100 行），再与
+    ``max_lines`` 取小；超限只截断附加段，绝不动旧模板。
+    """
+    try:
+        # pipeline 包在 Plugins/ops/ 下（engine/ 的兄弟目录）；惰性 import：
+        # 默认路径（OPS_V2 off）不碰 v2 栈，连 import 副作用都没有。
+        ops_root = Path(__file__).resolve().parents[1]
+        if str(ops_root) not in sys.path:
+            sys.path.append(str(ops_root))
+        from pipeline import compose as _compose          # noqa: PLC0415
+        from pipeline import shadow as _shadow            # noqa: PLC0415
+
+        bb = _shadow.build_blackboard(
+            Path(card), plan=plan if isinstance(plan, dict) else None)
+        result = _compose.plan_next(bb)
+        prompt = getattr(result, "prompt", "")
+        if not isinstance(prompt, str) or not prompt.strip():
+            return ""
+        try:
+            limit = int(getattr(_compose, "MAX_PROMPT_LINES", max_lines))
+        except (TypeError, ValueError):                   # pragma: no cover - 常量被改坏
+            limit = int(max_lines)
+        limit = min(limit, int(max_lines))
+        segment = [_V2_HEADER] + prompt.splitlines()
+        if limit > 0 and len(segment) > limit:
+            segment = segment[: limit - 1] + ["…（v2 段超过 %d 行上限，已截断）" % limit]
+        return "\n".join(segment)
+    except Exception:                                    # noqa: BLE001
+        # 降级纪律：异常/缺文件 → 旧输出（不抛、不 print、不改 rc）。
+        return ""
+
+
 def render_stage_block(
     card: Path,
     plan: Optional[Dict[str, Any]] = None,
@@ -255,7 +324,12 @@ def render_stage_block(
     verify: str = "",
     max_lines: int = 60,
 ) -> str:
-    """渲染当前 stage 的模板块。模板缺失时返回空串（调用方自行决定是否打印）。"""
+    """渲染当前 stage 的模板块。模板缺失时返回空串（调用方自行决定是否打印）。
+
+    默认（``OPS_V2`` 未设为 ``prompt``）返回值与 v1 **逐字节一致**；
+    仅 ``OPS_V2=prompt`` 时在旧模板之后追加 v2 段（``\\n\\n`` 分隔，≤100 行），
+    且 v2 段异常时静默降级为旧输出（不抛、不 print、不改 rc）。
+    """
     fields = build_fields(
         Path(card), plan,
         budget_left=budget_left, tool_id=tool_id, tool_args=tool_args, verify=verify,
@@ -275,4 +349,11 @@ def render_stage_block(
     lines = out.splitlines()
     if len(lines) > max_lines:
         lines = lines[: max_lines - 1] + ["…（已截断）"]
-    return "\n".join(lines)
+    block = "\n".join(lines)
+
+    # 默认路径到此为止：与 v1 逐字节一致（不 import v2 栈、不读 env 之外任何东西）。
+    if not _v2_enabled():
+        return block
+    # 显式 OPS_V2=prompt：旧模板之后追加 v2 段；段渲染失败 → 原样返回旧输出。
+    segment = _render_v2_segment(Path(card), plan)
+    return block + "\n\n" + segment if segment else block
