@@ -594,9 +594,14 @@ def _compute_blocked(evs, use_by_id):
         if not marker:
             continue
         use = use_by_id.get(ev["id"])
-        # 读 engine 源码时回显的「拒绝跑」字符串是源码文本，不是门拒绝
-        if use is not None and analyze_tool(use["tool"], use["input"])["engine_read"]:
-            continue                       # 读 engine 源码时回显的字符串不是门拒绝
+        if use is not None:
+            info = analyze_tool(use["tool"], use["input"])
+            if info["engine_read"]:
+                continue                   # 读 engine 源码回显的字符串不是门拒绝
+            if not (info["engine_run"] or info["engine_cli"]
+                    or marker.startswith("PreToolUse")):
+                # 普通文档/报告里出现的「拒绝跑」字样不算门拒绝
+                continue
         rule_id = _explicit_rule_id(text)
         rej.append({
             "seq": ev["seq"],
@@ -687,7 +692,6 @@ def _compute_phases(evs):
     phase_re = re.compile(r"下一步[：:]\s*[^\n（(]{1,40}?[（(]([a-z_]+)[）)]")
     brief_re = re.compile(r"任务类型[：:]\s*`([a-z_]+)`")
     by_phase = Counter()
-    covered = Counter()
     cur = None
     for ev in evs:
         if ev["kind"] == "tool_result":
@@ -696,7 +700,6 @@ def _compute_phases(evs):
                 cur = m.group(1)
         elif ev["kind"] == "tool_use" and cur:
             by_phase[cur] += 1
-            covered[cur] += 1
     return dict(by_phase.most_common())
 
 
@@ -1014,8 +1017,8 @@ def compare_metrics(base, cand):
     else:
         verdict = {"result": "PASS",
                    "reason": "%d 条硬阈值全部通过" % considered}
-    dumped = json.dumps({"b": base, "c": cand}, allow_nan=False)   # 防 NaN 防线
-    del dumped
+    # 防 NaN 防线：含 NaN 的指标不允许产出（--json 会直接抛错而不是写坏文件）
+    json.dumps({"baseline": base, "candidate": cand}, allow_nan=False)
     return {
         "schema": SCHEMA,
         "compare": "baseline",
