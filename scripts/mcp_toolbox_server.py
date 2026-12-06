@@ -186,20 +186,116 @@ def _land_evidence(cmd, text: str) -> None:
         print("[warn] _land_evidence: 工具证据落盘失败，报告证据段会缺失："
               "%s: %s" % (type(e).__name__, e), file=sys.stderr)
 
+# ─────────────────────────── TRACE-1：tool_call 埋点（旁路）
+#
+# MCP server 是**独立进程**（Claude 从 attempt 根起它），所以 cwd 就是 attempt
+# 根：`trace.find_attempt_root()` 能直接落 `<attempt>/trace/events.jsonl`。
+# 三条纪律与 engine/trace.py 一致：异常全吞、不 print、关闭时零成本。
+
+_TRACE = None
+
+
+def _trace():
+    """按路径加载 engine/trace.py；加载失败返回 None（埋点静默跳过）。"""
+    global _TRACE
+    if _TRACE is None:
+        try:
+            import importlib.util as _ilu
+            _p = ENGINE / "trace.py"
+            if not _p.is_file():
+                _TRACE = False
+            else:
+                _spec = _ilu.spec_from_file_location("_ops_mcp_trace", str(_p))
+                _mod = _ilu.module_from_spec(_spec)
+                sys.modules["_ops_mcp_trace"] = _mod
+                _spec.loader.exec_module(_mod)
+                _TRACE = _mod
+        except Exception:                            # noqa: BLE001
+            _TRACE = False
+    return _TRACE or None
+
+
+def _trace_on() -> bool:
+    try:
+        mod = _trace()
+        return bool(mod is not None and mod.writer().enabled)
+    except Exception:                                # noqa: BLE001
+        return False
+
+
+def _tool_name_of(cmd):
+    """从命令行里取工具名（脚本名去 .py；`loop.py` 取子命令；都不像就 "cmd"）。"""
+    try:
+        parts = [str(x) for x in (cmd if isinstance(cmd, list) else [cmd])]
+    except (TypeError, ValueError):
+        return "cmd"
+    for i, part in enumerate(parts):
+        base = os.path.basename(part)
+        if not base.endswith(".py"):
+            continue
+        stem = base[:-3]
+        if stem == "loop":
+            # `loop.py -C <card> <subcmd>`：第一个**非选项**实参才是子命令
+            for nxt in parts[i + 1:]:
+                if not str(nxt).startswith("-"):
+                    return "loop_%s" % nxt
+        return stem
+    return "cmd"
+
+
+def _trace_tool(tool_id, cmd, rc, duration_ms, out="", cwd=None, err=None) -> None:
+    """tool_call 事件：tool_id / args / rc / duration / artifacts。"""
+    try:
+        mod = _trace()
+        if mod is None or not _trace_on():
+            return
+        _arts = []
+        try:
+            _root = Path(cwd or os.getcwd())
+            for _sub in ("results", "runs", "baseline"):
+                _d = _root / _sub
+                if _d.is_dir():
+                    _arts.append(_sub)
+            _a = _root / "results" / "tool_evidence.jsonl"
+            if _a.is_file():
+                _arts.append("results/tool_evidence.jsonl")
+        except OSError:
+            pass
+        mod.event("tool_call",
+                  tool_id=str(tool_id or "?"),
+                  tool_call_id=mod.tool_call_id(str(tool_id or "?"),
+                                                int(time.time() * 1000)),
+                  args=cmd,
+                  rc=rc,
+                  duration_ms=round(float(duration_ms), 3),
+                  artifacts=_arts,
+                  cwd=str(cwd or os.getcwd()),
+                  output_head=(out or "")[:600],
+                  error=(err or "")[:300] or None)
+    except Exception:                                # noqa: BLE001
+        pass
+
+
 def _run(cmd: list[str] | str, *, timeout: int = DEFAULT_TIMEOUT,
          cwd: Path | None = None) -> str:
     """跑命令并把结果整理成 agent 可读的文本。
 
     **不做业务判断** —— 成功失败都原样返回，让 agent 自己看。
     """
+    _t0 = time.time()
+    _tool = _tool_name_of(cmd)
     if isinstance(cmd, str):
         cmd = ["sh", "-c", cmd]
     try:
         p = subprocess.run(cmd, capture_output=True, text=True,
                            timeout=timeout, cwd=str(cwd or REPO))
     except subprocess.TimeoutExpired:
+        _trace_tool(_tool, cmd, "timeout", (time.time() - _t0) * 1000.0,
+                    err="timeout %ds" % timeout, cwd=cwd)
         return "✗ 超时（%ds）。这个工具可能要跑很久，用更小的 --iters 或 --rounds 重试。" % timeout
     except OSError as e:
+        _trace_tool(_tool, cmd, 1, (time.time() - _t0) * 1000.0,
+                    err=str(e), cwd=cwd)
         return "✗ 执行失败：%s" % e
 
     out = (p.stdout or "").strip()
@@ -219,6 +315,10 @@ def _run(cmd: list[str] | str, *, timeout: int = DEFAULT_TIMEOUT,
     if len(text) > MAX_BYTES:
         text = text[:MAX_BYTES] + "\n…（已截断，全长 %d 字节）" % len(text)
     _land_evidence(cmd, text)
+    # TRACE-1：tool_call 事件（rc + 耗时 + 产物 + 输出头部）。放在证据落盘之后：
+    # artifacts 里要能看见本次刚写的 tool_evidence.jsonl。
+    _trace_tool(_tool, cmd, int(p.returncode), (time.time() - _t0) * 1000.0,
+                out=text, cwd=cwd, err=err)
     return text
 
 def _loop(card: str, *args: str, timeout: int = DEFAULT_TIMEOUT) -> str:

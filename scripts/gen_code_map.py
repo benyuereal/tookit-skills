@@ -153,6 +153,9 @@ GROUPS = [
         ("scripts/run_evals.py", "evals 静态检查器：结构 + 全库 id 唯一性"),
         ("scripts/design_metrics.py",
          "v2 设计验收指标（attempt 级 telemetry，只读）：engine 读占比 / 首次 run 耗时 / 工具分布"),
+        ("scripts/trace_report.py",
+         "结构化迭代轨迹的报告器：单 attempt 时间线 / 多 attempt 聚合（rule_id 命中率、"
+         "工具分布、耗时分解）；输入 `<attempt>/trace/events.jsonl`"),
         ("scripts/review_apply.py", "把人的审阅结果落到卡片 progress —— **人只有降级权，没有提权**"),
     ]),
     ("⑧ 登记 / 检索 / 索引", [
@@ -220,6 +223,10 @@ GROUPS = [
          "口径常量单源：CU/WAVE、VGPR/LDS 预算、带宽四档（引用 constants.yaml/bw-ladder）"),
         ("Plugins/ops/engine/gpu_window.py",
          "GPU 测量窗口前置检查（FIX10）：被占则快速拒测，给 rule_id/retry_hint/retry_after_s"),
+        ("Plugins/ops/engine/trace.py",
+         "结构化迭代轨迹的唯一写入实现（TRACE-1）：10 类事件 append 到 "
+         "`<attempt>/trace/events.jsonl`；有界队列+后台线程（满则丢）、故障静默降级，"
+         "`OPS_TRACE` 默认 on"),
         ("Plugins/ops/engine/perf_evidence.py",
          "性能证据门：按 direction 要求 PMC/ISA/trace 产物 + isa_expect 对账（有证据≠证据支持做法）"),
         ("Plugins/ops/engine/perf_targets.py",

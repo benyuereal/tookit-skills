@@ -423,7 +423,41 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
     # ★ P4-B（2026-12-06）：purpose 豁免件**不得被推荐成「实现/claim/promote」**。
     # 判据见 engine/purpose_policy.py；这里只做「重算 + 取第一条不引用豁免件的
     # 计划」，不改 plan/ 包（判据不在渲染层新长一份）。
-    return _purpose_exempt_guard(card_dir, _plan, limit)
+    _plan = _purpose_exempt_guard(card_dir, _plan, limit)
+    # TRACE-1：task_plan 埋点放在**门面出口**（不是 `_plan_next_impl` 的每条
+    # return）—— required_actions 是这里才挂上的，早记会少字段。旁路，异常全吞。
+    _trace_task_plan(card_dir, _plan)
+    return _plan
+
+
+def _trace_task_plan(card_dir, plan):
+    """写一条 task_plan 事件（task_type + 本轮必做动作清单）。"""
+    try:
+        import importlib.util as _ilu
+        _p = Path(__file__).resolve().parent / "trace.py"
+        _key = "_ns_trace"
+        mod = sys.modules.get(_key)
+        if mod is None:
+            _spec = _ilu.spec_from_file_location(_key, str(_p))
+            mod = _ilu.module_from_spec(_spec)
+            sys.modules[_key] = mod
+            _spec.loader.exec_module(mod)
+        if not mod.writer().enabled:
+            return
+        _det = (plan.get("detail") or {}) if isinstance(plan, dict) else {}
+        _acts = _det.get("required_actions") or []
+        mod.event(
+            "task_plan",
+            trace_id=getattr(mod.writer(), "trace_id", None),
+            task_type=str((plan or {}).get("task_type") or (plan or {}).get("action") or ""),
+            card=str(Path(card_dir).name),
+            steps=[str((x or {}).get("kind") or "") for x in _acts][:20],
+            n_steps=len(_acts),
+            cmd=str((plan or {}).get("cmd") or ""),
+            blocked_by=[str(x) for x in ((plan or {}).get("blocked_by") or [])][:20],
+            has_detail=bool(_det))
+    except Exception:                                # noqa: BLE001
+        pass
 
 
 _RUNTIME_HOOKS = {"preflight": preflight,

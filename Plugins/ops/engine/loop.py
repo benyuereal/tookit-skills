@@ -63,7 +63,17 @@ def _reject(rule_id, msg):
     if not rid:
         return text
     prefix = "[%s] " % rid
-    return text if text.startswith(prefix) else prefix + text
+    text = text if text.startswith(prefix) else prefix + text
+    # TRACE-1：引擎侧**唯一**的拒绝出口 ⇒ gate_reject 埋点只放这里（30+ 个
+    # 拒绝分支共用），不逐个门函数加；`threshold/how_to_satisfy` 由
+    # `plan/blocked.RULES` 单源提供，trace 不复制判据。
+    if _trace_on():
+        _spec = _rule_spec(rid)
+        _tr("gate_reject", rule_id=rid, message=text,
+            threshold=_spec.get("threshold"),
+            how_to_satisfy=_spec.get("how_to_satisfy"),
+            retry_hint=_spec.get("retry_hint"))
+    return text
 
 # ══════════════════════════════════════════════════════════════════════
 # P3.3 → COMP-ENGINE：loop_*.py 已合并回本文件（单文件承载 loop 主体）。
@@ -104,6 +114,154 @@ _MODS = {_k: _SELF for _k in (
 
 def _sibling(name):
     return _engine(name)
+
+
+# ══════════════════════════════════════════════════════════════════════
+# TRACE-1：结构化轨迹埋点（旁路，2026-12-07）
+#
+# 三条纪律：① 任何异常都吞掉（trace 坏不许影响 run/status/next 的 rc 与输出）；
+# ② 不 print、不改 stdout/JSON 契约；③ 关闭时零成本（只在 `_trace_on()`
+# 为真时才组装字段）。判据/事件模型见 `docs/design/TRACE-SCHEMA.md`。
+# ══════════════════════════════════════════════════════════════════════
+_TRACE = None
+
+
+def _trace():
+    """延迟加载 engine/trace.py；加载失败返回 None（埋点全部静默跳过）。"""
+    global _TRACE
+    if _TRACE is None:
+        try:
+            _TRACE = _engine("trace") or False
+        except Exception:                            # noqa: BLE001
+            _TRACE = False
+    return _TRACE or None
+
+
+def _trace_on():
+    """trace 是否真的在写（未启用时埋点早退，不组装字段）。"""
+    try:
+        mod = _trace()
+        return bool(mod is not None and mod.writer().enabled)
+    except Exception:                                # noqa: BLE001
+        return False
+
+
+def _tr(kind, **fields):
+    """写一条 trace 事件。**永不抛异常**（异常在 trace.writer 内部吞掉）。"""
+    try:
+        mod = _trace()
+        if mod is not None:
+            mod.event(kind, **fields)
+    except Exception:                                # noqa: BLE001
+        pass
+
+
+_RULE_SPECS = None
+
+
+def _rule_spec(rule_id):
+    """从 `plan/blocked.py::RULES` 取该 rule_id 的 threshold/how_to_satisfy。
+
+    trace 的 `gate_reject` 事件要带「阈值 / 现状 / 怎么满足」——但那本目录的
+    唯一真源在 `plan/blocked.py`，这里**不复制判据**，只按需读一次。
+    """
+    global _RULE_SPECS
+    try:
+        if _RULE_SPECS is None:
+            import importlib.util as _ilu
+            _p = _ENGINE_DIR / "plan" / "blocked.py"
+            _sp = _ilu.spec_from_file_location("_ops_trace_rule_specs", str(_p))
+            _m = _ilu.module_from_spec(_sp)
+            _sp.loader.exec_module(_m)
+            _RULE_SPECS = getattr(_m, "RULES", {}) or {}
+        if not rule_id:
+            return {}
+        return _RULE_SPECS.get(str(rule_id)) or {}
+    except Exception:                                # noqa: BLE001
+        return {}
+
+
+def _tr_record_id(rec):
+    """账本记录的相关键；与 `engine/persist.record_key` 同一口径（单一实现）。"""
+    try:
+        mod = _trace()
+        return mod.record_id(rec) if mod is not None else ""
+    except Exception:                                # noqa: BLE001
+        return ""
+
+
+def _trace_run_start(a):
+    """run 入口事件。返回 trace_id（trace 关闭时返回 None）。"""
+    try:
+        if not _trace_on():
+            return None
+        _tr("run_start", cmd="run", card=str(getattr(a, "card", "")),
+            tags=[str(t) for t in (getattr(a, "tags", None) or ())],
+            measure_mode=getattr(a, "measure_mode", None),
+            bench_std=bool(getattr(a, "bench_std", None)),
+            deliver=bool(getattr(a, "deliver", None)),
+            force=bool(getattr(a, "force", False)),
+            diagnostic=bool(getattr(a, "diagnostic", False)),
+            recalibrate=bool(getattr(a, "recalibrate", False)),
+            repeat=int(getattr(a, "repeat", 1) or 1),
+            rounds=getattr(a, "rounds", None),
+            base_impl=getattr(a, "base_impl", None),
+            e2e=bool(getattr(a, "e2e", None)))
+        return _trace().writer().trace_id
+    except Exception:                                # noqa: BLE001
+        return None
+
+
+def _trace_run_end(a, trace_id, rc, ctx=None):
+    """run 出口事件（每个 early return 都过这里）。返回值原样 = rc。"""
+    try:
+        if trace_id is not None and _trace_on():
+            _recs = (ctx or {}).get("_recs_by_tag") or {}
+            _dec = [str((r or {}).get("decision") or "")
+                    for rs in _recs.values()
+                    for r in (rs if isinstance(rs, list) else [rs])
+                    if isinstance(r, dict)]
+            _tr("run_end", trace_id=trace_id, rc=int(rc or 0),
+                card=str(getattr(a, "card", "")),
+                n_records=len(_dec),
+                decisions=sorted(set(_dec)),
+                worst=(ctx or {}).get("worst"))
+            # run 是**重命令**（秒级到分钟级），收尾时把队列刷一次值得：
+            # 否则真臂被 kill/超时时最后一段轨迹还在内存里。上限 1s，刷不完
+            # 也继续返回 —— trace 不许拖住 rc。
+            _trace().flush(timeout=1.0)
+    except Exception:                                # noqa: BLE001
+        pass
+    return rc
+
+
+def _trace_measure(a, ab):
+    """测量成功后的 measure 事件（shape / base_ms / 各变体 ms）。"""
+    try:
+        if not _trace_on():
+            return
+        runs = []
+        for run in (ab.get("runs") or [])[:20]:
+            shp = run.get("shape")
+            if isinstance(shp, dict):
+                shp = shp.get("_name") or shp.get("shape")
+            runs.append({
+                "shape": str(shp or (ab.get("shape") or {}).get("_name") or ""),
+                "skv": run.get("skv"),
+                "base_ms": run.get("base_ms"),
+                "base_mad": run.get("base_mad"),
+                "variants": [{"tag": v.get("tag"), "ms": v.get("ms"),
+                              "mad": v.get("mad"),
+                              "delta_pct": v.get("delta_pct")}
+                             for v in (run.get("variants") or [])[:20]],
+            })
+        _tr("measure", shape=[r["shape"] for r in runs if r["shape"]],
+            runs=runs,
+            measure_mode=ab.get("measure_mode"),
+            rounds=int(getattr(a, "rounds", 0) or 0),
+            repeat=int(getattr(a, "repeat", 1) or 1))
+    except Exception:                                # noqa: BLE001
+        pass
 
 
 def _missing_module(a):
@@ -6051,6 +6209,9 @@ def measure(a, ctx):
     # 成功测量 → 上次的窗口脏标记作废（下次不用再等）
     if _gw is not None:
         _gw.clear_mark(card)
+    # TRACE-1：measure 事件（shape/base_ms/各变体 ms）。放在 gate 之前——
+    # 「测到了但被判定拒」和「根本没测」在 trace 里必须是两种形态。
+    _trace_measure(a, ab)
     ctx.update({
         'ab': ab,
         '_t0': _t0,
@@ -6836,6 +6997,21 @@ def _record_variant(a, ctx, run, v, _dec, _recs_by_tag):
               flush=True)
     append_record(card, _rec)
     _recs_by_tag.setdefault(v["tag"], []).append(_rec)
+    # TRACE-1：判定事件 —— 与账本记录用 record_id 对齐（同一条记录的两种视角：
+    # trace 给时间线，账本给权威数字）。`_fit` 在 writer 里截断长字段。
+    if _trace_on():
+        _tr("measure", shape=_run_shape or shape_key,
+            base_ms=run.get("base_ms"), cand_ms=v.get("ms"),
+            delta_pct=v.get("delta_pct"), tag=v.get("tag"),
+            candidate=_rec.get("candidate"), decision=decision,
+            decision_original=_dec0,
+            why=why,
+            record_id=_tr_record_id(_rec),
+            measure_mode=_rec.get("measure_mode"),
+            significant=bool(sig),
+            base_trust=((_base_trust or {}).get("kind")
+                        if isinstance(_base_trust, dict) else None),
+            needs_remeasure=bool(_rec.get("needs_remeasure")))
 def evaluate(a, ctx):
     """判定+记账驱动：按 ab 结果逐变体判定（_decide_variant）并写账本（_record_variant）。"""
     ab = ctx['ab']
@@ -6923,6 +7099,28 @@ def finalize(a, ctx):
     promote_base(card, _best_tag, _best_ms, _best_rec,
                  to_card=bool(getattr(a, "promote_to_card", False)),
                  allow_worse=bool(getattr(a, "allow_promote_worse", False)))
+    # TRACE-1：persist 事件（晋升 / 方向回写 / bench_std 对账）—— 一轮 run 的
+    # 「落地」三件事都在 finalize 里，聚合表要按它们算「测得准但没落地」的损失。
+    # 状态从 `base.json` **读回**判定（promote_base 有 8 条提前 return，不返回状态）：
+    # 落盘成功后 base 必然指向 _best_tag，这是「真的写进去了」的唯一证据。
+    if _trace_on():
+        _promoted = None
+        try:
+            _bp = db_dir(card) / "base.json"
+            if _bp.is_file():
+                _promoted = (json.loads(_bp.read_text(encoding="utf-8"))
+                             or {}).get("base")
+        except (OSError, ValueError):
+            _promoted = None
+        _tr("persist", step="promote_base",
+            status=("ok" if (_best_tag and _promoted == _best_tag) else "skipped"),
+            tag=_best_tag, ms=_best_ms, base_after=_promoted,
+            to_card=bool(getattr(a, "promote_to_card", False)),
+            direction_refutes=([list(x) for x in (_bk or [])]
+                               if isinstance(_bk, list) else None),
+            bench_std=bool(getattr(a, "bench_std", None)),
+            deliver=bool(getattr(a, "deliver", None)),
+            card=str(card))
     # ---- 报告（--report）：用最后一条记录 + 地板 + 下一步填成题面六问 ----
     if getattr(a, "report", None):
         _last = None
@@ -7026,10 +7224,6 @@ def cmd_run(a):
     """
     跑一个实验：门 → 测量 → 交付 → 判定/记账 → 交付对账/归因（P3.3b 拆阶段）。
     """
-    _gates = _MODS["run_gates"]
-    _measure = _MODS["run_measure"]
-    _eval = _MODS["run_eval"]
-    _final = _MODS["run_final"]
     ctx = {}
     # 判定的「好坏」排序。ACCEPTED_NO_NUMERICS 必须排在 ACCEPTED_NUMERICS 之前
     # （没测精度 ≠ 精度合格，更不能和逐位一致同级）。
@@ -7043,6 +7237,26 @@ def cmd_run(a):
                     # 必须进 order：下面 `order.index(decision)` 遇到表外值会 ValueError。
                     "ACCEPTED",
                     "ACCEPTED_BITEXACT"]
+    # TRACE-1：run_start 在**第一道门之前** —— 被门拒的那一轮也必须留下轨迹
+    # （attempt-70 的 190 次 run 全被 GPU 窗口门拒，正是最该被看见的一段）。
+    _trace_id = _trace_run_start(a)
+    if _trace_id is None:
+        return _cmd_run_body(a, ctx)
+    try:
+        return _trace_run_end(a, _trace_id, _cmd_run_body(a, ctx), ctx)
+    except BaseException as _te:                     # noqa: BLE001
+        # trace 关闭/正常路径都不进这里；run 内部真炸时 trace 记一笔再原样抛。
+        _tr("run_end", trace_id=_trace_id, rc=1,
+            error="%s: %s" % (type(_te).__name__, _te))
+        raise
+
+
+def _cmd_run_body(a, ctx):
+    """`cmd_run` 的阶段编排本体（TRACE-1 把 trace 的 try/finally 留在外面）。"""
+    _gates = _MODS["run_gates"]
+    _measure = _MODS["run_measure"]
+    _eval = _MODS["run_eval"]
+    _final = _MODS["run_final"]
     rc = _gates.precheck(a, ctx)
     if rc is not None:
         return rc
