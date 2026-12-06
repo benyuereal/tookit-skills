@@ -29,7 +29,7 @@ kind: tool
 前三个是「一枪打准」，本 skill 是「连续开枪时不跑偏」。
 
 **不知道该用哪个工具**（计时 / PMC / 天花板预测 / 消融 / 门禁 / 台账）→ 先看
-[`references/tooling.md`](references/tooling.md) 的两列映射表 + 已弃用清单，再动手。为同一件事写第二套工具会重踩老坑。
+[`references/loop.md`](references/loop.md) **附录 B** 的两列映射表 + 已弃用清单，再动手。为同一件事写第二套工具会重踩老坑。
 
 ## 二、为什么做成循环
 
@@ -50,7 +50,7 @@ kind: tool
 2. **每 3 个实验回写一次 ledger。**
 3. **想不出下一个候选时，回 ③ 补一个区分性实验**，不是把已有候选重跑一遍等奇迹。
 
-**开跑前先写作战宪章**：按 [`references/charter.md`](references/charter.md) 填六项（口径 / 预算 / 停止条件 / 升级契约 / 记录纪律 / 开场检查清单）。
+**开跑前先写作战宪章**：按 [`references/loop.md`](references/loop.md) **附录 A** 填六项（口径 / 预算 / 停止条件 / 升级契约 / 记录纪律 / 开场检查清单）。
 
 ## 五、候选从哪来
 
@@ -136,7 +136,7 @@ kind: tool
 
 单模型最容易骗自己的一句话是「已经到顶了 / 这个候选做完了」——它没有参照物。
 所以完成判定被外置成候选自己的一条 shell 命令（`done_when`；执行口径见
-[`references/tooling.md`](references/tooling.md)）：
+[`references/loop.md`](references/loop.md) **附录 B**）：
 
 ```yaml
 candidates:
@@ -179,7 +179,7 @@ base 每轮重测的理由、压力档的 `maxn32` 实测教训见 [`references/
 
 一次实验失败，归因只有两种，**命令不同、后果不同**：**实现写坏了**（`impl-broken`，方向预算不动，连挂 3 次判死该实现）与 **攻击面不成立**（`direction-refuted`，方向预算 +1，2 次封方向）。把实现的 bug 记成方向证伪，等于用一个实现错误处死一整条路。
 
-完整判据、上限、`candidates.yaml` schema 与 `why` 写法见 [`references/failure-taxonomy.md`](references/failure-taxonomy.md)。
+完整判据、上限、`candidates.yaml` schema 与 `why` 写法见 [`references/candidates.md`](references/candidates.md) 的「附：失败分类」。
 
 ### 九·五、坏了先归位
 **先定位，再记账**。出现「崩了 / 算错了 / 改了没效果」时，按 [`references/failure-surfaces.yaml`](references/failure-surfaces.yaml) 的 6 条按序过（每条带可跑 `minimal_repro` + 判据 + D 编号）；选库前先查 [`references/libraries-bounds.md`](references/libraries-bounds.md)，**不要凭「它应该支持」下结论**。
@@ -233,6 +233,6 @@ python3 loop.py -C <卡> verify --tag <id>                           # 跑 done_
 里面有一条特别值得读的**踩坑记录**：用 25MB buffer 测带宽得到 4571 GB/s，
 是小 buffer 命中 L2 的假象。所有带宽数字必须用 ≥1GB buffer 实测。
 
-### 知识层到底值不值钱：`cases/knowledge-audit.md`
+### 知识层到底值不值钱：`cases/README.md` 附录
 
-10 个 case 事后审计：知识层参与 **7/11（64%）** 的关键决定，但纯粹靠它定案的只有 4 条；主要价值是**防止方向性错误**（别直接改 kernel、别指望同引擎重叠），不是告诉你优化点在哪。它没有回答「没有知识层会不会一样好」——那需要 A/B（协议在文末，需独立执行者）。
+10 个 case 事后审计：知识层参与 **7/11（64%）** 的关键决定，但纯粹靠它定案的只有 4 条；主要价值是**防止方向性错误**（别直接改 kernel、别指望同引擎重叠），不是告诉你优化点在哪。它没有回答「没有知识层会不会一样好」——那需要 A/B（协议在原文文末，需独立执行者）。原文归档在 [`../../../../updates/archive/skills-2026-12-06/cases/knowledge-audit.md`](../../../../updates/archive/skills-2026-12-06/cases/knowledge-audit.md)。

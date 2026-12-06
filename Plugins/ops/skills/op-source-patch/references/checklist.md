@@ -12,3 +12,14 @@
 | ⑤ 回归 | correctness + invariants + A/B 三样齐 | 缺一件不算验证过 |
 | ⑤ 回归 | A/B 过 `claim_gate` 三条硬门 | 噪声内记 `INCONCLUSIVE`，不是「快了」 |
 | ⑥ 留痕 | `reproduce.sh all` 能跑出同样数字 | 跑不出就是口号 |
+
+---
+
+## 附：SOURCES.md 模板（原文：`references/sources-template.md`，2026-12-06 合并进本文件）
+
+> 第 ② 步（取源）的产物。**必须写 commit/tag**，否则改动不可复现。
+> 优先填本地已有位置；只有本地没有时才写新拉的来源。
+
+| 库 | 本地位置 | ref / commit | 编译器 | flags 快照 | 采集日期 | 备注 |
+|---|---|---|---|---|---|---|
+| （例）LightOp | `/workspace/lightop/<x>.tgz` | `<commit>` | `hipcc <ver>` | `build/flags.txt` | 2026-11-22 | 源码 tar，未重拉 |

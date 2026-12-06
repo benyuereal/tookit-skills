@@ -212,11 +212,18 @@ def build_index(card_dir) -> str:
 # ---------------------------------------------------------------- 遍历/动作
 
 def card_dirs():
-    """所有 `Plugins/ops/skills/op-*` 目录（= 仓里说的「算子卡」）。"""
+    """所有「算子卡」目录 = 带 `contract.yaml` 的 `Plugins/ops/skills/op-*`。
+
+    2026-12-06（C3b 文档收敛）：只给**卡**生成根目录 INDEX.md。方法学 skill
+    也带 `op-` 前缀但没有 contract.yaml（如 op-gate / op-roofline），它们的入口
+    是 SKILL.md，不该再生成「卡索引」——生成的「3 条判据」对它们本来就不成立。
+    见 `docs/design/CLEANUP-SKILLS-DOCS.md`。
+    """
     if not SKILLS.is_dir():
         return []
     return sorted(p for p in SKILLS.iterdir()
-                  if p.is_dir() and p.name.startswith("op-"))
+                  if p.is_dir() and p.name.startswith("op-")
+                  and (p / "contract.yaml").is_file())
 
 
 def resolve_card(arg):

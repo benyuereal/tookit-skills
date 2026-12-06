@@ -1,7 +1,7 @@
 # 瓶颈 → 手法。与 scenarios.yaml（场景 → 手法）正交。
 #
 # 缺这张表时的症状：算得出「离峰值还差 33 倍」，说不出「为什么差」，
-# 于是「下一步」全是猜。本表把 PMC 归因（op-profiling/references/attribution.md）
+# 于是「下一步」全是猜。本表把 PMC 归因（op-profiling/references/counters.md 附 A「归因表模板」）
 # 接到具体手法上。
 #
 # 纪律：

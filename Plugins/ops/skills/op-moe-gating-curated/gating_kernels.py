@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """交付入口用的 Triton kernel（真文件 —— Triton 的 JIT 从源码文件读 AST）。
 
-三个 top-k 算法按 M 选，理由都是**实测**（本机 gfx938，见 report.md）：
+三个 top-k 算法按 M 选，理由都是**实测**（本机 gfx938，报告快照见 updates/archive/skills-2026-12-06/op-moe-gating-curated-report.md）：
 
   `gating_sort_topk_deliver`     一次 bitonic sort（E=64 时 1 棵树）
   `gating_rounds_topk_deliver`   K 轮 (max, argmax) —— 两棵独立归约树

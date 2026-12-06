@@ -140,7 +140,7 @@ python3 -I scripts/pmc.py /tmp/pmcout/x.csv --kernel main --cu 64 --json
 
 ## 六、权威实现：怎么读一份 PMC CSV
 
-唯一可执行实现是 **`scripts/pmc.py`**（包根共享脚本；`references/pmc_reference.py.md` 只是它的说明页，不另存一份代码）。它只负责**选对行、排掉噪声、按实例求和、打印原值**，不解释、不判定；要加减计数器用 `--counter`。**为什么必须这么做**（每条对应一次真实读错，数字见 §五）：
+唯一可执行实现是 **`scripts/pmc.py`**（包根共享脚本；说明页见 `references/counters.md` 附 B，不另存一份代码）。它只负责**选对行、排掉噪声、按实例求和、打印原值**，不解释、不判定；要加减计数器用 `--counter`。**为什么必须这么做**（每条对应一次真实读错，数字见 §五）：
 
 - **选行与噪声**：稳态取单次 launch 中 GRBM 最小的行（首行虚高 ~40%）；自动选主 kernel 先排 `_ZN2at`/`_ZN7rocprim` 前缀，否则 `randperm` 内部 kernel 会夺冠（单次 GRBM 比主 kernel 还大）。
 - **跨实例求和**：`TA_*` 的 `[n]` 是按 CU 编号跨 8 个 SE 分开的实例，只能求和；`max(TA_TA_BUSY)/GRBM` 会得 352% 的荒谬值，均值/逐编号比大小也无意义。L1 没有命中率计数器，只有 busy/data-stall 的周期占比。

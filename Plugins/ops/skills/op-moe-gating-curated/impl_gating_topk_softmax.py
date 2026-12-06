@@ -7,7 +7,7 @@
     weights[m, :], indices[m, :] = topk(probs[m, :], k)           降序取 k 个
     weights 是 **softmax 原始概率**，不除以 top-k 之和。
 
-为什么这样写（本机实测，见 report.md）
+为什么这样写（本机实测，报告快照见 updates/archive/skills-2026-12-06/op-moe-gating-curated-report.md）
 --------------------------------------
 这一段在两种档位下都远没到带宽地板：
     M=8192  流量 2.4 MiB，按 1870 GB/s 只要 1.3 µs；实测 27 µs
