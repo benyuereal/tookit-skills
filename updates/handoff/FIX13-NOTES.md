@@ -224,6 +224,46 @@ python3 -I scripts/gpu_window.py --status --json | python3 -m json.tool
 cat /tmp/opbench-gpu-exclusive.json
 ```
 
-## 10. 提交
+## 10. 全量回归（实跑，收尾核对）
 
-两仓分支名相同：`wip/fix13-gpu-exclusive`（**均未推 main**）。commit 见最终回复。
+### tookit（`/workspace/fix13t`）
+
+```
+$ python3 -m pytest Plugins/ops/tests Plugins/ops/hooks tests --ignore=tests/e2e \
+      -q -m "not slow and not env and not gpu"
+11 failed, 2148 passed, 9 skipped, 98 deselected, 2 xfailed in 312.71s (0:05:12)
+```
+
+**11 条失败全部是 main 上既有红**（同一组用例在干净 main clone `/tmp/fix13main`
+@ `d41882a` 上逐个复跑，同样 11 failed / 82 passed）：
+
+```
+test_baseline_ref / test_depth_rules / test_evidence / test_ingest_check
+test_p4c_blocked（2 条快照）/ test_scheduler_shadow（2 条）/ test_stage_registry（2 条）
+hooks/test_hook_assembly::test_staged_copy_contains_the_hook_script
+```
+
+与本轨改动无关（都不碰 `scripts/gpu_window.py` / `scripts/run_unit_container.sh` /
+文档），本轨新增的 26 条全绿。默认收集数 2359（含新文件 26 条）。
+
+### harness（`/workspace/fix13h`）
+
+```
+$ python3 -m pytest tests -q -p no:cacheprovider
+495 passed, 2 skipped, 66 subtests passed in 40.91s
+```
+
+## 11. 收尾环境核查
+
+- `/tmp/opbench-gpu-exclusive.json`（真实契约路径）不存在 —— 所有测试都指向 tmp；
+- `python3 -I scripts/gpu_window.py --status` → 可用（HCU `[0, 0]`，无标记）；
+- 两仓 `main` 未动：harness `8920ddc`、tookit `d41882a`。
+
+## 12. 提交
+
+两仓分支名相同：`wip/fix13-gpu-exclusive`（**均未推 main**）。
+
+| 仓 | commit | 说明 |
+|---|---|---|
+| toolkit-opbench | `eca5f46` | harness 侧标记写/删/拒 + 18 条测试 + `docs/GPU-WINDOW.md` |
+| tookit-skills | `655969e` | `gpu_window.py` + runner 避让 + 文档 + 26 条测试 |
