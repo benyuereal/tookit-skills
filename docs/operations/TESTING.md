@@ -107,11 +107,14 @@ junit=/tmp/c4-test-artifacts/unit-fast-20261206-110603/junit.xml
 - **E2E**：`tests/e2e` **26 passed / 0 failed / 89.22s**（无 GPU；gpu 用例 1 条被 deselect）。
 - **单元快速道**（`--fast`）：collected **1545** / deselect 95，
   **1527 passed / 9 failed / 9 skipped / 179.21s**（容器并发负载下）。
-- **全量单元**（`--full`，不加 marker 过滤）：比快速道多约 95 条 `slow`/`env` 用例，
-  耗时与红数随环境变化；**合并/发版前必须看它的 `STATUS`**。
+- **全量单元**（`--full`，不加 marker 过滤）：**collected 1640 / 1623 passed /
+  8 failed / 9 skipped / 762.12s（12:42）**；比快速道多 95 条 `slow`/`env` 用例
+  （这些重型用例占了大半耗时）。**合并/发版前必须看它的 `STATUS`**。
 
 **main 上既有红（与本轨改动无关）**：2026-12-06 在**干净 main clone** 上复跑确认，
-下列 9 条在 `41ca65b` 就存在（`git clone --branch main` 后直接跑，未合任何本轨改动）：
+下列 9 条在 `41ca65b` 就存在（`git clone --branch main` 后直接跑，未合任何本轨改动）。
+快速道见的 9 条里，`test_gate_s1_scenarios` 在**全量**跑里会过（快/全量都是同一份
+代码 → 该用例对执行顺序敏感，属 flaky，记在这里而不是当成本轨引入）：
 
 ```
 Plugins/ops/tests/test_baseline_ref.py::TestBaselineRef::test_cases_matrix
