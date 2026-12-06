@@ -433,18 +433,18 @@ Plugins/ops/
 
 | task | upstream | downstream | tools | gate | command 模板 |
 |---|---|---|---|---|---|
-| card | —（task.md/reference） | SPEC, BASELINE_RECEIPT | card_doctor, measure_mode, check_expect | card_gate | `python3 -I scripts/op_bootstrap.py -C <card> --from-task <task>` |
-| analyze | SPEC | ROOFLINE_SNAPSHOT, PMC, TRACE, ISA | kernel_trace, pmc_counters, isa_probe | analyze_gate | `python3 -I Plugins/ops/skills/op-roofline/derive.py <model> -C <card> --shape <shape>` |
-| direction | ROOFLINE_SNAPSHOT, PMC/ISA | DESIGN, ROUTE_DECISION | explore, design_space, method_options | route_gate | 编辑 `candidates.yaml` 后 `python3 -I Plugins/ops/engine/loop.py -C <card> next` |
-| implement | ROUTE_DECISION, PLAN | IMPL_CODE, BUILD, ISA_SIDECAR | derive_hip_plan, isa_probe, ablate | implement_gate | 写 impl/注册 variant → `bash kernels/build.sh` → `loop.py run <tag>` |
-| ab_test | IMPL_CODE, PLAN | RECEIPTS, BENCH, VERDICT | compare_bench, measure_mode, kernel_trace | verify_gate | `python3 -I Plugins/ops/engine/loop.py -C <card> run <tag>` |
-| ablate | RECEIPTS, IMPL_CODE | ABLATION | ablate, att_trace | ablate_gate | `python3 -I Plugins/ops/engine/loop.py -C <card> ablate` |
+| card | —（task.md/reference） | SPEC, BASELINE_RECEIPT | card_doctor, measure_mode, check_expect | card_gate | `python3 -I scripts/op_bootstrap.py --from-task {card}` |
+| analyze | SPEC | ROOFLINE_SNAPSHOT, PMC, TRACE, ISA | kernel_trace, pmc_counters, isa_probe | analyze_gate | `python3 -I Plugins/ops/skills/op-roofline/derive.py -C {card} --shape {shape}` |
+| direction | ROOFLINE_SNAPSHOT, PMC/ISA | DESIGN, ROUTE_DECISION | explore, design_space, method_options | route_gate | 编辑 `candidates.yaml` 后 `python3 -I Plugins/ops/engine/loop.py -C {card} next` |
+| implement | ROUTE_DECISION, PLAN | IMPL_CODE, BUILD, ISA_SIDECAR | derive_hip_plan, isa_probe, ablate | implement_gate | 写 impl 并注册 variant → `python3 -I Plugins/ops/engine/loop.py -C {card} run {tag}` |
+| ab_test | IMPL_CODE, PLAN | RECEIPTS, BENCH, VERDICT | compare_bench, measure_mode, kernel_trace | verify_gate | `python3 -I Plugins/ops/engine/loop.py -C {card} run {tag}` |
+| ablate | RECEIPTS, IMPL_CODE | ABLATION | ablate, att_trace | ablate_gate | `python3 -I Plugins/ops/engine/loop.py -C {card} ablate --champion {tag}` |
 | isa | IMPL_CODE, BUILD | ISA, ISA_SIDECAR | isa_probe | isa_gate | MCP `isa_probe(so_path, kernel)` |
-| paired | RECEIPTS | VERDICT | compare_bench, pmc_counters | paired_gate | `python3 -I Plugins/ops/engine/loop.py -C <card> paired` |
-| claim | RECEIPTS, VERDICT | claim result | check_closed_loop, check_diagnosis | claim_gate | `python3 -I Plugins/ops/engine/loop.py -C <card> claim` |
-| promote | claim PASS | BASELINE_RECEIPT | compare_bench | promote_gate | `python3 -I Plugins/ops/engine/loop.py -C <card> promote` |
-| deliver | VERDICT, BENCH | BENCH（claimable） | compare_bench, measure_mode | deliver_gate | `loop.py run <tag> --bench-std --report` |
-| sediment | VERDICT, RECEIPTS | CLOSED_LOOP | distill_knowledge, check_closed_loop | sediment_gate | MCP `distill_knowledge(card=<card>)` |
+| paired | RECEIPTS | VERDICT | compare_bench, pmc_counters | paired_gate | `python3 -I Plugins/ops/engine/loop.py -C {card} paired --control {control} --candidate {candidate}` |
+| claim | RECEIPTS, VERDICT | claim result | check_closed_loop, check_diagnosis | claim_gate | `python3 -I Plugins/ops/engine/loop.py -C {card} claim --tag {tag}` |
+| promote | claim PASS | BASELINE_RECEIPT | compare_bench | promote_gate | `python3 -I Plugins/ops/engine/loop.py -C {card} promote --tag {tag}` |
+| deliver | VERDICT, BENCH | BENCH（claimable） | compare_bench, measure_mode | deliver_gate | `python3 -I Plugins/ops/engine/loop.py -C {card} run {tag} --bench-std {card}/results/bench_std.json --report {card}/report.md` |
+| sediment | VERDICT, RECEIPTS | CLOSED_LOOP | distill_knowledge, check_closed_loop | sediment_gate | MCP `distill_knowledge(card={card})` |
 
 ## 附录 B：旧 v1 → v2 差异清单
 

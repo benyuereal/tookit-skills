@@ -59,6 +59,7 @@ from .contracts import (
     is_single_line,
     is_timestamp,
     normalize_binding,
+    normalize_purpose,
 )
 
 __all__ = [
@@ -367,6 +368,12 @@ class CandidateState:
       以前只保留方向名）；
     - ``level``：缺 level 的候选以前被整条跳过（moe 9/22、flash 9/13），现在
       承载为 :data:`LEVEL_UNKNOWN`（不编级别，但也不丢候选）。
+
+    FIX4 P1-2（P4-B 承接）：``purpose``。P4-B（``wip/p4-purpose @8ed83ec``）封的是
+    「把想做的实现挂到 ablation/calibration 上绕过门禁」这条后门；它的 next 守卫
+    要求「豁免用途候选不得被推荐成 implement/claim/promote」。Blackboard 以前
+    没有 purpose 字段 ⇒ 接线后守卫必丢（R1 P0-7）。现在候选自带 purpose，
+    ``decision.next_task`` 用它做后置守卫（``purpose.exempt_candidates``）。
     """
 
     id: str
@@ -377,6 +384,9 @@ class CandidateState:
     cost: str = "mid"
     isa_expect: tuple[str, ...] = ()
     refutes: int = 0
+    #: 候选用途（P4-B）：``performance``（缺省）/ ``ablation`` / ``calibration``。
+    #: 空串 = 卡里没写（按 normal=performance 处理，不猜成豁免）。
+    purpose: str = "performance"
 
     def __post_init__(self) -> None:
         if isinstance(self.isa_expect, str):
@@ -385,6 +395,9 @@ class CandidateState:
             object.__setattr__(self, "isa_expect", tuple(self.isa_expect))
         if not self.direction:
             object.__setattr__(self, "direction", "unspecified")
+        object.__setattr__(
+            self, "purpose", normalize_purpose(getattr(self, "purpose", ""))
+        )
 
     def validate(self) -> list[str]:
         problems: list[str] = []
@@ -412,6 +425,11 @@ class CandidateState:
                 problems.append("isa_expect 项非法（例：mfma>=1）：%r" % (item,))
         if len(set(self.isa_expect)) != len(self.isa_expect):
             problems.append("isa_expect 有重复项")
+        if self.purpose not in ("performance", "ablation", "calibration"):
+            problems.append(
+                "purpose 必须是 performance/ablation/calibration 之一：%r"
+                % (self.purpose,)
+            )
         if isinstance(self.refutes, bool) or not isinstance(self.refutes, int):
             problems.append("refutes 必须是整数")
         elif self.refutes < 0:
@@ -435,6 +453,7 @@ class CandidateState:
             "cost": self.cost,
             "isa_expect": list(self.isa_expect),
             "refutes": self.refutes,
+            "purpose": self.purpose,
         }
 
     @classmethod
@@ -445,7 +464,8 @@ class CandidateState:
             data,
             where,
             ("id",),
-            ("level", "direction", "status", "expect", "cost", "isa_expect", "refutes"),
+            ("level", "direction", "status", "expect", "cost", "isa_expect",
+             "refutes", "purpose"),
         )
         return cls(
             id=as_str(data["id"], where + ".id"),
@@ -456,6 +476,7 @@ class CandidateState:
             cost=as_str(data.get("cost", "mid"), where + ".cost"),
             isa_expect=as_str_list(data.get("isa_expect", []), where + ".isa_expect"),
             refutes=as_int(data.get("refutes", 0), where + ".refutes"),
+            purpose=as_str(data.get("purpose", "performance"), where + ".purpose"),
         )
 
 

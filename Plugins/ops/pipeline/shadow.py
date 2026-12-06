@@ -82,6 +82,7 @@ from .contracts import (
     action_kind_for_task,
     is_timestamp,
     normalize_binding,
+    normalize_purpose,
 )
 
 __all__ = [
@@ -814,6 +815,7 @@ def _candidates(data: dict, warnings: list[str]) -> list[CandidateState]:
     unmapped: dict[str, int] = {}
     bad_isa = 0
     bad_id: list[str] = []
+    bad_purpose: list[str] = []
     unknown_level: list[str] = []
     carried_refuted = 0
     carried_stalled = 0
@@ -843,6 +845,13 @@ def _candidates(data: dict, warnings: list[str]) -> list[CandidateState]:
             bad_isa += 1
         refutes = _int(item.get("refutes"), refutes_default)
         refutes = max(0, min(1000, refutes))
+        # P4-B 承接（FIX4 P1-2）：purpose 白名单归一；非法值承载为 performance 并告警
+        # （不静默当豁免 —— 那会把候选错误地排除出主张链，反向也有害）。
+        raw_purpose = str(item.get("purpose") or "")
+        purpose = normalize_purpose(raw_purpose)
+        if not purpose:
+            bad_purpose.append("%s（%s）" % (cid, raw_purpose or "缺省"))
+            purpose = "performance"
         seen.add(cid)
         out.append(CandidateState(
             id=cid,
@@ -853,6 +862,7 @@ def _candidates(data: dict, warnings: list[str]) -> list[CandidateState]:
             cost=cost if cost in ("cheap", "mid", "expensive") else "mid",
             isa_expect=isa,
             refutes=refutes,
+            purpose=purpose,
         ))
         if status_override == "refuted" or status == "refuted":
             carried_refuted += 1
@@ -921,6 +931,11 @@ def _candidates(data: dict, warnings: list[str]) -> list[CandidateState]:
                         % carried_refuted)
     if carried_stalled:
         warnings.append("已承载 %d 条 stalled 记录（状态词表 stalled）" % carried_stalled)
+    if bad_purpose:
+        warnings.append(
+            "%d 条候选 purpose 非法（白名单 performance/ablation/calibration）→ 按 "
+            "performance 承载并告警：%s" % (len(bad_purpose), "、".join(bad_purpose[:6]))
+        )
     methods = [m for m in data.get("methods") or [] if isinstance(m, dict)]
     if methods:
         warnings.append("methods 段 %d 条不进 Blackboard.candidates（无 level/方向；旧 brief 也不计数）"
@@ -954,6 +969,32 @@ def _newest(directory: Path, pattern: str) -> Path | None:
         return max(files, key=lambda p: p.stat().st_mtime)
     except OSError:
         return None
+
+
+def _resolve_card_relative(card: Path, raw: str) -> Path | None:
+    """把产物里登记的实现路径解析成真实文件：仓库相对 / 卡相对 / 绝对都试。"""
+    text = str(raw or "").strip()
+    if not text:
+        return None
+    candidates = [Path(text), card / text]
+    if not Path(text).is_absolute():
+        candidates.insert(0, _REPO_ROOT / text)
+    for candidate in candidates:
+        try:
+            if candidate.is_file():
+                return candidate
+        except OSError:  # pragma: no cover - 权限/坏链接
+            continue
+    return None
+
+
+def _has_ledger_artifacts(card: Path) -> bool:
+    """卡里有没有**本轮账本产物**（runs/loop/*.jsonl 或 runs/receipts/*.json）。"""
+    for sub, pattern in (("loop", "*.jsonl"), ("receipts", "*.json")):
+        directory = card / "runs" / sub
+        if directory.is_dir() and any(directory.glob(pattern)):
+            return True
+    return False
 
 
 def _evidence(card: Path, roofline_path: Path, warnings: list[str]) -> dict[ArtifactKind, ArtifactRef]:
@@ -1003,6 +1044,60 @@ def _evidence(card: Path, roofline_path: Path, warnings: list[str]) -> dict[Arti
     ref = _artifact(card, ArtifactKind.BASELINE_RECEIPT, base, "persist", _read_json(base).get("ts"))
     if ref is not None:
         out[ArtifactKind.BASELINE_RECEIPT] = ref
+
+    # ── FIX4 P0-1：从**已有产物**派生 IMPL_CODE / BENCH（R1 P0-3 缺生产者） ──
+    #
+    # R1 实测：真实三卡的 IMPL_CODE 从来没有持久化生产者 → has_impl 恒 False →
+    # 恒触发 state.records_without_impl（三卡恒 blocked）。而实现与基准的落点
+    # 其实一直在：
+    #   · results/bench_std.json::impl_verified.path —— 引擎实测时登记的实现文件
+    #     （带 sha256；flash/silu 两张卡的历史交付物，git 跟踪）；
+    #   · variants/*.json::impl_path —— persist 落盘的变体实现（moe 卡）。
+    # 这里只做「已有产物 → ArtifactRef」映射（不新增落盘格式、不改卡数据）。
+    bench_path = card / "results" / "bench_std.json"
+    bench = _read_json(bench_path)
+    if bench:
+        ref = _artifact(card, ArtifactKind.BENCH, bench_path, "loop_run",
+                        bench.get("generated_at") or "")
+        if ref is not None:
+            out[ArtifactKind.BENCH] = ref
+
+    # IMPL_CODE 的派生**只在「本轮已有账本记录」时**做：
+    #   · 有记录 ⇒ 签名里 has_records=true，若 has_impl=false 会触发硬矛盾
+    #     state.records_without_impl（三张真卡恒 blocked 的根因）。此时从持久化
+    #     产物（bench_std.impl_verified / variants.impl_path）恢复实现证据，消解矛盾。
+    #   · 无记录（干净 clone / 新卡起跑前）⇒ **不派生**：此时「按候选实现」是正确
+    #     下一步，硬造 IMPL_CODE 会让决策表跳过 implement（与 nextstep 对账 drift）。
+    # 判据是磁盘上的账本产物，不是阈值猜测。
+    has_ledger = _has_ledger_artifacts(card)
+    if has_ledger:
+        impl = bench.get("impl_verified") if isinstance(bench.get("impl_verified"), dict) else {}
+        impl_rel = str(impl.get("path") or "")
+        impl_path = _resolve_card_relative(card, impl_rel)
+        if impl_path is not None:
+            ref = _artifact(card, ArtifactKind.IMPL_CODE, impl_path, "loop_run",
+                            bench.get("generated_at") or "")
+            if ref is not None:
+                out[ArtifactKind.IMPL_CODE] = ref
+
+    if has_ledger and ArtifactKind.IMPL_CODE not in out:
+        variants = _newest(card / "variants", "*.json")
+        variant = _read_json(variants) if variants is not None else {}
+        impl_rel = str(variant.get("impl_path") or "")
+        impl_path = _resolve_card_relative(card, impl_rel)
+        if impl_path is not None:
+            ref = _artifact(card, ArtifactKind.IMPL_CODE, impl_path, "persist",
+                            variant.get("ts") or "")
+            if ref is not None:
+                out[ArtifactKind.IMPL_CODE] = ref
+
+    # ISA_SIDECAR：runs/isa/*.ISA 是 isa_probe 落的「源码指纹 + 反汇编」证据，
+    # 与 ISA 同一份文件；契约里 ISA_SIDECAR 是 S4 出口，签名 has_isa 只看它。
+    if ArtifactKind.ISA_SIDECAR not in out and ArtifactKind.ISA in out:
+        out[ArtifactKind.ISA_SIDECAR] = dataclasses.replace(
+            out[ArtifactKind.ISA], kind=ArtifactKind.ISA_SIDECAR,
+            producer=out[ArtifactKind.ISA].producer or "isa_probe",
+        )
     return out
 
 

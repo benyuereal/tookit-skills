@@ -45,7 +45,7 @@ SPEC = TaskSpec(
     hook_gates=(
         "_sediment_gate",
     ),
-    command="MCP `distill_knowledge(card=<card>)`",
+    command="MCP distill_knowledge(card={card})",
     executor=Executor.MCP,
     fallback=C.Fallback(retry_max=1, mark_refuted=True),
     retryable=True,

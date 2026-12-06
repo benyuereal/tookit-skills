@@ -176,6 +176,25 @@ blocked=F stopped=F                                  → next_task = implement
 
 ---
 
+## 4.1 FIX4 更新（2026-12-06，wip/review-fixes）
+
+> 上一节是 task-76 的**历史验收**（干净 clone、无 runs/）。FIX4 按 R1 P0-1/P0-3/P0-5
+> 修了「evidence 无生产者 → 三卡恒 blocked」与「真实卡对账依赖未跟踪 runs/」：
+
+1. **签名变化**：有本轮账本产物时，`shadow._evidence` 从 `variants/*.json::impl_path`
+   / `results/bench_std.json::impl_verified.path` 派生 `IMPL_CODE`（带 sha256）⇒
+   `has_impl=true`，不再触发 `state.records_without_impl`；干净 clone 无账本时不派生
+   （保持 implement 路由，与 nextstep 对账不变）。
+2. **对账工件化**：真实卡对账改为固定 fixture（`tests/fixtures/live_cards/`，含
+   clean/live 两环境），不再读工作树 runs/；测试 `tests/test_reconcile_fixtures.py`：
+   - clean：仍 **5 match / 1 explained**（silu fix 分支）；
+   - live（真实仓库、有 runs）：blocked 维 3/3 match（P0-3 验收），task_type 维
+     moe/silu 2 处差异逐条解释（派生证据判据 vs 本轮 impl 记录；promote vs deliver）。
+3. 阻塞契约统一为 P4-C **五字段**（`contracts.GateProblem`）+ `pipeline/rules.RULES`；
+   command 占位符统一 `{card}`（详见 `docs/design/REVIEW-FIXES.md` §1.2/§1.3）。
+
+---
+
 ## 5. 穷举覆盖统计（252 合法组合）
 
 | task | 命中组合 | 其中 blocked | task | 命中组合 | 其中 blocked |

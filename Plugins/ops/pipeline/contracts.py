@@ -66,6 +66,14 @@ __all__ = [
     "stage_id_from_name",
     "COST_LEVELS",
     "ARTIFACT_KINDS",
+    "GATE_PROBLEM_FIELDS",
+    "GateProblem",
+    "NORMAL_PURPOSE",
+    "PURPOSES",
+    "EXEMPT_PURPOSES",
+    "PURPOSE_ALIASES",
+    "normalize_purpose",
+    "is_exempt_purpose",
     "ACTION_KIND_BY_TASK",
     "action_kind_for_task",
     "validate_stage_specs",
@@ -222,6 +230,163 @@ def json_copy(value: Any, where: str) -> Any:
     except (TypeError, ValueError) as exc:
         raise contract_fail(where, "payload 不是纯 JSON 类型：%s" % exc)
 
+
+
+# ---------------------------------------------------------------------------
+# GateProblem：所有层（decision / executor / compose / render）唯一的 blocked 形状
+# ---------------------------------------------------------------------------
+#
+# R1 评审 P1-1：以前 decision.GateProblem（7 字段）/ executor.GateProblem（8 字段）
+# / compose.ComposeProblem（8 字段）各造一套，字段名与 rule_id 命名空间互不相交；
+# 设计 §3.6 与 P4-C（engine/plan/blocked.py）要求对外**五字段**：
+#
+#     rule_id / threshold / current / how_to_satisfy / retry_hint
+#
+# 现在在本模块定义一次，其它层只 ``GateProblem = contracts.GateProblem``；
+# ``to_dict()`` 只输出这五字段（severity/message/retryable 是内部审计字段，
+# 不进对外 blocked JSON —— 对外 JSON 是 agent 和日报消费的契约）。
+#
+# ``how_to_satisfy`` / ``retry_hint`` 必须是**可执行动作**（"缺证据/被拒" 这种
+# 空话等于没说，agent 还得回去读源码 —— attempt-64 实测 55 次读文件）。
+
+#: blocked 条目的对外字段（顺序即 JSON 顺序；= P4-C ``engine/plan/blocked.py::FIELDS``）。
+GATE_PROBLEM_FIELDS: tuple[str, ...] = (
+    "rule_id",
+    "threshold",
+    "current",
+    "how_to_satisfy",
+    "retry_hint",
+)
+
+_GATE_SEVERITIES = ("block", "warn")
+#: rule_id 命名空间：``upstream.*`` / ``state.*`` / ``executor.*`` / ``compose.*`` / ...
+_RULE_RE = re.compile(r"^[a-z][a-z0-9_.]*$")
+
+
+@dataclass(frozen=True)
+class GateProblem:
+    """一条阻塞项（**五字段对外契约 + 内部审计字段**）。
+
+    必填：``rule_id``；其余四字段可空但**生产方应当填**（测试按 task 断言
+    ``how_to_satisfy`` 与 ``retry_hint`` 非空 —— 空话阻塞是历史缺陷）。
+    """
+
+    rule_id: str
+    threshold: str = ""
+    current: str = ""
+    how_to_satisfy: str = ""
+    retry_hint: str = ""
+    #: 内部字段：严重度（block/warn）与给人类看的短说明；不进对外 JSON。
+    severity: str = "block"
+    message: str = ""
+    #: 内部字段：这条阻塞是否值得原地重试（False = 换路线，见设计 §14.4）。
+    retryable: bool = True
+
+    def __post_init__(self) -> None:
+        if not is_filled(self.rule_id) or not _RULE_RE.match(str(self.rule_id)):
+            raise ContractError(
+                "GateProblem.rule_id 必须是命名空间小写 id（例 upstream.has_impl）：%r"
+                % (self.rule_id,)
+            )
+        if self.severity not in _GATE_SEVERITIES:
+            raise ContractError(
+                "GateProblem.severity 必须是 %s 之一：%r"
+                % ("/".join(_GATE_SEVERITIES), self.severity)
+            )
+        for name in GATE_PROBLEM_FIELDS + ("message",):
+            value = getattr(self, name)
+            if not isinstance(value, str):
+                raise ContractError(
+                    "GateProblem.%s 必须是字符串，实际 %s"
+                    % (name, type(value).__name__)
+                )
+            if "\n" in value or "\r" in value:
+                raise ContractError("GateProblem.%s 必须单行" % name)
+        if not isinstance(self.retryable, bool):
+            raise ContractError("GateProblem.retryable 必须是布尔")
+
+    def to_dict(self) -> dict[str, str]:
+        """对外五字段（**唯一** blocked JSON 形状；不要在这里加内部字段）。"""
+        return {name: str(getattr(self, name)) for name in GATE_PROBLEM_FIELDS}
+
+    # 兼容旧调用方：to_json 与 to_dict 同义（历史代码两种都出现过）。
+    def to_json(self) -> dict[str, str]:
+        return self.to_dict()
+
+    def summary(self) -> str:
+        """单行审计摘要（给 reasons/notes 用；不进对外 JSON）。"""
+        parts = ["rule_id=%s" % self.rule_id]
+        if self.message:
+            parts.append(self.message)
+        if self.current:
+            parts.append("current=%s" % self.current)
+        return "；".join(parts)
+
+    @classmethod
+    def from_dict(cls, raw: Any, *, where: str = "GateProblem") -> "GateProblem":
+        """解析 blocked 条目；``rule_id`` 必填，其余缺省为空（兼容 P4-C 五字段）。"""
+        data = check_mapping(raw, where)
+        unknown = sorted(set(data) - set(GATE_PROBLEM_FIELDS) - {
+            "severity", "message", "retryable",
+        })
+        if unknown:
+            raise contract_fail(where, "未知字段：%r" % (unknown,))
+        return cls(
+            rule_id=as_str(data["rule_id"], where + ".rule_id"),
+            threshold=as_str(data.get("threshold", ""), where + ".threshold"),
+            current=as_str(data.get("current", ""), where + ".current"),
+            how_to_satisfy=as_str(
+                data.get("how_to_satisfy", ""), where + ".how_to_satisfy"
+            ),
+            retry_hint=as_str(data.get("retry_hint", ""), where + ".retry_hint"),
+            severity=as_str(data.get("severity", "block"), where + ".severity"),
+            message=as_str(data.get("message", ""), where + ".message"),
+            retryable=as_bool(data.get("retryable", True), where + ".retryable"),
+        )
+
+
+# ---------------------------------------------------------------------------
+# 候选 purpose（P4-B 语义的 pipeline 投影；与 engine/purpose_policy.py 同源）
+# ---------------------------------------------------------------------------
+#
+# P4-B（`wip/p4-purpose` @8ed83ec）封的是这条后门：agent 把想做的实现挂到
+# ``purpose: ablation`` / ``calibration`` 上，绕过语言/层门，然后被当成真胜利。
+# 语义（engine/purpose_policy.py 原文）：
+#
+#   · ``performance`` / ``normal``（缺省）—— 正常优化候选，参与 claim/promote/冠军链；
+#   · ``ablation`` / ``calibration`` —— 豁免用途，只允许跳过**语言/层级**门，
+#     证据与主张面全关（不得成为 implement/claim/promote 的推荐目标）。
+#
+# 纪律：pipeline 不许 import engine（P0-D 硬纪律），所以这里放**同一份白名单**，
+# 由 ``tests/test_purpose_decision.py`` 用 AST 读 ``engine/purpose_policy.py`` 做
+# CI 锁断言（P4-B 未合入时该断言 skip；合入后自动生效）。
+
+#: 正常用途的规范值（卡里 ``purpose: performance`` 就是它）。
+NORMAL_PURPOSE = "performance"
+
+#: 白名单（加载期只接受这些值；缺省/``normal`` 归一成 ``performance``）。
+PURPOSES: tuple[str, ...] = ("performance", "ablation", "calibration")
+
+#: 豁免集：可跳过语言/层级门，但不参与 claim/promote/冠军链。
+EXEMPT_PURPOSES: frozenset[str] = frozenset({"ablation", "calibration"})
+
+#: 历史别名 → 规范值（``normal`` 是 ``performance`` 的别名；缺省 = normal）。
+PURPOSE_ALIASES: dict[str, str] = {"": NORMAL_PURPOSE, "normal": NORMAL_PURPOSE}
+
+
+def normalize_purpose(raw: Any) -> str:
+    """任意来源的 purpose → 白名单规范值；**非法值返回空串**（调用方告警，不猜）。"""
+    text = str(raw or "").strip().lower()
+    if text in PURPOSE_ALIASES:
+        return PURPOSE_ALIASES[text]
+    if text in PURPOSES:
+        return text
+    return ""
+
+
+def is_exempt_purpose(raw: Any) -> bool:
+    """该 purpose 是否属于豁免集（ablation/calibration）。非法值不算豁免（不猜）。"""
+    return normalize_purpose(raw) in EXEMPT_PURPOSES
 
 
 # ---------------------------------------------------------------------------

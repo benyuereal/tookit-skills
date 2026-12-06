@@ -143,9 +143,14 @@ def _legal_signatures() -> list[D.StateSignature]:
 
 
 def _upstream_satisfied(task: D.Task, sig: D.StateSignature) -> bool:
+    """task.upstream 是否满足（FIX4 P0-1：外部输入不要求本会话产出）。"""
+    from pipeline import producers as PROD
+
     for kind in task.upstream:
-        predicate = D._ARTIFACT_PREDICATE.get(kind)
-        if predicate is not None and not getattr(sig, predicate):
+        if PROD.is_external(kind):
+            continue
+        predicate = PROD.predicate_for(kind)
+        if not getattr(sig, predicate):
             return False
     return all(getattr(sig, predicate) for predicate in task.requires)
 
@@ -258,15 +263,34 @@ def test_signature_real_cards_traceable_and_readonly(name, capsys):
     assert sig.stopped == (bb.stop.should_stop and bb.stop.action != "blocked")
     assert sig.blocked == bool(D._blockers(D._raw_signature(bb), bb.stop))
 
-    # 真实卡当前是「可推进」状态：有卡面/画像/候选/冠军，没有实现
+    # FIX4 P0-1：有本轮账本产物时，IMPL_CODE 从卡内已有产物派生（variants/bench_std），
+    # 三张真卡不再恒 blocked（旧行为：has_impl=False ⇒ state.records_without_impl）；
+    # 无账本（干净 clone）时不派生（避免把「先实现」误判成已完成，保持与 nextstep 对账）。
+    has_ledger = any((card / "runs" / "loop").glob("*.jsonl")) if (
+        card / "runs" / "loop").is_dir() else False
     assert sig.has_spec is True and sig.has_roofline is True
-    assert sig.has_impl is False and sig.has_isa is True
+    if has_ledger:
+        assert C.ArtifactKind.IMPL_CODE in bb.evidence, (
+            "有账本记录 ⇒ 必须能派生 IMPL_CODE（否则 state.records_without_impl 恒 blocked）")
+    else:
+        assert C.ArtifactKind.IMPL_CODE not in bb.evidence
+
+    assert sig.has_isa == (
+        C.ArtifactKind.ISA_SIDECAR in bb.evidence
+        or not sig.has_impl
+        or not any(item.isa_expect for item in bb.candidates)
+    ), "has_isa 语义：已对账 / 无实现 / 候选未声明 ISA 期望"
     assert sig.blocked is False and sig.stopped is False
 
     # decision 契约
     assert decision.task_type in D.CANONICAL_TASKS
     assert decision.blocked == ()
-    assert decision.command and card.name in decision.command.replace("/", " ")
+    assert decision.command
+    # auto 类命令必须带卡路径（FIX4 P1-1：card 变量 = 绝对路径）；
+    # agent/mcp 的命令是「说明」而非单条可跑命令，不强制带卡。
+    from pipeline import executor as EX
+    if EX.DEFAULT_EXECUTOR_BY_TASK[decision.task_type] == EX.KIND_AUTO:
+        assert card.name in decision.command.replace("/", " "), decision.command
     assert all(isinstance(reason, str) and reason.strip() and "\n" not in reason
                for reason in decision.reasons)
     assert D.next_task(bb) == decision, "同一黑板两次决策不一致（非纯函数）"
@@ -287,9 +311,15 @@ def test_signature_blocked_derived_from_stop_and_inconsistency():
     assert decision.blocked and decision.command == ""
     assert any(problem.rule_id == "state.blocked" for problem in decision.blocked)
 
-    # ② 状态自相矛盾：有账本记录但没有实现证据 ⇒ blocked（records_without_impl）
+    # ② 状态自相矛盾：有账本记录但**没有任何**实现证据 ⇒ blocked（records_without_impl）
+    #    （真卡默认能从卡内产物派生 IMPL_CODE，这里显式剥掉实现证据再构造矛盾）
+    no_impl_evidence = {
+        kind: ref for kind, ref in bb.evidence.items()
+        if kind not in (C.ArtifactKind.IMPL_CODE, C.ArtifactKind.BUILD,
+                        C.ArtifactKind.ISA_SIDECAR)
+    }
     ledger = BB.LedgerSummary(total=3, rounds=1, other=3)
-    inconsistent_bb = dataclasses.replace(bb, ledger=ledger)
+    inconsistent_bb = dataclasses.replace(bb, ledger=ledger, evidence=no_impl_evidence)
     assert inconsistent_bb.validate() == []
     sig2 = D.signature(inconsistent_bb)
     assert sig2.blocked is True
@@ -442,7 +472,16 @@ def test_stop_policy_injection_overrides_blackboard_stop():
 
 
 def test_tasks_injection_uses_p5a_contracts():
+    # 剥掉实现证据 → 路由回到 implement（FIX4 后真卡默认能从卡内产物派生 IMPL_CODE）
     bb = _fixture("op-moe-layer-l1")["bb"]
+    bb = dataclasses.replace(
+        bb,
+        evidence={
+            kind: ref for kind, ref in bb.evidence.items()
+            if kind not in (C.ArtifactKind.IMPL_CODE, C.ArtifactKind.BUILD,
+                            C.ArtifactKind.ISA_SIDECAR)
+        },
+    )
     customized = dict(D.DEFAULT_TASKS)
     customized["implement"] = dataclasses.replace(
         D.DEFAULT_TASKS["implement"],
@@ -484,7 +523,7 @@ def test_tasks_injection_uses_p5a_contracts():
     no_spec = _sig()
     injected = D.next_task(no_spec, tasks=_FakeMapping())
     assert injected.task_type == "card"
-    assert injected.command == "python3 -I fake.py -C <card>"
+    assert injected.command == "python3 -I fake.py -C {card}"  # FIX4 P1-1：占位符统一 {}
 
     with pytest.raises(C.ContractError):
         D.next_task(bb, tasks={k: v for k, v in D.DEFAULT_TASKS.items() if k != "card"})
@@ -494,87 +533,13 @@ def test_tasks_injection_uses_p5a_contracts():
 
 
 # ---------------------------------------------------------------------------
-# 6. 与 nextstep.plan_next 对账（3 卡 × 2 维 = 6 条比较）
+# 6. 与 nextstep.plan_next 对账（FIX4 P0-5 / T5：改为**固定 Blackboard fixture**）
 # ---------------------------------------------------------------------------
-
-#: 对账期望：task_type 维（blocked 维三卡都 match：两边都无 blocked）。
-#: ``explained`` 必须写清为什么不同（v2 的 12 类 task 里没有 fix）。
-EXPECTED_TASK_DIFF: dict[str, tuple[str, str, str]] = {
-    # card: (我们的 task_type, nextstep 的 task_type, status/explain)
-    "op-moe-layer-l1": ("implement", "implement", "match"),
-    "op-flash-mla": ("implement", "implement", "match"),
-    "op-silu-mul": (
-        "implement",
-        "fix",
-        "explained：nextstep 的 fix 是「预检可修」异常分支，v2 的 12 类 TaskSpec "
-        "没有 fix；该问题在 v2 由 GateProblem/blocked 表达（P4-C 接真实问题后由 "
-        "next_task 的 blocked[] 返回），11 个签名字段里看不到预检细节。",
-    ),
-}
-
-
-@pytest.mark.slow
-@pytest.mark.parametrize("name", CARDS)
-def test_reconcile_task_type_with_nextstep(name):
-    item = _fixture(name)
-    decision = D.next_task(item["bb"])
-    plan = _plan(name)
-    plan_task = str(plan.get("task_type") or plan.get("action") or "")
-    expected, plan_expected, status = EXPECTED_TASK_DIFF[name]
-
-    assert decision.task_type == expected, (
-        "%s 的决策变了：ours=%r expected=%r" % (name, decision.task_type, expected))
-    assert plan_task == plan_expected, (
-        "%s 的 nextstep.plan_next 变了：plan=%r expected=%r（卡数据被改动？）"
-        % (name, plan_task, plan_expected))
-    if status == "match":
-        assert decision.task_type == plan_task
-    else:
-        assert status.startswith("explained") and len(status) > len("explained")
-        assert decision.task_type != plan_task
-
-
-@pytest.mark.slow
-def test_reconcile_six_comparisons_counts():
-    """6 条比较（3 卡 × task_type/blocked 两维）：至少 4 match，其余必须 explained。"""
-    rows: list[dict] = []
-    for name in CARDS:
-        item = _fixture(name)
-        decision = D.next_task(item["bb"])
-        plan = _plan(name)
-        plan_task = str(plan.get("task_type") or plan.get("action") or "")
-        ours_blocked = [problem.rule_id for problem in decision.blocked]
-        plan_blocked = [str(item) for item in (plan.get("blocked_by") or [])]
-        rows.append({
-            "card": name,
-            "key": "task_type",
-            "ours": decision.task_type,
-            "plan": plan_task,
-            "status": "match" if decision.task_type == plan_task else "explained",
-            "explain": "" if decision.task_type == plan_task
-            else EXPECTED_TASK_DIFF[name][2],
-        })
-        rows.append({
-            "card": name,
-            "key": "blocked",
-            "ours": ours_blocked,
-            "plan": plan_blocked,
-            "status": "match" if (not ours_blocked) == (not plan_blocked) else "explained",
-            "explain": "" if (not ours_blocked) == (not plan_blocked) else (
-                "blocked 口径不同：nextstep 的 blocked_by 是任务不可达的补上游操作，"
-                "Decision.blocked 是 GateProblem(rule_id/how_to_satisfy)"),
-        })
-
-    assert len(rows) == 6, "对账必须 6 条（3 卡 × 2 维）"
-    matched = [row for row in rows if row["status"] == "match"]
-    explained = [row for row in rows if row["status"] == "explained"]
-    assert len(matched) >= 4, "match 少于 4 条：%r" % (rows,)
-    assert len(explained) <= 2, "explained 多于 2 条：%r" % (rows,)
-    assert len(matched) + len(explained) == 6
-    for row in explained:
-        assert row["explain"].strip(), "不一致但没解释：%r" % (row,)
-    # 当前基线：5 match / 1 explained（silu 的 fix vs implement）
-    assert len(matched) == 5 and len(explained) == 1, rows
+# 旧实现直接读真实卡目录 + 未跟踪的 runs/：干净树过、运行态红（R1 实测 2 failed），
+# 合入带 runs 的仓库/CI 必红。现在：
+#   · 对账数据固化成 tests/fixtures/live_cards/*.json（含 runs 快照的 Blackboard +
+#     当时的 nextstep plan 输出），不依赖工作树；
+#   · 断言集中在 tests/test_reconcile_fixtures.py（T5），本文件不再跑慢测试。
 
 
 # ---------------------------------------------------------------------------

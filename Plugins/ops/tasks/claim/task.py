@@ -45,7 +45,7 @@ SPEC = TaskSpec(
     hook_gates=(
         "_sediment_gate",
     ),
-    command="python3 -I Plugins/ops/engine/loop.py -C <card> claim",
+    command="python3 -I Plugins/ops/engine/loop.py -C {card} claim --tag {tag}",
     executor=Executor.AUTO,
     fallback=C.Fallback(retry_max=1, mark_refuted=True),
     retryable=True,

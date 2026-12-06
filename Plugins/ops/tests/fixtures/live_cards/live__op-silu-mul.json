@@ -1,0 +1,329 @@
+{
+ "schema": 1,
+ "env": "live",
+ "card": "op-silu-mul",
+ "source": "/workspace/tookit-skills/Plugins/ops/skills/op-silu-mul",
+ "blackboard": {
+  "schema": 1,
+  "kind": "blackboard",
+  "spec": {
+   "card": "op-silu-mul",
+   "shapes": [
+    "s0"
+   ],
+   "sha256": "3b60b0f16eaeb483002826668bf3345ed023f2f1af92d413d8281e4b2acd6359",
+   "path": "/workspace/tookit-skills/Plugins/ops/skills/op-silu-mul"
+  },
+  "stage": "s5_verify",
+  "iteration": 56,
+  "roofline": {
+   "binding": "memory",
+   "denominator_policy": "unknown",
+   "achieved_tf": null,
+   "achievable_tf": null,
+   "ceiling_tf": null,
+   "measured_ms": null,
+   "artifact": {
+    "kind": "roofline_snapshot",
+    "path": "/workspace/tookit-skills/Plugins/ops/skills/op-silu-mul/roofline.json",
+    "sha256": "15c195e93310db6891116b37a0ff6f26028feb6c5e713289a47e3172125f474a",
+    "ts": "2026-12-05T08:31:32+08:00",
+    "producer": "derive_roofline"
+   }
+  },
+  "evidence": {
+   "roofline_snapshot": {
+    "kind": "roofline_snapshot",
+    "path": "/workspace/tookit-skills/Plugins/ops/skills/op-silu-mul/roofline.json",
+    "sha256": "15c195e93310db6891116b37a0ff6f26028feb6c5e713289a47e3172125f474a",
+    "ts": "2026-12-05T08:31:32+08:00",
+    "producer": "derive_roofline"
+   },
+   "bench": {
+    "kind": "bench",
+    "path": "/workspace/tookit-skills/Plugins/ops/skills/op-silu-mul/results/bench_std.json",
+    "sha256": "9de56d5a26b20e710f9d8b8893cce97384b4b8dbecddb5d253946d756c9d363a",
+    "ts": "",
+    "producer": "loop_run"
+   },
+   "impl_code": {
+    "kind": "impl_code",
+    "path": "Plugins/ops/skills/op-silu-mul/_variants.py",
+    "sha256": "227dcad1c56492db13f5f9998d66eff7d35853d631bb38000ff1ec38584b4e1d",
+    "ts": "",
+    "producer": "loop_run"
+   }
+  },
+  "candidates": [
+   {
+    "id": "vec4-no-fusion.single_pass",
+    "level": "P1",
+    "direction": "fusion-boundary",
+    "status": "todo",
+    "expect": "未实测：消融对照，测的是冠军该项的贡献而不是自身收益",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "ablation"
+   },
+   {
+    "id": "vec4-granularity-8192",
+    "level": "P2",
+    "direction": "fusion-boundary",
+    "status": "todo",
+    "expect": "未实测：消融对照",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "ablation"
+   },
+   {
+    "id": "vec0-single-pass",
+    "level": "P1",
+    "direction": "fusion-boundary",
+    "status": "todo",
+    "expect": "-75%",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "vec4-single-pass-triton",
+    "level": "P1",
+    "direction": "vmem-vector-width",
+    "status": "todo",
+    "expect": "-74%",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "baseline-ref",
+    "level": "unknown",
+    "direction": "baseline",
+    "status": "todo",
+    "expect": "仅取基线；不声称收益",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "calibration"
+   },
+   {
+    "id": "fused-single-pass",
+    "level": "P1",
+    "direction": "fusion-boundary",
+    "status": "accepted",
+    "expect": "-40%",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "vec0-no-fusion.single_pass",
+    "level": "P1",
+    "direction": "fusion-boundary",
+    "status": "todo",
+    "expect": "未实测：融合版 vs 非融合版 的同批 A/B 尚未做（+42% 是 split-2 对照，不是融合收益）",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "baseline",
+    "level": "unknown",
+    "direction": "baseline",
+    "status": "todo",
+    "expect": "先量参考实现/现成实现的基线，作为后续改动的比较口径",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 0,
+    "purpose": "performance"
+   },
+   {
+    "id": "fusion-boundary",
+    "level": "P1",
+    "direction": "fusion-boundary",
+    "status": "dead",
+    "expect": "单趟融合能否省掉两个中间张量带来的 2 趟 HBM 往返",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 3,
+    "purpose": "performance"
+   },
+   {
+    "id": "vmem-vector-width",
+    "level": "P1",
+    "direction": "vmem-vector-width",
+    "status": "todo",
+    "expect": "（候选声明时补）",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   },
+   {
+    "id": "vec4-single-pass",
+    "level": "P1",
+    "direction": "fusion-boundary",
+    "status": "refuted",
+    "expect": "与本次 vmem-vector-width 证伪同一机制：向量宽度已到硬件上限，本卡 Triton 1322 GB/s、HIP 1300 GB/s 都贴着 16B/线程；这条候选要的「换个向量宽度写法」不会改变任何字节数或调度，所以不成立。",
+    "cost": "mid",
+    "isa_expect": [],
+    "refutes": 1,
+    "purpose": "performance"
+   }
+  ],
+  "history": [
+   {
+    "tag": "vec4",
+    "decision": "ACCEPTED",
+    "strategy": "vmem-vector-width",
+    "cand_ms": 0.15919949859380722,
+    "base_ms": 0.5596799850463867,
+    "delta_ratio": -0.7155526321338566,
+    "shape": "s0",
+    "ts": "2026-12-05T09:16:02",
+    "candidate_id": "vec4-single-pass-triton"
+   },
+   {
+    "tag": "vec4",
+    "decision": "ACCEPTED",
+    "strategy": "vmem-vector-width",
+    "cand_ms": 0.15919999778270721,
+    "base_ms": 0.5596794784069061,
+    "delta_ratio": -0.7155514827238969,
+    "shape": "s0",
+    "ts": "2026-12-05T11:06:59",
+    "candidate_id": "vec4-single-pass-triton"
+   },
+   {
+    "tag": "vec4",
+    "decision": "ACCEPTED",
+    "strategy": "vmem-vector-width",
+    "cand_ms": 0.15936000645160675,
+    "base_ms": 0.5596799850463867,
+    "delta_ratio": -0.7152658470743798,
+    "shape": "s0",
+    "ts": "2026-12-05T11:09:46",
+    "candidate_id": "vec4-single-pass-triton"
+   },
+   {
+    "tag": "split-2",
+    "decision": "ACCEPTED",
+    "strategy": "fusion-boundary",
+    "cand_ms": 0.25248000025749207,
+    "base_ms": 0.5598390102386475,
+    "delta_ratio": -0.5490132062253661,
+    "shape": "s0",
+    "ts": "2026-12-05T12:41:17",
+    "candidate_id": "vec4-no-fusion.single_pass"
+   },
+   {
+    "tag": "vec0",
+    "decision": "ACCEPTED",
+    "strategy": "fusion-boundary",
+    "cand_ms": 0.1555200070142746,
+    "base_ms": 0.5599989891052246,
+    "delta_ratio": -0.7222852004380098,
+    "shape": "s0",
+    "ts": "2026-12-05T12:50:30",
+    "candidate_id": "vec4-granularity-8192"
+   }
+  ],
+  "best": {
+   "tag": "vec0",
+   "shape": "s0",
+   "ms": 0.21912,
+   "iters": 56,
+   "sha256": "94ed52adb2fecd15c4991ce8996bfd6ac2af4de6dfa4b3586a619e60c9cfd219",
+   "source": "card-knowledge",
+   "ts": "2026-12-05T01:08:55",
+   "runnable": true
+  },
+  "stop": {
+   "should_stop": false,
+   "reason": "none",
+   "action": "continue",
+   "detail": "",
+   "directive": "",
+   "directives": [],
+   "target_level": "",
+   "target_language": ""
+  },
+  "next_action": null,
+  "warnings": [
+   "runs/pmc 无可读产物 → 无 PMC 证据",
+   "runs/isa 无可读 .ISA → 无 ISA 证据",
+   "账本共 23 条：Blackboard.history 只载最近 5 条（全量统计见 ledger 字段）",
+   "预算余量缺失：OPBENCH_DEADLINE_TS / OPBENCH_BUDGET_S 都没注入 → budget=None（旧 status 同样只能显示「—」）",
+   "2 条候选/方向缺 level → 承载为 level=unknown（不编级别；卡侧补齐后消失）",
+   "已承载 1 条 refuted 记录（含 refuted 段 + knowledge 已封方向）",
+   "methods 段 2 条不进 Blackboard.candidates（无 level/方向；旧 brief 也不计数）",
+   "stage 为影子推断 s5_verify（真实流转归 P2 scheduler；三视图渲染已满足契约）",
+   "next_action=None / stop=continue：planner 结果未注入（P2 由 loop.py 把 plan_next / stop_policy.decide() 传给 build_blackboard）"
+  ],
+  "ledger": {
+   "total": 23,
+   "rounds": 8,
+   "accepted": 17,
+   "rejected": 0,
+   "inconclusive": 0,
+   "other": 6,
+   "round_best_ms": null,
+   "last_ts": "2026-12-05T12:50:30",
+   "path": "/workspace/tookit-skills/Plugins/ops/skills/op-silu-mul/runs/loop"
+  },
+  "budget": null,
+  "freshness": {},
+  "stage_spec": {
+   "id": "s5_verify",
+   "purpose": "验证：复测口径一致、性能目标达标、证据链闭合，产出 verdict",
+   "requires": [
+    "baseline_receipt",
+    "roofline_snapshot"
+   ],
+   "tools": [
+    "check_means",
+    "check_expect",
+    "measure_mode",
+    "ablate",
+    "check_diagnosis",
+    "check_closed_loop",
+    "compare_bench",
+    "kernel_trace",
+    "pmc_counters"
+   ],
+   "produces": [
+    "receipts",
+    "verdict"
+   ],
+   "gate": "s5_verify_gate",
+   "fallback": {
+    "retry_max": 1,
+    "goto": null,
+    "mark_refuted": false,
+    "stop": false
+   },
+   "prompt_template": "Plugins/ops/prompts/stages/has_champion.md"
+  },
+  "stage_spec_source": "Plugins/ops/pipeline/stage_registry.py"
+ },
+ "nextstep_plan": {
+  "task_type": "deliver",
+  "action": "report",
+  "blocked_by": [],
+  "reason": "冠军 'vec0' 已定（0.1555 ms，ACCEPTED_VS_TASK_BASELINE），但交付物缺 report.md —— 报告和数字并列是硬交付物，缺它按未完成。先补，别开新一轮"
+ },
+ "expected": {
+  "decision_task": "promote",
+  "decision_blocked": [],
+  "compose_task": "promote",
+  "compose_kind": "auto",
+  "compose_blocked": [],
+  "compose_executable": true
+ }
+}

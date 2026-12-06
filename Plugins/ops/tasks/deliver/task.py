@@ -45,7 +45,7 @@ SPEC = TaskSpec(
     hook_gates=(
         "_sediment_gate",
     ),
-    command="`loop.py run <tag> --bench-std --report`",
+    command="python3 -I Plugins/ops/engine/loop.py -C {card} run {tag} --bench-std {card}/results/bench_std.json --report {card}/report.md",
     executor=Executor.AUTO,
     fallback=C.Fallback(retry_max=1, mark_refuted=True),
     retryable=True,
