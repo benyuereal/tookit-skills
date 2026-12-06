@@ -59,7 +59,7 @@ kind: tool
 | 要做 | 用 |
 |---|---|
 | 算地板 / 出绑定约束 | `op-roofline/derive.py`（唯一天花板权威） |
-| 判断设计是否溢出 | `op-roofline/tools/hipbudget.py`（只作相对比较） |
+| 判断设计是否溢出 | `已归档的 hipbudget（updates/archive）`（只作相对比较） |
 | 隔离一个变量（驻留 / launch / 分配） | 改**不改变语义**的量，先证 bit-identical 再计时 |
 | 定了实现后的候选队列 | `Plugins/ops/skills/auto-iteration/loop.py`；本 skill 的结论作为候选的 `direction` 与 `expect` |
 | 量法与判定 | `op-bench` / `op-gate` |

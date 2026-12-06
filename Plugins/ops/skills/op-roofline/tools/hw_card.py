@@ -1,33 +1,3 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""hw_card.py —— 从**本机硬件**读出硬件事实，生成一张机器可读的「硬件卡」。
-
-## 为什么（2026-12-05 的真冲突）
-
-同一天里出现过三个「bf16 峰值」：`constants.yaml` 写 279（1.35 GHz 实测）、
-由 fp8 560÷2 推出的 280（被标成 nominal）、业主口径「300 多」。
-**没有一张卡能裁决** —— 因为常数是手抄的，且没记时钟。
-
-本工具把这件事变成机器可核的：
-  1. 读机器事实：`rocminfo`（arch/CU/wave/SIMD）、`hy-smi`（DID/VBIOS/driver/sclk）、
-     `torch.cuda.get_device_properties`（产品名/显存/时钟）；
-  2. 由 `probe_peak.py` 的推导链算算力三层：
-     nominal（峰值时钟）/ at_current_clock（当前 DPM）/ achievable（实测标定）；
-  3. 与 `constants.yaml` 的既有值**对账**，冲突并列记录（不取平均、不覆盖）；
-  4. 落成 `hardware/<arch>-<did>.json`，带 provenance（命令 + 输出哈希 + 时间 + host）。
-
-## 用法
-
-    python3 -I hw_card.py                 # 生成/更新硬件卡并打印摘要
-    python3 -I hw_card.py --print         # 只打印，不落盘
-    python3 -I hw_card.py --check         # 与 constants.yaml 对账（偏差>2% 报警）
-
-## 纪律
-
-  * **读不到就写读不到**（`null` + 原因），不猜、不抄；
-  * 每个数带 `source`（probed / derived / constants / owner）+ `caliber`；
-  * 冲突进 `conflicts`，**不改任何判据** —— 判据侧自己决定用哪层。
-"""
 from __future__ import annotations
 
 import argparse
@@ -40,22 +10,17 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-
 HERE = Path(__file__).resolve().parent
 ROOFLINE = HERE.parent
 HW_DIR = ROOFLINE / "hardware"
 CONSTANTS = ROOFLINE / "constants.yaml"
 PROBE = HERE / "probe_peak.py"
-
-
 def _run(cmd, timeout=30):
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
         return p.returncode, (p.stdout or "") + (p.stderr or "")
     except Exception as e:                               # noqa: BLE001
         return -1, "%s: %s" % (type(e).__name__, e)
-
-
 def _probe_json():
     """跑 probe_peak --json（失败返回 (None, 原因)）。"""
     rc, out = _run([sys.executable, "-I", str(PROBE), "--json"], timeout=120)
@@ -66,8 +31,6 @@ def _probe_json():
         return json.loads(out[start:]), ""
     except (ValueError, json.JSONDecodeError) as e:
         return None, "probe_peak 输出不是 JSON（%s）" % e
-
-
 def _identity():
     """机器身份：DID / VBIOS / driver / product / arch / 显存。"""
     ident = {"did": None, "vbios": None, "driver": None, "bus": None,
@@ -105,7 +68,6 @@ def _identity():
             ident["mem_gb"] = round(mem / 1024 ** 3, 1)
     except Exception as e:                               # noqa: BLE001
         ident["warnings"].append("torch 读不到设备属性：%s" % str(e)[:60])
-    # 规格表里的型号名（若 DID 命中）
     kb = None
     models = ROOFLINE.parents[4] / "references" / "dcu-models.md"
     try:
@@ -120,13 +82,9 @@ def _identity():
         pass
     ident["product_kb"] = kb
     return ident
-
-
 def _val(probe, key):
     v = ((probe or {}).get("values") or {}).get(key) or {}
     return v.get("value"), v
-
-
 def _constants_tiers():
     """constants.yaml 里与峰值/带宽相关的既有值（手抄，带口径）。"""
     tiers = {}
@@ -155,14 +113,11 @@ def _constants_tiers():
                                      "status": claim.get("status"),
                                      "source": "constants.owner_bf16_peak_claim_2026_12_05"}
     return tiers
-
-
 def build_card():
     probe, perr = _probe_json()
     ident = _identity()
     tiers = _constants_tiers()
     vals = (probe or {}).get("values") or {}
-
     cu, _ = _val(probe, "cu_count")
     wave, _ = _val(probe, "wave_size")
     sclk, _ = _val(probe, "sclk_ghz")
@@ -173,13 +128,10 @@ def build_card():
     bf16_nom, bf16_entry = _val(probe, "bf16_matrix_peak_tflops")
     hbm, _ = _val(probe, "hbm_peak_bw_gbs")
     supported = ((vals.get("sclk_ghz") or {}).get("supported_ghz"))
-
-    # 时钟换算：nominal 是**峰值档**时钟下的值；当前 DPM 档位要按比例折
     at_current = None
     if isinstance(bf16_nom, (int, float)) and isinstance(sclk, (int, float)) \
             and isinstance(sclk_peak, (int, float)) and sclk_peak:
         at_current = round(bf16_nom * sclk / sclk_peak, 1)
-
     conflicts = []
     ach = tiers.get("bf16_achievable") or {}
     owner = tiers.get("owner_bf16_claim") or {}
@@ -215,7 +167,6 @@ def build_card():
                     "报告里两个都写、以 DID 为准"
                     % (ident["product_torch"], ident["product_kb"])),
         })
-
     card = {
         "schema": 1,
         "kind": "hardware_card",
@@ -278,8 +229,6 @@ def build_card():
         },
     }
     return card
-
-
 def main() -> int:
     ap = argparse.ArgumentParser(description="生成硬件卡（从本机读，不猜）")
     ap.add_argument("--print", action="store_true", dest="only_print")
@@ -319,7 +268,5 @@ def main() -> int:
         for x in card["conflicts"]:
             print("  [conflict/%s] %s" % (x["status"], x["why"][:150]))
     return 0
-
-
 if __name__ == "__main__":
     sys.exit(main())

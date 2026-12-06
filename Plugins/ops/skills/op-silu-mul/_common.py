@@ -1,112 +1,70 @@
-#!/usr/bin/env python3
-# -*- coding: utf-8 -*-
-"""op-silu-mul 的 adapter（bootstrap 生成，**需要人工补齐 reference 的数学**）。
-
-生成时间：2026-11-25
-生成器：scripts/op_bootstrap.py
-
-## 必须补的地方（否则正确性门跑不了）
-
-1. `reference()` 里的数学 —— 现在只有形状占位，没有真实计算
-2. `VARIANTS` —— 至少要有一个真实实现（库调用或手写）
-3. `build_inputs()` 的数值分布 —— 要覆盖真实场景的取值范围
-
-## 为什么 reference 不自动生成
-
-参考实现是**正确性的唯一锚**。猜一个参考等于让整个门禁失去意义 ——
-它会「通过」一个算错的实现，因为两边都错。
-所以这里留占位符 + 让门禁拦住，而不是写一个能跑但不可信的版本。
-"""
 import torch
 
-# TODO(必填)：填真实实现名
-#: 2026-12-04：把**真跑过的** triton 变体登记成可跑实现。
-#:
-#: 它们写在同目录的 `_variants.py`，是 2026-12-04 消融实验的四个对照刀
-#: （vec4/vec2/vec0 三个向量宽度 + split-2 两趟融合边界）。当时两窗口实测：
-#:   ref-heavy 926.6us / vec0 224.6us / split-2 319.2us，max_ulp 0.5-1.1
-#: 归因记录在 `runs/attribution/2026-12-04.json`。
-#:
-#: 登记它们的目的是让引擎能自己走 run → ablate → claim 的后段链路；
-#: 三个 HIP 变体（silu-vec4/lds/approx）仍是**未实现**状态，`kernels/*.so`
-#: 不存在时引擎会判「不可跑」。
+import sys as _sys
+from pathlib import Path as _Path
+_SHARED = _Path(__file__).resolve().parents[1] / "_shared"
+if str(_SHARED) not in _sys.path:
+    _sys.path.insert(0, str(_SHARED))
+try:
+    from cardkit import (load_shape_for, compare, _compare,
+                         _run_isolated, _run_isolated_impl)
+except ImportError:  # 单卡拷贝（没有 skills/_shared/）兜底：卡必须仍能独立 bootstrap
+    import os as _os
+    from pathlib import Path as _P
+    def load_shape_for(_f, arg=None):
+        p = _P(_f).resolve().parent
+        for q in (p,) + tuple(p.parents):
+            sp = q / "scripts"
+            if _os.path.isfile(str(sp / "opverify.py")):
+                if str(sp) not in _sys.path: _sys.path.insert(0, str(sp))
+                break
+        from opverify import parse_yaml
+        t = (p / arg) if (arg and (p / arg).is_file()) else (p / "shapes.yaml")
+        d = parse_yaml(t.read_text(encoding="utf-8")); k = arg if arg in d else next(iter(d))
+        n = dict(d[k]); n.setdefault("_name", k); return n
+    def compare(a, b):
+        import torch
+        if isinstance(a, (tuple, list)) or isinstance(b, (tuple, list)):
+            if len(a) != len(b): raise ValueError("输出份数不一致：%d vs %d" % (len(a), len(b)))
+            ms = [compare(x, y) for x, y in zip(a, b)]
+            return {"max_abs": max(m["max_abs"] for m in ms), "mean_abs": max(m["mean_abs"] for m in ms), "cosine": min(m["cosine"] for m in ms)}
+        af, bf = a.float(), b.float(); d = (af - bf).abs(); den = af.norm() * bf.norm()
+        return {"max_abs": float(d.max()), "mean_abs": float(d.mean()), "cosine": float((af.flatten() @ bf.flatten()) / den) if den > 0 else 1.0}
+    _compare = compare
+    def _run_isolated_impl(fn, inputs, names):
+        import torch
+        cs = [t.clone() if torch.is_tensor(t) else t for t in inputs]
+        out = fn(*cs)
+        _cl = lambda v: v.clone() if torch.is_tensor(v) else (type(v)(_cl(x) for x in v) if isinstance(v, (tuple, list)) else v)
+        return _cl(out), [n for n, b, a in zip(names, inputs, cs) if torch.is_tensor(b) and torch.is_tensor(a) and not torch.equal(b, a)]
+    _run_isolated = _run_isolated_impl
 VARIANTS = ("ref-heavy", "torch-native", "vec0", "vec4", "vec2", "split-2")
-
-#: 已**登记**、尚未实现的 HIP 变体（DISPATCH-9 §1.3）。
-#: 注册 ≠ 实现：`kernels/<so>` 不存在时引擎认为还没实现，候选仍可派；
-#: agent 每轮挑一条去写 kernel 并把它接进 `get_runner`。
-#: name → (so 文件名, 入口符号)
 HIP_VARIANTS = {
     "silu-vec4": ("vec4.so", "silu_vec4_launch"),
     "silu-lds": ("lds.so", "silu_lds_launch"),
     "silu-approx": ("approx.so", "silu_approx_launch"),
 }
-
 INPUT_NAMES = ("x1", "x2",)
-
-
 def build_inputs(params, seed=0, device=None):
-    """构造输入。
-
-    silu-mul 是逐元素算子，**输入分布不改变语义**（不像 softmax / quant 那样
-    决定命中率或量化误差），所以这里可以真的生成，而不是留 stub。
-    x2 用 randn 而非全 1：全 1 会让 `silu(x1)*x2 == silu(x1)`，
-    等于把乘法那一路的访存从测量里抹掉。
-    """
     g = torch.Generator(device="cpu").manual_seed(int(seed))
-
     def _num(v):
         return int(v) if not isinstance(v, float) else v
-
     M = _num(params.get("M", 8192))
     H = _num(params.get("H", 4096))
     dev = device or ("cuda" if torch.cuda.is_available() else "cpu")
     x1 = torch.randn((M, H), generator=g, dtype=torch.float32).to(dev).to(torch.bfloat16)
     x2 = torch.randn((M, H), generator=g, dtype=torch.float32).to(dev).to(torch.bfloat16)
     return (x1, x2)
-
-
 def reference(x1, x2, params=None):
-    """fp32 参考：y[i,j] = silu(x1[i,j]) * x2[i,j]
-
-    三条纪律（与 op-gated-add 同一套）：
-      * fp32 计算，**最后不转回 bf16** —— 参考是真值，转回去等于自己抬高容差；
-      * 不 in-place 改输入 —— 否则基准和变体共享内存，测出来的差是脏的；
-      * sigmoid 用 torch 的稳定实现，不手写 1/(1+exp(-x))（大负数会溢出）。
-    """
     x1f = x1.to(torch.float32)
     x2f = x2.to(torch.float32)
     return (x1f * torch.sigmoid(x1f)) * x2f
-
-
 def load_shape(arg=None):
-    """读本卡 shapes.yaml。ab.py / loop.py 都靠它拿形状。
-
-    bootstrap 以前不生成这个函数，新卡第一次 `loop.py run` 就报
-    `module '_common' has no attribute 'load_shape'`（实测 2026-11-27）。
-    """
-    import sys as _sys
-    from pathlib import Path as _P
-    _sys.path.insert(0, str(_P(__file__).resolve().parents[3] / "scripts"))
-    from opverify import parse_yaml
-
-    p = _P(__file__).resolve().parent
-    target = (p / str(arg)) if (arg and (p / str(arg)).is_file()) else (p / "shapes.yaml")
-    data = parse_yaml(target.read_text(encoding="utf-8"))
-    key = arg if arg in data else next(iter(data))
-    node = dict(data[key])
-    node.setdefault("_name", key)
-    return node
-
-
+    """本卡 shapes.yaml 的档位（实现见 `skills/_shared/cardkit.py`：原来 17 份拷贝）。"""
+    return load_shape_for(__file__, arg)
 def runner_kwargs(params):
     return dict(params)
-
-
-#: `_variants.py` 里的 triton 变体（按需 import：没装 triton 时只有 ref-heavy）
 _TRITON_VARIANTS = ("vec0", "vec4", "vec2", "split-2")
-
-
 def _triton_runner(name):
     import importlib.util
     import sys as _sys
@@ -120,15 +78,12 @@ def _triton_runner(name):
         spec.loader.exec_module(mod)
     mod = _sys.modules[mod_name]
     return lambda x1, x2, **kw: mod.run(name, x1, x2, kw)
-
-
 def get_runner(name, **kwargs):
     if name not in VARIANTS:
         raise ValueError("未知变体 %r（可选 %s）" % (name, " / ".join(VARIANTS)))
     if name == "ref-heavy":
         return lambda *a, **kw: reference(*a, params=kw)
     if name == "torch-native":
-        # 独立核验者：框架原生算子组合，与 reference() 的手写 sigmoid 不同源。
         def _torch_native(x1, x2, **kw):
             import torch
             import torch.nn.functional as F
@@ -137,3 +92,9 @@ def get_runner(name, **kwargs):
     if name in _TRITON_VARIANTS:
         return _triton_runner(name)
     raise RuntimeError("变体 %r 的 adapter 尚未实现" % name)
+
+
+
+def run_isolated(fn, *inp):
+    """可信调用（输入副本 + 输出 clone + 原地改写检测）；实现在 `_shared/cardkit.py`。"""
+    return _run_isolated_impl(fn, inp, INPUT_NAMES)

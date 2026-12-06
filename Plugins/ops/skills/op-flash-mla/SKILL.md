@@ -127,9 +127,9 @@ GLM5.3-Flash（H=64 / d_qk=512 / topk=2048，有档位）与 DeepSeek V4.1 Flash
 - 判「访存到没到地板」用 **mem-only 变体**（GEMM/softmax 换成从 shared 的廉价累加，gather 与 shared 读写不变）：它到峰值的百分比 = 访存天花板；整 kernel 与它的差额 = 「gather 与计算不重叠」的损失，不是带宽损失（实测 gather 94~97%、整 kernel ~55%）。
 - 判 occupancy 直接读编译产物，不要猜：`llvm-readelf --notes <tilelang cache>/kernels/<hash>/executable.so`（`.so` 里第二个 ELF 才是设备码），看 `vgpr_count` —— **每 CU 能驻几个 CTA = min(64K / (vgpr×线程数), 64KB / LDS)**。实测 `vgpr_count=217` × 256 线程 ⇒ 1 CTA/CU（LDS 25.6KB 够 2 个）：等内存时没有任何东西可切换。
 - 改 kernel 提重叠用 `bench/prefetch.py`（下一块 gather 提前到本次 GEMM 之前，寄存器当预取缓冲）：快 5~6% 且**逐位一致**。**不要把 spilt3/tail 搬进 shared 一起预取**——它们是寄存器直喂 MMA，搬进 shared 会慢 1.7×（LDS 流水被压满）。
-- **判「慢在哪个单元」用硬件计数器**（`bench/pmc_collect.py` 跑，解析照 `op-profiling/SKILL.md §六` 的参考实现自己算；`hipprof --pmc --pmc-type 3`）。
+- **判「慢在哪个单元」用硬件计数器**（`已归档的 pmc_collect（updates/archive）` 跑，解析照 `op-profiling/SKILL.md §六` 的参考实现自己算；`hipprof --pmc --pmc-type 3`）。
   四个判据，**比值比绝对值稳，且必须用同一形状三方对照（本实现 / 对手实现 / 一个已知高效的 matmul）**：
-  - **算力**：`MFMA 条数 = FLOPs / 8192`（bf16 16×16×16；gfx938 实测，其他 gfx 未验证），发射上限 **31.6 条/cycle 全 GPU**（= 实测 310 TF ÷ (8192 × 1200 MHz)；2026-11-23 由 hipBLASLt 大 GEMM 标定，见 `op-roofline/tools/calibrate_bf16_peak.py`）。占用率 80%+ 才算被算力卡住；本算子只有 11~24%，**从来不是 GEMM 慢**。
+  - **算力**：`MFMA 条数 = FLOPs / 8192`（bf16 16×16×16；gfx938 实测，其他 gfx 未验证），发射上限 **31.6 条/cycle 全 GPU**（= 实测 310 TF ÷ (8192 × 1200 MHz)；2026-11-23 由 hipBLASLt 大 GEMM 标定，见 `已归档的 calibrate_bf16_peak（updates/archive）`）。占用率 80%+ 才算被算力卡住；本算子只有 11~24%，**从来不是 GEMM 慢**。
   - **内存**：**DRAM 读字节 = (TCC_HIT+TCC_MISS 的 miss 项)×128B**，要同时看 `TCP_TCP_TA_DATA_STALL`（等数据）与池子敏感性（`--mode workset`）。三项都指向「不缺内存」才算排除。
   - **片上开销**：看两个比值 **`(SQ_INSTS_VALU − MFMA) / MFMA`** 和 **`SQ_INSTS_LDS / MFMA`**（跨形状可比）。调优 matmul 0.23 / 0.25，flash_mla 0.73 / 0.53，本实现 **3.11 / 1.67** ⇒ 差距在「每条 MMA 配多少搬运指令」。
   - **别把 `SQ_LDS_BANK_CONFLICT` 当优化目标**：厂商调优 matmul 自己有 13% 的冲突占用率照样跑到 88% 峰值，本实现只有 10%，比它还低。
@@ -156,7 +156,7 @@ GLM5.3-Flash（H=64 / d_qk=512 / topk=2048，有档位）与 DeepSeek V4.1 Flash
 | 只测 topk 打满的输入会漏掉部分填充路径 | 长上下文下 `effective_topk == topk`，`-1` 相关分支全不执行，正确性门「通过」但没验证过短上下文 | 正确性门跑一次 `--pad-ratio 0.5`（队尾填充，厂商口径） |
 | 把参考实现当唯一真相对齐 `sm_scale` | 厂商 `ref_sparse_mla_fwd_interface` 默认 `sm_scale = dim_q**-0.5`（=1/√576），而 kernel 默认 `(dim+tail)**-0.5`（=1/√640）——**两者不等价** | 一律显式传 `1/sqrt(576+64)=0.03952847075210474`；我们与厂商 kernel 用同一值，差异只在参考侧 |
 | **多变体共用同一个 `indices`** | `flash_mla.flash_mla_sparse_fwd` 会把 `indices` 规范化后**原地写回**（有效索引前移、`-1` 后移到队尾；`q`/`kv` 不动，重复调用幂等）。先跑的变体改掉输入后，后跑的那个看到的是被改过的布局——我们因此把「tilelang 前置 `-1` 输出恒 0」误判成「两种布局都一致」 | 每个变体喂独立副本（`_common.run_isolated` 已代劳）；该变体事实记在 `variants.yaml:mutates_inputs`，由 `opcheck.py padding` 校验声明与实测一致 |
-| **索引池太小 ⇒ 结论反向** | `q_start=4096` 这类档位池只有 4.6 MB，全在 L2：flash_mla 免付内存费，我们把「落后」测成「领先」（真实发生，见 ledger §二 17）。缩池 377MB→2.4MB，fm 快 **1.83×**、tl 只快 **1.03×** | 判据是**池大小**不是参数名：`build_inputs` 输出 `pool_extent`/`pool_mb`，< 64 MB 打 `warning`。跨实现比站位一律 `pool="full"` 或 `q_start_s_index >= SKV`（两者索引逐位相同，已验证），或用 `bench/bench_long.py`（写死 full、不提供开关） |
+| **索引池太小 ⇒ 结论反向** | `q_start=4096` 这类档位池只有 4.6 MB，全在 L2：flash_mla 免付内存费，我们把「落后」测成「领先」（真实发生，见 ledger §二 17）。缩池 377MB→2.4MB，fm 快 **1.83×**、tl 只快 **1.03×** | 判据是**池大小**不是参数名：`build_inputs` 输出 `pool_extent`/`pool_mb`，< 64 MB 打 `warning`。跨实现比站位一律 `pool="full"` 或 `q_start_s_index >= SKV`（两者索引逐位相同，已验证），或用 `已归档的 bench_long（updates/archive）`（写死 full、不提供开关） |
 | **拿「标称 GB/s」当 DRAM 带宽** | 名义读量 ÷ 耗时在 topk 大而池小时能算出**超过物理峰值**的结果（同一行数据被反复读、命中 L2） | 该值只能用来比「同一档不同实现」；当绝对上限引用是错的。真带宽上限看 ledger §二 19 的分档实测（绝对数在 kb） |
 | **手写 HIP 照抄 10 条静态 -mllvm flag** | 与 tilelang 同体 kernel 慢 13%——漏了 pass_configs 条件项（FAST_MATH→fast-math flag） | 用 **`op-hip-compile`**：`derive_flags.py` 直接调 tilelang 的 `get_hcu_compile_flags(arch, pass_configs)` 复算，`inspect_so.py` 读 VGPR 复核；三步排查（token diff / readelf .text+VGPR / 逐 flag A/B）见该 skill §六 |
 | **把「LDS bank 冲突多」当可优化项（H=64 档）** | 8.72M 次冲突、12% 墙钟在「等 LDS」，但 swizzle/奇数行 pitch 全试了：冲突数 0 变化、墙钟 1.000× | gfx938 上被流水吸收，非串行瓶颈；真区分项是 LDS 指令条数与 VALU 条数（ledger §二 29 + candidates.yaml: lds_pitch_swizzle_handhip） |
@@ -167,7 +167,7 @@ GLM5.3-Flash（H=64 / d_qk=512 / topk=2048，有档位）与 DeepSeek V4.1 Flash
 # 微基准（METRIC 行 + json）；档位文件自带 d_v/tail_dim，sm_scale 按形状自动取
 python3 bench/bench.py --shape decode-glm53 --variants tilelang,tilelang-prefetch,flash_mla
 # 跨 S × ctx 站位（写死 pool=full；任何「领先/落后 x 倍」只从这里出，不从 window 档出）
-python3 bench/bench_long.py --s 1,32,128,4096 --ctx 131072,327680 --h 64 --variants hip-glm,tilelang,flash_mla --tilelang-root <repo>/tilelang-hygon
+python3 已归档的 bench_long（updates/archive） --s 1,32,128,4096 --ctx 131072,327680 --h 64 --variants hip-glm,tilelang,flash_mla --tilelang-root <repo>/tilelang-hygon
 # 三道门（流程只有一份，判据全读 contract.yaml / variants.yaml）；正确性门默认 --pad-ratio 0.5，不跑它等于 `-1` 路径没验
 python3 <repo>/scripts/opcheck.py correctness --contract contract.yaml --shape decode-glm53 --variants tilelang,flash_mla
 python3 <repo>/scripts/opcheck.py invariants  --contract contract.yaml --shape decode-m32 --variant tilelang --tilelang-root <repo>/tilelang-hygon
@@ -176,7 +176,7 @@ python3 <repo>/scripts/opcheck.py padding     --contract contract.yaml --shape d
 python3 ../auto-iteration/loop.py -C . status && python3 ../auto-iteration/loop.py -C . queue
 python3 ../../../../scripts/opverify.py --contract contract.yaml --run <run目录> --json   # 安装态 scripts/ 在 <skills根>/_dcu-toolkit-shared/scripts/
 # PMC（取 GRBM 最小行做稳态；`hip` 分支驱动裸 .so）；解析照 op-profiling/SKILL.md §六
-HIP_VISIBLE_DEVICES=<idle> hipprof --pmc --pmc-type 3 -o /tmp/x python3 bench/pmc_collect.py hip dev/libsparse_mla_hip_glm.so 128 2048 327680 2
+HIP_VISIBLE_DEVICES=<idle> hipprof --pmc --pmc-type 3 -o /tmp/x python3 已归档的 pmc_collect（updates/archive） hip dev/libsparse_mla_hip_glm.so 128 2048 327680 2
 ```
 
 **手写 HIP 编译**：完整配方（`aicc` / 11 条 `-mllvm` / 头文件路径 / `hcu_buffer_load` 包装）在 `../op-hip-compile/references/build-recipes.md` 的「附：本机实例」（原卡内 dev/COMPILE.md 已移入）—— **一台机器一套编译器**，换语言即作废，别往卡里搬。可迁移的只有两条：① **镜像对标实现运行时实际拼出的编译选项，不是抄静态 flag 列表**（tilelang 的 `TL_ENABLE_FAST_MATH` 会多追加一条，漏一条慢 10%+ 而**数值完全一致**，只能逐 flag A/B 才找得到）；② **怀疑 codegen 就读二进制，不读源码猜**（`llvm-readelf --notes <.so>` 看内嵌设备 ELF 的 `.text`/VGPR/SGPR）。通用做法：gather 用硬件向量化读 + 越界钳位（`-1` 自动 0-fill），别在 kernel 里手写分支（标量循环版恒定慢 1.35×/CTA，输出位级一致）。

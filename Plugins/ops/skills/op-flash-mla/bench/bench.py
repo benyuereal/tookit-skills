@@ -1,23 +1,18 @@
 #!/usr/bin/env python3
 """op-sparse-mla 微基准 + 结构消融：一个入口，四种 mode。
-
   single   （默认）按形状档位测各实现耗时，输出 METRIC 行 + JSON。
   workset  只改 KV 表大小（72KB → 64k 行）。表缩到能进缓存后快多少，就是「内存 vs 计算」
            的直接占比 —— 这是「计算密集还是带宽密集」的**决定性实验**。
   config   block_I / threads / num_stages 扫描（每迭代 GEMM 规模与并行度）。
   split    num_split（SplitKV）扫描：每 query 拆成几个 CTA；含 combine，端到端。
-
 用法：
-
     python3 bench/bench.py --shape decode-s128 --variants tilelang,flash_mla \\
             --tilelang-root /path/to/tilelang-hygon --json bench.json
     python3 bench/bench.py --mode workset --shape decode-s128 --tilelang-root <repo>/tilelang-hygon
     python3 bench/bench.py --mode config  --shape decode-s128
     python3 bench/bench.py --mode split   --shape decode-s128 --json ablate.json
-
 口径固定为 op_call（含 wrapper 分配）、hot 态、CUDA/HIP event 计时、3 轮取中位数。
 绝对耗时只进 run 产物 / kb，不进算子卡。
-
 判读：workset 必须出现**台阶**（耗时随表大小跨过缓存容量掉下来）才算内存受限；
 config / split 两档的正向结论要能同时过精度门（split 行带 vs split=1 的 max_abs）。
 「结构占比」不等于「可省耗时」，只认实测 —— 删除一段占 7.5% 的代码反而变慢 1.1% 发生过。
@@ -27,7 +22,6 @@ import argparse
 import json
 import sys
 from pathlib import Path
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import torch  # noqa: E402
@@ -37,7 +31,6 @@ from _common import (  # noqa: E402
     env_fingerprint, get_runner, load_shape, make_report, runtime_artifacts,
     significant, sm_scale_for, so_snapshot, _load_tilelang_module,
 )
-
 MODES = ("single", "workset", "config", "split")
 
 
@@ -52,7 +45,6 @@ def _bench(fn):
 def _ablation_runner(mod, d_v, tail, scale, block_I, threads, num_stages, num_split=1):
     """直接用 tilelang 的 kernel 工厂造 runner：不经过 wrapper，配置由调用方钉死。"""
     cache = {}
-
     def run(q, kv, idx):
         S, H, _ = q.shape
         topk = idx.shape[-1]
@@ -81,11 +73,9 @@ def _run_ablation(a):
     traffic = S * topk * d_qk * 2
     print("# mode=%s S=%d H=%d topk=%d d_qk=%d d_v=%d  FLOPs=%.2f GF  需读 KV=%.0f MB"
           % (a.mode, S, H, topk, d_qk, d_v, flops / 1e9, traffic / 2**20))
-
     mod = _load_tilelang_module(a.tilelang_root or None)
     out = {"shape": shape.get("shape"), "S": S, "H": H, "topk": topk,
            "mode": a.mode, "rows": {}}
-
     if a.mode == "workset":
         for skv in (64, 512, 4096, SKV):
             q, kv, idx, _ = build_inputs(dict(base, S=S, H=H, SKV=skv, topk=topk),
@@ -99,7 +89,6 @@ def _run_ablation(a):
                     skv, skv * d_qk * 2 / 1024, ms, flops / (ms * 1e-3) / 1e12))
             del q, kv, idx
             torch.cuda.empty_cache()
-
     elif a.mode == "config":
         q, kv, idx, _ = build_inputs(dict(base, S=S, H=H, SKV=SKV, topk=topk),
                                      seed=a.seed, device=a.device)
@@ -114,7 +103,6 @@ def _run_ablation(a):
                         continue
                     out["rows"][tag] = {"ms": ms, "tf": flops / (ms * 1e-3) / 1e12}
                     print("%-22s %.4f ms  %5.1f TF" % (tag, ms, flops / (ms * 1e-3) / 1e12))
-
     else:  # split
         for (s_, h_) in ((S, H), (32, H)):
             q, kv, idx, _ = build_inputs(dict(base, S=s_, H=h_, SKV=SKV, topk=topk),
@@ -144,7 +132,6 @@ def _run_ablation(a):
                     out["rows"][tag]["max_abs_vs_split1"]))
             del q, kv, idx
             torch.cuda.empty_cache()
-
     if a.json:
         with open(a.json, "w", encoding="utf-8") as f:
             json.dump(out, f, ensure_ascii=False, indent=2)
@@ -157,7 +144,6 @@ def _run_single(a):
     params = shape.get("params") or {}
     name = shape.get("shape") or Path(shape["_path"]).stem
     q, kv, idx, meta = build_inputs(params, seed=a.seed, device=a.device)
-
     d_qk, d_v, _tail = dims_from_params(params)
     scale = sm_scale_for(params)
     noms = int(meta["topk"]) * int(meta["S"]) * int(meta["H"])
@@ -165,7 +151,6 @@ def _run_single(a):
     kv_bytes = noms * d_qk * 2
     print("# shape=%s d_qk=%d d_v=%d params=%s eff=%.3f sm_scale=%.6f"
           % (name, d_qk, d_v, params, meta["effective_ratio"], scale))
-
     results = {}
     for v in [x.strip() for x in a.variants.split(",") if x.strip()]:
         try:
@@ -180,7 +165,6 @@ def _run_single(a):
             print("# variant=%s SKIPPED: %s: %s" % (v, type(e).__name__, e))
             results[v] = {"status": "skipped", "reason": "%s: %s" % (type(e).__name__, e)}
             continue
-
         ms = stats["median_ms"]
         results[v] = make_report("sparse-mla", v, name, stats, meta,
                                  {"status": "ok", "artifacts": artifacts,
@@ -189,7 +173,6 @@ def _run_single(a):
         emit_metric(op="sparse-mla", variant=v, shape=name, ms=ms, mad=stats.get("mad_ms"),
                     tflops=results[v]["tflops"], bw_gbs=results[v]["bw_gbs_gathered"],
                     effective_ratio=meta["effective_ratio"], status="ok")
-
     ok = [v for v, r in results.items() if r.get("status") == "ok"]
     base = a.baseline or (ok[0] if ok else None)
     if base and len(ok) > 1:
@@ -201,7 +184,6 @@ def _run_single(a):
             results[v]["vs_baseline"] = {"baseline": base, "ratio": ratio,
                                          "significant": bool(passed), "note": why}
             print("# %s vs %s: ratio=%.4f %s" % (v, base, ratio, why))
-
     payload = {"op": "sparse-mla", "shape": name, "shape_file": shape["_path"],
                "params": meta, "env": env_fingerprint(), "results": results}
     if a.json:
@@ -225,14 +207,11 @@ def main(argv=None):
     p.add_argument("--repeats", type=int, default=3)
     p.add_argument("--json", default=None, help="结果写到此路径")
     a = p.parse_args(argv)
-
     if a.mode == "single":
         if not a.shape:
             p.error("--mode single 需要 --shape")
         return _run_single(a)
     a.shape = a.shape or "decode-s128"
     return _run_ablation(a)
-
-
 if __name__ == "__main__":
     sys.exit(main())
