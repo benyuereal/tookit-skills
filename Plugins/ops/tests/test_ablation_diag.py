@@ -180,8 +180,11 @@ def test_missing_ablation_pieces_are_none_not_zero(tmp_path, ablate_mod):
     assert rep["status"] == "all_missing", rep
     assert rep["measurable_n"] == 0 and rep["missing_n"] == 2, rep
     for c in rep["changes"]:
-        assert c["attribution_ms"] is None, (
+        # 契约（FRAMEWORK-ABSORB）：缺件的键**不出现**，不是 0 —— 这样消费方
+        # 能区分「这个 schema 没这个字段」与「测了但算不出」。两者都 != 0。
+        assert c.get("attribution_ms") is None, (
             "缺件项被记成 0 了（会把「没测」读成「没贡献」）：%r" % (c,))
+        assert "attribution_ms" not in c or c["attribution_ms"] is None, c
 
 
 # ─────────────────────────────── 根因 a+b：暴露层
