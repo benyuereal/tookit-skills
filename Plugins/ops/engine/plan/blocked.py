@@ -298,10 +298,24 @@ RULES = {
         "how_to_satisfy": "先跑 op-roofline/derive.py 写 roofline.json；direction=baseline 的首轮实验豁免",
         "retry_hint": "补完 roofline 再跑实验；缺层不许往下猜",
     },
+    # ★ FIX18（attempt-69）：`gate.run_target` 原先同时承担「语言门拒 champion」
+    #   和「重测 champion 无新结论」两件事，agent 拿到同一个 rule_id 不知道解哪条。
+    #   现在一条判据一个号（hook 侧 `opgate_checks.run_target_problems` 同步拆）：
+    #     · `gate.language`                      —— 语言门（强制 HIP 等）；
+    #     · `gate.run_target.champion_remeasure` —— 重测冠军（无新结论）；
+    #     · `gate.run_target`                    —— 只剩「选哪个 run 目标」。
     "gate.run_target": {
-        "threshold": "run 的目标必须过预检（强制 HIP 时只许 impl-hip-native；冠军默认不许重测）",
-        "how_to_satisfy": "按拒绝原文换目标；要认证复测冠军才用 purpose: calibration（且不声称收益）",
+        "threshold": "run 的目标必须过预检（有分段 HIP 候选时优先 run 分段，不许整层重写）",
+        "how_to_satisfy": "按拒绝原文换目标（分段 HIP 优先 impl-hip-gemm1，不是整层 impl-hip-native）",
         "retry_hint": "换目标后重试；不要用 --force 硬闯（下一轮还会被同样拒）",
+    },
+    "gate.run_target.champion_remeasure": {
+        "threshold": "当前冠军默认不许重测：重测 = 没有进展，不产生新的性能结论",
+        "how_to_satisfy": ("要认证复测：`loop.py run <champion> --recalibrate`（判定强制 "
+                           "CALIBRATION_ONLY，不声称收益）或把该候选 `purpose: calibration` "
+                           "并在 candidates.yaml 写明「certify 不许声称收益」；新成绩要走新候选"),
+        "retry_hint": ("重测冠军的 CALIBRATION_ONLY 不是收益；要新结论就登记新候选"
+                       "（带 direction + expect）再跑"),
     },
     "gate.report_trace": {
         "threshold": "report.md 里自建脚本的数字必须能溯源：标 [diag] 或引引擎收据",

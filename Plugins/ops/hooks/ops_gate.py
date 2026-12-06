@@ -920,7 +920,15 @@ class Gate:
             try:
                 _rt = self._mod("opgate_checks").run_target_problems(
                     cmd, payload.get("cwd"))
-                probs += [("N", m) for m in _rt]
+                # FIX18：`run_target_problems` 现在返回 `(rule_id, 文案)` ——
+                # 语言门 / 重测冠军 / 目标选择是三条不同规则，共用一个
+                # `gate.run_target` 会让 agent 分不清该解哪一条。元组原样并入
+                # probs，下面按 rule_id 逐个贴前缀 + 各自的 how_to_satisfy。
+                for _item in _rt:
+                    if isinstance(_item, (tuple, list)) and len(_item) == 2:
+                        probs.append((str(_item[0]), str(_item[1])))
+                    else:                            # 老形态（纯文案）→ 退回 run_target
+                        probs.append((_hook_rule_id("N"), str(_item)))
             except Exception:                            # noqa: BLE001
                 pass                                  # 预检坏了不锁死 agent
         else:  # git_commit
@@ -1219,7 +1227,18 @@ _GATE_RULE_ID = {
 }
 
 def _hook_rule_id(code):
-    return _GATE_RULE_ID.get(str(code or ""), "gate.contract")
+    """把门的分类码（A/B/C…）映射成 rule_id；**已是 rule_id 的原样返回**。
+
+    FIX18：`run_target_problems` 现在直接给 `gate.language` /
+    `gate.run_target.champion_remeasure` 这类完整 rule_id（三条判据不同名），
+    不能再用分类码表把它们统一压成 `gate.run_target`。
+    """
+    raw = str(code or "").strip()
+    if raw in _GATE_RULE_ID:
+        return _GATE_RULE_ID[raw]
+    if raw.startswith("gate.") or raw.startswith("task.") or raw.startswith("perf."):
+        return raw
+    return _GATE_RULE_ID.get(raw, "gate.contract")
 
 def _rule_spec(rule_id):
     m = _blocked_mod()
