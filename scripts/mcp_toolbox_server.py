@@ -544,18 +544,56 @@ def design_space(card: str, limit: int = 20) -> str:
         out += "\n（注：TOOLS 登记的命令固定 `--top 5`，limit=%s 未生效；要改条数请直接跑 scripts/tools/design_space.py）" % limit
     return out
 
+def _ablate_champion(card) -> str:
+    """从引擎产物认冠军（唯一真源，不在这里猜算法）。
+
+    优先 `loop.py status --json` 的 `best`（被 MEASURED 汇总过的最快记录）；
+    `best` 为空时退到 `knowledge` 里**有数值**的 variant（卡作者核定的历史最好）。
+    """
+    try:
+        import json as _json
+        raw = _loop(card, "status", "--json") or ""
+        doc = _json.loads(raw.strip().splitlines()[-1])
+    except Exception:                            # noqa: BLE001
+        return ""
+    best = doc.get("best") or {}
+    if isinstance(best, dict) and best:
+        rows = [v for v in best.values()
+                if isinstance(v, dict) and v.get("tag") and v.get("cand_ms")]
+        if rows:
+            return str(min(rows, key=lambda v: v["cand_ms"])["tag"])
+    know = doc.get("knowledge") or {}
+    for v in (know.values() if isinstance(know, dict) else []):
+        if isinstance(v, dict) and v.get("variant") and v.get("ms") is not None:
+            return str(v["variant"])
+    return ""
+
+
 @_tool()
-def ablate_help(card: str, spec: str = "") -> str:
+def ablate_help(card: str, changes: str = "") -> str:
     """消融怎么做：回答「我这轮改动里**哪一项**真的有效」。
 
     用途：交付前必做 —— 只说「快了 x%」不算完成，要能归因到具体改动。
+
+    **默认直接跑**：自动认冠军，做 top-2 消融归因，返回真结果（不是用法说明）。
+    `changes` 可选，逗号分隔的 `candidates.yaml` 里的 method id；不给就按
+    methods 段顺序取前 2。消融件（`<冠军>-no-<方法>` 的变体）必须已经跑过账，
+    否则每项如实返回 attribution=None（unknown，不记 0）。
     """
-    if not spec:
-        return ("✗ ablate 需要 spec（要消融掉的那一项，如 `--spec tile`）。\n"
-                "没有 spec 无从执行 —— 下面是它的用法说明：\n\n"
-                + _show_help(card, "ablate"))
-    out = _run_tool(card, "ablate", extra=_shq(spec))
-    return out if out is not None else _show_help(card, "ablate")
+    c = _resolve_card(card)
+    champ = _ablate_champion(c)
+    if not champ:
+        return ("✗ 认不出冠军（`loop.py status --json` 的 best/knowledge 都为空）。\n"
+                "消融的对象是冠军：先把冠军测出来（`loop.py run <tag>` 并 claim），"
+                "再来消融。下面是工具说明：\n\n" + _show_help(c, "ablate"))
+    cmd = [sys.executable, "-I", str(REPO / "Plugins" / "ops" / "engine" / "loop.py"),
+           "-C", str(c), "ablate", "--champion", champ]
+    want = [x.strip() for x in str(changes or "").split(",") if x.strip()]
+    if want:
+        cmd += ["--changes", ",".join(want)]
+    out = _run(cmd, timeout=DEFAULT_TIMEOUT, cwd=REPO)
+    return ("[冠军 %s —— 真跑 top-2 消融归因]\n" % champ) + out
+
 
 @_tool()
 def check_means(card: str) -> str:

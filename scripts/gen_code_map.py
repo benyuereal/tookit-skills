@@ -80,6 +80,7 @@ GROUPS = [
         ("Plugins/ops/engine/persist.py", "写回通道（P0 有状态）：attempt 收尾把账本/receipts/knowledge/base/overlay 幂等回写仓库卡 + 读回验证；失败显式、防泄漏"),
         ("Plugins/ops/engine/strategy_memory.py", "策略记忆数据层：knowledge/strategy_memory.json 的唯一读写入口（load/append/query/as_refuted）；method_options 的死路过滤读它"),
         ("Plugins/ops/engine/paired.py", "四轮 AB/BA 配对测量：奇数轮控→候选、偶数轮候选→控；四轮全过才 improved；每 case 独立 max_regression_pct"),
+        ("Plugins/ops/engine/ablate.py", "冠军 top-2 消融**编排**（只编排不判定）：挑改动→生成 spec→调 scripts/tools/ablate.py 单一判据→缺件记 None→落 runs/ablate；下游 selfdev.derive_ablation_evidence 消费"),
         ("Plugins/ops/engine/orchestrator.py", "**循环拥有者**：iterate 控制流 + CLI（可 fake 单测）"),
         ("Plugins/ops/engine/driver.py", "兼容 shim：转发到 orchestrator（旧命令/测试仍可用）"),
         ("Plugins/ops/engine/contract.py", "迭代契约：IterationRecord / Backend 接缝 / 判定与噪声策略"),
