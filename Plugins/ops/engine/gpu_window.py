@@ -263,14 +263,6 @@ def _wait_command(v):
     return "sleep %d; hy-smi   # 目标卡 HCU 连续 3 次 ≤%d%% 再重跑" % (n, pct)
 
 
-def retry_text(threshold=None, retry_after=None):
-    """公开的重试提示（paired 等其它测量入口共用，避免各自抄一份文案）。"""
-    v = {"threshold": int(threshold if threshold is not None else contention_pct()),
-         "retry_after_s": int(retry_after if retry_after is not None
-                              else retry_after_s())}
-    return _retry_hint(v)
-
-
 def judge(card=None, device="0", samples=None, n=3):
     """
     判定目标窗口能不能测。返回 dict（永远不抛、永远有 rule_id）。
@@ -364,18 +356,6 @@ def _entry_from_mark(rec, left=None):
             "how_to_satisfy": how,
             "retry_hint": retry,
         }
-
-
-def blocked_entry(verdict):
-    """一次判定结果 → blocked 五字段（busy 才有；调用方自己判 busy）。"""
-    rec = {
-        "kind": "engine_preflight",
-        "reason": verdict.get("reason") or "",
-        "samples": verdict.get("samples") or [],
-        "threshold": verdict.get("threshold"),
-        "retry_after_s": verdict.get("retry_after_s"),
-    }
-    return _entry_from_mark(rec, left=verdict.get("retry_after_s"))
 
 
 def print_reject(verdict, stream=None):

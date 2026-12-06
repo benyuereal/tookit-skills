@@ -70,16 +70,6 @@ class Backend(Protocol):
     def eval(self, tag: str) -> dict: ...
 
 
-def correctness_of_decision(decision: str | None) -> bool:
-    """
-    engine 的 decision → "实现是否仍然正确"。
-    """
-    d = str(decision or "")
-    if not d:
-        return False              # 没有记录 = 这轮测量失败
-    return d not in ("REJECTED_ACCURACY", "ERROR", "IMPL_BROKEN")
-
-
 def agent_changes(changed_files: list[str]) -> list[str]:
     """只保留 agent 的**代码**改动（见 AGENT_CODE_RE）。"""
     return [f for f in (changed_files or [])
@@ -87,29 +77,3 @@ def agent_changes(changed_files: list[str]) -> list[str]:
             and not any(f.startswith(q) for q in ENGINE_PATHS)]
 
 
-def noise_floor_from(ratios, floor: float = NOISE_FLOOR) -> float:
-    """同代 ratio spread（保留给无 --repeat 的旧路径；R1 后主路径用 repeat_spread）。"""
-    vals = [float(r) for r in (ratios or []) if isinstance(r, (int, float))]
-    if len(vals) < 2:
-        return floor
-    return max(floor, max(vals) - min(vals))
-
-
-def decide_verdict(correctness: bool | None, delta: float | None, noise: float,
-                   pre_green: bool, claim: str = "", changed_files=None) -> str:
-    """
-    relaxed-revert：只有**正确性破坏**才 REVERT。
-    """
-    if not agent_changes(list(changed_files or [])):
-        return "INVALID_NOOP"
-    if correctness is False:
-        return "REVERT"
-    if claim.startswith("FAIL:accuracy"):
-        return "REVERT"          # 精度破坏 = 真失败，必须回滚
-    if claim.startswith("FAIL:evidence"):
-        return "NEUTRAL"         # 证据链缺陷不归 agent
-    if pre_green or correctness is None:
-        return "NEUTRAL"
-    if delta is not None and delta < -noise:
-        return "KEEP"
-    return "NEUTRAL"

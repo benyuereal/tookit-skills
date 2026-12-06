@@ -52,17 +52,8 @@ def _build():
 TOOLS = _build()
 
 
-def owners_of(name: str):
-    return tuple(TOOLS.get(str(name), {}).get("owners") or ())
-
-
 def executes(name: str) -> bool:
     return bool(TOOLS.get(str(name), {}).get("executes"))
-
-
-def orphans():
-    """没有任何归属的工具（应该恒为空）。"""
-    return sorted(n for n, v in TOOLS.items() if not (v.get("owners") or ()))
 
 
 def real_tools():
@@ -71,14 +62,6 @@ def real_tools():
 
 def doc_tools():
     return sorted(n for n, v in TOOLS.items() if not v.get("executes"))
-
-
-def evidence_tools():
-    """产物被**性能证据门**认可的工具（PMC / ISA / trace）。"""
-    return sorted(n for n, v in TOOLS.items()
-                  if v.get("owner_gate") == "perf_evidence"
-                  or any(o.startswith("gate:perf_evidence")
-                         for o in (v.get("owners") or ())))
 
 
 def summary_line() -> str:

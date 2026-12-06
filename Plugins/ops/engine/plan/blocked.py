@@ -549,6 +549,3 @@ def render_lines(items, limit=4, indent="  "):
     return lines
 
 
-def public(items):
-    """对外 JSON 结构：`{schema, items:[五字段...]}`（status 用；next 直接给 list）。"""
-    return {"schema": SCHEMA, "items": merge(items)}

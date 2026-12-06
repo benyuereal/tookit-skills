@@ -3187,35 +3187,6 @@ def round_stats(recs):
             seen[key] = r
             rounds.append(r)
     return rounds, reruns
-def next_step_hint(cands, runnable, card_name=""):
-    """
-    没有可跑候选时给下一步。返回 (文案, 是否需要补线)。
-    """
-    pend = [c for c in cands.get("candidates") or []
-            if isinstance(c, dict) and c.get("status", "pending") == "pending"]
-    prop = [c for c in cands.get("candidates") or []
-            if isinstance(c, dict) and c.get("status") == "proposed"]
-    cmd = _agent_cmd("scripts/tools/explore.py",
-                     "--card %s --apply" % (card_name or "<卡>"))
-    if runnable:
-        return "", False
-    if pend:
-        return ("\n下一步：待做的 %d 条都被方向预算或登记门拦住了（见上）。"
-                % len(pend)), False
-    if prop:
-        lines = ["\n下一步：待做 0 条，已有 %d 条**拟做**（status=proposed）。"
-                 "它们还没有实现变体，所以 run 会（且应该）拒绝：" % len(prop)]
-        for c in sorted(prop, key=lambda x: x.get("priority", 99))[:3]:
-            lines.append("  [%s] %s — %s" % (c.get("priority", "-"), c.get("id"),
-                                              str(c.get("hypothesis", ""))[:70]))
-        lines.append("  推进：实现变体 → 把 status 改成 pending 并补 variant/done_when "
-                     "→ loop.py run <id>")
-        return "\n".join(lines), False
-    return ("\n下一步：待做 0 条、拟做 0 条 —— 这张卡上没有候选了。\n"
-            "  从通用信号（roofline / 带宽 / 占用率 / LDS / 串行比）生成拟做候选：\n"
-            "    %s\n"
-            "  只看不写：去掉 --apply。生成的是**拟做**不是待做：变体实现出来之前\n"
-            "  run 仍然会拒，这是设计如此，不是故障。" % cmd), True
 def _budget_line():
     try:
         _dl = float(os.environ.get("OPBENCH_DEADLINE_TS") or 0)

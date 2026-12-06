@@ -404,13 +404,6 @@ def _bw_actual(roof: dict, contract: dict, om, card=None) -> tuple:
             "（contract.floor.peak=%s）" % (floor.get("peak") or "缺"))
 
 
-def _ceiling_tf(roof: dict) -> tuple:
-    c = roof.get("ceiling")
-    c = c if isinstance(c, dict) else {}
-    return (_f(c.get("max_tf_at_current_grid")), str(c.get("kind") or ""),
-            str(c.get("upgrade_path") or ""), str(c.get("note") or ""))
-
-
 # ══════════════════════════════════════════════════════════════════
 # 冻结口径的唯一入口：`roofline_view(card)`
 def _inputs_doc(card) -> dict:

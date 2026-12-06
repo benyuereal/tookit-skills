@@ -124,36 +124,6 @@ def _direction_fingerprint(card):
         return None
 
 
-def record_tool_use(card, *, tool, evidence="", summary="", why="",
-                    valid_until_iter=None) -> dict:
-    """
-    记一条工具使用。返回写入后的 ctx。
-    """
-    ctx = load_ctx(card)
-    entry = {
-        "tool": str(tool or "")[:64],
-        "at": time.strftime("%Y-%m-%dT%H:%M:%S"),
-        "iter": int(ctx.get("iteration") or 0),
-        "evidence": str(evidence or "")[:300],
-        "summary": str(summary or "")[:400],
-        "why": str(why or "")[:400],
-        "valid_until_iter": (None if valid_until_iter is None
-                             else int(valid_until_iter)),
-        # 记录时刻的候选方向指纹：方向一变，时间分布必然变，台账自动失效。
-        "direction_fp": _direction_fingerprint(card),
-        # 记录时刻的 kernel 源码快照：**同方向但改了实现**时，方向指纹看不出来，
-        # 靠这份快照判。空 dict 表示卡里没有 kernels/（不因此失效）。
-        "source_snapshot": _kernel_source_snapshot(card),
-    }
-    led = list(ctx.get(TOOL_LEDGER_KEY) or [])
-    led.append(entry)
-    if len(led) > MAX_TOOL_ENTRIES:
-        led = led[-MAX_TOOL_ENTRIES:]
-    ctx[TOOL_LEDGER_KEY] = led
-    save_ctx(card, ctx)
-    return ctx
-
-
 def tool_evidence_fresh(card, tool, *, need_why=False) -> tuple:
     """
         (是否可用, 理由, 条目)。

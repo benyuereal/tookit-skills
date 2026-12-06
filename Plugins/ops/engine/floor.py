@@ -555,16 +555,6 @@ def resolve(card, shape=None, sources=SOURCES):
 
 # ------------------------------------------------------------------ 自检
 
-@dataclass(frozen=True)
-class CaliberCase:
-    """一条 floor 口径回归用例：输入 + 期望字段（+ 可选的人读输出）。"""
-
-    name: str
-    given: dict
-    expect: dict = field(default_factory=dict)
-    report: object = None          # callable(r) -> str
-
-
 def _fake_ladder():
     return {"layers": {
         "2_rw_1to1": {"achievable": 1200, "confidence": "high"},
@@ -575,102 +565,68 @@ def _fake_ladder():
     }}
 
 
-def _fake_ladder_with_reduction():
-    lad = _fake_ladder()
-    lad["layers"]["3_row_reduction"] = {"penalty_ratio": 0.79}
-    return lad
-
-
 # 268.4 MB / 1200 GB/s = 223.7 µs —— 地板本身，用算式而不是魔数
 _FLOOR_US = 268.4 / 1200 * 1000
-
-
-def caliber_cases():
-    """10 条口径用例里可单跑的 7 条；launch/归约是对比型，见 selftest。"""
-    return [
-        CaliberCase("贴地板", dict(bytes_mb=268.4, pattern="rw_1to1",
-                                   t_actual_us=_FLOOR_US),
-                    dict(gate="at_floor"),
-                    lambda r: "贴地板 → at_floor（remaining=%.3f）" % r["remaining"]),
-        CaliberCase("15%空间", dict(bytes_mb=268.4, pattern="rw_1to1",
-                                    t_actual_us=_FLOOR_US * 1.15),
-                    dict(gate="structural"),
-                    lambda r: "15%% 空间 → 结构变换（remaining=%.3f）" % r["remaining"]),
-        CaliberCase("40%空间", dict(bytes_mb=268.4, pattern="rw_1to1",
-                                    t_actual_us=_FLOOR_US * 1.40),
-                    dict(gate="headroom", advice_contains="先怀疑"),
-                    lambda r: "40%% 空间 → 先怀疑基线/天花板（remaining=%.3f）" % r["remaining"]),
-        CaliberCase("快过地板", dict(bytes_mb=268.4, pattern="rw_1to1",
-                                     t_actual_us=200.0),
-                    dict(gate="below_floor"),
-                    lambda r: "快过地板 → below_floor（remaining=%.3f）" % r["remaining"]),
-        CaliberCase("未标定模式", dict(bytes_mb=268.4, pattern="scatter_gather",
-                                       t_actual_us=100.0),
-                    dict(has_error=True),
-                    lambda r: "未标定模式 → 拒绝出数：%s" % r["error"]),
-        CaliberCase("算力绑定", dict(bytes_mb=100.7, pattern="rw_2to1",
-                                     flops=2 * 4096 ** 3, peak_tf=279.0,
-                                     t_actual_us=505.0),
-                    dict(binding="compute", gate="at_floor"),
-                    lambda r: ("算力绑定 → binding=compute（remaining=%.3f，"
-                               "带宽腿松 %.1fx）" % (r["remaining"], r["t_floor_us"] / 58.2))),
-        CaliberCase("带宽绑定", dict(bytes_mb=268.4, pattern="rw_1to1",
-                                     flops=1.0e9, peak_tf=279.0, t_actual_us=242.2),
-                    dict(binding="memory"),
-                    lambda r: "带宽绑定 → binding=memory（remaining=%.3f）" % r["remaining"]),
-    ]
-
-
-def _check_launch_additive(fake) -> None:
-    no_l = analyze({"bytes_mb": 0.5, "pattern": "rw_1to1", "t_actual_us": 50.0}, fake)
-    w_l = analyze({"bytes_mb": 0.5, "pattern": "rw_1to1", "t_actual_us": 50.0,
-                   "launch_us": 43.0}, fake)
-    assert no_l["remaining"] > 50, "0.5MB/1200GB/s 的地板极小，remaining 必然爆表"
-    assert w_l["remaining"] < 1.0, "带 launch 后 remaining 应落回可用区间"
-    print("[ok] launch 加性项 → remaining %.0f%% → %.1f%%（不加会给出假空间）"
-          % (no_l["remaining"] * 100, w_l["remaining"] * 100))
-
-
-def _check_below_launch(fake) -> None:
-    r = analyze({"bytes_mb": 0.05, "pattern": "rw_1to1", "t_actual_us": 34.2,
-                 "launch_us": 43.0}, fake)
-    assert r["gate"] == "below_floor", r
-    print("[ok] 低于 launch 地板 → 老实报 below_floor（topk 34.2us < 43us）")
-
-
-def _check_reduction_discount(fake) -> None:
-    a_no = analyze({"bytes_mb": 268.4, "pattern": "rw_1to1", "t_actual_us": 242.2}, fake)
-    a_red = analyze({"bytes_mb": 268.4, "pattern": "rw_1to1", "t_actual_us": 242.2,
-                     "is_reduction": True}, fake)
-    assert a_red["t_floor_us"] > a_no["t_floor_us"], "归约折扣应把地板放宽"
-    assert a_red["remaining"] < a_no["remaining"], "归约折扣应让 remaining 变小"
-    print("[ok] 归约折扣 0.79 → 地板 %.1f → %.1f us，remaining %+.1f%% → %+.1f%%"
-          % (a_no["t_floor_us"], a_red["t_floor_us"],
-             a_no["remaining"] * 100, a_red["remaining"] * 100))
+#: 口径自检用例：(名字, 输入, 期望 {字段: 值 | ("has_error", True) | ("advice", 子串)})。
+_CALIBER_CASES = (
+    ("贴地板", dict(bytes_mb=268.4, pattern="rw_1to1", t_actual_us=_FLOOR_US),
+     {"gate": "at_floor"}),
+    ("15%空间", dict(bytes_mb=268.4, pattern="rw_1to1", t_actual_us=_FLOOR_US * 1.15),
+     {"gate": "structural"}),
+    ("40%空间", dict(bytes_mb=268.4, pattern="rw_1to1", t_actual_us=_FLOOR_US * 1.40),
+     {"gate": "headroom", "advice_contains": "先怀疑"}),
+    ("快过地板", dict(bytes_mb=268.4, pattern="rw_1to1", t_actual_us=200.0),
+     {"gate": "below_floor"}),
+    ("未标定模式", dict(bytes_mb=268.4, pattern="scatter_gather", t_actual_us=100.0),
+     {"has_error": True}),
+    ("算力绑定", dict(bytes_mb=100.7, pattern="rw_2to1", flops=2 * 4096 ** 3,
+                      peak_tf=279.0, t_actual_us=505.0),
+     {"binding": "compute", "gate": "at_floor"}),
+    ("带宽绑定", dict(bytes_mb=268.4, pattern="rw_1to1", flops=1.0e9,
+                      peak_tf=279.0, t_actual_us=242.2),
+     {"binding": "memory"}),
+)
 
 
 def selftest():
-    """
-    不依赖真实卡片与 GPU 的口径自检（`floor.py --selftest`）。
+    """不依赖真实卡片与 GPU 的口径自检（`floor.py --selftest`）。
+
+    `python -O` 会剥掉 assert，selftest 将失效 ⇒ 直接拒跑。
     """
     if not __debug__:
         raise SystemExit("✗ `python -O` 会剥掉 assert，selftest 将失效；请用默认模式运行")
-
     fake = _fake_ladder()
-    for c in caliber_cases():
-        r = analyze(c.given, fake)
-        for key, want in c.expect.items():
+    for name, given, expect in _CALIBER_CASES:
+        r = analyze(given, fake)
+        for key, want in expect.items():
             if key == "has_error":
-                assert "error" in r, r
+                assert "error" in r, (name, r)
             elif key == "advice_contains":
-                assert want in r.get("advice", ""), r
+                assert want in r.get("advice", ""), (name, r)
             else:
-                assert r[key] == want, (c.name, key, r)
-        print("[ok] %s" % (c.report(r) if c.report else c.name))
-
-    red = _fake_ladder_with_reduction()
-    _check_launch_additive(red)
-    _check_below_launch(red)
-    _check_reduction_discount(red)
+                assert r[key] == want, (name, key, r)
+        print("[ok] %s（remaining=%.3f）" % (name, r.get("remaining", 0.0)))
+    red = _fake_ladder()
+    red["layers"]["3_row_reduction"] = {"penalty_ratio": 0.79}
+    # launch 加性项：0.5MB 地板极小，不加 launch 会给出假空间
+    no_l = analyze({"bytes_mb": 0.5, "pattern": "rw_1to1", "t_actual_us": 50.0}, red)
+    w_l = analyze({"bytes_mb": 0.5, "pattern": "rw_1to1", "t_actual_us": 50.0,
+                   "launch_us": 43.0}, red)
+    assert no_l["remaining"] > 50 and w_l["remaining"] < 1.0, (no_l, w_l)
+    print("[ok] launch 加性项 → remaining %.0f%% → %.1f%%"
+          % (no_l["remaining"] * 100, w_l["remaining"] * 100))
+    # 低于 launch 地板：老实报 below_floor
+    r = analyze({"bytes_mb": 0.05, "pattern": "rw_1to1", "t_actual_us": 34.2,
+                 "launch_us": 43.0}, red)
+    assert r["gate"] == "below_floor", r
+    print("[ok] 低于 launch 地板 → below_floor")
+    # 归约折扣应把地板放宽、remaining 变小
+    a_no = analyze({"bytes_mb": 268.4, "pattern": "rw_1to1", "t_actual_us": 242.2}, red)
+    a_red = analyze({"bytes_mb": 268.4, "pattern": "rw_1to1", "t_actual_us": 242.2,
+                     "is_reduction": True}, red)
+    assert a_red["t_floor_us"] > a_no["t_floor_us"], (a_no, a_red)
+    assert a_red["remaining"] < a_no["remaining"], (a_no, a_red)
+    print("[ok] 归约折扣 0.79 → 地板 %.1f → %.1f us"
+          % (a_no["t_floor_us"], a_red["t_floor_us"]))
     print("\nselftest PASS")
     return 0

@@ -552,11 +552,14 @@ def _effective_cand(cand) -> tuple:
     return merged, derived
 
 
-#: 三门共享的候选遍历：跳过派生报错的候选、把 error 当 problem、返回 (cand, tag)。
-def _iter_effective(cands, tags):
+#: 三门共享的候选遍历：把派生 error 收进 problems，其余正常产出。
+def _walk(cands, tags, problems):
     declared = _declared(cands)
     for tag in tags:
         cand, drv = _effective_cand(declared.get(tag) or {})
+        if drv.get("error"):
+            problems.append(drv["error"])
+            continue
         yield tag, cand, drv
 
 
@@ -565,10 +568,7 @@ def cost_account_problems(cands, tags) -> tuple:
         纪律 1：`cost_account` 必填；neutral/net_negative → 直接 refuted，**不跑实验**。
     """
     problems, refutations = [], []
-    for tag, cand, drv in _iter_effective(cands, tags):
-        if drv.get("error"):
-            problems.append(drv["error"])
-            continue
+    for tag, cand, _drv in _walk(cands, tags, problems):
         if _is_calibration(cand) or _is_baseline(cand):
             continue      # 校准不声称收益；基线是参照物（不是改动）—— 都不需要成本账
         ca = cand.get("cost_account")
@@ -606,10 +606,7 @@ def cost_account_problems(cands, tags) -> tuple:
 def fusion_check_problems(cands, tags) -> list:
     """纪律 2：`class: fusion` 的候选，五问缺任一 → 拒绝跑。"""
     problems = []
-    for tag, cand, drv in _iter_effective(cands, tags):
-        if drv.get("error"):
-            problems.append(drv["error"])
-            continue
+    for tag, cand, _drv in _walk(cands, tags, problems):
         if not _is_fusion(cand):
             continue
         fc = cand.get("fusion_check")
@@ -629,10 +626,7 @@ def change_scope_problems(cands, tags) -> list:
         纪律 4：候选必须声明**单个**改动名（「每次一个变化」）。
     """
     problems = []
-    for tag, cand, drv in _iter_effective(cands, tags):
-        if drv.get("error"):
-            problems.append(drv["error"])
-            continue
+    for tag, cand, _drv in _walk(cands, tags, problems):
         if _is_calibration(cand) or _is_baseline(cand):
             continue                          # 基线/校准没有"改了哪一处"
         parts = _change_scope_parts(cand.get("change_scope"))
@@ -683,10 +677,7 @@ def field_problems(cands, tags) -> list:
     """§10.5 四字段：expected_evidence / precise_target_evidence 必填；
     skipped_reason（跳过更高优先项）与 retry_reason（重试失败方法）条件必填。"""
     problems = []
-    for tag, cand, drv in _iter_effective(cands, tags):
-        if drv.get("error"):
-            problems.append(drv["error"])
-            continue
+    for tag, cand, _drv in _walk(cands, tags, problems):
         if _is_calibration(cand) or _is_baseline(cand):
             continue      # 基线不声称收益，也就没有"预期看到什么证据"
         for key in ("expected_evidence", "precise_target_evidence"):

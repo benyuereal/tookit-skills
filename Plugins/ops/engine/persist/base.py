@@ -177,14 +177,6 @@ def _attempt_ledger_records(ctx: dict) -> list:
     return out
 
 
-def _card_has_variant(ctx: dict, tag: str) -> bool:
-    p = ctx["card_dir"] / COMMON_NAME
-    try:
-        return p.is_file() and ('"%s"' % tag) in p.read_text(encoding="utf-8")
-    except OSError:
-        return False
-
-
 def _repo_variant_sha(ctx: dict, tag: str):
     p = ctx["card_dir"] / VARIANTS_REL / (_tag_file(tag) + ".json")
     try:

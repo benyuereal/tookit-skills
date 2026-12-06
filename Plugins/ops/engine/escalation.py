@@ -1372,14 +1372,6 @@ def contains_gemm(card) -> tuple:
     return (True, tok) if tok else (False, "")
 
 
-def is_high_perf_op(card) -> tuple:
-    """兼容入口：纯高性能 **或** 含 GEMM 的复合算子都算（供旧调用方用）。"""
-    ok, tok = is_pure_high_perf_op(card)
-    if ok:
-        return True, tok
-    return contains_gemm(card)
-
-
 _LANG_PROBE_CACHE: dict = {}
 
 

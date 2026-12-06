@@ -49,15 +49,6 @@ def load_surfaces():
     return out or list(SURFACES_FALLBACK)
 
 
-def load_surfaces_detail() -> list:
-    """
-        攻击面**完整条目**（id / level / class / transform / legality …）。
-    """
-    d = card.read_yaml(SURFACES, {})
-    ss = d.get("surfaces") if isinstance(d, dict) else d
-    return [dict(s) for s in (ss or []) if isinstance(s, dict) and s.get("id")]
-
-
 _MM_MOD = None
 
 
