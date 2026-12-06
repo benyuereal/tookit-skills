@@ -6020,6 +6020,224 @@ def _cmd_toolbox(a):
 # ══════════════════════════════════════════════════════════════════════
 
 _POLICY = _sibling("purpose_policy")   # P4-B：purpose 豁免的唯一判据源
+def _norm_scope(raw) -> str:
+    """change_scope 归一（只用于比较异同）：list 拼成分号串，压连续空白。"""
+    if isinstance(raw, (list, tuple)):
+        return "；".join(" ".join(str(x).split()) for x in raw if str(x).strip())
+    return " ".join(str(raw or "").split())
+
+
+def direction_refuted_index(refuted, direction_ids=()) -> dict:
+    """`direction → [refuted 条目]`（**方向级**证伪的反查索引）。
+
+    ## 为什么必须按 direction 反查（FIX12 的核心缺陷）
+
+    `direction-refuted` 落盘时写的是 `- id: <被证伪的那个候选 id>` + `direction: X`
+    （见 yaml_edit.to_refuted）。所以方向级证伪的 id **不是方向 id**：
+    op-moe-layer-l1 的条目是 `id: p2-grid-tail` / `direction: grid-tail`。
+
+    而旧 `precheck` 只做 `refuted = {r["id"]: r}`、只按 **tag 同名**判死 —— 于是
+    同一份数据在两种情况下都会出错：
+
+      · 同方向新候选（id 不同）→ 本该「方向有历史证伪，需说明为什么不同」，
+        旧实现**完全看不见**（连 caveat 都没有）；
+      · id 撞上（attempt-67：候选块被 append 进 `refuted:` 段）→ 被当成
+        「这个实现已判死」，而它其实既没有 kind=impl 也没有 reason。
+
+    `direction_ids` 还收「refuted 条目的 id 本身就是某个已声明 direction id」
+    的情况（把方向 id 当 tag 落账的历史数据）：此时 kind 缺省按 direction 解释，
+    否则一次方向级结论会永久封死同 id 的实现。
+
+    返回 `{direction: [entry, ...]}`；`entry` 原样保留（不改卡片数据）。
+    """
+    out = {}
+    _dirs = {str(x) for x in (direction_ids or ()) if str(x)}
+    for entry in (refuted or {}).values():
+        if not isinstance(entry, dict):
+            continue
+        kind = str(entry.get("kind") or "").strip().lower()
+        d = str(entry.get("direction") or "").strip()
+        eid = str(entry.get("id") or "").strip()
+        if kind == "direction":
+            key = d or (eid if eid in _dirs else "")
+        elif not kind and eid in _dirs:
+            # 老数据：方向 id 被当成 tag 落进 refuted，且没写 kind
+            key = eid
+        else:
+            continue
+        if not key:
+            continue
+        out.setdefault(key, []).append(entry)
+    return out
+
+
+def refuted_verdicts(refuted, declared, tags, force=False, dir_table=None,
+                     direction_ids=()):
+    """refuted 段的**判死裁决**（唯一实现）：区分实现级与方向级证伪。
+
+    ## 为什么（FIX12 / attempt-67 实测）
+
+    `impl-gate32`（pending、direction=grid-tail、change_scope 明确不同于
+    `p2-grid-tail` 证伪的两个 grouped GEMM grid）被拒
+    「拒绝重跑 impl-gate32：实现已判死 —— 」（reason 为空），而 refuted 里
+    并没有它的实现级判死记录。两个缺陷叠在一起：
+
+    ① **命中只按 id、不看 kind**：只看 id 同名就判死，而 `direction-refuted`
+       写下的条目 id 本来就是「那个被证伪的候选 id」⇒ 同方向新候选一旦
+       同名/复用 id，就被当成「这个实现已判死」。
+    ② **判死记录不校验机制**：attempt-67 里 agent 把候选块 append 到文件末尾，
+       正好落进 `refuted:` 段（YAML 缩进错位，refuted 是最后一个顶层键）。
+       引擎把这块**候选形状、reason 为空**的记录当成 `kind=impl` 判死 ⇒
+       给出「实现已判死 —— 」这种既不可执行、也无法反驳的判决。
+
+    裁决表（判据只此一份，`precheck` 不再内联）：
+
+    | 条目形状 | 裁决 |
+    |---|---|
+    | `kind=impl`（含老卡 kind 缺省）且 reason 非空 | 实现级判死：拒跑；`--force` 覆盖 |
+    | `kind=direction` 且 reason 非空 | **不判死**：方向预算仍由 `budget_problems` 管；change_scope 不同 → 放行 + caveat |
+    | id 未命中，但候选 `direction` 有方向级证伪条目 | 同上（按方向反查，避免「同方向历史」对 agent 不可见） |
+    | `kind=claim`/其它未知 kind | 保持旧行为（拒跑，`--force` 覆盖）—— 不是候选实现，避免误放 |
+    | reason 为空 | 不是判据：不判死；带候选字段则指出 YAML 落错段 |
+
+    返回 `(blocks, forced, caveats)`：`blocks` 是拒跑文案（非空即 rc=2），
+    `forced` 是显式 `--force` 覆盖的 tag（下游方向预算门据此放行），
+    `caveats` 是 `(tag, 文案)` —— 放行时必须打给 agent 的警告，同时按 tag
+    写进账本记录（`refute_caveats`），事后能查「为什么放它进实测队列」。
+    """
+    blocks, caveats, forced = [], [], set()
+    _max = int(getattr(_GATES, "MAX_DIRECTION_REFUTES", 2) or 2)
+    _dir_ref = direction_refuted_index(refuted, direction_ids)
+    for tag in list(tags or ()):
+        entry = (refuted or {}).get(str(tag))
+        if not isinstance(entry, dict):
+            # ★ 按 id 没命中 ⇒ 再按**候选的方向**反查方向级证伪（同方向历史）。
+            #   这是 attempt-67 的另一半：id 不同的同方向新候选，旧实现连
+            #   「方向有历史证伪」都不告诉 agent，等于把结论藏起来。
+            _cand = (declared or {}).get(str(tag)) or {}
+            _d = str(_cand.get("direction") or "").strip()
+            _hits = _dir_ref.get(_d) or []
+            if not _hits:
+                continue
+            _hi = (dir_table or {}).get(_d) or {}
+            # 判据只用 dir_table（与 budget_problems 同源）——同一件事不许两套阈值。
+            if _hi.get("exhausted"):
+                caveats.append((str(tag),
+                                "caveat %s 的 direction=%s 已**封方向**（refutes=%s/%s，"
+                                "历史条目 %s）—— 由 budget_problems 拒（方向预算单一实现），"
+                                "不是实现级判死。换了实现也仍须先 op-constrain 重定约束。"
+                                % (tag, _d, _hi.get("refutes", "?"), _max,
+                                   "、".join(str(x.get("id")) for x in _hits[:3]))))
+                continue
+            # change_scope 对比：refuted 条目里有 scope 时才比（老数据没写就无法比，
+            # 不能拿「没记录」当成「一样」或「不一样」——如实说明）。
+            _cur = _norm_scope(_cand.get("change_scope"))
+            _known = [(str(x.get("id")), _norm_scope(x.get("change_scope")))
+                      for x in _hits if _norm_scope(x.get("change_scope"))]
+            if _known:
+                _same = [i for i, sc in _known if sc == _cur] if _cur else []
+                if _same:
+                    if not force:
+                        caveats.append((str(tag),
+                                        "caveat %s 的 direction=%s 有**方向级**证伪，且 "
+                                        "change_scope 与已证伪对象 %s 逐一相同（%r）—— "
+                                        "这次不是新候选；--force 可覆盖，但必须在报告里"
+                                        "写清为什么重跑同一个改动。"
+                                        % (tag, _d, "、".join(_same), _cur)))
+                        continue
+                    forced.add(str(tag))
+                    caveats.append((str(tag),
+                                    "caveat --force 重跑方向级证伪的同改动：%s" % tag))
+                    continue
+                _diff = "本次=%r；已证伪=%s" % (
+                    _cur or "<未声明>",
+                    "；".join("%s=%r" % (i, sc) for i, sc in _known[:2]))
+            else:
+                _diff = "已证伪条目没写 change_scope，无从比对"
+            caveats.append((str(tag),
+                            "caveat %s 的 direction=%s 有**方向级**历史证伪（%s）—— "
+                            "不判死本次实现（kind=direction 只约束方向预算：%s/%s）。"
+                            "change_scope 与已证伪对象**不同**（%s）⇒ 放行，但报告必须"
+                            "写清 why different。"
+                            % (tag, _d,
+                               "、".join(str(x.get("id")) for x in _hits[:3]),
+                               _hi.get("refutes", "?"), _max, _diff)))
+            continue
+        kind = str(entry.get("kind") or "impl").strip().lower() or "impl"
+        why = str(entry.get("reason") or "").strip()
+        if not why:
+            # 没有机制 = 不是判据。「结论不能迁移、机制才能」是本仓的硬纪律，
+            # 而 attempt-67 的误判正是被一条 reason 为空的记录触发的。
+            _keys = candidate_only_keys(entry)
+            _where = ("；该条目还带着候选字段 %s" % "/".join(_keys)) if _keys else ""
+            caveats.append((str(tag),
+                "caveat refuted 段里的 %s 没有 reason/mechanism%s —— 这不是判据，"
+                "本次**不按判死处理**。若它是候选块被追加到了 `refuted:` 段末尾"
+                "（YAML 缩进错位，refuted 是最后一个顶层键），把它移回 "
+                "`candidates:` 段（或直接用 loop.py 的父命令登记）再跑。"
+                % (tag, _where)))
+            continue
+        if kind == "direction":
+            # 方向级证伪**只约束方向预算**（budget_problems），不判死同方向新实现。
+            _dir = str(entry.get("direction") or "").strip()
+            _cand = (declared or {}).get(str(tag)) or {}
+            _scope = _norm_scope(entry.get("change_scope"))
+            _cur = _norm_scope(_cand.get("change_scope"))
+            if _scope and _cur and _scope == _cur:
+                # change_scope 逐字相同 = 同一个改动再跑一遍，不是新候选
+                if not force:
+                    blocks.append(
+                        "拒绝重跑 %s：方向已证伪，且 change_scope 与已证伪对象逐一相同"
+                        "（%r）—— %s" % (tag, _cur, why))
+                    continue
+                forced.add(str(tag))
+                caveats.append((str(tag),
+                                 "caveat --force 重跑方向级证伪的同改动：%s（这次不一样"
+                                 "的理由必须写进报告）" % tag))
+                continue
+            _info = (dir_table or {}).get(_dir) or {}
+            if _info.get("exhausted"):
+                # 方向预算已封：**由 budget_problems 单一实现来拒**（这里不重复判据），
+                # 只提前把原因说清，免得 agent 以为是实现级判死。
+                caveats.append((str(tag),
+                                "caveat %s 的 direction=%s 已**封方向**（refutes=%s/%d）"
+                                "—— 这条不是实现级判死，但方向预算门会拒；要么换方向，"
+                                "要么按 op-constrain 重定约束后再登记新方向。"
+                                % (tag, _dir or "?", _info.get("refutes", "?"), _max)))
+                continue
+            caveats.append((str(tag),
+                "caveat %s 的 direction=%s 已有**方向级**证伪（%s）—— 方向预算按 "
+                "%s/%d 计，不按实现判死、不拦本次实现。change_scope 与已证伪对象"
+                "不同（本次=%r；已证伪=%r）⇒ 放行，但报告必须写清 why different。"
+                % (tag, _dir or "?", str(entry.get("id") or ""),
+                   _info.get("refutes", "?"), _max, _cur, _scope or "<未记录>")))
+            continue
+        # 实现级判死（含老卡 kind 缺省）+ claim/未知 kind：保持旧行为
+        if not force:
+            label = {"impl": "实现已判死", "claim": "主张已判死"}.get(kind, "已判死")
+            blocks.append("拒绝重跑 %s：%s —— %s" % (tag, label, why))
+            continue
+        forced.add(str(tag))
+    return blocks, forced, caveats
+
+
+#: refuted 条目里出现这些键 ⇒ 它是**候选块**（被追加到了 `refuted:` 段），不是判死记录。
+#: 真判死记录只写 id/kind/direction/reason/mechanism/pmc_evidence/on/true。
+_CANDIDATE_ONLY_KEYS = (
+    "variant", "status", "priority", "action_class", "change_scope", "expect",
+    "expect_basis", "expect_confidence", "means", "hypothesis", "transform",
+    "legality", "precondition", "precondition_check", "cost_account",
+    "expected_evidence", "precise_target_evidence", "parent_surface",
+)
+
+
+def candidate_only_keys(entry) -> list:
+    """refuted 条目里带了几个人 candidate 专属字段（诊断 YAML 落错段用）。"""
+    if not isinstance(entry, dict):
+        return []
+    return [k for k in _CANDIDATE_ONLY_KEYS if k in entry]
+
+
 def precheck(a, ctx):
     """门·一（状态/队列/预算/天花板）：bump 轮次、任务卡守卫、analysis 模板、基线完整性、候选载入与回归校验、已证伪拒绝、瓶颈/done_when/层/预算/天花板门。"""
     # ★ 状态累积（2026-12-03）：run 一进来就 bump 轮次，**agent 不需要知道**。
@@ -6098,18 +6316,49 @@ def precheck(a, ctx):
                 _note = _POLICY.delivery_notice(_exempt_tags, declared)
                 if _note:
                     print(_note, flush=True)
-    forced = set()
+    # ---- FIX12（2026-12-06）：方向级证伪 ≠ 实现级判死 ----
+    #
+    # attempt-67 实测：`impl-gate32`（pending、direction=grid-tail、change_scope
+    # 明确不同于 p2-grid-tail 证伪的 grouped GEMM grid）被拒「实现已判死 —— 」
+    # （reason 为空）。两个缺陷叠加：
+    #   ① 命中只按 id、不看 kind：`direction-refuted` 落盘 id 是「被证伪的候选 id」，
+    #      方向级结论被当实现级判死；id 不同的同方向新候选则连 caveat 都看不到；
+    #   ② 不校验机制：候选块被 append 到 `refuted:` 段（YAML 末键）→ 空 reason 的
+    #      候选形状记录被当成 kind=impl 判死。
+    # 裁决收敛到 `refuted_verdicts()`（判据只此一份，见本文件上方函数 docstring）。
+    _dir_table = {}
+    try:
+        _dir_table = {str(d.get("id")): d for d in (cands.get("directions") or [])
+                      if isinstance(d, dict)}
+    except Exception:                                    # noqa: BLE001
+        _dir_table = {}
+    _dir_ids = set(_dir_table)
+    _rblocks, _rforced, _rcaveats = refuted_verdicts(
+        refuted, declared, list(a.tags or ()), force=bool(getattr(a, "force", False)),
+        dir_table=_dir_table, direction_ids=_dir_ids)
+    if _rblocks:
+        for _b in _rblocks:
+            print(_c(_b, WARN))
+        if not getattr(a, "force", False):
+            print("（确实有理由就加 --force，并在记录里写清楚为什么这次不一样）")
+        return 2
+    for _tag, _msg in _rcaveats:
+        print(_c(_msg, WARN))
+    # FIX12 接线：caveat 按 tag 落进 ctx，记录阶段写 refute_caveats（事后可审计
+    # 「为什么放这条进实测队列」）；forced 供下游方向预算门放行。
+    try:
+        ctx["refute_caveats"] = {}
+        for _tag, _msg in _rcaveats:
+            ctx["refute_caveats"].setdefault(str(_tag), []).append(str(_msg))
+        ctx["forced"] = set(_rforced)
+    except Exception:                                    # noqa: BLE001
+        pass
+    forced = set(_rforced)
     for tag in a.tags:
-        if tag in refuted:
-            kind = refuted[tag].get("kind", "impl")
-            label = {"direction": "方向已证伪", "impl": "实现已判死"}.get(kind, "已判死")
-            if not a.force:
-                print(_c("拒绝重跑 %s：%s —— %s" % (tag, label, refuted[tag].get("reason", "")), WARN))
-                print("（确实有理由就加 --force，并在记录里写清楚为什么这次不一样）")
-                return 2
-            # --force 是**显式否决**：这个 tag 已不在队列里，挂不上方向，就别拿方向预算
-            # 去拦它；记录里 forced=true 留痕，事后能查出是谁把死马又跑了一遍
-            forced.add(tag)
+        if tag in refuted or tag in forced:
+            # 判死/放行已在 refuted_verdicts() 里裁决；这里只做「不在队列」的后续分支。
+            if tag in forced:
+                continue
         elif tag not in declared:
             _added = _autosynth_known_variants(card, cands, declared, [tag], refuted)
             if _added:
@@ -7145,6 +7394,10 @@ def _record_variant(a, ctx, run, v, _dec, _recs_by_tag):
     bound = ctx['bound']
     cmd = ctx['cmd']
     _analysis_probs = ctx['_analysis_probs']
+    # FIX12：refuted 命中但被判**放行**的 caveat（方向级证伪 / 缺机制）。
+    # 必须在记录里留痕：caveat 只打 stdout 的话，事后无法回答「这条同方向新
+    # 实现凭什么进实测队列」。ctx 由 precheck 按 tag 分组填。
+    _refute_caveats = ctx.get('refute_caveats') or {}
     decision = _dec['decision']
     why = _dec['why']
     sig = _dec['sig']
@@ -7310,6 +7563,11 @@ def _record_variant(a, ctx, run, v, _dec, _recs_by_tag):
                                if _sd_mod is not None else None)
     if _analysis_probs:
         _rec["analysis_problems"] = _analysis_probs
+    # FIX12：候选 id 与变体名都认（记录里 tag 是变体名，caveat 按候选 id 存）
+    _cv = (_refute_caveats.get(str(v["tag"]))
+           or _refute_caveats.get(str(_cid_of(v["tag"]) or "")) or [])
+    if _cv:
+        _rec["refute_caveats"] = list(_cv)
     # ★ 2026-12-04 attempt-22：写入前把五元组从 bench_std.json 补进记录。
     #
     # 实测：bench_std.json 有 code={impl_sha256:"5276da17..."}，
