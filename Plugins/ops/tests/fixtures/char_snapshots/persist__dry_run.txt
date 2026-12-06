@@ -12,12 +12,19 @@
       "variants": {}
     },
     "base": {
-      "base": "impl-kpack",
-      "history_added": 0,
-      "history_total": 12,
-      "status": "repo-newer",
+      "base": "impl-hip",
+      "champion": {
+        "ms": 0.1542,
+        "reason": "找不到冠军源码",
+        "source": null,
+        "status": "skipped",
+        "tag": "impl-hip"
+      },
+      "history_added": 1,
+      "history_total": 1,
+      "status": "would-write",
       "ts": "<TS>",
-      "wrote": false
+      "wrote": true
     },
     "brief": {
       "lines": null,
@@ -75,7 +82,7 @@
         "base": "impl-hip",
         "evidence_kind": "independent_reference",
         "ms": 0.1542,
-        "prev": "impl-kpack",
+        "prev": null,
         "record_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "shape": "pub-2048",
         "source": "persist:promote_accepted",
@@ -123,8 +130,8 @@
       "what": "ledger"
     },
     {
-      "reason": "仓库 base.json ts='2026-12-05T03:56:53' 不早于 attempt ts='2026-12-02T16:00:00'（不倒退）",
-      "what": "base"
+      "reason": "找不到冠军源码 'impl-hip'（查过 attempt 的 scripts/ baselines/ 与 _common.py::_load_impl_hip）—— 变体持久化跳过，不影响其它写回",
+      "what": "champion"
     }
   ],
   "started_at": "<TS>",
@@ -132,8 +139,8 @@
     "scripts/brief.py 不存在或加载失败，本轮跳过简报刷新：<TMP>/repo/Plugins/ops/skills/op-moe-layer-l1/knowledge/brief.md"
   ],
   "written": {
-    "base": false,
-    "history": 0,
+    "base": true,
+    "history": 1,
     "knowledge": true,
     "ledger": 2,
     "overlay": true,
