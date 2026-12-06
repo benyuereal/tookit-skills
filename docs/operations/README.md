@@ -17,6 +17,7 @@
 | [`HOW-TO-USE.md`](HOW-TO-USE.md) | 第一次用的人 | 三种驱动方式、六个常见坑、什么时候该找别的 skill |
 | [`OPBENCH-USAGE.md`](OPBENCH-USAGE.md) | 评测方 | 三臂 / 多臂对照怎么跑，怎么让分数反映能力而不是反映接口没对上 |
 | [`TMP-DIRS.md`](TMP-DIRS.md) | 所有要跑批的人 | 临时文件落点；**`/tmp` 在根盘上，写满会连累所有人** |
+| [`GPU-WINDOW.md`](GPU-WINDOW.md) | 要跑 GPU 的任何人 | 真臂独占标记 / 可用窗口判据（2 次 HCU<10%）/ `gpu_window.py --status--wait--hold` / 测试自动避让 |
 | [`RELEASE-CHECKLIST.md`](RELEASE-CHECKLIST.md) | 要发版的人 | 框架不背、但发版前必须人做一遍的清单 |
 
 ## 另外两个「仪表盘」

@@ -44,7 +44,7 @@
 | 查「这个操作以前谁做过」 | `scripts/atlas_query.py` / `scripts/recall.py` | 图谱查询 / 跨卡检索 |
 | 算分：深度/覆盖/质量 | `scripts/scorecard.py` / `scripts/depth.py` | 三维可机检 |
 
-## 四、全量清单（按角色分组，共 181 个文件）
+## 四、全量清单（按角色分组，共 182 个文件）
 
 ### ① 驱动一次优化（入口）
 
@@ -152,6 +152,7 @@
 | `scripts/tools/isa_probe.py` | 让 agent 自己能看汇编，而不是靠人肉查一次 |
 | `scripts/env_probe.py` | 跑任何 kernel/bench 之前，先确认环境真的能用 |
 | `scripts/gpu_guard.py` | 这块卡现在能不能用来做测量 |
+| `scripts/gpu_window.py` | 统一回答「现在能不能跑 GPU」：独占标记 + hy-smi 采样 + arm 进程（FIX13；--status/--wait/--hold） |
 | `scripts/lang_select.py` | 这个算子、这个场景，该用什么语言实现 |
 
 ### ⑥ 造实现（forge / 骨架 / 设计空间）
