@@ -48,7 +48,8 @@
 | 算子卡查询 / 某算子有几种实现 / 哪个档位用哪个 | op-sparse-mla、op-moe-w8a8、op-gemm-fp8、op-moe-align-permute、op-moe-topk-gating（先取卡内事实 → 再回 auto-iteration 跑闭环，卡不替代入口） | ops |
 | **引擎级源码改动** / indexer 打分精度降级 / fp8 KV 直读删 gather / sglang 换 kernel / FlashMLA 加布局实例 | **`op-source-patch`**（两条已落地配方见 `op-source-patch:references/engine-recipes.yaml`）；算子选型回 op-sparse-mla | ops |
 | 契约与门禁 / 计时口径 / PMC 归因 / 天花板推算 | op-contract、op-bench、op-gate、op-profiling、op-roofline | ops |
-| HIP 编译调优 / 手写 HIP 慢但数值对 | op-hip-compile | ops |
+| HIP 编译调优 / 手写 HIP 慢但数值对 | op-hip-compile（P3.5 知识入口：`hip-kernel`） | ops |
+| HIP 编译/移植 + roofline 预测/PMC 读数（P3.5 聚合域） | **`hip-kernel` / `perf-roofline`**（正文仍在 op-hip-compile / op-roofline / op-profiling，Phase C 前不删） | ops |
 | 全量路由索引 | dcu-skill-router（dcu-core） | core |
 
 ### 算子优化怎么起手（唯一入口）
@@ -59,9 +60,9 @@
 auto-iteration（入口：定口径 → 复现基线 → 定位瓶颈 → 列候选 → 单实验 → 记账）
    ├─ 这个算子有现成卡吗？  → 先读 op-<算子名> 卡取形状/流量事实，再回本循环执行
    ├─ 该用什么语言？        → scripts/lang_select.py（读 roofline 数字，不靠习惯）
-   ├─ 天花板/地板在哪？      → op-roofline / scripts/floor.py
-   ├─ PMC 怎么归因？        → op-profiling
-   ├─ 手写 HIP 怎么编译调优？ → op-hip-compile
+   ├─ 天花板/地板在哪？      → op-roofline（知识入口 perf-roofline）/ scripts/floor.py
+   ├─ PMC 怎么归因？        → op-profiling（知识入口 perf-roofline）
+   ├─ 手写 HIP 怎么编译调优？ → op-hip-compile（知识入口 hip-kernel）
    ├─ trace 里 mqa_logits / decode_gather… 占比高？ → op-source-patch 的引擎级配方（精度降级 / fp8 直读）
    ├─ 新算子从零建卡        → scripts/op_bootstrap.py
    └─ 多轮自动推进          → scripts/advance.py

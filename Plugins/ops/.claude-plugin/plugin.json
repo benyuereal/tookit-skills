@@ -1,7 +1,7 @@
 {
   "name": "ops",
   "version": "1.6.0",
-  "description": "算子卡域 — 一算子一目录（op-*）：contract.yaml 机器可读契约 + variants.yaml 实现变体矩阵 + shapes 形状档位 + bench 微基准 + ledger.md 结论台账；配 op-contract / op-bench / op-gate 等方法论 skill",
+  "description": "算子卡域 — 一算子一目录（op-*）：contract.yaml 机器可读契约 + variants.yaml 实现变体矩阵 + shapes 形状档位 + bench 微基准 + ledger.md 结论台账；3 个知识域 auto-iteration / hip-kernel / perf-roofline（配 op-contract / op-bench / op-gate 等旧方法论 skill，Phase C 前原位保留）",
   "author": {
     "name": "DCU Toolkit Contributors"
   },

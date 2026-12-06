@@ -50,6 +50,10 @@
 **关系**：orchestrator 的 `auto-iteration` 节点里，实际执行的是 `Plugins/ops/skills/auto-iteration` 那套。
 前者管「先做什么后做什么」，后者管「这一步具体怎么跑」。
 
+> 另有两个**知识域**（P3.5 起）：`Plugins/ops/skills/hip-kernel`（编译调优 / CUDA→HIP 移植）、
+> `Plugins/ops/skills/perf-roofline`（roofline 预测 + PMC 读数）。它们由 `auto-iteration` 在需要时加载，
+> **不改变执行入口**；正文细节仍在旧 `op-hip-compile` / `op-roofline` / `op-profiling`（Phase C 前原位保留）。
+
 **别做的事**：不要绕过 orchestrator 直接改 `workflows/*.yaml` 来找新路径；
 也不要绕过 `auto-iteration` 直接调 `bench/ab.py`——那样六道门全被跳过。
 
