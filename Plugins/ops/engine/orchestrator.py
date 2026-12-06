@@ -33,6 +33,7 @@ __all__ = [
     "Backend", "IterationRecord", "EngineEvaluator", "FakeBackend", "RealBackend",
     "agent_changes", "correctness_of_decision", "decide_verdict", "noise_floor_from",
     "render_student_prompt", "iterate", "real_rounds", "repo_records_dir", "main",
+    "NOISE_FLOOR", "MAX_NOOP", "MAX_PLATEAU",
 ]
 
 
