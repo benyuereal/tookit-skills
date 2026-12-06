@@ -1,0 +1,26 @@
+# rc: 2
+# command: loop.py -C <TMP>/repo/Plugins/ops/skills/op-silu-mul queue
+# 方向预算（证伪 2 次封方向 ⇒ 该方向的候选一律不再受理）
+baseline                   0/2  open      先量参考实现/现成实现的基线，作为后续改动的比较口径
+fusion-boundary            3/2  exhausted 单趟融合能否省掉两个中间张量带来的 2 趟 HBM 往返
+vmem-vector-width          1/2  open      （候选声明时补）
+
+# 待做（按 priority）
+0   vec0-single-pass       [fusion-boundary] elementwise 的固定开销（发射+斜坡）占 40%，增大每 program 的处理量摊薄它
+      expect   -75%
+0   vec0-no-fusion.single_pass [fusion-boundary] 若单趟融合真的有效，去掉它应该显著变慢
+      expect   未实测：融合版 vs 非融合版 的同批 A/B 尚未做（+42% 是 split-2 对照，不是融合收益）
+1   vec4-no-fusion.single_pass [fusion-boundary] 若融合真有效，去掉它应显著变慢；差值即 fusion.single_pass 的贡献
+      expect   未实测：消融对照，测的是冠军该项的贡献而不是自身收益
+1   vec4-granularity-8192  [fusion-boundary] granularity 变大应摊薄发射开销，但可能牺牲并行；差值即该项贡献
+      expect   未实测：消融对照
+1   vec4-single-pass-triton [vmem-vector-width] 更小的 program 粒度，看是否影响发射摊薄
+      expect   -74%
+1   baseline-ref           [baseline] 
+      expect   仅取基线；不声称收益
+
+# 已判死（别重开；机制比结论重要）
+vec4-single-pass       direction  与本次 vmem-vector-width 证伪同一机制：向量宽度已到硬件上限，本卡 Triton 1322 GB/s、HIP 1300 GB/s 都贴着 16B/线程；这条候选要的「换个向量宽度写法」不会改变任何字节数或调度，所以不成立。
+
+caveat 候选 vec0-single-pass 属于方向 fusion-boundary，该方向已证伪 3 次（exhausted）⇒ 回 op-constrain 重定约束，别再在这个方向上生成候选
+caveat 候选 vec0-no-fusion.single_pass 属于方向 fusion-boundary，该方向已证伪 3 次（exhausted）⇒ 回 op-constrain 重定约束，别再在这个方向上生成候选

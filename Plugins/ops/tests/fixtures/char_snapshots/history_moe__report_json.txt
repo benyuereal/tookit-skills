@@ -1,0 +1,3 @@
+# rc: 0
+# command: loop.py -C <TMP>/repo/Plugins/ops/skills/op-moe-layer-l1 report --json
+{"rows": [{"skv": 0, "tag": "impl-hip", "decision": "ACCEPTED", "base_ms": 0.15712, "cand_ms": 0.1542, "delta_pct": -1.86, "measure_mode": "event_batched", "acc_ok": true, "held": []}, {"skv": 0, "tag": "impl-kpack", "decision": "REJECTED_NO_GAIN", "base_ms": 0.26072, "cand_ms": 0.2651, "delta_pct": 1.68, "measure_mode": "event_batched", "acc_ok": true, "held": []}], "held": []}

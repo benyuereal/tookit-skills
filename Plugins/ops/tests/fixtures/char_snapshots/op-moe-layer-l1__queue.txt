@@ -1,0 +1,112 @@
+# rc: 2
+# command: loop.py -C <TMP>/repo/Plugins/ops/skills/op-moe-layer-l1 queue
+# 方向预算（证伪 2 次封方向 ⇒ 该方向的候选一律不再受理）
+barrier-width              2/2  exhausted 每个 barrier 之间摊了多少工作；barrier 是否过密
+baseline                   0/2  open      先量参考实现/现成实现的基线，作为后续改动的比较口径
+cross-lane-fold            1/2  open      跨 lane 归约是否用了更长指令序列（如 shfl 而非 bpermute）
+epilogue-expansion         1/2  open      收尾段是否完全展开（热循环内无 s_cbranch 回跳）
+fusion-boundary            1/2  open      融合是否真的减少了 HBM 往返（同时警惕把并行 kernel 串成依赖链）
+gather-path                1/2  open      数据搬运（gather/scatter）是否在关键路径且串行
+gemm-call-fusion           2/2  exhausted 把 per-expert 小 GEMM 合并成批量大 GEMM、per-expert 累加合并成单趟 combine，降低 HAL 派发开销与中间张量流量
+grid-tail                  1/2  open      grid 是否为 CU 数的整数倍；尾波占比多少
+layout-pack                2/2  exhausted 是否每一步都付一次 pack/shuffle/转置
+lds-read-form              1/2  open      ds_read_b128 与 ds_read_b32 的比例（LDS 读是否已向量化）
+mls-path                   1/2  open      LDS 读走矩阵通路（ds_read_matrix_trans_format）还是标量 ds_read_b32
+native-kernel              2/2  exhausted HIP 原生 kernel 重写：参数（VGPR 预算/tile/warps）由 kernels/derive_hip_plan.py 从硬件公式与实测数据推导，agent 按模板实现；不预置优化答案
+native-kernel-segment      2/2  exhausted 用 HIP 原生 kernel **只替换冠军链里的某一段**（gemm1/gemm2），其余段保持 Triton/已有 HIP；按 kernel_trace 占比优先 gemm1（~42.6%）。attempt-52 的两条 REJECTED（1.53x/1.57x）对应的是整层/结构走偏实现（reason 自述 dense-N×/多趟 HBM），**不是 async-copy 分段版**——该方法已由 refuted 机制条目覆盖，不封方向。
+occupancy                  2/2  exhausted CTA/CU 驻留数是否被 LDS 或寄存器打到更低档
+precision-drop             1/2  open      能否降到 fp8/int8 且仍过契约容差
+prefetch-depth             2/2  exhausted 预取/流水深度是否真的是延迟杠杆（多半不是）
+prefetch-depth-isa         1/2  open      源码写几段预取/多少 lookahead，能否控制实际 waitcnt 深度
+slc-policy                 1/2  open      全局访存加 SLC/流式缓存提示（buffer_load ... slc）能否提速
+split-k                    1/2  open      split-K 切片数是否按 shape 单独搜过
+structure-residency        2/2  exhausted 结构性降每线程累加器寄存器（num_warps / BM）以提高 CTA/CU 驻留；与 occupancy 方向历史上的 tile/LDS 扫描不同 —— 本次不改权重流量
+swap-library               2/2  exhausted 换实现栈：判断该 shape 是否命中新库的调优表，未命中往往是最大收益
+table-miss                 1/2  open      该 shape 是否落在库的调优表里（未命中往往是最大收益）
+vmem-vector-width          1/2  open      读/写的向量宽度是否用满（buffer_load/store 的 dwordxN）
+
+# 待做（按 priority）
+0   p0-swap-aiter-ck-moe   [swap-library] 换到 aiter-ck-moe 绕过 occupancy 瓶颈
+      expect   -3%
+      evidence 入口签名（整层，只有 hidden_states/w1/w2/topk_weights/topk_ids + 可选 scale/block_m）： ops/moe_op.py:281-303；C++ 实现：aiter_meta/csrc/py_itfs_ck/moe_kernels.cu:57（ck
+0   p0-swap-lightop-moe-chain [swap-library] 换到 lightop-moe-chain 绕过 occupancy 瓶颈
+      expect   -3%
+      evidence 分段边界（5 段）：lightop_marlin_fp8_moe.py:5-23（docstring）+ apply 里 align lightop_marlin_fp8_moe.py:391-393、gemm1 lightop_marlin_fp8_moe.py:399-402、 fuse_sil
+0   p0-swap-hipblaslt      [swap-library] 换到 hipblaslt 绕过 occupancy 瓶颈
+      expect   -3%
+      evidence grouped 支持：library/include/hipblaslt/hipblaslt-ext.hpp:778-786（GroupedGemm 实例类）； CHANGELOG.md:212（aldebaran grouped GEMM tuning）、:219（extension group 
+1   impl-hip-gemm1-lds     [native-kernel-segment] 
+      expect   -30%
+1   impl-hip-gemm1         [native-kernel-segment] 
+      expect   -20%
+1   impl-hip-native        [native-kernel] 
+      expect   -25%
+1   impl-w16               [structure-residency] 
+      expect   -2~-5%
+      evidence roofline.json::ceiling.upgrade_path（PMC：residency_by_vgpr=1、residency_by_lds=2）
+1   impl-stg3              [barrier-width] 
+      expect   -2~-6%
+      evidence runs/pmc/20261204T234443.json（hipprof PMC：gemm1 wait_lds 2.89M）
+1   impl-kpack             [baseline] 
+      expect   certify：persist 回写的冠军变体（不声称新收益）
+1   impl-fastmath          [lds-read-form] 
+      expect   -2~-4%
+      evidence runs/isa/gemm1_swiglu.ISA（卡内）+ 2026-12-05 同机 inline-asm 微测：div 64→0、rcp 16，数值 maxdiff 2.4e-7
+1   impl-hip               [baseline] 
+      expect   certify：persist 回写的冠军变体（不声称新收益）
+1   baseline-ref           [baseline] 
+      expect   仅取基线；不声称收益
+1   impl-a                 [baseline] 
+      expect   比 lightop 原生链快
+2   impl-bm64              [structure-residency] 
+      expect   -1~-4%
+      evidence roofline.json::ceiling.upgrade_path
+5   lightop-persist        [baseline] 
+      expect   比 impl-a 慢（用于验证拒绝路径）
+5   lightop-577-64         [baseline] 
+      expect   比 impl-a 慢（用于验证拒绝路径）
+6   lightop-568-32         [baseline] 
+      expect   更慢
+7   lightop-500-16         [baseline] 
+      expect   更慢（lightop 回落档）
+8   fused-gate             [baseline] 
+      expect   待测
+40  p4-precision-drop      [precision-drop] 
+      expect   -200%
+      evidence Plugins/ops/skills/op-roofline/references/pipeline.md#Q4 | check: opcheck correctness --contract <card>/contract.yaml；看 max_abs vs 容差
+
+# 已判死（别重开；机制比结论重要）
+impl-hip-gemm1-lds     direction  6 次 e2e 全部无收益（0.297-0.860ms vs base 0.157-0.261）；ISA 证明该路线机制上缺张量核：gemm1_kernel 3348 条指令 v_mfma=0、v_fmac_f32=2112，纯 SIMT 比 Triton matrix-core 版慢 21x
+p3-vmem-vector-width   direction  全局访存宽度已经拉满：ISA 实测 gemm1_swiglu 的 buffer_load 里 **12 条 buffer_load_dwordx4（128 位 = 16 字节，是单条访存的硬件上限）**、只有 3 条 dword 标量；store 2 条 dwordx4。dwordx4 之上没有更宽的指令。剩下那 3 条标量读量级极小（3/15），且它们读的是 indices 这类非连续数据，本来就不可能向量化。⇒ 这条方向要做的事已经做完了。
+p3-prefetch-depth-isa  direction  源码控制不了实际 waitcnt 深度，这条已在参考仓用反汇编实测证伪：开/关 -hcu-update-wait-by-reverse-search 后，vmcnt 的分布**完全相同（差值 0）**，说明 wait 深度由调度器决定而不由源码里的预取段数决定。本卡连预取段都没有（Triton 的 num_stages 编译期展开），更没有源码级着手点。同时本卡 s_waitcnt 只 45 条 / 792 条指令（5.7%），没有等待过密的迹象。
+p3-cross-lane-fold     direction  跨 lane 归约已经用的是最短形式：ISA 实测 gemm1_swiglu 里跨 lane 指令只有 16 条 v_mov_b32_dpp，**shfl 0 条、bpermute 0 条**。DPP（data parallel primitive）本身就是 gfx9 上比 bpermute 更省的形式——bpermute 要额外算 lane 索引，DPP 直接利用 ALU 内部的 lane 通路。所以『把 shfl 换成 bpermute』这个 transform 没有对象，已经比它更优了。相对规模也说明它不重要：16 条 DPP 对 96 条 MMA，比例 1:6。
+p2-lds-read-form       direction  LDS 读形式已经向量化到底，ISA 实测无残留标量读：runs/isa/gemm1_swiglu.ISA 里 ds_read 只有 38 条 ds_read2st64_b64（一次读两个 64 位，且带 st64 跨步编码），**ds_read_b32 标量读 0 条、ds_read_b128 0 条**。b128 之所以是 0 不是遗漏：本卡的 LDS 访问宽由 kpack=2 与 mmac_k=32 决定，单条 128 位读需要更宽的连续布局，而 gemm1 的 B 侧要从 shared 的 swizzle 布局里取，48 位跨步（st64）正好匹配。⇒ 这条方向要做的事已经做完了。
+p2-mls-path            direction  MLS（LDS 矩阵读通路）在 bf16 上是编译期硬约束，不是可选项：tilelang/HIP 后端要求 MLS 的 kPack=1，而本卡 kernel 由 gather 向量化宽度推得 kpack=2（mmac_k=32）。把 kpack 降到 1 等于把访存宽度砍半。同族实测（/workspace/tilelang-hygon 的 sparse_mla 卡）：加 prefer_instruction='matrix_load' 直接编译失败，报 'MatrixLoad dst Gemm consumer must have kPack=1, got 2'。⇒ 本卡要 MLS 就得先牺牲向量化宽度，净收益为负。
+p2-slc-policy          direction  两个前提都验过，均不成立：
+(1) **指令级 slc 在本仓不可用**：Triton 的 cache_modifier/eviction_policy 是 NVIDIA PTX 专用（tl.load 文档明说），hcu 后端不认；要加 SLC 必须写 HIP kernel。
+(2) **『改 grid 映射提高 L2 复用』这条替代路径不存在**：baselines/kernels.py 的 _block_map 用 cumsum(nb) 把 block 按 expert 压实（blk_off = cumsum(nb)-nb），同一 expert 的块**默认就连续发射**。写了 impl-slc 复刻该映射，实测与 impl-a **逐位一致且无速度差**，证明默认已经是最优聚簇。
+另：仓里 2026-11 的 -13% 记录适用条件是『weight has no reuse to evict』，本卡 gemm1 的 B 侧确有 5x 复用，前提不同 —— 但既然指令级不可达、映射级已最优，这个方向在本栈上没有可执行的着手点。
+p2-gather-path         direction  本卡没有 gather 段：两条 grouped GEMM 的 A 操作数通过 sorted_tok 间接寻址，但那是**每行一次**的行索引（BM=128 行一次），不是逐元素 gather；B 侧是连续权重读。『gather 在关键路径且串行』的前提不存在。而且实测 gemm 合计 67.6% 且已贴该档 90 TF 上限，没有留下被 gather 卡住的空隙。
+p2-barrier-width       direction  barrier 密度不是本卡的短板：ISA 实测 gemm1_swiglu 全量 792 条指令里只有 7 条 s_barrier，平均每 113 条指令一个 —— 而且 gemm1 已贴该档 90 TF 上限（实测 89.67 TF，残差 -0.4%），说明流水没有在等 barrier。若 barrier 过密，表现会是「等 LDS 的时间占大头」而不是「算力打到上限」。
+p2-prefetch-depth      direction  本卡的 grouped GEMM 在 K 方向只有 16/8 个 BK 块（gemm1 K=1024、gemm2 K=512，BK=64），Triton 的 num_stages 流水已经覆盖了这个深度；再加一层手工预取只会把 K 循环的寄存器依赖做长。同族证据：本卡 p2-prefetch-depth 的 expect 只有 -3%，且账本的 strategy_memory 已记 compute.launch_config_wave64 ineffective（tile/stage/num_warps 6 组全负，极差 39.7%）。⇒ 预取深度不是本卡的短板（短板在 gemm1 的 42.5% 且已贴 90 TF 上限）。
+p2-split-k             direction  split-K 在本卡的 K 维度上不成立：两个 grouped GEMM 的 K 分别是 H=1024（gemm1）与 I=512（gemm2），对应每 CTA 的工作量只有 16 与 8 个 BK=64 的块。切 K 会把已经不大的块再切碎，每段还要写 partial 再 combine（额外一趟全局往返），而 M 已被 topk=2 打散成 8 个专家、每专家 M_i 本来就小 —— 缺的是 M 侧并行不是 K 侧。本卡已实测数据也支持：p2-split-k 在账本里试过（evidence 记 K=1024 太短，三票否决）。
+p2-grid-tail           direction  本卡两个 grouped GEMM 的 grid 在所有已测 tile 配置下都是 64 的整数倍，没有尾波。实测 launch 数（pub-2048）：BM128/BN128 = 320（5 波）、BM128/BN64 = 640（10 波）、BM64/BN128 = 576（9 波）、BM256/BN128 = 192（3 波）——全部 %64 == 0。而且 320 CTA 对 64 CU 的静态划分（5 CTA/CU）与实测一致，说明 grid 不是短板。⇒ 尾波方向无对象。
+p1-epilogue-expansion  direction  收尾段已经展开干净：卡内 runs/isa/gemm1_swiglu.ISA 全量 792 条指令里只有 2 条分支（s_cbranch_execz 1 + s_cbranch_scc1 1），都是循环尾部的判断，热循环体内没有 s_cbranch 回跳。7 条 s_barrier 对应流水级。⇒ 这条方向的前提（热循环内有未展开的分支）不成立。
+p2-occupancy           direction  roofline 的 occupancy 绑定判据算错了，所以这个方向的前提不成立。原判「resident=1 CTA/CU、真因是 VGPR 占用」用的是 vgpr_per_cu=65536（非 768 模式）：65536/(80*512)=1。但 Triton 的 hcu 后端对 gfx938 默认加 -mllvm=-support-768-vgprs=true（triton/backends/hcu/compiler.py:485-488），寄存器堆是 196608 ⇒ 196608/(80*512)=4 CTA/CU。与 LDS 的 65536/32768=2 取小 ⇒ 真实驻留 **2 CTA/CU**，约束是 LDS 不是 VGPR。而 2 CTA/CU 已是本 tile 下的上限（3 需 LDS<=21845，而 32768 由 K 切分结构决定）。实测 89.67 TF 已贴该档 90 TF 上限 ⇒ 抬驻留无余量。
+p1-table-miss          direction  本卡没有可命中的调优表：它跑的是自己写的 Triton grouped GEMM（baselines/kernels.py 的 _gemm1_swiglu / _gemm2），不是 aiter/ck/hipblasLt 的库调用，所谓 table-miss 的前提（库里有该 shape 的调优表、只是没命中）不存在。唯一能谈 table 的是 P0 换库，而那条已实测不可用：aiter.ck_moe 在 bf16 上返回 fp32 全 0 并打印 unsupported fused_moegemm traits（impl-broken 已落账）；ck_grouped_gemm_moe 可用但需 D2H 取 counts，与 impl.py 的 CUDA graph 捕获冲突。
+p1-layout-pack         direction  预转置 B 的收益真实存在但在 Triton 分组 GEMM 上不可达，已实测两条：(a) 同栈稠密 matmul，B 预转置成 [H,I] 快 14%（22.6→19.2 µs），说明收益是访存形态带来的；(b) 把这个布局搬进分组 GEMM：直接改 b_ptrs 成 K-major 后 reduction 维对不上、编不过；加 .T 同样编不过（input/other must have equal reduction dimensions）。Triton 里跨 lane 转置只能经 shared，而那正是 ledger §三 已证伪的「搬进 shared 慢 1.7×」同一条死路。⇒ 该 lever 需要 HIP 侧直接按 K-major 读 LDS，属 P3 的另一条实现路线，不在本方向内。
+p4-precision-drop      direction  契约直接排除，不需要跑实验：本卡 contract.yaml 的 vs_fp32_ref 是 rtol=0.02 + max_abs=0.05 + cosine=0.999（取自题面 definition.json）。fp8-e4m3 只有 3 位尾数，本机实测仅权重侧量化（正态度量、未做任何 scale 搜索）相对误差中位数就有 2.18%、最大 99.9%（下溢档），绝对误差 0.25 —— 已分别越过 rtol 与 max_abs 两个门。MoE 整层要走两条 GEMM + 两次分组归约，量化误差是累积的，不是单次访问。⇒ 任何 fp8/int8 变体在本契约下必判 REJECTED_ACCURACY，跑实验只会白烧一次 GPU 轮次。
+p0-aiter-grouped-moe   direction  attempt-18 实测：aiter ck_grouped_gemm_moe 适配后 2.566 ms vs base 0.1635 ms（15.7x 慢）—— 每 expert 张量切分 + host 取 counts 的开销吃掉了库调度优势
+native-gate-route-hip  mechanism  attempt-43 实测：把 gate_route 单独换成 HIP（wave/token + gate_w LDS + shuffle 归约）端到端 A/B 与 Triton mfma gate 相比无增益（0.15760 vs 0.15776，噪声内；pub-4096 反而 +0.15%）。combine 段的手写 HIP 已在冠军链里且有效。gate+combine 合计仅约 9% 层耗时，gemm1+gemm2 才是约 75% 的主战场。
+gemm1-hip-vgpr-staging mechanism  attempt-52 实测：gemm1 HIP 第一版用 VGPR 暂存 + 单 barrier（未用 async LDS copy），66 VGPR → 1 CTA/CU，gemm1 160-176µs vs Triton 99µs（慢 60%+），cost_account 判 net_negative。
+gemm1-hip-mixed-structural mechanism  attempt-52 第二次尝试（据 reason：整层换库/dense-N×/多趟 HBM）整层 0.2405/0.4093ms vs 0.1572/0.2606（1.53x/1.57x）→ REJECTED_NO_GAIN；与 async-copy 分段版无关。
+
+caveat 候选 impl-hip-gemm1-lds 属于方向 native-kernel-segment，该方向已证伪 2 次（exhausted）⇒ 回 op-constrain 重定约束，别再在这个方向上生成候选
+caveat 候选 impl-hip-gemm1 属于方向 native-kernel-segment，该方向已证伪 2 次（exhausted）⇒ 回 op-constrain 重定约束，别再在这个方向上生成候选
+caveat 候选 impl-hip-native 属于方向 native-kernel，该方向已证伪 2 次（exhausted）⇒ 回 op-constrain 重定约束，别再在这个方向上生成候选
+caveat 候选 impl-w16 属于方向 structure-residency，该方向已证伪 2 次（exhausted）⇒ 回 op-constrain 重定约束，别再在这个方向上生成候选
+caveat 候选 impl-bm64 属于方向 structure-residency，该方向已证伪 2 次（exhausted）⇒ 回 op-constrain 重定约束，别再在这个方向上生成候选
+caveat 候选 impl-stg3 属于方向 barrier-width，该方向已证伪 2 次（exhausted）⇒ 回 op-constrain 重定约束，别再在这个方向上生成候选
+caveat 候选 p0-swap-aiter-ck-moe 属于方向 swap-library，该方向已证伪 2 次（exhausted）⇒ 回 op-constrain 重定约束，别再在这个方向上生成候选
+caveat 候选 p0-swap-lightop-moe-chain 属于方向 swap-library，该方向已证伪 2 次（exhausted）⇒ 回 op-constrain 重定约束，别再在这个方向上生成候选
+caveat 候选 p0-swap-hipblaslt 属于方向 swap-library，该方向已证伪 2 次（exhausted）⇒ 回 op-constrain 重定约束，别再在这个方向上生成候选
