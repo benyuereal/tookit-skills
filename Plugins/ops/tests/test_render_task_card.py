@@ -33,6 +33,7 @@ OPS = REPO / "Plugins" / "ops"
 if str(OPS) not in sys.path:
     sys.path.insert(0, str(OPS))
 
+from pipeline import contracts as C  # noqa: E402
 from pipeline import render  # noqa: E402
 from pipeline import task_registry as TR  # noqa: E402
 
@@ -240,6 +241,52 @@ def test_task_card_blocked_problems_passthrough():
     # 重试提示优先用 Decision.retry_hint
     assert "等 GPU 空闲后重测 base" in card
     assert "等 GPU 空闲后重测 base" in render.render_prompt(bb, spec)
+
+
+def test_task_card_renders_contracts_action_blocked_field():
+    """FIX1（P5-F 报告 S2）：blocked 是 contracts.Action 的契约字段，任务卡直接显示。"""
+    action = C.Action(
+        kind=C.ActionKind.BLOCKED,
+        reason="缺 perf evidence 新鲜度",
+        task_type="implement",
+        blocked=(
+            C.GateProblem(
+                rule_id="perf_evidence.freshness.pmc",
+                threshold="pmc_age ≤ 24h",
+                current="30h",
+                how_to_satisfy="等安静窗口重跑 pmc_counters 后重新 next",
+            ),
+        ),
+    )
+    bb = _blackboard("no_candidate")
+    bb.next_action = action
+    assert render.prompt_key(bb) == "blocked"
+    card = render.render_task_card(bb, TASK_SPECS["implement"])
+    for token in (
+        "rule_id=perf_evidence.freshness.pmc",
+        "threshold=pmc_age ≤ 24h",
+        "current=30h",
+        "how_to_satisfy：等安静窗口重跑 pmc_counters 后重新 next",
+    ):
+        assert token in card, token
+
+
+def test_task_card_kind_blocked_without_details_is_still_shown():
+    """旧形态 next_action.kind=blocked（无 blocked 明细）也必须显示「阻塞」。"""
+    bb = _blackboard("no_candidate")
+    bb.next_action = C.Action(kind=C.ActionKind.BLOCKED, reason="缺 roofline 证据")
+    assert render.prompt_key(bb) == "blocked"
+    card = render.render_task_card(bb, TASK_SPECS["implement"])
+    assert "阻塞：" in card
+    assert "无 blocked 时以 gate 判定为准" not in card
+
+
+def test_card_task_card_shows_external_inputs_when_upstream_empty():
+    """FIX1（P5-F 报告 S3）：card.upstream=()，任务卡用 external_inputs 讲清入口。"""
+    spec = TASK_SPECS["card"]
+    assert spec.upstream == ()
+    card = render.render_task_card(_blackboard("no_candidate"), spec)
+    assert "上游：（无 artifact；外部输入：task.md, reference）" in card
 
 
 def test_task_card_command_uses_blackboard_vars():

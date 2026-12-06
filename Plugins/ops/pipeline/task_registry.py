@@ -284,9 +284,14 @@ class ToolBinding:
 class TaskSpec:
     """一个 task 的完整契约（设计 v2 §3.3；替代 v1 StageSpec 的运行时角色）。
 
-    前 12 个字段是 ``tasks/<task>/task.py`` 里的**机器契约**；最后两个字段
+    前 13 个字段是 ``tasks/<task>/task.py`` 里的**机器契约**；最后两个字段
     ``instrument`` / ``prompt_addendum`` 由 loader 从 ``prompts/tasks/<task>.md``
     解析注入（task.py 不写 prompt 正文，避免契约与文案混在一起）。
+
+    ``external_inputs``（FIX1，P5-F 报告 S3）：不进入 ``bb.evidence`` 的**外部输入**
+    （``task.md`` / ``reference`` 等）。设计附录 A 里 card 的 upstream 是「—」，
+    即它不消费任何**已入库 artifact**，但需要 task.md/reference 这些外部材料；
+    该字段只描述材料名，**不参与 evidence 校验**（executor 只校验 upstream）。
     """
 
     task_type: TaskType
@@ -301,6 +306,8 @@ class TaskSpec:
     executor: Executor
     fallback: C.Fallback
     retryable: bool = True
+    #: 不参与 evidence 校验的外部输入（task.md/reference 等）；upstream 为空时用它兜底说明。
+    external_inputs: tuple[str, ...] = ()
     #: 由 loader 注入（task.py 里为 None）；P5-A 校验时要求非空。
     instrument: Instrument | None = None
     #: 由 loader 注入（= ``prompt_addendum_path(task_type)``）。
@@ -338,6 +345,8 @@ class TaskSpec:
             )
         if isinstance(self.hook_gates, (list, tuple)):
             object.__setattr__(self, "hook_gates", tuple(self.hook_gates))
+        if isinstance(self.external_inputs, (list, tuple)):
+            object.__setattr__(self, "external_inputs", tuple(self.external_inputs))
         if not isinstance(self.fallback, C.Fallback):
             object.__setattr__(self, "fallback", C.Fallback.from_dict(self.fallback))
         if not isinstance(self.instrument, (Instrument, type(None))):
@@ -360,12 +369,26 @@ class TaskSpec:
         for label in ("upstream", "downstream"):
             values = getattr(self, label)
             if not values:
+                # FIX1：upstream 允许为空，但必须声明 external_inputs 兜底
+                # （card 的 upstream=「—」，外部输入是 task.md/reference）。
+                if label == "upstream" and self.external_inputs:
+                    continue
                 problems.append("%s 不能为空（缺证据不许做 / 做完必须有产物）" % label)
             elif len(set(values)) != len(values):
                 problems.append("%s 有重复 artifact" % label)
             for index, kind in enumerate(values):
                 if not isinstance(kind, C.ArtifactKind):
                     problems.append("%s[%d] 必须是 ArtifactKind" % (label, index))
+        if not isinstance(self.external_inputs, tuple):
+            problems.append("external_inputs 必须是字符串元组")
+        else:
+            for index, item in enumerate(self.external_inputs):
+                if not isinstance(item, str) or not item.strip():
+                    problems.append("external_inputs[%d] 必须是非空字符串" % index)
+                elif not C.is_single_line(item):
+                    problems.append("external_inputs[%d] 必须单行" % index)
+            if len(set(self.external_inputs)) != len(self.external_inputs):
+                problems.append("external_inputs 有重复项")
         if not self.tools:
             problems.append("tools 不能为空（至少一条工具绑定）")
         elif len({binding.tool for binding in self.tools}) != len(self.tools):
@@ -436,6 +459,7 @@ class TaskSpec:
             "prompt_addendum": self.prompt_addendum,
             "fallback": self.fallback.to_dict(),
             "retryable": self.retryable,
+            "external_inputs": list(self.external_inputs),
         }
 
     @classmethod
@@ -446,7 +470,7 @@ class TaskSpec:
             data, where,
             ("task_type", "phase", "purpose", "upstream", "downstream", "tools",
              "gate", "hook_gates", "command", "executor", "fallback"),
-            ("retryable", "instrument", "prompt_addendum"),
+            ("retryable", "instrument", "prompt_addendum", "external_inputs"),
         )
         upstream = C.as_enum_list(data["upstream"], C.ArtifactKind, where + ".upstream")
         downstream = C.as_enum_list(data["downstream"], C.ArtifactKind, where + ".downstream")
@@ -468,6 +492,9 @@ class TaskSpec:
             executor=Executor.parse(data["executor"], where=where + ".executor"),
             fallback=C.Fallback.from_dict(data["fallback"]),
             retryable=C.as_bool(data.get("retryable", True), where + ".retryable"),
+            external_inputs=C.as_str_list(
+                data.get("external_inputs", []), where + ".external_inputs"
+            ),
             instrument=(
                 None if instrument_raw is None else Instrument.from_dict(instrument_raw)
             ),
@@ -672,6 +699,7 @@ def _load_task_spec(
         executor=raw.executor,
         fallback=raw.fallback,
         retryable=raw.retryable,
+        external_inputs=raw.external_inputs,
         instrument=instrument,
         prompt_addendum=prompt_addendum_path(expected),
     )

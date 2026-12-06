@@ -341,10 +341,37 @@ def test_task_py_spec_machine_contract(task_value):
         "executor",
         "fallback",
         "retryable",
+        "external_inputs",
     ):
         assert getattr(raw, field) == getattr(loader_spec, field), (
             "%s.%s 与 loader 注入结果不一致" % (task_value, field)
         )
+
+
+def test_card_upstream_empty_external_inputs_not_evidence():
+    """FIX1（P5-F 报告 S3）：card 不消费已入库 artifact，外部材料走 external_inputs。"""
+    spec = TR.TASKS[TR.TaskType.CARD]
+    assert spec.upstream == (), "SPEC 是 card 的产物，不能同时当 upstream（语义矛盾）"
+    assert spec.external_inputs == ("task.md", "reference")
+    assert spec.validate() == []
+    # 外部输入只描述材料，不声称任何 ArtifactKind；不参与 evidence 校验
+    assert all(isinstance(item, str) for item in spec.external_inputs)
+
+    payload = json.loads(json.dumps(spec.to_dict(), ensure_ascii=False))
+    assert payload["upstream"] == []
+    assert payload["external_inputs"] == ["task.md", "reference"]
+    assert TR.TaskSpec.from_dict(payload) == spec
+
+
+def test_upstream_empty_without_external_inputs_rejected():
+    """upstream 为空必须声明 external_inputs 兜底（缺入口条件不许做）。"""
+    payload = TR.TASKS[TR.TaskType.CARD].to_dict()
+    payload["external_inputs"] = []
+    spec = TR.TaskSpec.from_dict(payload)
+    assert any("upstream 不能为空" in item for item in spec.validate()), spec.validate()
+
+    bad = TR.TaskSpec.from_dict(dict(spec.to_dict(), external_inputs=["task.md", "task.md"]))
+    assert any("external_inputs 有重复项" in item for item in bad.validate())
 
 
 # ---------------------------------------------------------------------------
