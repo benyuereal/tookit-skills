@@ -38,7 +38,7 @@
 多轮编排（推荐）
   单轮实验之外，还有多轮自动编排：计划 → 前提门 → 批量跑 top-K → 复规划 → 停
   命令  python3 -I <REPO>/scripts/advance.py --card <TMP>/repo/Plugins/ops/skills/op-moe-layer-l1 --max-rounds 3
-简报      Plugins/ops/skills/op-moe-layer-l1/knowledge/brief.md（约 175 行，先读这个再动手）
+简报      Plugins/ops/skills/op-moe-layer-l1/knowledge/brief.md（约 172 行，先读这个再动手）
 候选      待做 20 / 拟做 0 / 已判死 21 / 停滞可作父代 0 / 共记录 0 条
 已知最好  pub-2048 0.1571 ms（impl-kpack, 50 iters, sclk 1200）
           pub-4096 0.2607 ms（impl-fastmath, 50 iters, sclk 1200）
@@ -58,8 +58,7 @@ caveat 候选 p0-swap-hipblaslt 属于方向 swap-library，该方向已证伪 2
   [1] impl-kpack — 
   [1] impl-fastmath — 
   [1] impl-hip — 
-口径      roofline: binding=occupancy limiter=-  confidence=low
-          (roofline 无 pmc_crosscheck，无法自洽校验)
+口径      roofline: binding=occupancy limiter=vgpr  confidence=low
 
 可用工具（当前状态：有候选待跑 —— 我要跑候选，但还没确认它可不可跑）
   · check_means       手工候选先写清算理再开跑      python3 -I <REPO>/scripts/tools/check_means.py <TMP>/repo/Plugins/ops/skills/op-moe-layer-l1

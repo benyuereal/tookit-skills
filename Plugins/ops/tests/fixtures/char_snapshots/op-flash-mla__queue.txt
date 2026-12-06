@@ -8,7 +8,7 @@ prefill-fp8-kv-bh64        0/2  open      prefill 稀疏 MLA 改 fp8 KV 直读 +
 prefill-gather-coalesce    0/2  open      提 prefill 的 top-k gather 有效带宽（实测 306 GB/s = 15.6% 峰值）： 按 KV block 分桶、合并连续行、提前预取
 raise-heads-per-wave       1/2  open      抬 heads/wave 到 16（bm64）稀释「每 wave 重读整块 KV」，只被 VGPR 预算挡住
 raise-occupancy            1/2  open      抬每 CU 驻留的 CTA 数。基线是 2（LDS 28672 决定），3 需 LDS ≤21845
-shorten-max-chain          1/2  open      缩短 online-softmax 的 max 链（maxn N 块求一次）
+shorten-max-chain          0/2  open      缩短 online-softmax 的 max 链（maxn N 块求一次）
 
 # 待做（按 priority）
 1   hip-glm-as-ablation    [shorten-max-chain] 若跳过 AllReduce 真有效，保留它应显著变慢；差值即该项贡献
