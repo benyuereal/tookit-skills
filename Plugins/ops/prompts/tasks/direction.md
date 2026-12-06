@@ -1,7 +1,7 @@
 ---
 objective: 在已证伪方向与候选池约束下选下一方向，并在 candidates.yaml 登记可执行候选
 steps:
-- 读 roofline 画像与 knowledge/refuted，列出已封方向
+- 先读 docs/design/OPTIMIZATION-PLAYBOOK.md 的证据→假设（§1）与候选写法（§3）；再读 roofline 画像与 knowledge/refuted，列出已封方向
 - 用 explore/design_space/method_options 枚举攻击面与方法，排除已封方向
 - 编辑 candidates.yaml：单 change_scope、expect 可证伪、带 cost
 - '`loop.py -C <card> next` 复核候选会被判定器选中'
@@ -20,6 +20,7 @@ output_contract: candidates.yaml 的 candidates[]（id/level/direction/status=to
 > 本文件 = 该 task 的 prompt 动作片段 + instrument 文本（P5-A 占位版，P5-B 填全）。
 > 契约真源：front-matter 由 `pipeline/task_registry.py` 解析为 `Instrument`；
 > 正文供 agent 阅读（动作指南 / 示例 / 反模式）。
+> **优化知识指针**：先读 `docs/design/OPTIMIZATION-PLAYBOOK.md` §1（证据→假设）与 §3（候选写法）。
 
 ## 动作指南
 

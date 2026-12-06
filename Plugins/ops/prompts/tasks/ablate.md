@@ -1,7 +1,7 @@
 ---
 objective: 回答「冠军的哪个改动真有效」：逐项消融并落 runs/ablate 记录
 steps:
-- 确认冠军已定（ACCEPTED 记录）
+- 先读 docs/design/OPTIMIZATION-PLAYBOOK.md 的消融/配对判据（§4.3–4.4）与反模式（§5）；再确认冠军已定（ACCEPTED 记录）
 - 用 ablate 为每个方法生成一个变体（只删这一项）并注册
 - '`loop.py -C <card> ablate` 逐项测量'
 - 用 att_trace 复核关键差异的指令级证据
@@ -20,6 +20,7 @@ output_contract: runs/ablate/*.jsonl（method/tag/cand_ms/Δ/decision）
 > 本文件 = 该 task 的 prompt 动作片段 + instrument 文本（P5-A 占位版，P5-B 填全）。
 > 契约真源：front-matter 由 `pipeline/task_registry.py` 解析为 `Instrument`；
 > 正文供 agent 阅读（动作指南 / 示例 / 反模式）。
+> **优化知识指针**：先读 `docs/design/OPTIMIZATION-PLAYBOOK.md` §4.3–4.4（消融/配对）与 §5（反模式）。
 
 ## 动作指南
 
