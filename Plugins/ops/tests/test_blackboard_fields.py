@@ -354,7 +354,7 @@ def _full_blackboard() -> BB.Blackboard:
             ),
         },
         stage_spec=_stage_spec(),
-        stage_spec_source="Plugins/ops/pipeline/stage_registry.py",
+        stage_spec_source="test-fixture（StageSpec 内联构造）",
     )
 
 

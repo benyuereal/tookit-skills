@@ -11,7 +11,8 @@
 | 本文件 ``pipeline/task_registry.py`` | **loader** | import 12 个 task.py 取 SPEC → 读对应 prompt.md → front-matter 解析为 ``Instrument`` → 注入 ``instrument`` + ``prompt_addendum`` → 严格校验 + 缓存 |
 
 - 本模块只做加载/校验/查询：**不** import engine、**不**读卡/账本、**不**改
-  loop/nextstep/persist/hooks/stage_registry/scheduler、**不**接 CLI。
+  loop/nextstep/persist/hooks、**不**接 CLI（stage 机已删除，见
+  ``docs/design/DELSTAGE.md``）。
 - **严格校验、一次报全、不静默**：缺目录 / SPEC 非法 / 缺字段 / prompt 文件缺失 /
   front-matter 不全 / 正文为空 → 抛 :class:`TaskRegistryError`，不返回半张表。
 - **缓存**：同一 (tasks_root, prompts_root) 的第二次 ``load_all()`` 返回同一对象。
@@ -20,8 +21,9 @@
 
 ## 过渡期映射（业主裁决 Q1–Q6，P5-C 换 task gate）
 
-- ``gate`` 暂用现有 ``s0..s6`` stage gate id（谓词仍在 ``stage_registry.GATES``）；
-- ``hook_gates`` 按 gate 从 ``stage_registry.HOOK_GATE_HINTS`` 原样复制；
+- ``gate`` 暂用现有 ``s0..s6`` gate id（谓词在 ``pipeline/gates.py::GATES``）；
+- ``hook_gates`` 按 gate 从 ``pipeline.gates.HOOK_GATE_HINTS`` 原样复制；
+  loader/``validate()`` 都按这两张表 fail-closed 校验（单一来源，不手抄）；
 - ``upstream/downstream`` 只用现有 ``contracts.ArtifactKind``（不新增）；无精确
   对应物的按 ``docs/design/P5-TASK-MODEL.md`` 的 TODO 用最接近值
   （claim 结果 / promote 的 claim PASS → ``VERDICT``；deliver 的 report.md 未建模）；
@@ -40,6 +42,7 @@ from pathlib import Path
 from typing import Any, Mapping
 
 from . import contracts as C
+from . import gates as G
 
 #: 注册表版本（进报告/快照，便于对账）。
 POLICY_ID = "P5-A/task-registry-v0"
@@ -514,6 +517,32 @@ class TaskRegistryError(ValueError):
 _CACHE: dict[str, dict[TaskType, TaskSpec]] = {}
 
 
+def _gate_binding_problems(spec: TaskSpec, where: str = "") -> list[str]:
+    """gate/hook_gates 的**单一来源**校验（真源 = ``pipeline.gates``）。
+
+    - gate id 必须在 ``gates.GATES`` 且谓词可调用；
+    - ``hook_gates`` 必须逐字等于 ``gates.HOOK_GATE_HINTS[gate]``（不手抄）。
+
+    供 loader（import 期 fail-closed）与 :func:`validate` 共用。stage 机删除后
+    gate 判定层只在这里解析（见 ``docs/design/DELSTAGE.md``）。
+    """
+    label = where or "TASKS[%r]" % getattr(spec.task_type, "value", "?")
+    problems: list[str] = []
+    if spec.gate not in G.GATES:
+        problems.append("%s.gate=%r 不在 pipeline.gates.GATES" % (label, spec.gate))
+    elif not callable(G.GATES[spec.gate]):
+        problems.append("%s.gate=%r 的谓词不可调用" % (label, spec.gate))
+    hints = G.HOOK_GATE_HINTS.get(spec.gate)
+    if not hints:
+        problems.append("%s.gate=%r 在 HOOK_GATE_HINTS 里没有真门映射" % (label, spec.gate))
+    elif tuple(spec.hook_gates) != tuple(hints):
+        problems.append(
+            "%s.hook_gates 与 HOOK_GATE_HINTS[%r] 漂移：%r != %r"
+            % (label, spec.gate, tuple(spec.hook_gates), tuple(hints))
+        )
+    return problems
+
+
 def _module_key(path: Path) -> str:
     """task.py 的 importlib 模块名（按绝对路径 sha1，避免同名目录互撞）。"""
     digest = hashlib.sha1(str(path.resolve()).encode("utf-8")).hexdigest()[:16]
@@ -736,6 +765,9 @@ def _load_all_uncached(tasks_root: Path, prompts_root: Path) -> dict[TaskType, T
         _check_task_dir(directory, problems)
         spec = _load_task_spec(directory, task_type, prompts_root, problems)
         if spec is not None:
+            problems.extend(
+                _gate_binding_problems(spec, "%s/%s" % (directory.name, TASK_FILE))
+            )
             tasks[task_type] = spec
     # 额外 prompt 文件也要报（12 份与 12 task 一一对应，不许留孤儿）
     for prompt in sorted(prompts_root.glob("*" + PROMPT_SUFFIX)):
@@ -922,4 +954,5 @@ def validate() -> list[str]:
         problems.extend(
             "TASKS[%r].%s" % (task_type.value, item) for item in spec.validate()
         )
+        problems.extend(_gate_binding_problems(spec))
     return problems

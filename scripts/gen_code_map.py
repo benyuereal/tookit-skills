@@ -230,9 +230,9 @@ GROUPS = [
     ("⑩ pipeline/（Blackboard/契约/调度/影子，P0-D/P1/P2/P5/FIX4 新增）", [
         ("Plugins/ops/pipeline/blackboard.py", "Blackboard 单一状态 + brief/status/stage 三种渲染视图（P0-D 骨架，**不接运行时**）"),
         ("Plugins/ops/pipeline/contracts.py", "Stage/Tool/Artifact/Action 契约的唯一形状与枚举单源（P0-D/P2-A）"),
-        ("Plugins/ops/pipeline/scheduler.py", "Blackboard → 下一步 stage 决策（P2-B **影子**；fallback 契约 S4→S2、S1→S0）"),
         ("Plugins/ops/pipeline/shadow.py", "Blackboard 只读影子：构建 / 三种视图渲染 / 与旧渲染对账 diff（P1-B/P2-A）"),
-        ("Plugins/ops/pipeline/stage_registry.py", "7 个 StageSpec 的唯一注册表：requires/tools/produces/gate/fallback（P2-B 影子）"),
+        ("Plugins/ops/pipeline/gates.py", "7 个 gate 纯谓词 + GATES + HOOK_GATE_HINTS + evaluate_gate（P2-B 迁出；stage 机删除后由 task_registry 复用）"),
+        ("Plugins/ops/pipeline/stage_registry.py", "**兼容 shim（DEPRECATED）**：只 re-export pipeline/gates 的门；stage 机已删除，见 docs/design/DELSTAGE.md"),
         ("Plugins/ops/pipeline/stop_policy.py", "停止判定的唯一策略：四来源阈值 + 影子对账（P1-A，**影子模式**）"),
         ("Plugins/ops/pipeline/task_registry.py", "P5-A：12 条 TaskSpec 的 **loader**（纯新增，不接运行时）"),
         ("Plugins/ops/pipeline/command.py", "命令模板渲染（FIX4 P1-1）：12 个 task 的 command **唯一**渲染口径"),
@@ -242,8 +242,7 @@ GROUPS = [
         ("Plugins/ops/pipeline/executor.py", "P5-E：统一执行器契约 —— TaskSpec → 可审计 ExecutionPlan + downstream 齐全判定（**不执行**）"),
         ("Plugins/ops/pipeline/compose.py", "P5-F：组合层 signature → decision → execution → prompt（影子流水线，不接运行时）"),
         ("Plugins/ops/pipeline/render.py", "P5-C：Prompt 三层组装 + 自动任务卡（纯新增，**不接运行时**）"),
-        ("Plugins/ops/engine/v2_shadow.py", "W1 接线：next --json 的 v2 只读影子块（默认开启，OPS_V2=off 关；不 print 不判停）"),
-    ]),
+        ("Plugins/ops/engine/v2_shadow.py", "W1 接线：next --json 的 v2 只读影子块（默认开启，OPS_V2=off 关；不 print 不判停）"),    ]),
 ]
 
 
@@ -309,6 +308,7 @@ def main():
     L.append("| `Plugins/ops/engine/` | **库** | 少数自带 CLI（`loop.py`/`iterate.py`/`orchestrator.py`/`task_split.py`，都是可运行工具）；其余只做实现，不做 IO 之外的副作用 |")
     L.append("| `scripts/` | **CLI / 一次性工具** | 薄，负责 argparse + 打印 + 退出码；实现尽量沉到 engine/ |")
     L.append("| `Plugins/ops/skills/op-*/` | **卡**（数据 + 该卡的 bench 适配器） | 卡里只放这一张卡独有的东西：contract / shapes / candidates / bench/ |")
+    L.append("| `Plugins/ops/pipeline/` | **契约 / 决策 / 影子层** | 形状、渲染、门谓词、决策表；不 import engine、不接运行时 |")
     L.append("| `Plugins/ops/tests/` | **契约测试** | 每条测试对应一条纪律，不是覆盖率 |")
     L.append("")
     L.append("**同名不是笔误，是分层**：`scripts/floor.py` 是 CLI，`engine/floor.py` 是实现；")
