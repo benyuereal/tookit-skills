@@ -45,6 +45,12 @@
       },
       "status": "written"
     },
+    "card_assets": {
+      "count": 0,
+      "skipped": [],
+      "status": "no-op",
+      "wrote": []
+    },
     "direction_counts": {
       "merged": {},
       "status": "no-op"

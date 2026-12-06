@@ -6,7 +6,7 @@
 attempt 是**一次性沙箱**：staging 时 `copytree` 排除 `runs/` 与 `.artifacts/`，
 attempt 内引擎写下的一切（账本 / base / 收据 / 知识 / overlay）在 attempt
 结束后**收不回来**（读得到、写不回 = 半有状态）。本模块是唯一的写回点：
-attempt 收尾时把下面 6 类产物合并回**仓库级卡目录**（共享源）。
+attempt 收尾时把下面各类产物合并回**仓库级卡目录**（共享源）。
 
 | 产物 | 源（attempt 内） | 目标（仓库卡内） |
 |---|---|---|
@@ -17,6 +17,7 @@ attempt 收尾时把下面 6 类产物合并回**仓库级卡目录**（共享�
 | overlay | `<卡>/runs/advance/overlay.yaml` | `<卡>/runs/advance/overlay.yaml`（整体替换，保留 updated_at 最晚那份）|
 | variant（B4）| attempt 里的冠军实现源码（`scripts/` / `baselines/` / `_common.py::_load_<tag>` 指向的文件）| `<卡>/baselines/<tag>.py` + `<卡>/variants/<tag>.json` + `<卡>/_common.py`（**只追加**注册）|
 | brief | 由卡内数据**重新派生**（不来自 attempt）| `<卡>/knowledge/brief.md` 的 auto 区（人工区一字不动；见 `scripts/brief.py`）|
+| 卡资产 | `<卡>/contract.yaml`（e2e 门等契约改动）+ `<卡>/*_adapter.py`（opcheck adapter）| 同路径写回（`detail.card_assets`；**不进 `written` 六类**，写回协议不变）|
 
 `<skill>` 指 attempt 内的 staged skill 根（`<attempt>/skill/`，兼容直接把
 skill 根当 attempt 传入）。`<卡>` 指 `Plugins/ops/skills/<card_name>`。
@@ -53,6 +54,17 @@ skill 根当 attempt 传入）。`<卡>` 指 `Plugins/ops/skills/<card_name>`。
 已有行）、**`py_compile` 校验**（先内存 compile，落盘后临时副本 py_compile）、
 找不到锚点则 skipped 且**不动原文件**。找不到冠军源码只是 `skipped` 不是 error。
 
+## 卡资产：contract.yaml 与 *_adapter.py（2026-12-06，attempt-66）
+
+`12 个 write step` 没有任何一类覆盖「卡根契约 / adapter」，attempt-66 的
+agent 给 `contract.yaml` 加了 `e2e:` 门、新增 `e2e_adapter.py`，persist 报
+`ok=true` 但 `written` 全 0 —— 资产静默沉没，`run --e2e` 下一轮无法转正。
+
+补的 step 是 `engine/persist/assets.py::_step_card_assets`：白名单只认
+`contract.yaml` 与卡根 `*_adapter.py`（写前 YAML/compile 校验、仓库更新时
+拒绝覆盖、写后读回比对字节；dry-run 只算不写）。它**不改变**原有六类
+`written` 协议，结果在 `detail.card_assets` 与 `skipped` 里可查。
+
 ## brief：每轮写回后刷新简报的 auto 区（2026-12-03）
 
 `knowledge/brief.md` 是一张卡的**沉淀**（人工区 + 三个机器维护的 auto 区），
@@ -83,7 +95,7 @@ import importlib.util as _ilu
 import sys as _sys
 from pathlib import Path as _Path
 
-#: 实现分包目录（P3.4：12 个 write step 已按边界拆到 `engine/persist/`）
+#: 实现分包目录（P3.4：12 个 write step 已按边界拆到 `engine/persist/`；2026-12-06 补 assets.py 卡资产写回）
 _PKG_DIR = _Path(__file__).resolve().parent / "persist"
 
 
