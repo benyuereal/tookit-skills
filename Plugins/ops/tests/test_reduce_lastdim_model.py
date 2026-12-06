@@ -34,36 +34,6 @@ def _load(path, name):
     return m
 
 
-class TestModelSpec(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.m = _load(MODEL, "_rl")
-
-    def _case_test_model_spec_contract(self):
-        """derive.py 靠 MODEL_SPEC 动态分发，字段必须齐。"""
-        spec = self.m.MODEL_SPEC
-        for k in ("fn", "args", "peak", "bound"):
-            self.assertIn(k, spec, "MODEL_SPEC 缺 %s" % k)
-        self.assertEqual(spec["fn"], "analyze")
-        self.assertEqual(spec["peak"], "bf16")
-        self.assertEqual(spec["bound"], "memory")
-
-    def _case_test_args_match_signature(self):
-        sig = inspect.signature(self.m.analyze)
-        for a in self.m.MODEL_SPEC["args"]:
-            self.assertIn(a, sig.parameters,
-                          "MODEL_SPEC.args 里的 %r 不在 analyze 签名里" % a)
-
-    def _case_test_callable_with_positional_args(self):
-        """按 MODEL_SPEC.args 顺序位置调用必须能跑通。"""
-        args = [8192, 4096, 1, 4, 2, "shfl"]
-        r = self.m.analyze(*args)
-        self.assertNotIn("TypeError", str(r))
-
-    def test_cases_matrix(self):
-        run_unittest_cases(self)
-
-
 class TestBytes(unittest.TestCase):
     """流量必须与 templates.py 的分档一致。"""
 

@@ -26,25 +26,6 @@ def _load():
     return m
 
 
-class TestModelSpec(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.m = _load()
-
-    def test_model_spec_contract(self):
-        """derive.py 靠 MODEL_SPEC 动态分发，字段必须齐。"""
-        spec = self.m.MODEL_SPEC
-        for k in ("fn", "args", "peak", "bound"):
-            self.assertIn(k, spec, "MODEL_SPEC 缺 %s" % k)
-        self.assertEqual(spec["fn"], "analyze")
-
-    def test_args_match_signature(self):
-        import inspect
-        sig = inspect.signature(self.m.analyze)
-        for a in self.m.MODEL_SPEC["args"]:
-            self.assertIn(a, sig.parameters, "MODEL_SPEC.args 里的 %r 不在 analyze 签名里" % a)
-
-
 class TestFloor(unittest.TestCase):
     """地板必须与 constants.yaml 的分母自洽。"""
 

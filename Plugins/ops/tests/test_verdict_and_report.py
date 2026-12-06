@@ -28,6 +28,7 @@ def _load(name, path):
 CONTRACT = _load("_contract_d9", ENGINE / "contract.py")
 ITERATE = _load("_iterate_d9", ENGINE / "iterate.py")
 ORCH = _load("_orchestrator_d9", ENGINE / "orchestrator.py")
+LEGACY_ITERATE = _load("_iterate_d9_legacy", ENGINE / "iterate.py")
 
 #: 验收给的就是这个路径（技能目录根下的 `.hip`，不是 kernels/ 子目录）。
 HIP = ["Plugins/ops/skills/x/a.hip"]
@@ -136,6 +137,31 @@ def test_neutral_without_report_is_not_changed(tmp_path):
     assert comp["deliverable"] is False
 
 
+
+
+# ---------------------------------------------------------------- 旧 API / HIP 变体（从 test_verdict_semantics.py 合并）
+def _case_test_legacy_iterate_decide_verdict_keeps_semantics():
+    """旧 API（`engine/iterate.py::decide_verdict`）语义不变：
+    证据缺失 NEUTRAL / 精度破坏 REVERT / PASS KEEP。"""
+    assert LEGACY_ITERATE.decide_verdict(-0.5, "FAIL", ["evidence"]) == "NEUTRAL"
+    assert LEGACY_ITERATE.decide_verdict(-0.5, "FAIL", ["\u7cbe\u5ea6"]) == "REVERT"
+    assert LEGACY_ITERATE.decide_verdict(-0.5, "PASS", []) == "KEEP"
+
+
+def test_hip_variant_requires_built_so(tmp_path):
+    import backends
+    card = tmp_path / "op-fake"
+    (card / "kernels").mkdir(parents=True)
+    (card / "_common.py").write_text(
+        'VARIANTS = ("ref",)\n'
+        'HIP_VARIANTS = {"built": ("b.so", "f"), "unbuilt": ("u.so", "g")}\n',
+        encoding="utf-8")
+    (card / "kernels" / "b.so").write_bytes(b"x")
+    b = backends.RealBackend.__new__(backends.RealBackend)
+    b.card = card
+    got = b._implemented_variants()
+    assert "built" in got and "unbuilt" not in got, got
+
 def test_module_cases():
     run_function_cases([
         ("test_fail_evidence_is_neutral", _case_test_fail_evidence_is_neutral),
@@ -144,4 +170,5 @@ def test_module_cases():
         ("test_pass_still_keeps", _case_test_pass_still_keeps),
         ("test_noop_is_still_invalid", _case_test_noop_is_still_invalid),
         ("test_orchestrator_records_evidence_kind", _case_test_orchestrator_records_evidence_kind),
+        ("test_legacy_iterate_decide_verdict_keeps_semantics", _case_test_legacy_iterate_decide_verdict_keeps_semantics),
     ])
