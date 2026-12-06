@@ -196,3 +196,123 @@ python3 -m pytest -q --continue-on-collection-errors
   2. `selfdev.py` 5 个零调用导出 + `stop_policy.render_line` → 确认无外部消费后连 `__all__` 一起删；
   3. `guard.py` 两个 deprecated 函数 → 与 C2 测试清理同批删；
   4. `engine/driver.py` → instrument/orchestrator 收口后删（保留一版 import shim）。
+
+---
+
+## 10. C1b 复核：§5 六条合并建议逐条评审（2026-12-06）
+
+> 执行轨：C1b。分支 `wip/clean-merge`（base = main `41ca65b` + cherry-pick 本文件所在 commit；
+> 独立 clone `/workspace/clean5`，**不推 main**）。
+> 评审门槛（三条全过才合并）：① **安全**：不改行为/输出、不删测试、不破 import 契约；
+> ② **净减**：保留一版 import 兼容 shim 后，文件数或行数**仍**净减；
+> ③ **不碰** P4/P5 文件（`loop_run_eval`/`loop_run_gates`/`loop_base`/`plan/`/`pipeline/`/
+> `task_registry`/`render`/`executor`）。
+
+### 10.1 结论（before / after）
+
+| 项 | before（clean main `41ca65b`） | after（`wip/clean-merge`） | Δ |
+|---|---|---|---|
+| `.py` 文件数 | 819 | 819 | 0 |
+| `.py` 总行数 | 236187 | **236178** | **-9** |
+| §5 建议 | — | 执行 **2**（含 1 条部分执行）/ 拒绝 **4** | — |
+| 定向测试（改动模块） | — | **22 passed**（129.67s） | — |
+
+- **文件数不降是评审后的结论，不是漏做**：6 条里唯一能减文件的路径，都需要先迁/改测试
+  （C2 scope）或删掉兼容 shim（违反“保留一版”），见 10.3。
+- 全量测试（容器 `python3 -m pytest -q --continue-on-collection-errors`）：
+
+| 轮次 | collected | passed | failed | errors | skipped | 耗时 | 失败集合 |
+|---|---|---|---|---|---|---|---|
+| before（本文件 §7，clean main） | 1704 | 1687 | 8 | 0 | 9 | 756.59s | §7 的 8 条 ENV 基线红 |
+| after（本分支） | 1704 | 1687 | 8 | 0 | 9 | 761.12s | 与 before **逐条一致** → **0 新红** |
+
+> 说明：本轨第一次 before 全量跑到 59% 时被容器内并行轨（多 clone 同时跑全量）杀掉，
+> 未留摘要（`/tmp/clean5-baseline.log` 止于 59%）；after 的 8 条失败**名字逐条**等于 §7
+> 记录的 clean-main 8 条基线红：`test_baseline_ref` / `test_card_index::TestReferencePathsExist` /
+> `test_depth_rules` / `test_evidence` / `test_ingest_check` / `test_scheduler_shadow`×2 /
+> `test_stage_registry` → 等价判据成立。
+
+### 10.2 执行 2 条（逐条 before/after + 等价性证据）
+
+**#1 `engine/driver.py`（21 → 15 行）—— 部分执行：shim 压到最小、导出名单源化**
+- C1 前置是“迁 `test_driver_fake.py` 26 用例后删文件”。tests 不属本轨可改范围 → **不删文件**，
+  只做安全部分：把 21 行 shim 里**重复的 17 名转发清单**换成 `from orchestrator import *`，
+  并把 3 个常量 `NOISE_FLOOR`/`MAX_NOOP`/`MAX_PLATEAU` 补进 `orchestrator.__all__`
+  （导出名单源，1 行）。
+- 等价性（实测）：旧 shim 显式导出的 17 个名字 与 `orchestrator.__all__` 的 17 个名字**集合相同**；
+  实测 `dir()` 对比 `missing=[] extra=[]`；`test_driver_fake.py` 用到的 12 个名字
+  （含 `MAX_NOOP`/`NOISE_FLOOR`）全部仍可用；`python3 -I engine/driver.py`（旧命令）rc=0。
+- 验证：`test_driver_fake.py` + `test_code_map.py` + `test_entry_contract.py` 全绿（见 10.4）。
+
+**#3 `scripts/floor.py::card_spec`（63 → 59 行）—— 3 行包装 → 1 行兼容别名**
+- 原 `card_spec(card_id)` 只是 `return _floor.atlas_spec(card_id)` 的**同对象包装**，而
+  `atlas_spec` 已在同文件导出；改为 `card_spec = _floor.atlas_spec`——保留历史 import 一版
+  （`from floor import card_spec` 仍可用），且实测 `card_spec is atlas_spec`。
+- 调用点：全仓 0 处（`git grep -n "card_spec" -- '*.py'` 只有本文件定义 + `engine/floor.py:10`
+  历史说明 + 无关的 `card_spec_check`）；无行为/输出变化。
+- 验证：`python3 -I scripts/floor.py --help` rc=0；`test_floor_block/test_floor_caliber/
+  test_explore_and_hint` 全绿。
+
+### 10.3 拒绝 4 条（逐条原因 + 证据）
+
+**#2 `engine/guard.py` deprecated 函数（C1 记 14 行）—— 拒绝：引用/测试锁定不在本轨，且 C1 行号有误**
+- 实读 `guard.py`：deprecated 段只有 **1 个**函数 `guard_no_bench`（`:165`，11 行）；
+  C1 记的 `:157` 是**在用**的 `guard_artifact_write`（hooks/ops_gate.py 调用、test_guard 断言它抛错）。
+- `guard_no_bench` 被 **3 个测试文件**断言引用（`test_guard.py:125`、
+  `test_accountability.py:95-96`），删除即红；tests 不在本轨可改范围（C2）且任务要求“不删测试”。
+- 文档仍把它写成在用机制（`docs/architecture/ARCHITECTURE.md:279`、
+  `docs/arch-html/architecture.html:753`），删函数还要同步改文档（超出本轨）。
+- 净 -11 行、破坏面大 → **拒绝，留给 C2 同批处理**（与本文件 §9 建议 3 一致）。
+
+**#4 `scripts/tools/explore.py::explore`（2 行）—— 拒绝：删则破 import 兼容，改 alias 改导入时序，净收益 <3 行**
+- 0 调用属实（唯一引用是自身定义）；但它是 `from explore import explore` 的历史入口。
+- 改成 `explore = _engine("cli").explore_report` 会在 **import 时**加载 `engine/cli.py`
+  （现状是惰性：调用时才 `_engine("cli")`）；该文件还会被 importlib 按路径加载（测试），
+  导入时序变化越过“不改行为”门槛。
+- 净收益仅 2 行 → **拒绝**（保留惰性兼容包装）。
+
+**#5 `engine/contract.py`(126) + `engine/prompt.py`(77) → `engine/orchestrator.py`(454) —— 拒绝：保留一版 shim 后不净减，且 contract shim 会成 import 环**
+- 文件数 3 → 3：两个 shim 必须保留，否则 `backends.py:22`、`iterate.py:336`、
+  `scripts/tools/check_closed_loop.py:57-58` 与测试的 import 全断。
+- 行数 657 → ≈668：内容搬移不减少，两个 shim 的头注释/导入约 +11 → **不净减**。
+- 硬阻塞：`backends.py` 依赖 `contract`，而 `orchestrator.py` import `backends`；若 `contract.py`
+  变 shim 指向 orchestrator，就是 `orchestrator → backends → contract(shim) → orchestrator`
+  **导入环**，无法安全 shim。
+- C1 的“先退役 driver shim”前置，恰好也卡在 #1 的“删文件需迁测试”上 → 一并拒绝。
+
+**#6 `scripts/tools/*.py`（实为 16 个）/ `scripts/templates/*.py`（5 个）—— 拒绝：分层设计与生成契约**
+- `docs/CODE_MAP.md` §一 约定 scripts 只做 argparse+打印+退出码、实现沉 engine/；
+  `scripts/templates/*.py` 是**逐字注入卡内源码**的模板，合并破坏生成契约。
+- `scripts/tools/*.py` 每个都是 MCP registry 的独立工具入口（`Plugins/ops/tools/registry.py`
+  + `test_code_map.py::CLI_OK` 分层断言），合并会改工具表面与地图。
+- 本文件 §5 自己已标“不建议合并” → 维持。
+
+### 10.4 验证记录
+
+```sh
+# 定向（改动模块）
+python3 -m pytest -q Plugins/ops/tests/test_driver_fake.py Plugins/ops/tests/test_code_map.py \
+  Plugins/ops/tests/test_entry_contract.py Plugins/ops/tests/test_floor_block.py \
+  Plugins/ops/tests/test_floor_caliber.py Plugins/ops/tests/test_explore_and_hint.py
+# → 22 passed, 2 warnings in 129.67s
+
+# 冒烟
+python3 -I Plugins/ops/engine/driver.py     # rc=0（旧命令保留）
+python3 -I scripts/floor.py --help          # rc=0
+python3 -I scripts/tools/explore.py --help  # rc=0
+
+# 全量（容器、clone 根）
+python3 -m pytest -q --continue-on-collection-errors
+# after → 1704 collected / 1687 passed / 8 failed / 0 errors / 9 skipped
+#         in 761.12s（失败 8 条与 §7 基线逐条同名）
+```
+
+### 10.5 边界与集成说明
+
+- **未碰** P4/P5 文件、tests、卡数据；未跑 GPU/真臂。
+- 本分支**不含** C1 的 -50 行死代码删除（在 `wip/clean-dead`）；两分支同 base，
+  集成本分支无代码冲突；`CLEANUP-CODE.md` 的两个 commit 同源（cherry-pick），
+  先合 `wip/clean-dead` 再合本分支即可顺接。
+- 遗留（本轨未做，需其它轨前置）：`driver.py` 删文件（待 C2 迁 `test_driver_fake`）、
+  `guard_no_bench` 删除（待 C2 改测试断言）、`explore()` 删除（收益不足，暂留）、
+  §5 #5/#6 维持不合并。

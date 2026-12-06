@@ -39,12 +39,8 @@ load_ladder = _floor.load_ladder
 load_peak = _floor.load_peak
 gate = _floor.gate_of
 atlas_spec = _floor.atlas_spec
+card_spec = _floor.atlas_spec   # 兼容别名（历史名字）→ 同一对象，C1b 去重
 selftest = _floor.selftest
-
-
-def card_spec(card_id):
-    """atlas 卡 id → 算地板用的 spec。"""
-    return _floor.atlas_spec(card_id)
 
 
 def write_card(card_path, result, spec):
