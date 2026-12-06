@@ -50,7 +50,7 @@ status: verified
 - 每轮 base/cand 值与 median、MAD、ratio、显著性判定；卡号、档位、进程边界、交替顺序与轮数；跨卡数据单列并标「不可比」；基线漂移检查（本轮 vs 历史相对差）。
 ### 参考
 - Plugins/ops/skills/op-bench/SKILL.md（铁律 2：跨卡只比 ratio，不比绝对耗时）
-- Plugins/ops/auto-iteration/SKILL.md（② 复现基线：基线必须现测）与 Plugins/ops/skills/op-profiling/SKILL.md（计时与 PMC 两套口径，别混）；scripts/opbench.py（`significant()`：同卡同进程的 ratio 判据）
+- Plugins/ops/skills/auto-iteration/SKILL.md（② 复现基线：基线必须现测）与 Plugins/ops/skills/op-profiling/SKILL.md（计时与 PMC 两套口径，别混）；scripts/opbench.py（`significant()`：同卡同进程的 ratio 判据）
 
 ## OP-GATE-001 · 「当前结构到顶」≠「物理到顶」：两级天花板同时满足才准收工
 ```yaml
@@ -159,4 +159,4 @@ status: verified
 - 机制说明（RMW 冲突 / 串行化 / 额外读写）写进 `candidates.yaml:refuted`（`loop.py impl-broken` 或 `direction-refuted` 落盘）。
 ### 参考
 - Plugins/ops/skills/op-moe-w8a8/SKILL.md（§四 融合判据与已证伪表）与 Plugins/ops/skills/op-gate/SKILL.md（§三 融合类改动的额外门）
-- Plugins/ops/skills/op-bench/SKILL.md（铁律 4：MAD 显著性；铁律 2：同卡同进程交替）与 Plugins/ops/auto-iteration/SKILL.md（证伪清单必须写机制）；scripts/opbench.py（`significant()` 噪声门）
+- Plugins/ops/skills/op-bench/SKILL.md（铁律 4：MAD 显著性；铁律 2：同卡同进程交替）与 Plugins/ops/skills/auto-iteration/SKILL.md（证伪清单必须写机制）；scripts/opbench.py（`significant()` 噪声门）

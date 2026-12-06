@@ -30,7 +30,7 @@ kind: knowledge
 | SkillHub | Triton + **预绑定 launcher** + 按 M 选 top-k 算法 | **9.3 µs** | 21.8 µs |
 
 拆解实测（同机同口径）：预分配调 aiter 25.1 µs；多两次 `torch.empty` → 44.6 µs（**+19.5 µs**）；
-裸 Triton `kernel[grid](...)` 派发 ~21.6 µs，**预绑定 launcher 只要 5.9–7.3 µs**。
+裸 Triton `kernel[grid]` 派发 ~21.6 µs，**预绑定 launcher 只要 5.9–7.3 µs**。
 
 > **判据**：只要口径是「一次调用」，`torch.empty`、tensor `.item()`、一次 Python op
 > 都按 **4–20 µs 直接计价**。报告头必须写「分配是否在计时窗口内、launch 是否预绑定」，
@@ -38,7 +38,7 @@ kind: knowledge
 >
 > **做法**：① 输出 buffer 按 (M, device) 缓存复用（调用方约定好）；② Triton 用预绑定 launcher；
 > ③ 小 M 时先量 `launch_us / t_actual`，> 0.3 就别再优化 kernel（见 `auto-iteration` §5.1 第 4 步）。
-> 细节与三臂完整数据：[`references/launch-bound.md`](references/launch-bound.md)。
+> 细节与三臂完整数据：[`references/judgments.md`](references/judgments.md) 的「附：launch-bound / dispatch-bound 算子」。
 
 ## 二、六条判据（每条都对应一次真实误判）
 

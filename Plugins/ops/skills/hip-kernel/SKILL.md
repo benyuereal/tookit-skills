@@ -97,4 +97,4 @@ kind: knowledge
 | 工程级移植全文（triage/hipify/compat shim/链接 stub/e2e 定位） | `Plugins/dcu-operators/skills/dcu-cuda-to-hip-port/SKILL.md` |
 | MFMA 不可用诊断、链接 stub 配方、e2e 精度调试 | `Plugins/dcu-operators/skills/dcu-cuda-to-hip-port/references/` 下 `mfma-availability.md`/`link-stub-recipe.md`/`e2e-accuracy-debug.md` |
 | API 级移植 + 探针配方 | `Plugins/dcu-operators/skills/dcu-cuda-hip-port/SKILL.md` |
-| 卡内手写移植案例（MoE GEMM1 / MQA） | [op-moe-layer-l1/kernels/](../op-moe-layer-l1/kernels/)、[op-flash-mla/dev/COMPILE.md](../op-flash-mla/dev/COMPILE.md) |
+| 卡内手写移植案例（MoE GEMM1 / MQA） | [op-moe-layer-l1/kernels/](../op-moe-layer-l1/kernels/)、[op-hip-compile/references/build-recipes.md](../op-hip-compile/references/build-recipes.md) 的「附：本机实例」 |

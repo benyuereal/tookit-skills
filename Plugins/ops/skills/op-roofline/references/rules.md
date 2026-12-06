@@ -121,3 +121,37 @@ LDS = 3 × bi × (d/4) × 2        # 3 份 KV 列分片，每片列宽固定 d/4
 | 我们的 bf16 kernel | gather 向量化要求 `kpack=2` | MLS 编译期拒绝；只能留在标量 LDS，收益不可得 |
 
 **推翻它的观测**：某个 `kPack=2` 的设计成功走上 MLS（说明前置条件在别的 arch/版本上放宽了，需要重新标定这条规则的作用域）。
+
+---
+
+## 附：硬件卡生成与口径（原文：`hardware/README.md`，2026-12-06 合并进本文件）
+
+> `hardware/*.json` 是 per-host 运行时生成物、不入库；生成与对账命令见下。
+
+> 本目录的 `*.json` **不入库**（见 `.gitignore`）—— 它是每台机器的实测数据：
+> sclk 随 DPM 漂、卡型号/驱动版本各不相同，入库会把一台机器的状态带给另一台。
+
+#### 生成
+
+```bash
+python3 -I Plugins/ops/skills/op-roofline/tools/hw_card.py        # 生成/更新
+python3 -I Plugins/ops/skills/op-roofline/tools/hw_card.py --print    # 只看不落盘
+python3 -I Plugins/ops/skills/op-roofline/tools/hw_card.py --check    # 与 constants.yaml 对账
+```
+
+#### 内容（每项带 source/caliber/provenance）
+
+| 段 | 内容 |
+|---|---|
+| `device` | DID / arch / 产品名（torch 与规格表并列）/ CU / wave / L2 / LDS / 显存 / 驱动 / VBIOS |
+| `clock` | 当前 sclk（DPM 档，未锁频）/ 峰值档 sclk / 支持档列表 / mclk |
+| `compute_tiers` | `nominal_matrix_peak`（峰值档推导）/ `at_current_clock`（按当前 DPM 折算）/ `achievable_measured`（实测标定）/ `owner_claim`（业主口径，unverified） |
+| `bandwidth` | 探针读不到的项**写 null + 原因**，不猜 |
+| `conflicts` | 与 constants/业主口径的冲突，并列记录（不取平均、不覆盖） |
+
+#### 为什么（2026-12-05）
+
+同一天出现过三个 bf16 峰值：`279`（1.35 GHz 实测）、`280`（由 fp8 560÷2 推导，
+被当成 nominal）、业主口径「300 多」。**根因是常数手抄且没记时钟档。**
+本机探针给出：nominal **330.3 TF @1.6 GHz**；按 1.35 GHz 折算 278.7 TF
+（与实测 279 偏差 0.1%）→ 三个数其实自洽，缺的只是「时钟」这一维。

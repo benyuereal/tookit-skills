@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""pmc — PMC CSV 的可执行解析器（唯一权威实现；`op-profiling/references/pmc_reference.py.md` 只是它的说明页）。
+"""pmc — PMC CSV 的可执行解析器（唯一权威实现；说明页在 `op-profiling/references/counters.md` 附 B）。
 
 它只负责**选对行、排掉噪声、按实例求和、打印原值**；不解释、不判定。
 判读口径与三级证据纪律见 `Plugins/ops/skills/op-profiling/SKILL.md` §四/§五/§六。

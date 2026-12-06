@@ -113,6 +113,6 @@ python3 -I scripts/pmc.py <csv> --json                     # 唯一权威解析�
 | 内容 | 旧位置（当前权威） |
 |---|---|
 | 预测侧全文、规则细节与校准点 | [op-roofline/SKILL.md](../op-roofline/SKILL.md)、[rules.md](../op-roofline/references/rules.md)、[pipeline.md](../op-roofline/references/pipeline.md)（流水线四问） |
-| 读数侧全文、归因方法、口径细节 | [op-profiling/SKILL.md](../op-profiling/SKILL.md)、[counters.md](../op-profiling/references/counters.md)、[attribution.md](../op-profiling/references/attribution.md) |
+| 读数侧全文、归因方法、口径细节 | [op-profiling/SKILL.md](../op-profiling/SKILL.md)、[counters.md](../op-profiling/references/counters.md)（含附 A 归因表模板、附 B PMC 解析说明） |
 | 唯一权威解析器 / 采集入口；天花板权威 / 常数 / 模型 | `scripts/pmc.py`、`scripts/pmc_tools.py`、`scripts/pmc_probe.py`；`op-roofline/derive.py`、`op-roofline/constants.yaml`、`op-roofline/models/*.py` |
 | 知识卡（物理常数与相对倍数） | [op-roofline cards](../op-roofline/references/cards.md)、[op-profiling cards](../op-profiling/references/cards.md) |

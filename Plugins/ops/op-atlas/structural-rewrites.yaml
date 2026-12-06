@@ -53,7 +53,7 @@ sources:
   mhc_ingest: Plugins/ops/ingest/mhc
   moe_family: Plugins/ops/op-atlas/families/moe.md
   sop_ladder: docs/workflow/OPTIMIZATION-SOP.md:109-119
-  overlap_admission: Plugins/ops/skills/auto-iteration/references/overlap-admissibility.md:19-56
+  overlap_admission: Plugins/ops/skills/auto-iteration/references/rewrite-catalog.md:787-825
   structural_transforms: Plugins/ops/op-atlas/optimization-rules.yaml:79-95
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -82,7 +82,7 @@ red_lines:
     evidence:
       - Plugins/ops/skills/auto-iteration/references/surfaces.yaml:46-51（跨层 post||pre 实测 1.08-1.10x，但 pre(L+1) 读的正是 post(L) 写的（RAW 依赖）⇒ 无效数）
       - Plugins/ops/skills/auto-iteration/references/candidates.md:90-97（concurrency_real：双 stream 只测竞争倾向，不算证据）
-      - Plugins/ops/skills/auto-iteration/references/overlap-admissibility.md:19-56（A1 窗口比 / A2 对照组 / A3 min 分母 / A4 三档判定）
+      - Plugins/ops/skills/auto-iteration/references/rewrite-catalog.md:787-825（A1 窗口比 / A2 对照组 / A3 min 分母 / A4 三档判定）
     status: 做了也没用（数是真的，但归因无效）
 
 # 已知死路（做了也没用，但只是"这条路在本卡"的死，不是通用红线）
@@ -255,7 +255,7 @@ entries:
         claim: 重叠度必须按 A1–A4 准入：窗口比 ≥0.2、min 分母、有真重叠对照组（≥50%）
         check: >-
           python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));t=[d['a']['ms'],d['b']['ms']];r=min(t)/max(t);assert r>=0.2,'窗口比 %.3f < 0.2：拒绝出结论'%r;assert d['denominator']=='min';assert d['control']['overlap_pct']>=50,'缺真重叠对照或对照未达标'" -- <card>/runs/p4/overlap-<tag>.json
-        snapshot_verdict: FAIL（无候选产物）；判据来源 overlap-admissibility.md:19-56
+        snapshot_verdict: FAIL（无候选产物）；判据来源 rewrite-catalog.md:787-825
         fail_action: block
       - id: HP-SEC-3
         claim: 同引擎历史对照已在账时，不许再花一轮重测同组合
@@ -368,7 +368,7 @@ entries:
         claim: 重叠度必须按 A1–A4 准入（窗口比 ≥0.2、min 分母、真重叠对照 ≥50%）
         check: >-
           python3 -I -c "import json,sys;d=json.load(open(sys.argv[1]));t=[d['a']['ms'],d['b']['ms']];assert min(t)/max(t)>=0.2;assert d['denominator']=='min';assert d['control']['overlap_pct']>=50" -- <card>/runs/p4/overlap-<tag>.json
-        snapshot_verdict: FAIL（无产物）；判据见 overlap-admissibility.md:19-56
+        snapshot_verdict: FAIL（无产物）；判据见 rewrite-catalog.md:787-825
         fail_action: block
       - id: HP-RAW-3
         claim: RAW 存在时只许报「串行 A/B」与「单段变快」，claim 的 attribution 不许写 overlap

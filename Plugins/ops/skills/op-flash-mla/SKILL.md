@@ -179,7 +179,7 @@ python3 ../../../../scripts/opverify.py --contract contract.yaml --run <run目�
 HIP_VISIBLE_DEVICES=<idle> hipprof --pmc --pmc-type 3 -o /tmp/x python3 bench/pmc_collect.py hip dev/libsparse_mla_hip_glm.so 128 2048 327680 2
 ```
 
-**手写 HIP 编译**：完整配方（`aicc` / 11 条 `-mllvm` / 头文件路径 / `hcu_buffer_load` 包装）在 `dev/COMPILE.md` —— **一台机器一套编译器**，换语言即作废，别往卡里搬。可迁移的只有两条：① **镜像对标实现运行时实际拼出的编译选项，不是抄静态 flag 列表**（tilelang 的 `TL_ENABLE_FAST_MATH` 会多追加一条，漏一条慢 10%+ 而**数值完全一致**，只能逐 flag A/B 才找得到）；② **怀疑 codegen 就读二进制，不读源码猜**（`llvm-readelf --notes <.so>` 看内嵌设备 ELF 的 `.text`/VGPR/SGPR）。通用做法：gather 用硬件向量化读 + 越界钳位（`-1` 自动 0-fill），别在 kernel 里手写分支（标量循环版恒定慢 1.35×/CTA，输出位级一致）。
+**手写 HIP 编译**：完整配方（`aicc` / 11 条 `-mllvm` / 头文件路径 / `hcu_buffer_load` 包装）在 `../op-hip-compile/references/build-recipes.md` 的「附：本机实例」（原卡内 dev/COMPILE.md 已移入）—— **一台机器一套编译器**，换语言即作废，别往卡里搬。可迁移的只有两条：① **镜像对标实现运行时实际拼出的编译选项，不是抄静态 flag 列表**（tilelang 的 `TL_ENABLE_FAST_MATH` 会多追加一条，漏一条慢 10%+ 而**数值完全一致**，只能逐 flag A/B 才找得到）；② **怀疑 codegen 就读二进制，不读源码猜**（`llvm-readelf --notes <.so>` 看内嵌设备 ELF 的 `.text`/VGPR/SGPR）。通用做法：gather 用硬件向量化读 + 越界钳位（`-1` 自动 0-fill），别在 kernel 里手写分支（标量循环版恒定慢 1.35×/CTA，输出位级一致）。
 
 ## 七、深引用
 
@@ -192,7 +192,22 @@ HIP_VISIBLE_DEVICES=<idle> hipprof --pmc --pmc-type 3 -o /tmp/x python3 bench/pm
   历史实测与口径矛盾见 `~/.config/dcu-toolkit/kb/op-opt/mqa-logits-model-20261027.md`；indexer 侧见 `dcu-operators/dcu-hipdsa-source`
 - 历史结论与绝对数字：`~/.config/dcu-toolkit/kb/op-opt/`（不在本卡）
 
-## 八、fp8 KV 直读配方
+## 八、fp8 KV 直读配方（原 references/fp8-kv-direct-read.md 已收敛进本节）
 
-见 [`references/fp8-kv-direct-read.md`](references/fp8-kv-direct-read.md)
-（机制 / 适用条件 / 反例 / 可抄的 decode 实现 / prefill 障碍）。
+> **一句话**：KV cache 存 fp8、attention kernel 直接读 fp8 并用行内 scale 反量化成 **bf16**，
+> MMA 仍走 **bf16**，**Q 必须保持 bf16**。目标是省 HBM 字节，不是换 MMA 精度。
+> 2026-11-27 / BW1100 / gfx938：decode 生产已验证（TPOT −6.9%）；prefill 待实现。
+
+| 项 | 取值 / 结论 |
+|---|---|
+| 机制 | KV cache fp8（GLM5.3 吸收式 MLA 行宽 **528 B = 512 fp8 + 4×fp32 scale**，每 128 维一个 scale）；kernel 内反量化成 bf16 后喂 bf16 MMA；Q 保持 bf16 |
+| decode 实测 | TPOT 54.70→50.91 ms（**−6.9%**）、median 56.27→52.09（−7.4%）、吞吐 +6.4%、TTFT 不变；精度 cos 0.999991 / max_abs 3.1e-4 |
+| 省字节 | 每 token 每层 KV 1024 B（bf16）→ 528 B（fp8）；收益来自删掉 `decode_gather_and_up_convert_with_indices`（v3 trace 3.63 ms/step、占 8.3%） |
+| 适用条件（缺一不可） | ① KV cache 本身就是 fp8 且带行内 per-128 scale（不是临时量化再读）；② Q 保持 bf16；③ 先用 PMC/roofline 确认 KV 读是主要项；④ 先算读放大（`h_q≤16` 1 CTA/token 无冗余，`h_q=64` 4 CTA/token 字节账可能反超 bf16）；⑤ decode 已验证、prefill 未验证 |
+| 反例（Q 也量化） | `/workspace/fp8_mla` 把 Q 量化成 fp8 走 `fp8×fp8` MMA：decode 只 −8.4%；精度 cos 0.999506 / max_abs 2.44e-2（远超容差 3e-4，不可用）；kernel 带宽只有 262 GB/s = 13% 峰值 ⇒ **不要用「fp8 一定更快」当先验** |
+| 可抄的 decode 实现 | `/workspace/FlashMLA-das/csrc/gfx93/decode/sparse_fp8/`：`Element = bfloat16_t`、`dequant_fp8_to_bf16()`（`splitkv_mla.cuh:23`）；上层开关 `SGLANG_DSA_FP8_NOPE512_DECODE=1`；完整步骤见 [`../op-source-patch/references/engine-recipes.yaml`](../op-source-patch/references/engine-recipes.yaml) 的 `sparse-mla-fp8-direct` |
+| prefill 障碍 | flash_mla sparse prefill 接口要求 `kv: bfloat16`；改成直读要加反量化（现路径 global→LDS 不经寄存器，必须走寄存器 + 额外 LDS store）⇒ 必须实测「省的 HBM 字节 > 多出的 LDS/VALU 开销」。候选 `prefill_fp8kv_qbf16` 当前 `blocked_by`、无 done_when（缺 runner 与 gate tag） |
+| 相邻约束 | prefill 注意力已到 1165 GB/s = 59% 峰值（1.80 µs/token/层），排序索引 / `topk_length` / 50% `-1` 槽位均无收益 ⇒ 省字节是剩余主杠杆但别指望 100% 兑现；每 token 多 CTA 会重复读 KV（`h_q=64` 2.88 µs/token，慢 1.6×）；生产索引已排序（`SGLANG_KERNEL_KPOOL_TOPK_SORT_WRITEBACK=1`），不要再立项 |
+
+> 原文（8.1 机制推导 / 8.3 反例表格 / 8.5 估计 / 8.6 实测约束全文）归档见
+> [`../../../../updates/archive/skills-2026-12-06/op-flash-mla-fp8-kv-direct-read.md`](../../../../updates/archive/skills-2026-12-06/op-flash-mla-fp8-kv-direct-read.md)。

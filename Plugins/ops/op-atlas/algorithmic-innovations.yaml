@@ -17,7 +17,7 @@
 #      不写具体倍数 / 年份 / 作者。需要数字时去本机实测（但本模块默认不跑基准）。
 #
 # 机器可读的消费方：scripts/innovate.py --card <卡>
-# 人读版：Plugins/ops/skills/auto-iteration/references/innovation-catalog.md
+# 人读版：Plugins/ops/skills/auto-iteration/references/rewrite-catalog.md 第二部分
 
 version: 1
 updated: '2026-12-03'
