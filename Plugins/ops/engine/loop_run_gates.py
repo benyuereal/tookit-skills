@@ -317,8 +317,12 @@ def resolve_base(a, ctx):
     # ★ champion 重测守卫（换弱 base 也不行）
     _promoted = _read_promoted_base(card) or {}
     _champ_tag = str(_promoted.get("base") or "")
+    # ★ FIX7（2026-12-06）：冠军 e2e 转正（`run <champion> --e2e …`）不是「重测
+    #   冠军声称新收益」，而是 next 给出的唯一转正路径（PENDING_E2E → ACCEPTED）。
+    #   不豁免 ⇒ 引擎拒掉自己给的指令，冠军永久无法转正（attempt-66 实测）。
     _champ_prob = _champion_remeasure_problem(
-        a.tags, declared, _champ_tag, force=bool(getattr(a, "force", False)))
+        a.tags, declared, _champ_tag, force=bool(getattr(a, "force", False)),
+        e2e=getattr(a, "e2e", None))
     if _champ_prob:
         print(_c("拒绝跑：" + _champ_prob, WARN))
         return 2

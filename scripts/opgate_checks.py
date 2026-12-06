@@ -253,18 +253,44 @@ def _candidate_segment(card, tag):
     return "\n".join(seg)
 
 
+def _has_e2e_flag(cmd):
+    """命令是否带 `--e2e`（端到端转正/校验入口；见 `loop.py run --e2e`）。"""
+    for tok in tokens_of(cmd):
+        if tok == "--e2e" or tok.startswith("--e2e="):
+            return True
+    return False
+
+
 def run_target_problems(cmd, cwd):
     """PreToolUse 预检 `loop.py … run <tag>`：**跑之前**拦掉注定被拒/无意义的动作。
 
     真臂 attempt-41/42 实测：引擎的语言门/champion 守卫生效了，但 agent
     反复构造 `run impl-kpack`/`run impl-wide` → 被拒 9 次、0 记录、20 分钟空转。
     把判定前移到 PreToolUse：直接告诉它「只允许 run impl-hip-native」。
+
+    ★ FIX7（2026-12-06）：**冠军 e2e 转正豁免**。`loop.py next` 给
+    `ACCEPTED_NUMERICS_PENDING_E2E` 冠军的唯一合法动作是
+    `run <champion> … --e2e '<卡声明的端到端门>'`（rc=0 才转正为 ACCEPTED）。
+    它只做端到端精度/交付校验，**不产生新的性能 claim**。原实现把它当普通
+    `run <tag>` 拦掉（强制 HIP / 重测冠军），造成「引擎指令被门自己拒」的死锁
+    （attempt-66 实测 run_target×2、0 记录）。豁免只给「当前冠军 + 带 --e2e」
+    这一种形态；其余判定不变。
     """
     tag = _loop_run_tag(cmd)
     if not tag:
         return []
     card = _resolve_card(cmd, cwd)
     if card is None:
+        return []
+    # ② 先算 champion：e2e 转正豁免（下面）与重测守卫（②）共用同一判据。
+    champion = None
+    try:
+        champion = json.loads(
+            (pathlib.Path(card) / "baselines" / "base.json").read_text(
+                encoding="utf-8")).get("base")
+    except (OSError, ValueError):
+        champion = None
+    if champion and str(tag) == str(champion) and _has_e2e_flag(cmd):
         return []
     probs = []
     # ① 卡声明了强制语言（force_language: hip）→ 只允许 hip 载体
@@ -301,14 +327,7 @@ def run_target_problems(cmd, cwd):
                     "（真臂 attempt-46 整层 dense-8× 实测 7.1× 慢）。" + _next_steps)
         except OSError:
             pass
-    # ② champion 重测（换弱 base 也不行）
-    champion = None
-    try:
-        champion = json.loads(
-            (pathlib.Path(card) / "baselines" / "base.json").read_text(
-                encoding="utf-8")).get("base")
-    except (OSError, ValueError):
-        champion = None
+    # ② champion 重测（换弱 base 也不行）—— 冠军 e2e 转正已在上面豁免
     if champion and str(tag) == str(champion) and "purpose: calibration" not in declared:
         probs.append(
             "重测 champion `%s` 不产生新结论（换弱 base 也不行）。" % champion

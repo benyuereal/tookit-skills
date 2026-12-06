@@ -12,6 +12,7 @@ from plan.common import (_DISTILL,
     _LOOP_PY,
     _command,
     _decisions,
+    _load,
     _loop_cmd,
     _need,
     _q,
@@ -88,6 +89,21 @@ def plan_deliver(ctx, phase="champion_e2e"):
         _args = ["run", _q(tag), "--report", _q(_tgt / "report.md")]
         if not _dv.get("bench_std"):
             _args += ["--deliver", _q(_tgt / "results" / "bench_std.json")]
+        # ★ FIX7（2026-12-06）：冠军可能**已经被晋升成当前 base**（persist 把
+        #   PENDING_E2E 记录写成 baselines/base.json 后 base == champion）。
+        #   此时不带对照就重跑 = 自己跟自己比 → 必判 INCONCLUSIVE，e2e 转正
+        #   永远不发生（attempt-66 实测的下一步命令就有这个隐含问题）。
+        #   用冠军记录自己的 base_variant 显式当对照，复现原判定后再过 e2e 门；
+        #   只在「base == 冠军」这一种状态下补，正常卡命令一字不变。
+        try:
+            _promoted = str((_load("loop_base")._read_promoted_base(card)
+                             or {}).get("base") or "")
+        except Exception:                                     # noqa: BLE001
+            _promoted = ""
+        _champ_base = str((champ or {}).get("base_variant") or "").strip()
+        if _promoted and _promoted == str(tag) and _champ_base \
+                and _champ_base != str(tag):
+            _args += ["--base-impl", _q(_champ_base)]
         _args += ["--e2e", _q(_e2e)]
         return mk("deliver",
                   _head + "，但判定是 %s（**数对了、端到端未测**）—— "
