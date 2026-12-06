@@ -44,45 +44,19 @@
 </context>
 
 <next>
-工具：kernel_trace   参数：{"card": "<TMP>/repo/Plugins/ops/skills/op-moe-layer-l1", "kernel_filter": "", "iters": 1}
 命令：—
 做完判据：见 status 的「下一步」
 注：先调工具拿时间分布，再按分布挑候选；不许跳过工具直接 run。
 </next>
 
-工具      mcp__ops-toolbox__kernel_trace —— 先看时间花在哪个 kernel 上，再决定改哪里
-参数      {"card": "<TMP>/repo/Plugins/ops/skills/op-moe-layer-l1", "kernel_filter": "", "iters": 1}
-          ★ 跑上面的命令之前，先调用这个工具（**照上面的参数原样传**）；
-            把返回的关键数字（如 kernel 名 + 耗时占比）贴进报告的 evidence
-多轮编排（推荐）
-  单轮实验之外，还有多轮自动编排：计划 → 前提门 → 批量跑 top-K → 复规划 → 停
-  命令  python3 -I <REPO>/scripts/advance.py --card <TMP>/repo/Plugins/ops/skills/op-moe-layer-l1 --max-rounds 3
 简报      Plugins/ops/skills/op-moe-layer-l1/knowledge/brief.md（约 178 行，先读这个再动手）
 候选      待做 20 / 拟做 0 / 已判死 21 / 停滞可作父代 0 / 共记录 0 条
 已知最好  pub-2048 0.1571 ms（impl-kpack, 50 iters, sclk 1200）
           pub-4096 0.2607 ms（impl-fastmath, 50 iters, sclk 1200）
-轮次      独立实验 0 轮 / 重跑 0 次（D4 只数前者）
-方向      barrier-width 2/2（已封） · baseline 0/2 · cross-lane-fold 1/2 · epilogue-expansion 1/2 · fusion-boundary 1/2 · gather-path 1/2 · gemm-call-fusion 2/2（已封） · grid-tail 1/2 · layout-pack 2/2（已封） · lds-read-form 1/2 · mls-path 1/2 · native-kernel 2/2（已封） · native-kernel-segment 2/2（已封） · occupancy 2/2（已封） · precision-drop 1/2 · prefetch-depth 2/2（已封） · prefetch-depth-isa 1/2 · slc-policy 1/2 · split-k 1/2 · structure-residency 2/2（已封） · swap-library 2/2（已封） · table-miss 1/2 · vmem-vector-width 1/2
-caveat 候选 impl-hip-gemm1-lds 属于方向 native-kernel-segment，该方向已证伪 2 次（exhausted）⇒ 回 op-constrain 重定约束，别再在这个方向上生成候选
-caveat 候选 impl-hip-gemm1 属于方向 native-kernel-segment，该方向已证伪 2 次（exhausted）⇒ 回 op-constrain 重定约束，别再在这个方向上生成候选
-caveat 候选 impl-hip-native 属于方向 native-kernel，该方向已证伪 2 次（exhausted）⇒ 回 op-constrain 重定约束，别再在这个方向上生成候选
-caveat 候选 impl-w16 属于方向 structure-residency，该方向已证伪 2 次（exhausted）⇒ 回 op-constrain 重定约束，别再在这个方向上生成候选
-caveat 候选 impl-bm64 属于方向 structure-residency，该方向已证伪 2 次（exhausted）⇒ 回 op-constrain 重定约束，别再在这个方向上生成候选
-caveat 候选 impl-stg3 属于方向 barrier-width，该方向已证伪 2 次（exhausted）⇒ 回 op-constrain 重定约束，别再在这个方向上生成候选
 caveat 候选 p0-swap-aiter-ck-moe 属于方向 swap-library，该方向已证伪 2 次（exhausted）⇒ 回 op-constrain 重定约束，别再在这个方向上生成候选
 caveat 候选 p0-swap-lightop-moe-chain 属于方向 swap-library，该方向已证伪 2 次（exhausted）⇒ 回 op-constrain 重定约束，别再在这个方向上生成候选
-caveat 候选 p0-swap-hipblaslt 属于方向 swap-library，该方向已证伪 2 次（exhausted）⇒ 回 op-constrain 重定约束，别再在这个方向上生成候选
-
 可跑候选（11 条，按优先级；被拦住的见上面 caveat）：
   [1] impl-kpack — 
   [1] impl-fastmath — 
   [1] impl-hip — 
-口径      roofline: binding=occupancy limiter=vgpr  confidence=low
-
-可用工具（当前状态：有候选待跑 —— 我要跑候选，但还没确认它可不可跑）
-  · check_means       手工候选先写清算理再开跑      python3 -I <REPO>/scripts/tools/check_means.py <TMP>/repo/Plugins/ops/skills/op-moe-layer-l1
-  · check_expect      候选的 expect 必须是数值      python3 -I <REPO>/scripts/tools/check_expect.py --skill <TMP>/repo/Plugins/ops/skills/op-moe-layer-l1
-  · isa_probe         反汇编：看 kernel 编成了什么  python3 -I <REPO>/scripts/tools/isa_probe.py /opt/dtk/lib/hipblaslt/library/extop_gfx928.co
-  · kernel_trace      每次 launch 的 grid/耗时/占用 python3 -I <REPO>/scripts/tools/rocprof_trace.py --mode kernel-trace --out /tmp/kernel-trace -- python3 -I <REPO>/scripts/pmc_kernel_driver.py --card <TMP>/repo/Plugins/ops/skills/op-moe-layer-l1 --iters 1 --warmup 1
-  · pmc_counters      本卡可用 PMC 计数器清单       python3 -I <REPO>/scripts/tools/pmc_counters.py --list --filter SQ
-  另有 15 个工具按状态另显（全部清单 + 何时用：python3 -I <REPO>/Plugins/ops/engine/loop.py -C <卡> toolbox --all）
+…（已省 27 行明细：`loop.py status --json` / `queue` / `toolbox --all`）
