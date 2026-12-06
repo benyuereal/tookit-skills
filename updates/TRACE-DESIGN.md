@@ -24,12 +24,12 @@ GPU 窗口门拒 —— 在旧链路里，除了 agent 自己的总结，**一�
 | 项 | 值 |
 |---|---|
 | 事件类型 | **10**（`run_start`/`signature`/`decision`/`task_plan`/`tool_call`/`gate_reject`/`measure`/`persist`/`sediment`/`run_end`） |
-| 埋点位置 | **7 个文件 9 处**（loop×5、plan/decisions×2 事件、nextstep×1、persist/attempt×1、mcp server×1） |
+| 埋点位置 | **7 个文件 9 处事件**（loop.py ×5、plan/decisions.py ×2、nextstep.py ×1、persist/attempt.py ×1、mcp_toolbox_server.py ×1）；文档另有 2 个新 .py 进 CODE_MAP |
 | 公共字段 | 10（`schema`/`ts`/`seq`/`pid`/`kind`/`trace_id`/`attempt`/`arm`/`task`/`round_ts`） |
 | 关联键 | 4（`attempt` / `trace_id` / `record_id`（与账本同口径） / `tool_call_id`） |
 | 开关 | `OPS_TRACE`（默认 on，`=0` 关；pytest 下默认关） |
 | 报告能力 | 单 attempt 8 段 markdown + `--json`；多 attempt 聚合 5 表 + `--json` |
-| 测试 | `test_trace_schema.py` 20 条 + `test_trace_report.py` 21 条 |
+| 测试 | `test_trace_schema.py` **20** 条 + `test_trace_report.py` **20** 条（全绿） |
 | 行为变更 | **0**（stdout/rc 逐字节测试；套件 0 NEW 失败） |
 
 ## 三个消费者怎么用
