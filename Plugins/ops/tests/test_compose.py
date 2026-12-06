@@ -300,20 +300,12 @@ def test_twelve_taskspec_full_chain(task, flags, want_kind):
     assert payload["prompt"]["available"] is True
     assert payload["prompt"]["lines"] == result.prompt_lines
 
-    # card 是**已知**的 P5-A 契约差异：无卡状态时 card.upstream=SPEC 会自带缺口；
-    # 其余 11 类在构造的状态里必须完全无阻塞（组合层不制造假阻塞）。
-    if task == "card":
-        assert [p.rule_id for p in result.decision.blocked] == ["upstream.has_spec"]
-        assert [p.rule_id for p in result.execution.blocked] == ["executor.upstream.missing.spec"]
-        assert result.executable is False
-        assert any("upstream_overlap=card:spec" in note for note in result.notes)
-        # 决策层的 rule_id 经只读视图桥接后必须出现在 prompt 里
-        assert "rule_id=upstream.has_spec" in result.prompt
-        assert "rule_id=upstream.spec.missing" in result.prompt
-    else:
-        assert result.decision.blocked == (), (task, result.blocked_rule_ids)
-        assert result.execution.blocked == (), (task, result.blocked_rule_ids)
-        assert result.executable is True
+    # FIX1（P5-F 报告 S3）：card 的 upstream 已按设计附录 A 改为空（SPEC 是产物不是
+    # 前置，task.md/reference 登记为不参与 evidence 校验的 external_inputs）——
+    # 无卡状态不再被自己的产物卡死，12/12 在构造状态下都必须完全无阻塞。
+    assert result.decision.blocked == (), (task, result.blocked_rule_ids)
+    assert result.execution.blocked == (), (task, result.blocked_rule_ids)
+    assert result.executable is True
 
 
 def test_twelve_kinds_match_p5a_executor_contract():
@@ -554,7 +546,7 @@ def test_task_registry_unavailable_falls_back_to_decision_task(monkeypatch):
 # 5. 跨分支接线：Decision 视图 / TaskSpec 解析 / to_json 契约
 # ---------------------------------------------------------------------------
 def test_view_bridges_decision_into_next_action():
-    """P5-C 需要 next_action.blocked/retry_hint，但 contracts.Action 没这两字段 → 视图桥接。"""
+    """FIX1：Action 已有 blocked 字段；视图只补 retry_hint/reasons，不再伪造 Action。"""
     bb = _make_bb(has_spec=True, has_roofline=True, has_impl=True)  # ab_test blocked
     captured = {}
 
@@ -565,14 +557,42 @@ def test_view_bridges_decision_into_next_action():
 
     result = CP.plan_next(bb, renderer=_capture)
     view = captured["view"]
+    next_action = view["next_action"]
     assert captured["spec"] is result.task_spec
-    assert view["next_action"].blocked == result.decision.blocked
-    assert view["next_action"].kind == "blocked"
-    assert view["next_action"].retry_hint == result.decision.retry_hint
+    # 真 contracts.Action：blocked 明细进契约字段（P5-F S2 的修复点）
+    assert isinstance(next_action, CP._DecisionActionView)
+    assert isinstance(next_action.action, C.Action)
+    assert next_action.action.blocked == result.decision.blocked
+    assert all(isinstance(problem, C.GateProblem) for problem in next_action.blocked)
+    assert next_action.blocked == result.decision.blocked
+    assert next_action.kind == "blocked"
+    assert next_action.task_type == result.decision.task_type
+    assert next_action.retry_hint == result.decision.retry_hint
+    assert next_action.reasons == result.decision.reasons
     assert view["spec"] is bb.spec
     # 只读视图：原黑板 next_action 未被写
     assert bb.next_action is None
     assert result.prompt == "# probe\n"
+
+
+def test_card_upstream_empty_declares_external_inputs():
+    """FIX1：无卡状态 card 可执行；不消费 artifact，材料是 external_inputs。"""
+    bb = _make_bb(has_spec=False)
+    result = CP.plan_next(bb)
+
+    assert result.decision.task_type == "card"
+    assert result.decision.blocked == () and result.execution.blocked == ()
+    assert result.executable is True
+    assert "upstream_overlap=card:spec" not in " ".join(result.notes)
+
+    spec = result.task_spec
+    assert spec.upstream == ()
+    assert spec.external_inputs == ("task.md", "reference")
+    payload = result.to_json()["task_spec"]
+    assert payload["upstream"] == []
+    assert payload["external_inputs"] == ["task.md", "reference"]
+    # 任务卡必须把「上游」这一行讲清楚（外部输入），不能消失
+    assert "外部输入：task.md, reference" in result.prompt
 
 
 def test_task_spec_resolution_matches_registry():
@@ -581,6 +601,22 @@ def test_task_spec_resolution_matches_registry():
         result = CP.plan_next(_make_bb(**flags))
         assert result.task_spec is TR.TASKS[TR.TaskType(task)], task
         assert "task_spec_fallback" not in " ".join(result.notes), task
+
+
+def test_compose_result_field_types_aligned():
+    """FIX1：组合层三分支输出类型对齐（Decision.task ≠ TaskSpec，Action 用唯一映射表）。"""
+    result = CP.plan_next(_make_bb(**dict(CHAIN_CASES[3][1])))  # implement
+    assert isinstance(result.signature, D.StateSignature)
+    assert isinstance(result.decision, D.Decision)
+    assert isinstance(result.execution, EX.ExecutionPlan)
+    assert isinstance(result.task_spec, TR.TaskSpec)
+    # Decision.task 是 P5-B 最小契约，不是 TaskSpec（组合层是唯一映射点）
+    assert isinstance(result.decision.task, D.Task)
+    assert not isinstance(result.decision.task, TR.TaskSpec)
+    # Action.task_type 来自 contracts.ACTION_KIND_BY_TASK 唯一映射，不另建词表
+    action = result.decision.to_action()
+    assert action.task_type == result.decision.task.task_type
+    assert action.kind is C.ACTION_KIND_BY_TASK[result.decision.task.task_type]
 
 
 def test_to_json_contract_and_roundtrip():

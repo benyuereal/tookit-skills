@@ -10,8 +10,9 @@
 2. :func:`next_task`：决策表唯一入口，返回 :class:`Decision`；
    同一签名**恰好**返回一个 task（互斥/完备），且幂等（纯函数）。
 3. :class:`Decision`：``task + blocked[] + reasons + command + retry_hint``，
-   ``to_json()`` 可落盘。``blocked`` 先用**简化版** :class:`GateProblem`
-   （``rule_id/how_to_satisfy/retryable``），P4-C 接真实 GateProblem 后替换。
+   ``to_json()`` 可落盘；``to_action()`` 投影成契约层 :class:`contracts.Action`
+   （含 ``blocked``，FIX1）。``blocked`` 的元素是 :class:`contracts.GateProblem`
+   （本模块 re-export；P4-C 接真实门谓词后只换生成方）。
 
 决策表优先级（与 task-76 一致，写死在 :func:`_route` 里）：:
 
@@ -43,7 +44,14 @@ from types import MappingProxyType
 from typing import Any
 
 from .blackboard import Blackboard
-from .contracts import ArtifactKind, ContractError, action_kind_for_task
+from .contracts import (
+    Action,
+    ActionKind,
+    ArtifactKind,
+    ContractError,
+    GateProblem,
+    action_kind_for_task,
+)
 
 __all__ = [
     "CANONICAL_TASKS",
@@ -200,58 +208,12 @@ class StateSignature:
 
 
 # ---------------------------------------------------------------------------
-# GateProblem（简化版；P4-C 接真实门谓词后替换）
+# GateProblem：唯一真源在 contracts（FIX1 从 decision 上移；本模块 re-export）
 # ---------------------------------------------------------------------------
-
-
-_SEVERITIES = ("block", "warn")
-
-
-@dataclass(frozen=True)
-class GateProblem:
-    """一条阻塞项（简化结构，字段与设计 §3.5 对齐，P4-C 会接真实 GateProblem）。
-
-    ``rule_id`` 是可报告的规则名（例：``upstream.has_roofline`` /
-    ``state.records_without_impl`` / ``state.blocked``），
-    ``how_to_satisfy`` 是**可执行**的补齐动作（不是“缺证据”这种空话）。
-    """
-
-    rule_id: str
-    severity: str = "block"
-    message: str = ""
-    threshold: str = ""
-    current: str = ""
-    how_to_satisfy: str = ""
-    retryable: bool = True
-
-    def __post_init__(self) -> None:
-        if not isinstance(self.rule_id, str) or not self.rule_id.strip():
-            raise ContractError("GateProblem.rule_id 不能为空")
-        if self.severity not in _SEVERITIES:
-            raise ContractError(
-                "GateProblem.severity 必须是 %s 之一：%r"
-                % ("/".join(_SEVERITIES), self.severity)
-            )
-        for name in ("message", "threshold", "current", "how_to_satisfy"):
-            value = getattr(self, name)
-            if not isinstance(value, str):
-                raise ContractError(
-                    "GateProblem.%s 必须是字符串，实际 %s"
-                    % (name, type(value).__name__)
-                )
-        if not isinstance(self.retryable, bool):
-            raise ContractError("GateProblem.retryable 必须是布尔")
-
-    def to_dict(self) -> dict[str, Any]:
-        return {
-            "rule_id": self.rule_id,
-            "severity": self.severity,
-            "message": self.message,
-            "threshold": self.threshold,
-            "current": self.current,
-            "how_to_satisfy": self.how_to_satisfy,
-            "retryable": self.retryable,
-        }
+# ``contracts.GateProblem`` 是 ``Action.blocked`` 的元素类型。上移原因：P5-F 报告
+# S2 —— ``render_task_card`` 要从 ``next_action.blocked`` 渲染明细，而契约层
+# ``Action`` 不能反向 import 决策层。本模块保留 ``GateProblem`` 导出，
+# ``from pipeline.decision import GateProblem`` 的历史用法不变。
 
 
 # ---------------------------------------------------------------------------
@@ -1098,6 +1060,31 @@ class Decision:
             return "blocked"
         kind = action_kind_for_task(self.task.task_type)
         return kind.value if kind is not None else ""
+
+    def to_action(self) -> Action:
+        """把本轮 Decision 投影成 :class:`contracts.Action`（next_action 的真实形状）。
+
+        FIX1（P5-F 报告 S2）：``Action`` 已有 ``blocked`` 字段，决策层的阻塞明细
+        不再需要组合层造只读替身，直接投影即可：
+
+        - ``kind``：走 :func:`contracts.action_kind_for_task` 唯一映射表
+          （``Decision.action_kind``；blocked 时显式 ``ActionKind.BLOCKED``）；
+        - ``task_type``：12 类规范名（与 ``Decision.task.task_type`` 同源，
+          ``TaskSpec`` 差异由组合层按 task_type 解析，本投影不携带 TaskSpec 字段）；
+        - ``blocked``：``tuple[GateProblem, ...]`` 原样带（被 blocked 时
+          ``Decision.command`` 必为空，由 ``Decision.__post_init__`` 保证）。
+
+        只做**投影**，不补工具/阈值（``Action.validate()`` 的 ``analyze 必须给
+        tool`` 等约束仍由调用方/门负责），不写盘、不执行。
+        """
+        return Action(
+            kind=ActionKind.parse(self.action_kind, where="Decision.action_kind"),
+            reason=self.reasons[0],
+            command=self.command,
+            task_type=self.task.task_type,
+            requires_artifact=self.task.upstream,
+            blocked=self.blocked,
+        )
 
     def to_json(self) -> dict[str, Any]:
         """JSON 可落盘形态（``task_type/phase`` 顶层冗余便于渲染任务卡）。"""
