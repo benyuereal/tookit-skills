@@ -130,6 +130,30 @@ def _tolerant_yaml(text):
         return None
 
 
+def _purpose_policy():
+    """`engine/purpose_policy.py` 的按路径加载（读卡层唯一的 purpose schema 判据）。
+
+    与 `_tolerant_yaml` 同一套路：本仓不是 package，`python3 -I` 下不能裸 import。
+    模块缺失时返回 None（单文件部署/被拷走的场景）：**不静默跳过校验**，而是让
+    调用方按「没有策略层」处理 —— 见 `normalize_candidates`。
+    """
+    import importlib.util
+    p = Path(__file__).resolve().parent / "purpose_policy.py"
+    if not p.is_file():
+        return None
+    try:
+        key = "_ops_engine_purpose_policy"
+        mod = sys.modules.get(key)
+        if mod is None:
+            spec = importlib.util.spec_from_file_location(key, str(p))
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[key] = mod
+            spec.loader.exec_module(mod)
+        return mod
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
 def read_json(path, default=None):
     """容错读 JSON（roofline.json / runs 记录）。与 read_yaml 同一套契约。"""
     import json
@@ -165,6 +189,25 @@ def normalize_candidates(d, path="<candidates>"):
         # refuted、文件里留了 `candidates:` 的卡，`loop.py verify` 直接崩）。
         if d[key] is None:
             d[key] = ctor()
+    # ---- purpose 白名单 / 豁免登记（P4-B，2026-12-06）----
+    #
+    # 这是 **schema 校验**，不是运行判定：purpose 只允许
+    # performance/ablation/calibration 三个值；非法值 fail-closed（否则
+    # 「随便写个 purpose」就能绕过所有 purpose 相关豁免判据）。
+    # 豁免候选的 exempt_reason 在这一层强制登记（缺就自动补，不空着）。
+    #
+    # 为什么放在读卡层（唯一入口）：purpose 的消费方有 loop/nextstep/claim/
+    # promote/hooks 多处；只在某一处校验 = 其余入口看到的还是没登记的原因。
+    _pp = _purpose_policy()
+    if _pp is not None:
+        try:
+            d, _warns = _pp.normalize_document(d, "candidates.yaml：%s" % path)
+        except _pp.PurposePolicyError as e:
+            # 与「必须是 dict 或 list」同一处置：坏 schema 不许静默当空卡。
+            raise SystemExit(str(e))
+        # 补登提示走 stderr（读卡层不往 stdout 打日志：--json 契约「stdout 只有 JSON」）
+        for _w in _warns:
+            print("[purpose] " + str(_w), file=sys.stderr)
     return d
 
 

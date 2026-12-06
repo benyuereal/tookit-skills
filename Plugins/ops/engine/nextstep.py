@@ -524,13 +524,133 @@ def plan_next(card_dir, limit: int = MAX_LISTED) -> dict:
       · hooks：`preflight` / `_real_hip_candidates` 的函数体定义在本文件
         （tests 会 monkeypatch `nextstep._load` 等），注入给 plan 包调用。
     """
-    return _attach_required_actions(
+    _plan = _attach_required_actions(
         card_dir, _plan_next_impl(card_dir, limit, gates=_GATES,
                                   hooks=_RUNTIME_HOOKS))
+    # ★ P4-B（2026-12-06）：purpose 豁免件**不得被推荐成「实现/claim/promote」**。
+    # 判据见 engine/purpose_policy.py；这里只做「重算 + 取第一条不引用豁免件的
+    # 计划」，不改 plan/ 包（判据不在渲染层新长一份）。
+    return _purpose_exempt_guard(card_dir, _plan, limit)
 
 
 _RUNTIME_HOOKS = {"preflight": preflight,
                   "real_hip_candidates": _real_hip_candidates}
+
+
+#: 这些 task_type 是「主张/交付」面：引用到豁免 purpose 时候选取代计划。
+#: 为什么不是只拦 implement（需求原文）：claim/promote 在 cmd 层会被硬拒，
+#: 若 next 照旧推荐，agent 拿到的是「引擎自己保证失败」的命令 —— 本仓明令禁止。
+_PURPOSE_GUARD_TASKS = ("implement", "claim", "promote")
+
+
+def _purpose_policy_mod():
+    try:
+        return _load("purpose_policy")
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
+def _plan_exempt_refs(plan, card_dir):
+    """计划引用了哪些 exempt-purpose 候选（返回 [(name, purpose)]；空 = 干净）。"""
+    pp = _purpose_policy_mod()
+    if pp is None or not isinstance(plan, dict):
+        return []
+    try:
+        cands = _load_candidates(card_dir)
+    except Exception:                                    # noqa: BLE001
+        return []
+    exempt = [c for c in cands if pp.is_exempt_purpose(c)]
+    if not exempt:
+        return []
+    det = plan.get("detail") or {}
+    refs = []
+    for k in ("tag", "variant", "run_as"):
+        v = det.get(k)
+        if v:
+            refs.append(str(v))
+    cmd = str(plan.get("cmd") or "")
+    out = []
+    for c in exempt:
+        names = [str(c.get("id") or ""), str(c.get("variant") or "")]
+        hit = any(n and (n in refs or n in cmd) for n in names)
+        if hit:
+            out.append((next((n for n in names if n), "?"), pp.purpose_of(c)))
+    return out
+
+
+def _plan_without_exempt(card_dir, limit):
+    """按「候选队列去掉豁免 purpose」重算一次计划（不改进程级缓存/不写盘）。
+
+    实现方式：临时包一层 `card.load_candidates`（plan 包内部读卡也走它）。
+    plan/ 包本身一行不改（P4-C 在改它；判据不该长在渲染层）。
+    """
+    card_mod = _load("card")
+    orig = getattr(card_mod, "load_candidates", None)
+    pp = _purpose_policy_mod()
+    if orig is None or pp is None:
+        return None
+
+    def _filtered(card):
+        doc = orig(card)
+        if not isinstance(doc, dict):
+            return doc
+        cs = doc.get("candidates") or []
+        keep = [c for c in cs
+                if not isinstance(c, dict) or not pp.is_exempt_purpose(c)]
+        if len(keep) == len(cs):
+            return doc
+        d2 = dict(doc)
+        d2["candidates"] = keep
+        return d2
+
+    card_mod.load_candidates = _filtered
+    try:
+        return _plan_next_impl(card_dir, limit, gates=_GATES,
+                               hooks=_RUNTIME_HOOKS)
+    except Exception as e:                               # noqa: BLE001
+        print("[purpose] next 重算失败（保留原计划）：%s: %s"
+              % (type(e).__name__, e), file=sys.stderr)
+        return None
+    finally:
+        card_mod.load_candidates = orig
+
+
+def _purpose_exempt_guard(card_dir, plan, limit):
+    """next 的 purpose 闸门：豁免件不能成为「实现/claim/promote」的推荐对象。
+
+    行为：
+      · 计划没引用豁免候选项 → 原样返回（零开销路径）；
+      · 引用且 task_type 在主张/实现面 → 用「去掉豁免候选」的队列重算，
+        给出真正可执行的下一步（可能是正常候选的 ab_test/implement，也可能是
+        direction/stop）；重算失败则保留原计划（宁可少拦，不许弄崩 next）；
+      · 原计划与新计划的差异写进 `detail.purpose_guard`（可审计）。
+    """
+    bad = _plan_exempt_refs(plan, card_dir)
+    if not bad:
+        return plan
+    if str(plan.get("task_type") or "") not in _PURPOSE_GUARD_TASKS:
+        return plan
+    alt = _plan_without_exempt(card_dir, limit)
+    if alt is None:
+        return plan
+    try:
+        alt = _attach_required_actions(card_dir, alt)
+    except Exception:                                    # noqa: BLE001
+        pass
+    _why = ("跳过 purpose 豁免候选（%s）：豁免只允许放行语言/层级门，"
+            "不参与实现推荐/claim/promote/冠军/交付；要主张收益请把它登记成 "
+            "purpose: performance 的候选"
+            % "、".join("%s(purpose=%s)" % (n, p) for n, p in bad))
+    alt["reason"] = ("%s（P4-B：%s）" % (str(alt.get("reason") or ""), _why)).strip()
+    alt["why"] = alt["reason"]
+    det = alt.setdefault("detail", {}) if isinstance(alt.get("detail"), dict) else {}
+    if not isinstance(alt.get("detail"), dict):
+        alt["detail"] = det
+    det["purpose_guard"] = {
+        "skipped": [{"tag": n, "purpose": p} for n, p in bad],
+        "why": _why,
+    }
+    return alt
 
 
 #: 兼容门（**不是**新逻辑）：`test_nextstep_12.py` 的变异用例按源码文本把

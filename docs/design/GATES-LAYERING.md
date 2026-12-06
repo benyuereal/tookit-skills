@@ -22,7 +22,7 @@
 
 | # | 门 | 行 | 触发 | 开关 | 误拦代价 | 目标层 |
 |---|---|---|---|---|---|---|
-| 1 | `_perf_evidence_gate` | 1564-1622 | run 前该 direction 的 PMC/ISA/trace 证据不全 | `OPS_GATE_PERF_EVIDENCE=off` | 高（拦 run） | evidence |
+| 1 | `_perf_evidence_gate` | 1564-1622 | run 前该 direction 的 PMC/ISA/trace 证据不全 | 证据门测试开关（仅 pytest 生效；arm 内出现记 WARN） | 高（拦 run） | evidence |
 | 2 | `_evidence_gate` | 1625-1653 | 写 `report.md` 时调过测量工具但报告没引用 | — | 低（只拦一次） | evidence |
 | 3 | `_budget_gate` | 661-689 | 剩余预算 <50% 且账本 0 条时长命令 | — | 中 | safety |
 | 4 | `_t4_report_gate` | 304-345 | 写 `report.md` 且 attempt 有自建脚本但没标 `[diag]` | — | 低 | evidence |
@@ -72,7 +72,7 @@
 
 | 门 | 目标层 | 迁移动作 | 风险/备注 |
 |---|---|---|---|
-| `_perf_evidence_gate` | evidence | 原样搬 `gates/evidence.py`；保留 `OPS_GATE_PERF_EVIDENCE=off` 与前缀识别；判据调 `perf_evidence.check()` 不改 | 唯一「拦 run」的门；迁移前后必须做真臂 A/B，拦截率波动 >10% 即回滚 |
+| `_perf_evidence_gate` | evidence | 原样搬 `gates/evidence.py`；保留 证据门测试开关（仅 pytest 生效；arm 内出现记 WARN） 与前缀识别；判据调 `perf_evidence.check()` 不改 | 唯一「拦 run」的门；迁移前后必须做真臂 A/B，拦截率波动 >10% 即回滚 |
 | `_evidence_gate` | evidence | 原样搬；`_mcp_named` 工具名集合从 registry 取（P0-B 已单源） | 只拦一次 + `.evidence_gate_once` marker，状态文件路径别变 |
 | `_t4_report_gate` | evidence | 原样搬；P2 可并入 stage.verify（S5），保留旧名 re-export | 与 `_sediment_gate` 同为「写 report 时刻」，别把顺序调反 |
 | `_budget_gate` | safety | 原样搬；预算来源仍读 `OPBENCH_DEADLINE_TS`/账本（P0-E 建议收 helper，不在本步） | 误拦代价中：真臂扫参被拦；唯一放行 = 命令含 `loop.py` 且含 `run` |

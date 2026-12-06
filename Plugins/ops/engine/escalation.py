@@ -79,6 +79,33 @@ from pathlib import Path
 FAILCLOSED_ENV = "OPS_FAILCLOSED"
 
 
+def _purpose_policy():
+    """P4-B：purpose 豁免判据（engine/purpose_policy.py，唯一实现）。
+
+    本模块不 import engine 兄弟模块（它是被 loop/plan 按路径加载的底层），
+    所以就地按路径加载一次并缓存。缺失返回 None（单文件部署场景）。
+    """
+    global _PURPOSE_POLICY_MOD
+    try:
+        if _PURPOSE_POLICY_MOD is not None:
+            return _PURPOSE_POLICY_MOD
+        import importlib.util as _ilu
+        _p = Path(__file__).resolve().parent / "purpose_policy.py"
+        if not _p.is_file():
+            return None
+        _spec = _ilu.spec_from_file_location("_ops_engine_purpose_policy", str(_p))
+        _m = _ilu.module_from_spec(_spec)
+        _spec.loader.exec_module(_m)
+        _PURPOSE_POLICY_MOD = _m
+        return _m
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
+#: `_purpose_policy()` 的进程级缓存（escalation 每次 gate 都会被调，不能重复 exec）
+_PURPOSE_POLICY_MOD = None
+
+
 def _failclosed_warn(where: str, why: str) -> bool:
     """开关开 → stderr 显式告警并返回 True；默认关 → 静默返回 False（旧行为）。
 
@@ -1931,6 +1958,11 @@ def _language_exempt(card, cand) -> bool:
       · 仓库当前冠军基线（`baselines/base.json::base` 的复测/复核）。
     其余一律按语言轴判 —— 新实现必须是 hip（或更高档）。
     """
+    # P4-B：判据收口到 purpose_policy（与 ablation 同一条豁免规则，避免
+    # 「calibration 只豁免语言轴、ablation 连层轴也豁免」这种两套口径）。
+    _pp = _purpose_policy()
+    if _pp is not None and _pp.is_exempt_purpose(cand or {}):
+        return True
     purpose = str((cand or {}).get("purpose") or "").strip()
     if purpose == "calibration":
         return True
@@ -2018,12 +2050,14 @@ def gate_problems(card, tag: str) -> list:
     cand = _cand_of(doc, tag)
     if not cand:
         return []                      # 不在队列 → 由既有的「不在队列」门处理
-    # ★ 2026-12-05：**消融件不受层/语言门约束**。
-    # `purpose=ablation` 的候选不探索新层 —— 它是给已有冠军做归因的对照组，
-    # 跑它是为了算 attribution，不是「回去做低层」。用层门拦它会导致
-    # 冠军所在层一旦走完，就永远算不出归因（实测 op-silu-mul 的
-    # vec4-granularity-8192 被 P1→P2 跳级门挡）。
-    if str(cand.get("purpose") or "") == "ablation":
+    # ★ 2026-12-05 / P4-B 2026-12-06：**豁免 purpose 不受层/语言门约束**。
+    # `purpose=ablation`（消融对照）与 `purpose=calibration`（认证复测）都不
+    # 探索新层/新语言 —— 跑它们是为了算 attribution / 复测冠军，不是「回去做
+    # 低层」或「换语言」。用层门拦它们会导致：冠军所在层一旦走完，就永远算
+    # 不出归因（实测 op-silu-mul 的 vec4-granularity-8192 被 P1→P2 跳级门挡）。
+    # **豁免只发生在这两轴**：claim/promote/冠军/交付面在 purpose_policy 里全关。
+    _pp = _purpose_policy()
+    if _pp is not None and _pp.is_exempt_purpose(cand):
         return []
     probs = []
     # ★ 2026-12-05：最低可做层由**瓶颈路由**给出（`route_level` 单点定义）。

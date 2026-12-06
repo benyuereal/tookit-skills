@@ -39,6 +39,7 @@ _OUTPUT = _sibling("loop_output")
 _LEDGER = _sibling("loop_ledger")
 _GATES = _sibling("loop_gates")
 _IMPL = _sibling("loop_impl")
+_POLICY = _sibling("purpose_policy")   # P4-B：purpose 豁免的唯一判据源
 _engine = _sibling  # loop.py::_engine 的同实现（按路径加载）
 
 # ---- 跨模块名字（纯搬运：定义仍在原模块，这里只做名字引用）----
@@ -565,6 +566,34 @@ def cmd_claim(a):
             print(_c("没有 tag=%r 的记录 —— 先 run 或 record" % a.tag, WARN))
         return 1
     rec = recs[-1]
+    # ★ P4-B（2026-12-06）：**豁免 purpose 的记录硬拒 claim**。
+    # 判据只在 purpose_policy；这里不重复写 == "ablation"/"calibration"。
+    # 输出与正常 FAIL 同一 JSON 契约（{tag,found,verdict,exit_code,checks,reasons}），
+    # 调用方的控制流不用为它分叉。
+    _pblock = ""
+    if _POLICY is not None:
+        _pblock = _POLICY.claim_block_reason(rec)
+        if not _pblock:
+            try:
+                _pc = _POLICY.candidate_for_record(load_candidates(a.card), rec)
+            except Exception:                            # noqa: BLE001
+                _pc = None
+            if _pc is not None:
+                _pblock = _POLICY.claim_block_reason(_pc)
+    if _pblock:
+        if want_json:
+            _json_line(json.dumps({
+                # verdict 沿用既有契约值 FAIL：调用方按「FAIL + reasons」分流，
+                # 新增一个 verdict 值等于改契约（P4-B 只加 reason，不改形状）。
+                "tag": a.tag, "found": True, "verdict": "FAIL",
+                "exit_code": 1, "checks": [], "reasons": ["purpose_exempt"],
+                "purpose": _POLICY.purpose_of(rec) if _POLICY is not None else None,
+                "why": _pblock}, ensure_ascii=False))
+        else:
+            print(_c("✗ 不可 claim：%s" % _pblock, WARN))
+            print("（消融对照/校准复测只产出归因与认证数据；要 claim 请把它登记成 "
+                  "purpose: performance 的候选并跑出新记录）")
+        return 1
     checks, reasons, ok = [], [], True
     for name, fn, why in CLAIM_CHECKS:
         try:
@@ -701,6 +730,21 @@ def cmd_claim(a):
 def cmd_report(a):
     # 只渲染性能实验记录：verify 记录没有 skv/cand_ms，混进来会把交付表打崩
     recs = [r for r in read_records(a.card) if "skv" in r and "cand_ms" in r]
+    # ★ P4-B（2026-12-06）：豁免 purpose 的记录**硬拒进入交付表**。
+    # 它们只允许跳过语言/层级门做对照/校准，不构成「快了 x%」的主张；
+    # 混进 report 会让读交付表的人（和 harness）把它们当真实收益。
+    _exempt = [r for r in recs
+               if _POLICY is not None
+               and _POLICY.is_exempt_purpose(_POLICY.purpose_of(r))]
+    if _exempt:
+        recs = [r for r in recs if r not in _exempt]
+        print(_c("[report] 已排除 %d 条 purpose 豁免记录（ablation/calibration 的"
+                 "数字不参与交付主张）" % len(_exempt), WARN))
+        if not recs:
+            print("（没有可交付的性能记录：豁免记录不进交付表）", flush=True)
+            if _want_json(a):
+                _json_line(json.dumps({"rows": [], "held": []}, ensure_ascii=False))
+            return 1
     frags = _report_fragments()
     if not recs:
         print(_report_fill(frags["cr_empty"]))
@@ -819,6 +863,15 @@ def cmd_direction_refuted(a):
     if a.tag:
         cand = next((c for c in cands["candidates"]
                      if isinstance(c, dict) and c.get("id") == a.tag), None)
+    # ★ P4-B（2026-12-06）：**豁免 purpose 不消耗方向预算**。
+    # 消融对照/校准复测不是「这个方向不行」的证据；拿它 direction-refuted
+    # 一次就吃掉 1/2 次预算，等于用对照实验替真候选封方向（attempt-64 后门）。
+    if _POLICY is not None and cand is not None and _POLICY.is_exempt_purpose(cand):
+        print(_c("拒绝：%s 是 purpose=%s 豁免件（%s）—— 豁免用途不消耗方向预算，"
+                 "也不参与方向证伪；证伪请用负责该方向的 performance 候选"
+                 % (a.tag, _POLICY.purpose_of(cand), _POLICY.exempt_reason_of(cand)),
+                 WARN))
+        return 2
     dir_id = a.direction or (cand or {}).get("direction")
     if not dir_id:
         if a.tag and cand is None:
@@ -1046,6 +1099,15 @@ def cmd_verify(a):
                  if isinstance(c, dict) and c.get("id") == a.tag), None)
     if cand is None:
         print(_c("拒绝：%s 不在 candidates 段里（没有候选就没有完成判定可谈）" % a.tag, WARN))
+        return 2
+    # ★ P4-B（2026-12-06）：豁免 purpose 不得 adopted（完成判定=交付主张）。
+    # 消融件/校准复测不是「可交付的改动」，把它们标成 adopted 就是绕交付门。
+    if _POLICY is not None and _POLICY.is_exempt_purpose(cand):
+        print(_c("拒绝 adopted：%s 是 purpose=%s 豁免件（%s）—— 豁免用途不参与"
+                 "完成判定/交付主张；要 adopted 请把它登记成 purpose: performance "
+                 "的候选并跑出可 claim 记录"
+                 % (a.tag, _POLICY.purpose_of(cand), _POLICY.exempt_reason_of(cand)),
+                 WARN))
         return 2
     cmd = str(cand.get("done_when") or "").strip()
     if not cmd:

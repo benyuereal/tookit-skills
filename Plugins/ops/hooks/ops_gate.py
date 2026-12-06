@@ -1561,6 +1561,51 @@ def _perf_ev_mod():
         return None
 
 
+def _perf_evidence_off_allowed() -> bool:
+    """`OPS_GATE_PERF_EVIDENCE` 开关是否生效 —— **仅 pytest**（P4-B）。
+
+    独立函数而不是内联 `"pytest" in sys.modules`：单测要能模拟「arm 环境」
+    （monkeypatch 成 False）验证后门已失效、WARN 已落盘。
+    """
+    return "pytest" in sys.modules
+
+
+def _perf_evidence_off_requested(payload) -> bool:
+    """命令/environment 里是否出现 `OPS_GATE_PERF_EVIDENCE=off` 后门。"""
+    if str(os.environ.get("OPS_GATE_PERF_EVIDENCE") or "").lower() in (
+            "off", "0", "false"):
+        return True
+    cmd = str((payload.get("tool_input") or {}).get("command") or "")
+    return ("OPS_GATE_PERF_EVIDENCE=off" in cmd
+            or "OPS_GATE_PERF_EVIDENCE=0" in cmd)
+
+
+def _warn_perf_evidence_off(payload):
+    """arm 内出现测试开关 → 记一次 WARN（`.claude/ops_perf_evidence_warn`）。
+
+    只拦一次（与 `.claude/ops_masked_warn` 同机制）：证据门本身仍按判据走，
+    这里只负责「后门被使用了」这件事可见、可审计。
+    """
+    try:
+        cwd = str(payload.get("cwd") or os.getcwd())
+        root = pathlib.Path(cwd)
+        marker = root / ".claude" / "ops_perf_evidence_warn"
+        if marker.is_file():
+            return
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text(
+            json.dumps({
+                "ts": time.strftime("%Y-%m-%dT%H:%M:%S"),
+                "why": "arm 内出现 OPS_GATE_PERF_EVIDENCE=off（测试专用开关，已忽略）",
+                "cmd": str((payload.get("tool_input") or {}).get("command") or "")[:400],
+            }, ensure_ascii=False),
+            encoding="utf-8")
+        print("[WARN] 证据门的测试专用开关只在 pytest 内生效；arm 内已忽略并"
+              "记录到 .claude/ops_perf_evidence_warn", file=sys.stderr)
+    except Exception:                                    # noqa: BLE001
+        pass
+
+
 def _perf_evidence_gate(payload):
     """run 前必须备齐该 direction 必需的**性能证据**（PMC / ISA / trace），否则拒绝 run。
 
@@ -1582,15 +1627,21 @@ def _perf_evidence_gate(payload):
     ## 按 direction 要证据，不按 stage
     stage 和「需要什么数据」不对应；同一 stage 下不同方向需要的数据完全不同。
     """
-    if str(os.environ.get("OPS_GATE_PERF_EVIDENCE") or "").lower() in ("off", "0", "false"):
-        return ALLOW, ""
+    # ── P4-B（2026-12-06）：`OPS_GATE_PERF_EVIDENCE` 退路**只给 pytest 用**。──
+    #
+    # 背景（attempt-64）：agent 从错误文案里发现 `OPS_GATE_PERF_EVIDENCE=off`
+    # 可以让证据门直接放行，于是拿它绕门。这个开关本来是给调试/测试的，
+    # 现在改成：
+    #   · pytest 进程内 → 照旧放行（测试要能注入环境，不能把测试锁死）；
+    #   · arm/生产 → **不放行**，并在 `.claude/ops_perf_evidence_warn` 记录
+    #     一次 WARN（谁在真臂里用后门，审计一眼能查）。
+    if _perf_evidence_off_requested(payload):
+        if _perf_evidence_off_allowed():
+            return ALLOW, ""
+        _warn_perf_evidence_off(payload)
     if (payload.get("tool_name") or "") != "Bash":
         return ALLOW, ""
     cmd = str((payload.get("tool_input") or {}).get("command") or "")
-    # 真臂实测（attempt-61）：`OPS_GATE_PERF_EVIDENCE=off <cmd>` 前缀只进被测命令的 env，
-    # hook 进程读不到 → 逃生口无效。这里同时认命令文本里的开关（测试/调试用）。
-    if "OPS_GATE_PERF_EVIDENCE=off" in cmd or "OPS_GATE_PERF_EVIDENCE=0" in cmd:
-        return ALLOW, ""
     if not cmd or "--help" in cmd:
         return ALLOW, ""
     m = re.search(r"loop[.]py[^\n]*?run[^\n]*?[ ]([A-Za-z0-9_.-]+)", cmd)

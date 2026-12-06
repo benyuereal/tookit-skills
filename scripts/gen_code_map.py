@@ -18,9 +18,10 @@
 新增任何 .py 而不更新地图，测试就红。地图会腐烂，除非有人守。
 """
 import ast
+import os
 from pathlib import Path
 
-REPO = Path("/workspace/tookit-skills")
+REPO = Path(os.environ.get("OPS_REPO_ROOT") or "/workspace/tookit-skills")
 
 # 角色分组：每组的顺序 = 一个 agent 实际干活时的顺序
 GROUPS = [
@@ -64,6 +65,7 @@ GROUPS = [
         ("Plugins/ops/engine/caliber.py", "数字五元组：口径指纹 + 代码 md5 + sclk + 窗口 + 分母；缺一即不可比"),
         ("Plugins/ops/engine/receipts.py", "测量收据的唯一实现：写/读/校验；没收据的数字不能 claim（diagnostic vs claimable 的界）"),
         ("Plugins/ops/engine/decisions.py", "判定字符串的唯一解释处：is_accepted() 排除 ACCEPTED_VS_TASK_BASELINE（只赢题目基线不算接受，防假胜利从冠军层漏回）"),
+        ("Plugins/ops/engine/purpose_policy.py", "purpose 豁免的唯一判据源：白名单（performance/ablation/calibration）、豁免件强制 exempt_reason、判定归一（ABLATION_ONLY/CALIBRATION_ONLY）与主张面/交付面的拦截文案（P4-B）"),
         ("Plugins/ops/engine/cli.py", "explore / floor 的薄 CLI 层：只解析参数、打印、定退出码"),
         ("Plugins/ops/engine/judge.py", "从 description+shapes 生成 judge、GPU 校准并**冻结容差**（fail-closed）"),
         ("Plugins/ops/engine/ablate.py", "消融流水线：champion 逐项删方法 → 引擎测 → 自动生成 ablate spec（归因仍由 scripts/tools/ablate.py 算）"),
