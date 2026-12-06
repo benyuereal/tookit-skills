@@ -117,6 +117,9 @@ def _plan_next_impl(card_dir, limit: int = MAX_LISTED, *, gates=None,
             # P4-C：所有出口统一挂 `blocked`（五字段可解释阻塞）。
             # 放在**唯一出口**而不是各判定器里 —— 漏一个判定器就少一类阻塞，
             # 而真臂只会看到「引擎什么都没说」。
-            return _attach_blocked(_plan)
+            # FIX16：语言门的 `how_to_satisfy` 要按**卡状态**给可执行出路
+            # （三段/诊断/重开），所以把卡路径显式传下去 —— plan["card"] 是
+            # 卡**名**（cid），不是路径。
+            return _attach_blocked(_plan, card=card_dir)
     raise AssertionError("_plan_next_impl: 守卫链没有出口（不应到达）")  # pragma: no cover
 

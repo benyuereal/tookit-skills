@@ -74,6 +74,12 @@ RULE_BOTTLENECK = "gate.bottleneck"
 RULE_DONE_WHEN = "gate.done_when"
 RULE_ESCALATION = "gate.escalation"
 RULE_LANGUAGE = "gate.language"
+#: FIX16 诊断通道 —— rule_id 与 `engine/deadlock.py::RULE_LANGUAGE_DIAGNOSTIC`
+#: 字面一致（测试守着）；**不加进 RULE_* 的 16 条契约集**：那条集数的是
+#: 「门函数里的拒绝规则号」，诊断通道是准入/出口面，不是新的门。
+RULE_DIAGNOSTIC = "gate.language.diagnostic_optin"
+#: FIX16 方向重开（`direction-reopen`）
+RULE_DIRECTION_REOPEN = "gate.direction_reopen"
 RULE_DIRECTION_BUDGET = "gate.direction_budget"
 RULE_IMPL_REFUTED = "gate.impl_refuted"
 RULE_ACTION_CLASS = "gate.action_class"
@@ -2184,7 +2190,8 @@ def _autosynth_known_variants(card, cands, declared, tags, refuted=()) -> list:
         declared[t] = cand
         added.append(t)
     return added
-def _champion_remeasure_problem(tags, declared, champion, force=False, e2e=None) -> str:
+def _champion_remeasure_problem(tags, declared, champion, force=False, e2e=None,
+                                recalibrate=False) -> str:
     """重测 **champion**（即使换弱 base）不产生新结论 —— 返回问题文案；空 = 放行。
 
     ## 为什么（定时巡检 attempt-41 实测，2026-12-05）
@@ -2200,6 +2207,14 @@ def _champion_remeasure_problem(tags, declared, champion, force=False, e2e=None)
     的**转正**动作（PENDING_E2E → ACCEPTED，rc=0 才算过），只做端到端精度/交付
     校验，不是「重测冠军声称新收益」。原实现先按重测冠军拒，导致 next 给的唯一
     转正命令被引擎自己拒 → 冠军永久无法转正（attempt-66 实测）。
+
+    ★ FIX16（attempt-68 死锁）：冠军转正后已是 ACCEPTED，此时「重测冠军」是
+    **结构上唯一还能跑的动作**（新候选全被语言/方向门拒、GPU 又忙）。
+    原实现只认 `--force`，而 `--force` 语义是「我硬闯已证伪项」—— 用它做校准
+    会让账本看不出「这是校准」。现在补 `--recalibrate`：**允许**重测，但下游
+    `_decide_variant` 会把判定归一成 `CALIBRATION_ONLY`（不声称收益、不进 best/
+    冠军），并在记录里留 `recalibrate=True`。与 FIX7 不冲突：`--e2e` 优先级更高
+    （转正是真交付路径），`--recalibrate` 只在没有 `--e2e` 时生效。
     """
     if not champion:
         return ""
@@ -2208,7 +2223,7 @@ def _champion_remeasure_problem(tags, declared, champion, force=False, e2e=None)
         return ""
     purposes = {str((declared.get(t) or {}).get("purpose") or "")
                 for t in same}
-    if "calibration" in purposes or force or e2e:
+    if "calibration" in purposes or force or e2e or recalibrate:
         return ""
     return ("候选 %s 是当前**冠军**（champion=%s）—— 重测冠军（即使换弱 base）"
             "不产生新结论，只会把「相对弱基线」误当收益。要做就实现新候选/HIP；"
@@ -5858,6 +5873,100 @@ def cmd_direction_refuted(a):
     else:
         print("回 op-constrain：这条约束不成立，重定一个再开候选。")
     return 0
+def cmd_direction_reopen(a):
+    """FIX16：用**新机制证据**把 `exhausted` 方向重开（**不自动重开**）。
+
+    ## 为什么（attempt-68 死锁）
+
+    HIP 侧 5 个方向全 exhausted（refutes≥2）后，`budget_problems` 会拒该方向的
+    **任何**候选，包括「跑过但当时判死的机制前提其实不成立」的那些。旧结论没错，
+    但**前提可能过期**：PMC 显示当时的 limiter 已换、ISA 显示当时吐不出的指令族
+    现在可用。没有重开通道时，agent 只能换方向——而方向已经全封，于是死锁。
+
+    重开是**人工举证**，不是自动放行：
+      · 必须 `--evidence` ≥1 条**新机制**证据（pmc/isa/profile/source/cost_account），
+        判据在 `engine/deadlock.py::reopen_problems`（唯一实现）；
+      · `refutes` 归零、`status: open`；
+      · 旧 `DIRECTION_REFUTED` 记录**不删**（账本留痕），新记录标
+        `DIRECTION_REOPENED` + 证据。
+    """
+    card = a.card
+    p = card / "candidates.yaml"
+    if not p.is_file():
+        print(_c(_reject(RULE_DIRECTION_REOPEN,
+                         "拒绝：%s 没有 candidates.yaml" % card), WARN))
+        return 2
+    cands = load_candidates(card)
+    dir_id = str(getattr(a, "direction", None) or "").strip()
+    if not dir_id and getattr(a, "tag", None):
+        cand = next((c for c in cands["candidates"]
+                     if isinstance(c, dict) and c.get("id") == a.tag), None)
+        dir_id = str((cand or {}).get("direction") or "")
+    if not dir_id:
+        print(_c(_reject(RULE_DIRECTION_REOPEN,
+                         "拒绝：必须给 `--direction <id>`（或 --tag 一个已登记候选）"), WARN))
+        return 2
+    _dl = _engine("deadlock")
+    if _dl is None:
+        print(_c(_reject(RULE_DIRECTION_REOPEN,
+                         "拒绝：重开判据需要 engine/deadlock.py（唯一实现），"
+                         "当前部署缺失"), WARN))
+        return 2
+    _ev = list(getattr(a, "evidence", None) or [])
+    _probs = _dl.reopen_problems(_ev)
+    if _probs:
+        for _pr in _probs:
+            print(_c(_reject(RULE_DIRECTION_REOPEN, "拒绝重开：" + _pr), WARN))
+        print("要求：新机制证据必须**推翻旧证伪的前提**，不是「再试一次」。"
+              "例：`--evidence pmc:arch_vgpr=64（旧结论按 80 判死）` "
+              "`--evidence isa:runs/isa/moe.ISA 出现 v_mfma`")
+        return 2
+    table = direction_table(cands)
+    info = table.get(str(dir_id))
+    if info is None:
+        print(_c(_reject(RULE_DIRECTION_REOPEN,
+                         "拒绝重开：方向 %r 不在 candidates.yaml 的 directions 段里"
+                         "（拼错？先用 `loop.py queue` 看 # 方向预算表）" % dir_id), WARN))
+        return 2
+    text = p.read_text(encoding="utf-8")
+    _ind = _entry_indent(text, "directions", str(dir_id))
+    _blk = _item_block(text, "directions", str(dir_id))
+    if _blk is None:
+        print(_c(_reject(RULE_DIRECTION_REOPEN,
+                         "拒绝重开：方向 %r 的条目块定位不到（YAML 结构异常）" % dir_id),
+                 WARN))
+        return 2
+    text = _set_field(text, _blk, _ind, "refutes", 0)
+    _blk = _item_block(text, "directions", str(dir_id))
+    text = _set_field(text, _blk, _ind, "status", "open")
+    # 重开留痕：写进方向条目（下一次读卡的人知道它被重开过、凭什么）
+    _blk = _item_block(text, "directions", str(dir_id))
+    _note = "重开 %s：%s" % (time.strftime("%Y-%m-%dT%H:%M:%S"),
+                             "；".join(str(x) for x in _ev))
+    text = _set_field(text, _blk, _ind, "reopen_note", _note)
+    _write_candidates(p, text)
+    append_record(card, {
+        "ts": time.strftime("%Y-%m-%dT%H:%M:%S"), "card": card.name,
+        "tag": getattr(a, "tag", None), "direction": str(dir_id),
+        "decision": "DIRECTION_REOPENED",
+        "previous_refutes": info.get("refutes"),
+        "previous_status": info.get("status"),
+        "evidence": [str(x) for x in _ev],
+        "reason": str(getattr(a, "reason", "") or ""),
+        "rule_id": RULE_DIRECTION_REOPEN,
+    })
+    print(_dl.reopen_notice(str(dir_id), _ev))
+    print("下一步：`loop.py queue` 看方向表（refutes=0/open），再 run 该方向的分段候选。")
+    if _want_json(a):
+        _json_line(json.dumps({
+            "ok": True, "action": "direction-reopen", "direction": str(dir_id),
+            "previous_refutes": info.get("refutes"),
+            "previous_status": info.get("status"),
+            "evidence": [str(x) for x in _ev],
+            "rule_id": RULE_DIRECTION_REOPEN}, ensure_ascii=False))
+    return 0
+
+
 def cmd_stalled(a):
     """候选变慢但结构变了：留作父代，**不耗方向预算、不封方向**。
 
@@ -6434,6 +6543,52 @@ def precheck(a, ctx):
                 _note = _POLICY.delivery_notice(_exempt_tags, declared)
                 if _note:
                     print(_note, flush=True)
+    # ---- FIX16（attempt-68 死锁）：诊断通道准入 ----
+    #
+    # `--diagnostic` 是「强制 HIP 卡上 Triton 候选只产诊断数」的唯一合法入口。
+    # 准入判据在 engine/deadlock.py（purpose: calibration + diagnostic_only: true，
+    # 两条缺一不可）—— 这里只消费，不重写（否则又是一份会漂移的判据）。
+    _diag_mode = bool(getattr(a, "diagnostic", False))
+    if _diag_mode:
+        _dl = _engine("deadlock")
+        if _dl is None:
+            print(_c(_reject(RULE_DIAGNOSTIC,
+                             "拒绝跑：--diagnostic 需要 engine/deadlock.py"
+                             "（诊断通道判据的唯一实现），当前部署缺失"), WARN))
+            return 2
+        _denied = _dl.diagnostic_arg_problems(
+            [k for k in _dl.DIAGNOSTIC_DENIED_ARGS
+             if getattr(a, k, None) not in (None, False, "", [])])
+        if _denied:
+            print(_c(_reject(RULE_DIAGNOSTIC,
+                             "拒绝跑：--diagnostic 只产诊断数，不允许交付类参数"
+                             "（本次带了 %s）—— 诊断件的数字不进 claim/bench_std/"
+                             "best；要交付请走正常 purpose: performance 候选"
+                             % "、".join("--" + k.replace("_", "-") for k in _denied)),
+                     WARN))
+            return 2
+        for _t in list(a.tags or ()):
+            _c0 = _POLICY.candidate_by_tag(cands, _t) if _POLICY is not None else None
+            if _c0 is None:
+                _c0 = declared.get(str(_t))
+            _prob = _dl.diagnostic_problems(_c0)
+            if _prob:
+                print(_c(_reject(RULE_DIAGNOSTIC,
+                                 "拒绝跑 %s：%s" % (_t, _prob)), WARN))
+                return 2
+            print(_dl.diagnostic_notice(str(_t), _c0), flush=True)
+        ctx["diagnostic"] = True
+    elif _POLICY is not None and any(
+            declared.get(str(t)) is not None
+            and declared[str(t)].get("diagnostic_only") is True
+            for t in (a.tags or ())):
+        # 反向护栏：写了 diagnostic_only 却忘了 --diagnostic → 拒跑，
+        # 否则这条候选会被当成**正常候选**进 claim/冠军链（后门）。
+        print(_c(_reject(RULE_DIAGNOSTIC,
+                         "拒绝跑：候选声明了 `diagnostic_only: true`，但命令没带 "
+                         "`--diagnostic` —— 诊断件不能走正常交付通道（它会被当收益）"),
+                 WARN))
+        return 2
     # ---- FIX12（2026-12-06）：方向级证伪 ≠ 实现级判死 ----
     #
     # attempt-67 实测：`impl-gate32`（pending、direction=grid-tail、change_scope
@@ -6530,7 +6685,23 @@ def precheck(a, ctx):
         print("[gate] %s 已是 adopted 且本次只取交付物（--bench-std/--deliver）"
               "⇒ 不受层门约束：补账不产生新结论" % "、".join(sorted(_adopted)),
               flush=True)
-    for prob in budget_problems(cands, tags=set(a.tags) - forced):
+    # ★ FIX16（attempt-68 死锁）：**诊断通道不占方向预算**。
+    #   死锁的卡上，非 HIP 候选的 direction 往往正是已封方向（它就是想验证那条
+    #   被判死的路）—— 方向预算门会把诊断通道一并堵死。诊断轮不产 claim、
+    #   不写 best、不消耗 refute（purpose=calibration 已在 purpose_policy 收口），
+    #   所以它「不属于方向探索」，可以排除在预算计次之外。
+    #   **只对 `--diagnostic` + 合法诊断候选生效**，普通 run 的预算语义不变。
+    _budget_tags = set(a.tags) - forced
+    if ctx.get("diagnostic"):
+        _diag_exempt = {str(t) for t in (a.tags or ())
+                        if str((declared.get(str(t)) or {}).get("purpose") or "")
+                        == "calibration"
+                        and (declared.get(str(t)) or {}).get("diagnostic_only") is True}
+        if _diag_exempt:
+            _budget_tags -= _diag_exempt
+            print("[%s] 诊断通道：%s 不占方向预算（不产 claim/不写 best/不计 refute）"
+                  % (RULE_DIAGNOSTIC, "、".join(sorted(_diag_exempt))), flush=True)
+    for prob in budget_problems(cands, tags=_budget_tags):
         print(_c(_reject(RULE_DIRECTION_BUDGET, "拒绝跑：" + prob), WARN))
         return 2
     if forced:
@@ -6655,7 +6826,8 @@ def resolve_base(a, ctx):
     #   不豁免 ⇒ 引擎拒掉自己给的指令，冠军永久无法转正（attempt-66 实测）。
     _champ_prob = _champion_remeasure_problem(
         a.tags, declared, _champ_tag, force=bool(getattr(a, "force", False)),
-        e2e=getattr(a, "e2e", None))
+        e2e=getattr(a, "e2e", None),
+        recalibrate=bool(getattr(a, "recalibrate", False)))
     if _champ_prob:
         print(_c(_reject(RULE_CHAMPION_REMEASURE, "拒绝跑：" + _champ_prob), WARN))
         return 2
@@ -7397,10 +7569,16 @@ def _decide_variant(a, ctx, run, v, state):
     if decision == "ACCEPTED_NUMERICS":
         decision = "ACCEPTED_NUMERICS_PENDING_E2E"
     _cal = (declared.get(_cid_of(v["tag"])) or {}).get("purpose") == "calibration"
-    if _cal:
-        why = ("校准口径：base=correctness_only 参考实现，不声称收益"
-               "（原判定 %s，Δ=%.1f%%）"
-               % (decision, v.get("delta_pct") or 0.0))
+    # ★ FIX16：`--recalibrate`（冠军重测）同样归一成 CALIBRATION_ONLY ——
+    #   冠军已经是 ACCEPTED，重测只提供校准数字，不许当新收益/写 best。
+    _recal = bool(getattr(a, "recalibrate", False))
+    if _cal or _recal:
+        why = ("%s：不声称收益（原判定 %s，Δ=%.1f%%）"
+               % ("冠军重测校准（--recalibrate）" if _recal and not _cal
+                  else "校准口径：base=correctness_only 参考实现",
+                  decision, v.get("delta_pct") or 0.0))
+        if _recal and not _cal:
+            why += "；判定标 CALIBRATION_ONLY，不进 best/冠军/claim"
         decision = "CALIBRATION_ONLY"
     # ---- 漏洞1 修复：base 不是该 shape 的当前最强 ⇒ ACCEPTED 降级 ----
     # 防的是 2026-12-02 的假胜利：判 ACCEPTED −68%，实际比当前最强慢 2.4%。
@@ -7481,7 +7659,9 @@ def _decide_variant(a, ctx, run, v, state):
                      % (_e2e_info.get("rc"), _e2e_info["tail"]), WARN))
     # 校准记录一般不参与 worst（它不声称收益）；但**脏采样**是「这一轮没测准」，
     # 必须让合计判定看见（否则脏校准轮会被误报成 CALIBRATION_ONLY）。
-    if ((not _cal or decision == INCONCLUSIVE_DIRTY)
+    # ★ FIX16：`--recalibrate`（冠军重测校准）与 `purpose=calibration` 同一处置 ——
+    #   它的判定也是 CALIBRATION_ONLY，同样不声称收益，不该占 worst。
+    if ((not (_cal or _recal) or decision == INCONCLUSIVE_DIRTY)
             and (worst is None or order.index(decision) < order.index(worst))):
         worst = decision
     # 记录本轮最好的可接受实现，跑完后晋升为下一轮基线。
@@ -8165,6 +8345,18 @@ def main():
                         "这是「信任环」的落点：交付的数字就是引擎测的数字，"
                         "agent 不需要也不应该另写一份（2026-11-29）。")
     r.add_argument("--force", action="store_true", help="允许重跑已证伪的变体")
+    # ★ FIX16（attempt-68 死锁）：诊断通道 —— 非 HIP 候选在强制 HIP 卡上只产
+    #   诊断数的唯一合法入口。准入判据在 engine/deadlock.py；交付类参数硬拒。
+    r.add_argument("--diagnostic", action="store_true", dest="diagnostic",
+                   help="诊断模式：只产诊断数（判定归成 CALIBRATION_ONLY，不进 "
+                        "claim/bench_std/best）。候选须写 purpose: calibration + "
+                        "diagnostic_only: true（rule_id gate.language.diagnostic_optin）")
+    # ★ FIX16：冠军重测的第二个合法开关（与 --force 同一判据轴）。
+    #   冠军转正后已是 ACCEPTED，重测只作校准 → 标 CALIBRATION_ONLY。
+    #   FIX7 的 `--e2e` 转正优先级更高（真交付路径不受影响）。
+    r.add_argument("--recalibrate", action="store_true", dest="recalibrate",
+                   help="冠军重测（校准）：允许重测当前冠军，判定标 CALIBRATION_ONLY"
+                        "（不声称收益、不进 best/冠军）")
     r.add_argument("--bench-uuid-map", default=None, metavar="A=B,C=D",
                    help="把卡内形状名映射成题面 uuid（如 prefill-8k=pub-8192）。"
                         "不映射时 bench_std 用的是卡内名字，**不合题面**")
@@ -8221,6 +8413,19 @@ def main():
                         "或一条 cost_account: 流量账。单一口径「更慢」不足以否方向")
     d.add_argument("--json", action="store_true", dest="json_out",
                    help="末行输出 {ok,action,tag,why}")
+
+    dr = sub.add_parser(
+        "direction-reopen",
+        help="用新机制证据重开已封方向（不自动重开；旧证伪记录保留）")
+    dr.add_argument("--direction", default=None, help="要重开的方向 id")
+    dr.add_argument("--tag", default=None,
+                    help="或给一个已登记候选，按它的 direction 重开")
+    dr.add_argument("--reason", default="", help="为什么旧证伪的前提已不成立")
+    dr.add_argument("--evidence", action="append", default=[], metavar="TYPE:TEXT",
+                    help="新机制证据，≥1 条；type 只能是 pmc/isa/profile/source/"
+                         "cost_account（「再慢一次」这类旧口径不算）")
+    dr.add_argument("--json", action="store_true", dest="json_out",
+                    help="末行输出 {ok,action,direction,previous_refutes,evidence}")
 
     st = sub.add_parser("stalled",
                         help="变慢但结构变了：留作父代，不计方向预算、不封方向")
@@ -8329,6 +8534,7 @@ def main():
                "impl-broken": cmd_impl_broken,
                "direction-refuted": cmd_direction_refuted,
                "stalled": cmd_stalled,
+               "direction-reopen": cmd_direction_reopen,
                "refute": cmd_refute, "verify": cmd_verify,
                "adopt": cmd_adopt,
                # 自研层（判据/实现分别在 engine/selfdev.py / engine/paired.py /

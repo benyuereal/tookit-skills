@@ -61,6 +61,11 @@ EXPECTED_RULE_IDS = {
     "gate.selfdev",
     "gate.cost_account",
     "gate.variant_mapping",
+    # FIX16（attempt-68 死锁）：诊断通道 / 方向重开 —— 同样在 gate.* 命名空间，
+    # 与 `engine/deadlock.py::RULE_LANGUAGE_DIAGNOSTIC` / `RULE_DIRECTION_REOPEN`
+    # 字面一致（下一条用例守着）。
+    "gate.language.diagnostic_optin",
+    "gate.direction_reopen",
 }
 
 #: 拒绝文案必须经 `_reject` 的门函数（precheck 区；含它们直接调用的裁决函数）。
@@ -140,7 +145,8 @@ def test_module_rule_id_constants_are_gate_namespace_and_registered():
     got = {v for k, v in vars(loop).items()
            if k.startswith("RULE_") and isinstance(v, str)}
     assert got, "缺 rule_id 常量"
-    assert len(got) == 16, "应为 16 个 rule_id：%d %r" % (len(got), sorted(got))
+    # 口径：16 条门规则 + FIX16 的 2 条出口规则（诊断通道 / 方向重开）。
+    assert len(got) == 18, "应为 18 个 rule_id：%d %r" % (len(got), sorted(got))
     assert got <= EXPECTED_RULE_IDS, "未登记的 rule_id：%r" % (got - EXPECTED_RULE_IDS)
     for rid in got:
         assert rid.startswith("gate."), "rule_id 必须是 gate.* 命名空间：%r" % (rid,)

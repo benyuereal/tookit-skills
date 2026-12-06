@@ -106,6 +106,77 @@ def _purpose_policy():
 _PURPOSE_POLICY_MOD = None
 
 
+def deadlock_mod():
+    """FIX16：死锁出口（三段/诊断/重开）的**唯一实现**（engine/deadlock.py）。
+
+    本模块是「拒绝文案」的产出方，出口判据不能在这里再写一份
+    `if all(d.exhausted)` —— 那份判据要同时给 next/status/CLI 用，
+    两处实现必然漂移（attempt-68 的死锁就是「规则没有出口」而不是「门错了」）。
+    """
+    global _DEADLOCK_MOD
+    if _DEADLOCK_MOD is not None:
+        return _DEADLOCK_MOD
+    try:
+        import sys as _sys
+        from _loader import load_module
+        _DEADLOCK_MOD = load_module(
+            "_ops_engine_deadlock", Path(__file__).resolve().parent / "deadlock.py")
+        return _DEADLOCK_MOD
+    except Exception:                                    # noqa: BLE001
+        # 单文件部署（无 engine/ 兄弟）时返回一个哑对象：出口判据缺失时
+        # **保持旧文案**（行为不退化），但不在没有实现的情况下假装有出口。
+        return None
+
+
+#: `deadlock_mod()` 的进程级缓存（每次 gate 都会调，不能重复 exec）
+_DEADLOCK_MOD = None
+
+#: 最近一次 `gate_problems` 算出的语言轴出口（card → dict）。
+#:
+#: ## 为什么要缓存这一份
+#:
+#: `run` 拒绝时算一次、`next`/`status` 要展示同一个出口。两处各算一遍必然
+#: 漂移（exact-68 的死锁就是「next 说 A、run 说 B」）。这里只存**最后一轮**
+#: 的结果（不按卡无限增长），键是 `str(card.resolve())`。
+#:
+#: 读侧：`language_exit_for(card)` —— 没有缓存就现场算一次（纯读，幂等）。
+_LANGUAGE_EXIT_CACHE: dict = {}
+
+
+def _remember_language_exit(card, exit_info) -> None:
+    try:
+        _LANGUAGE_EXIT_CACHE[str(Path(str(card)).resolve())] = dict(exit_info or {})
+    except Exception:                                    # noqa: BLE001
+        pass
+
+
+def language_exit_for(card) -> dict:
+    """`gate.language` 的**结构化出口**（缓冲命中就复用，否则现场算）。
+
+    这是 run / next / status 三处**同一个**出口的取数入口 —— 调用方不要再
+    自己判断 `hip_exhausted` / `untried_segments`（那些判据在 deadlock.py）。
+    """
+    _dl = deadlock_mod()
+    if _dl is None:
+        return {}
+    try:
+        key = str(Path(str(card)).resolve())
+    except Exception:                                    # noqa: BLE001
+        key = str(card)
+    hit = _LANGUAGE_EXIT_CACHE.get(key)
+    if isinstance(hit, dict) and hit.get("branch"):
+        return dict(hit)
+    try:
+        out = _dl.language_exit(card, "")
+    except Exception as e:                               # noqa: BLE001
+        _failclosed_warn("escalation.language_exit_for",
+                         "deadlock.language_exit 失败（%s: %s）" % (type(e).__name__, e))
+        return {}
+    if out:
+        _remember_language_exit(card, out)
+    return dict(out or {})
+
+
 def _failclosed_warn(where: str, why: str) -> bool:
     """开关开 → stderr 显式告警并返回 True；默认关 → 静默返回 False（旧行为）。
 
@@ -2167,12 +2238,34 @@ def gate_problems(card, tag: str) -> list:
     #   否则 route=P3 时 lightop/aiter 换库候选永远过不了语言轴。
     if lang_rank(lang) > lang_rank(cur):
         if not _exempt:
-            probs.append(
-                "【语言轴】强制换语言：候选 %s 的语言是 %r，最低要求 %r（%s）。"
-                "在候选里声明 `language: %s`（或更高档 %s）并交付对应实现 —— "
-                "**可以直接跳档，不要求逐级**"
-                % (tag, cur or "triton(默认)", lang, why, lang,
-                   "/".join(LANG_ORDER[LANG_ORDER.index(lang) + 1:]) or lang))
+            # ★ FIX16（attempt-68 死锁）：拒绝必须带**可执行出路**，否则
+            #   「已经无路可走」的卡只能空转（agent 遵守规范、没绕门，是规则没出口）。
+            #   出路判据全部在 engine/deadlock.py（一处实现，next/status/CLI 共用）。
+            _probe = ("【语言轴】强制换语言：候选 %s 的语言是 %r，最低要求 %r（%s）。"
+                      "在候选里声明 `language: %s`（或更高档 %s）并交付对应实现 —— "
+                      "**可以直接跳档，不要求逐级**"
+                      % (tag, cur or "triton(默认)", lang, why, lang,
+                         "/".join(LANG_ORDER[LANG_ORDER.index(lang) + 1:]) or lang))
+            _dl = deadlock_mod()
+            _exit = None
+            if _dl is not None:
+                try:
+                    _exit = _dl.language_exit(card, tag)
+                except Exception as e:                   # noqa: BLE001
+                    _failclosed_warn(
+                        "escalation.gate_problems",
+                        "deadlock.language_exit 失败（%s: %s）—— 退回旧文案"
+                        % (type(e).__name__, e))
+                    _exit = None
+            if _exit is not None:
+                _probe = (_probe + "\n【出路（按卡状态自动选，三选一）】"
+                          + str(_exit.get("how_to_satisfy") or "")
+                          + "\n出路分支=%s；rule_id=%s"
+                          % (_exit.get("branch"), _exit.get("rule_id")))
+                # 把结构化出口挂到模块级缓存：loop/plan 通过
+                # `escalation.language_exit_for(card)` 取同一份（不重算、不漂移）。
+                _remember_language_exit(card, _exit)
+            probs.append(_probe)
     elif not _exempt and _declared_language_mismatch(card, cand):
         probs.append(
             "【语言轴·声明与实现不符】候选 %s 声明了 language=%r，但实现体仍是 "

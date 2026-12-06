@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 from plan.actions import _instrument_command
+from plan.blocked import (language_exit_detail as _language_exit_detail)
 from plan.actions import _known_best_variant, _pending_segment_tag, _route_eval_hint
 from plan.common import CARD_FILES, FLOOR_STOP, MAX_LISTED, _LOOP_PY, _REPO, _command, _exists, _need, _q, _rel
 from plan.common import LEVEL_ORDER, MAX_LISTED, _ENGINE_DIR, _LOOP_PY, _command, _decisions, _fix_steps, _load, _load_candidates, _loop_cmd, _manual, _need, _q, _rel, _slug
@@ -247,6 +248,7 @@ def plan_implement(ctx, phase="main"):
                                   "④ 在 candidates.yaml 给候选声明 `language: %s`，"
                                   "再跑 `loop.py run <tag>`（强制门会核对语言）" % _need_lang),
                               spec={"escalation": _rep},
+                              language_exit=_language_exit_detail(card),
                               fast_lane={
                                   "variant": _pending_segment_tag(card)
                                              or _hip_scaffold(card).get("variant") or "impl-hip-native",
@@ -343,7 +345,8 @@ def plan_implement(ctx, phase="main"):
                           "⑤ 优先「分段替换」而不是重写 GEMM：combine 已被 HIP 验证"
                           "（impl-hip 比 impl-q −7.7%）；先 gate_route → epilogue → 最后 GEMM；"
                           "参数用 derive_hip_plan，ISA 用 isa_probe、PMC 用 pmc_counters 验证"),
-                      spec={"escalation": _rep_esc, "fast_lane": _fl})
+                      spec={"escalation": _rep_esc, "fast_lane": _fl},
+                      language_exit=_language_exit_detail(card))
     if phase == "main":
         # ================================================================ ④ implement
         todo = []
