@@ -3979,6 +3979,16 @@ def _next_v2_prompt_segment(card, plan):
         return ""
 
 
+#: FIX15（2026-12-06）：`next` 人读首屏的**硬行数上限**（可测常量）。
+#:
+#: attempt-67 实测：首跑 423.7s，其中 2 次 `next` 占 78.8s（18.6%），人读输出
+#: 47 行 —— agent 读完 47 行仍要回源码确认「硬标准/技术轴/性能目标」怎么算。
+#: 结论：首屏只留「task_type / why / 可直接复制的 command / 硬约束 / 禁止项」，
+#: 明细全部走 `--json`（`detail.escalation` / `route` / `perf_target`）与
+#: `status` 全量视图；超过上限由 cmd_next 截断并在 stderr 说明去哪看。
+_NEXT_SCREEN_MAX_LINES = 35
+
+
 def cmd_next(a):
     """打印「下一步做什么」—— 给 agent 和人都只用读这几行。"""
     ns = _nextstep()
@@ -4003,133 +4013,83 @@ def cmd_next(a):
         # 单行：调用方常用 `| tail -1 | json.tool` 取契约行。
         _json_line(_json_dumps(plan, ensure_ascii=False))
     else:
+        # FIX15（2026-12-06）：**首屏行数硬上限**。
+        #
+        # 做法：整段人读输出先收集到缓冲区，再按 `_NEXT_SCREEN_MAX_LINES` 落地。
+        # 为什么不在每个 print 处瘦身：明细段会随门/状态增减，逐段裁剪既漏又难守；
+        # 收口成一次「收集 → 截断」才能用一个**可测的常量**锁住首屏长度。
+        # 截断不静默：超过上限时在 stderr 明确指向 `--json` / `status`（详情不丢）。
+        _buf = []
+        _emit = _buf.append
         _b = _budget_line()
         if _b:
-            print(_b)
-        print(ns.render(plan))
+            _emit(_b)
+        _emit(ns.render(plan))
         # ★ P4-C（2026-12-06）：阻塞必须**在第一屏说清 rule_id + 满足方式**。
         # attempt-64 实测：agent 读 10 次引擎源码才拼出「为什么被拒」——
         # 因为 `next` 只给散文 reason，不给判据。这里直接给 `blocked`。
         _pb = plan.get("blocked") or []
         if _pb:
-            print("\n阻塞（报告 rule_id，**不要读 engine/ 源码推规则、不要绕门**）：")
+            _emit("\n阻塞（报告 rule_id，**不要读 engine/ 源码推规则、不要绕门**）：")
             for _ln in _blocked_lines(_pb):
-                print(_ln)
-            print("  （机器读：`loop.py next --json | jq .blocked`）")
-        # ★ 强制晋升状态（2026-12-04）：把硬标准挂到 `next` 第一屏。
+                _emit(_ln)
+            _emit("  （机器读：`loop.py next --json | jq .blocked`）")
+        # ★ 强制晋升 / 传统矩阵 / 性能目标明细（2026-12-04/05）：
         #
-        # 为什么必须印在这里：`gate_problems` 只在 `run` 时拒绝，agent 读
-        # `next` 时并不知道规则与原因。真臂实测它连读 8 次 next 都没意识到
-        # 「P0 是强制的」——规则只写在文档/代码里等于没写。
+        # FIX15：这三段从首屏移到「一行硬约束摘要 + --json」。attempt-67 实测：
+        # 人读输出 47 行，agent 读完后仍回源码确认；首跑前 2 次 next 占 78.8s。
+        # 明细没有删 —— 仍在 `next --json` 的 detail.escalation/route/perf_target
+        # 与 `status` 全量视图里。
+        _nxt_note = []
         _esc = _engine("escalation")
         if _esc is not None:
             try:
-                _rep = _esc.escalation_report(a.card)
+                _rep = _esc.escalation_report(a.card) or {}
             except Exception:                                # noqa: BLE001
                 _rep = {}
-            _esc_lines = []
             _rl = str(_rep.get("required_level") or "")
             _la = str(_rep.get("required_language") or "")
             if _rl:
-                _esc_lines.append("最低可做层 **%s** —— 更低层的候选 `run` 会被拒绝"
-                                  % _rl)
+                _nxt_note.append("最低可做层 **%s**" % _rl)
             if _la and _la != "triton":
-                _esc_lines.append("要求实现语言 **%s** —— 候选需声明 `language: %s`"
-                                  % (_la, _la))
-            # ★ P 层覆盖（动态选层的依据）：让 agent 看到「哪层试过/没试」，
-            # 否则它只会看到「最低可做层 P0」却不知道 P0 从没试过（实测根因）。
-            _st = (((_rep.get("route") or {}).get("level_stats")) or {})
-            if _st:
-                _cov = " · ".join(
-                    "%s %d/%d(试%d%s)" % (
-                        lv, int(st.get("attempted") or 0),
-                        int(st.get("total") or 0), int(st.get("attempts") or 0),
-                        ", NO_GAIN %d" % st.get("nogain")
-                        if st.get("nogain") else "")
-                    for lv, st in _st.items())
-                _esc_lines.append("P 层覆盖（动态选层依据）：" + _cov)
-            for _r in (_rep.get("reasons") or [])[:3]:
-                _esc_lines.append("· " + str(_r))
-            # 语言档可用性：让 agent 知道哪档真能用（缺库/没权限的档要求它也做不到）
-            try:
-                _avail = _esc.available_languages() if _esc is not None else {}
-            except Exception:                                # noqa: BLE001
-                _avail = {}
-            if _avail:
-                _ok = [k for k, v in _avail.items() if v[0]]
-                _no = [("%s（%s）" % (k, str(v[1])[:40]))
-                       for k, v in _avail.items() if not v[0]]
-                _esc_lines.append("可用语言档：%s" % ", ".join(_ok))
-                if _no:
-                    _esc_lines.append("不可用：" + "；".join(_no))
-            if _esc_lines:
-                print("\n强制晋升（**硬标准，不是建议**）：")
-                for _l in _esc_lines:
-                    print("  " + _l)
-        # ★ 传统优化矩阵阶段（2026-12-04）：让 agent 知道「这层该做什么、什么条件下必须停」。
-        # 只印结论行，不印整张矩阵（会淹没问题本身）。
+                _nxt_note.append("要求语言 **%s**（候选需声明 `language: %s`）"
+                                 % (_la, _la))
         _om = _engine("opt_matrix")
         if _om is not None:
             try:
-                _plan = _om.traditional_plan(a.card)
+                _omp = _om.traditional_plan(a.card) or {}
             except Exception:                                # noqa: BLE001
-                _plan = {}
-            if _plan.get("stage"):
-                if _plan.get("ceiling"):
-                    print("\n传统矩阵  **物理触顶**：%s" % str(_plan.get("reason"))[:120])
-                else:
-                    # 层门优先：传统矩阵给的是「该层内用什么技术」，
-                    # 而「先做哪一层」由强制晋升门决定 —— 两行并排时必须说清，
-                    # 否则 agent 会读成「一个让做 P0、一个让做 P1」。
-                    _rl = ""
-                    try:
-                        _esc2 = _engine("escalation")
-                        if _esc2 is not None:
-                            _rl = str((_esc2.escalation_report(
-                                a.card) or {}).get("required_level") or "")
-                    except Exception:                        # noqa: BLE001
-                        _rl = ""
-                    _note = ("（**先做哪层由强制晋升门定**：当前最低可做 %s；"
-                             "本行说的是该层内用什么技术）" % _rl) if _rl else ""
-                    print("\n传统矩阵  技术上该做 **%s**（%s）%s"
-                          % (_plan["stage"], str(_plan.get("reason"))[:90], _note))
-                    if _plan.get("skipped"):
-                        print("           已跳过：%s" % ", ".join(_plan["skipped"]))
-                    _m = _plan.get("m")
-                    if _m is not None:
-                        print("           M=%s → 带宽触顶阈值 %.1f%%"
-                              % (_m, (_plan.get("bw_ceiling") or 0) * 100))
-        # ★ 性能目标（2026-12-05 业主口径）：把**这张卡的达标线**印在首屏。
-        #
-        # 真臂实测（op-moe-layer-l1 第 7 轮）：agent 跑赢基线 11.95% 就收工，
-        # 而 roofline 上 achieved_tf/achievable_tf = 41.9%（目标 70%）。
-        # 根因不是它偷懒，是**它从没见过达标线** —— 那个比值要它自己翻
-        # roofline.json、自己挑分母、自己算，于是它不算。
-        # 目标由 `engine/perf_targets.py` 从卡内 roofline/contract/shapes 推；
-        # 这里只负责显示（「能不能收工」的判定在 nextstep 的收工门，不在这）。
+                _omp = {}
+            if _omp.get("stage"):
+                _nxt_note.append("技术轴 **%s**" % _omp["stage"])
         _pt = _engine("perf_targets")
         if _pt is not None:
             try:
                 _ev = _pt.evaluate(a.card) or {}
+                _hl = str(_pt.headline(_ev) or "") if _ev else ""
             except Exception:                                # noqa: BLE001
-                _ev = {}
-            _hl = str(_pt.headline(_ev) or "") if _ev else ""
+                _hl = ""
             if _hl:
-                print("\n性能目标  " + _hl)
-                try:
-                    _note_lines = _pt.notes(_ev) or []
-                except Exception:                            # noqa: BLE001
-                    _note_lines = []
-                # 首屏 notes 上限从 4 提到 6：新增的「硬件上下文」和
-                # 「结构升级路径」都在尾部，4 条会把最有用的两行吃掉
-                # （真臂 attempt-13 实测：agent 只看到前半截）。
-                for _nl in _note_lines[:6]:
-                    print("          " + str(_nl))
-        # 单步命令之外，明确告诉 agent 还有多轮编排入口（REVIEW-3-ADVANCE）：
-        # 少了这一行，next 的语义就是「跑一条 / 停」，它会以为引擎只有单轮。
-        print("\n多轮编排  想一次跑完整多轮（含队列空时自动 forge）→ "
-              + _agent_cmd("scripts/advance.py",
-                           "--card %s --max-rounds 3" % a.card))
+                _nxt_note.append("性能目标 " + _hl)
+        if _nxt_note:
+            _emit("\n硬约束  " + "；".join(_nxt_note))
+            _emit("明细    `loop.py next --json`（detail.escalation/route/perf_target）"
+                  "；多轮编排 `" + _agent_cmd("scripts/advance.py",
+                                              "--card %s --max-rounds 3" % a.card)
+                  + "`")
+        _text = "\n".join(_buf).rstrip("\n")
+        _lines = _text.splitlines()
+        if len(_lines) > _NEXT_SCREEN_MAX_LINES:
+            _lines = _lines[:_NEXT_SCREEN_MAX_LINES - 1] + [
+                "…（首屏 %d 行 > 上限 %d：明细见 `loop.py next --json` / "
+                "`loop.py status`）" % (len(_lines), _NEXT_SCREEN_MAX_LINES)]
+            sys.stderr.write(
+                "[next] 首屏超上限 %d 行（FIX15）；明细请读 `loop.py next --json`。\n"
+                % _NEXT_SCREEN_MAX_LINES)
+        print("\n".join(_lines))
+        # FIX11 的 v2 段**不算首屏**：它是 `OPS_V2=prompt`（非默认档）才追加的
+        # 整轮 prompt（≤100 行，由 stage_prompt 自己截断）。所以它排在首屏
+        # 截断之后 —— 既不占 35 行预算，也不会被首屏截断吃掉内容。
         if _v2_prompt_enabled():
             _v2_seg = _next_v2_prompt_segment(a.card, plan)
             if _v2_seg:
@@ -4555,7 +4515,123 @@ def _status_records(card):
     except Exception:                                 # noqa: BLE001
         pass
     return read_records(card)
+#: FIX15（2026-12-06）：`status` 人读首屏的**硬行数上限**（可测常量）。
+#:
+#: attempt-67 实测：`status` 人读输出 86 行（moe 卡）。首屏超过 60 行后 agent
+#: 不会再读 —— 而它真正要的只有五行：下一步 / 命令 / 阻塞 / 已知最好 / 可跑候选。
+#: 明细（方向预算全表、工具全表、逐条 caveat、roofline 口径）走 `--json`
+#: 与 `queue` / `toolbox --all`；超过上限时 status 自己截断并指向它们。
+_STATUS_SCREEN_MAX_LINES = 60
+
+
+#: `status` 首屏必须**保住**的段头（agent 的必读行；顺序即渲染顺序）。
+_STATUS_KEEP = (
+    "第 ", "卡片", "下一步", "命令", "阻塞", "候选", "可跑候选", "已知最好",
+    "最近一次", "最强", "简报",
+)
+
+#: 可删段的删除顺序（越靠前越先删）。不在表里 = 永不主动删。
+#:
+#: 为什么是这个顺序：先删「有更详细入口的重复信息」（可用工具 / 多轮编排 /
+#: 方向 / 轮次 / 口径 —— `queue` 与 `toolbox --all` 都有），**caveat 放最后**：
+#: 它是「这条候选为什么被拦」的唯一就地解释，删了 agent 会去重试死路。
+#: 核心五行（下一步/命令/阻塞/已知最好/可跑候选）永不动。
+_STATUS_DROP_ORDER = (
+    "可用工具", "工具", "参数", "另有", "多轮编排", "方向", "轮次", "口径",
+    "简报", "caveat",
+)
+
+
+def _status_blocks(lines):
+    """切块：非缩进行 = 段头，其后缩进行 = 段体。"""
+    blocks, cur = [], None
+    for ln in lines:
+        if ln[:1].strip() and not ln.startswith((" ", "\t")):
+            if cur:
+                blocks.append(cur)
+            cur = [ln]
+        elif cur is None:
+            cur = [ln]
+        else:
+            cur.append(ln)
+    if cur:
+        blocks.append(cur)
+    return blocks
+
+
+def _status_trim(lines, budget):
+    """`status` 首屏收敛：**按段整块删，从信息密度最低的段开始**，保证不超预算。
+
+    为什么按段：status 的渲染是「段头 + 缩进条目」，逐行删会把段头留下、条目
+    删光（实测出现「可跑候选（11 条）」下面一行没有的坏输出）。
+
+    为什么要保证：attempt-67 实测 `status` 人读输出 86 行，而 agent 只读前几十
+    行就行动 —— 首屏超过 60 行等于「后面的段落没写」。删掉的明细没有丢：
+    `status --json` / `queue` / `toolbox --all` 都有更完整的版本。
+
+    算法（确定、可测）：反复删「可删段里删序最靠前 + 最长的那一块」，直到
+    ≤ `budget-1`（预留 1 行给末尾指引）；可删段删空仍超才截断尾部。
+    """
+    if len(lines) <= budget:
+        return lines
+    blocks = _status_blocks(lines)
+
+    def _head(block):
+        return block[0].strip()
+
+    def _protected(block):
+        return _head(block).startswith(_STATUS_KEEP)
+
+    def _drop_rank(block):
+        h = _head(block)
+        for i, prefix in enumerate(_STATUS_DROP_ORDER):
+            if h.startswith(prefix):
+                return i
+        return -1                                   # -1 = 不在可删表里
+
+    alive = [True] * len(blocks)
+    total = sum(len(b) for b in blocks)
+    _budget = budget - 1                            # 预留指引行
+    while total > _budget:
+        cand = [i for i, b in enumerate(blocks)
+                if alive[i] and not _protected(b) and _drop_rank(b) >= 0]
+        if not cand:
+            break
+        # 先删「删序最靠前」的；同档里先删最长的（腾出最多空间）
+        i = max(cand, key=lambda k: (-_drop_rank(blocks[k]), len(blocks[k])))
+        alive[i] = False
+        total -= len(blocks[i])
+    out = [ln for i, b in enumerate(blocks) if alive[i] for ln in b]
+    if len(out) > _budget:
+        out = out[:_budget] + [
+            "…（首屏已截断到 %d 行：明细见 `loop.py status --json` / `queue` / "
+            "`toolbox --all`）" % budget]
+    elif len(out) < len(lines):
+        out.append("…（已省 %d 行明细：`loop.py status --json` / `queue` / "
+                   "`toolbox --all`）" % (len(lines) - len(out)))
+    return out
+
+
 def cmd_status(a):
+    """`status` 人读入口（FIX15：首屏行数上限；`--json` 路径逐字节不变）。"""
+    if _want_json(a):
+        return _cmd_status_impl(a)          # JSON 契约不许被截断：原样直出
+    import contextlib as _ctx
+    import io as _io
+    _buf = _io.StringIO()
+    _rc = None
+    with _ctx.redirect_stdout(_buf):
+        _rc = _cmd_status_impl(a)
+    _lines = _status_trim(_buf.getvalue().rstrip("\n").splitlines(),
+                          _STATUS_SCREEN_MAX_LINES)
+    print("\n".join(_lines))
+    if len(_lines) >= _STATUS_SCREEN_MAX_LINES:
+        sys.stderr.write("[status] 首屏已压到 %d 行（FIX15）：明细见 "
+                         "`loop.py status --json`。\n" % _STATUS_SCREEN_MAX_LINES)
+    return _rc
+
+
+def _cmd_status_impl(a):
     card, cands = a.card, load_candidates(a.card)
     recs = _status_records(card)
     pend = [c for c in cands["candidates"]

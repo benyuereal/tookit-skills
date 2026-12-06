@@ -27,6 +27,25 @@ env 可见），但 W2 只把 v2 段接在 `loop_views.cmd_status`。那一轮 a
 输出（`<REPO>`/`<CARD>` 归一化）。本文件把 `escalation` / `opt_matrix` /
 `perf_targets` / `stage_prompt` 全部替换成固定替身，避免 golden 随宿主环境的
 语言档可用性、roofline 数据漂移（真实卡的可复现性由 char 快照负责）。
+
+## REPLAY-FIX15（2026-12-06）：golden 按 FIX15 首屏重新冻结
+
+FIX15 把 `cmd_next` 的三段明细（强制晋升 / 传统矩阵 / 性能目标 notes）**有意**
+收成「一行硬约束 + 一行明细指路」（首屏 47→≤35 行，attempt-67 归因：2 次 next
+占 78.8s）。这里冻结的正是**新**首屏 —— 也就是 FIX15 之后「默认输出」的契约。
+
+本文件锁的语义没有变，变的只有 golden 文本本身：
+
+- 「默认输出逐字节不变」= 相对 **FIX15 之后** 的 HEAD 不变（含在 `stage_prompt`
+  缺失 / 渲染异常 / 非 prompt 档下都退化成同一份文本）；
+- 「旧输出必须是 v2 段的逐字节前缀」= 新首屏必须是前缀（`_appended()` 仍然断言
+  `out.startswith(legacy)`）；
+- 「明细不许丢」= 被收掉的三段仍在 `next --json` 的
+  `detail.escalation` / `route` / `perf_target` 里（`test_fix15_faststart.py`
+  与 char 快照 `*__next_json.txt` 锁这条）。
+
+重冻结方式：在同一份 stub 下跑真实 `cmd_next`，`<REPO>`/`<CARD>` 归一化后替换
+`GOLDEN_PLAIN` 字面量（命令见 `updates/handoff/REPLAY-FIX15-NOTES.md`）。
 """
 from __future__ import annotations
 
@@ -88,26 +107,16 @@ PLAN = {
 
 RENDERED = "渲染：下一步（假）"
 
-#: 改动前 HEAD 的逐字节输出（路径归一化成 `<REPO>` / `<CARD>`）。
+#: FIX15 之后的逐字节输出（路径归一化成 `<REPO>` / `<CARD>`）。
+#:
+#: 相对 FIX11 时代的 golden，差异**只有**明细三段被收成两行（有意变更，见模块
+#: docstring「REPLAY-FIX15」节）：`escalation` 三项 + `opt_matrix` 三项 +
+#: `perf_targets` notes 全部仍在 `next --json` 的 detail 里，不在这份人读首屏。
 GOLDEN_PLAIN = """\
 渲染：下一步（假）
 
-强制晋升（**硬标准，不是建议**）：
-  最低可做层 **P1** —— 更低层的候选 `run` 会被拒绝
-  要求实现语言 **hip** —— 候选需声明 `language: hip`
-  P 层覆盖（动态选层依据）：P0 0/2(试0)
-  · stub：P0 层没跑过，先关掉这层
-  可用语言档：triton, hip
-
-传统矩阵  技术上该做 **P1**（stub bound）（**先做哪层由强制晋升门定**：当前最低可做 P1；本行说的是该层内用什么技术）
-           已跳过：P2.tiling
-           M=2048 → 带宽触顶阈值 85.0%
-
-性能目标  带宽 20.0%/70%  算力 50.0%/75%  → stub 未达标
-          note-1
-          note-2
-
-多轮编排  想一次跑完整多轮（含队列空时自动 forge）→ python3 -I <REPO>/scripts/advance.py --card <CARD> --max-rounds 3
+硬约束  最低可做层 **P1**；要求语言 **hip**（候选需声明 `language: hip`）；技术轴 **P1**；性能目标 带宽 20.0%/70%  算力 50.0%/75%  → stub 未达标
+明细    `loop.py next --json`（detail.escalation/route/perf_target）；多轮编排 `python3 -I <REPO>/scripts/advance.py --card <CARD> --max-rounds 3`
 """
 
 

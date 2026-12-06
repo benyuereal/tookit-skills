@@ -456,16 +456,46 @@ def _load_records(card) -> list:
     return out
 
 
+#: candidates.yaml 的解析缓存（FIX15，2026-12-06）。
+#:
+#: 实测：`loop.py next` 一次运行里 `yaml.safe_load(candidates.yaml)` 被调用
+#: **187 次**（13.9s / 32.2s = 43%），其中 86 次来自本模块 —— 而文件**没变**。
+#: 这张卡的 candidates.yaml 是 34 KB，每次解析 ~0.16s，纯属重复劳动。
+#:
+#: 失效条件与 `card.py::load_candidates` 同源（**(mtime_ns, size)**）：
+#: 卡片是活文档，agent/人在循环中途改它是正常操作；只按路径缓存会让
+#: 「改了没生效」变成最难查的一类 bug。
+_CANDIDATES_CACHE: dict = {}
+
+
+def _yaml_stamp(p: Path):
+    try:
+        st = p.stat()
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
 def _load_candidates(card) -> dict:
     p = Path(card) / "candidates.yaml"
-    if not p.is_file():
+    stamp = _yaml_stamp(p)
+    if stamp is None:
         return {}
+    try:
+        ckey = str(p.resolve())
+    except OSError:
+        ckey = str(p)
+    hit = _CANDIDATES_CACHE.get(ckey)
+    if hit is not None and hit[0] == stamp:
+        return hit[1]
     try:
         import yaml
         d = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-        return d if isinstance(d, dict) else {"candidates": d}
+        out = d if isinstance(d, dict) else {"candidates": d}
     except Exception:                                        # noqa: BLE001
-        return {}
+        out = {}
+    _CANDIDATES_CACHE[ckey] = (stamp, out)
+    return out
 
 
 def _cand_of(doc, tag) -> dict:
@@ -1714,8 +1744,23 @@ def probe_language(lang: str) -> tuple:
             import triton                                   # noqa: F401
             ok, why = True, "triton 可导入"
         elif lang == "tilelang":
-            import tilelang                                 # noqa: F401
-            ok, why = True, "tilelang 可导入"
+            # ★ FIX15（2026-12-06）：**只解析、不 import**。
+            #
+            # 实测（node3 容器内，卡 op-moe-layer-l1）：`import tilelang` 要
+            # **15.9s**，而 `loop.py next` 的人读首屏只有 47 行 —— 这一条探测
+            # 就占掉整条命令 27.8s 里的 57%（`next --json` 13.1s 里也一样）。
+            # 而探测的目的只是「这个语言档在当前进程环境里能不能用」：
+            # `find_spec` 能解析到模块 = 可 import；真正加载失败（缺 .so /
+            # 权限）会在**用到它的时候**炸，那时是臂自己的错误路径，不是门禁
+            # 该替它付的 15.9s。
+            #
+            # 语义不变的证据：`probe_language` 的调用方只把返回值当
+            # 「可用/不可用 + 原因」用在 `available_languages` 的展示与
+            # `_step_up_available` 的档位选择上；`find_spec` 失败与 import
+            # 失败在**同一份缓存 key** 下同值（下面仍写 `_LANG_PROBE_CACHE`）。
+            from importlib.util import find_spec
+            ok = find_spec("tilelang") is not None
+            why = "tilelang 可解析" if ok else "tilelang 未安装（find_spec 找不到）"
         elif lang == "hip":
             hipcc = _sh.which("hipcc") or (
                 "/opt/dtk/bin/hipcc" if Path("/opt/dtk/bin/hipcc").exists() else "")

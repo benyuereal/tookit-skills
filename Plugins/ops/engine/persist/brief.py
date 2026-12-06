@@ -37,6 +37,126 @@ def _load_brief_script(repo: Path):
         return None
 
 
+#: FIX15（2026-12-06）：brief 首屏行数上限。
+#:
+#: attempt-67 实测：首个 `loop.py run` 在 **423.7s**（39 次调用）才发生，对比
+#: attempt-65 的 68.7s。归因（transcript 逐条计时）：
+#:   · 猜 e2e 契约（读 `scripts/opcheck.py` 源码 + 反复试命令）16 次 / **257.3s（60.7%）**
+#:   · `loop.py next` 2 次 / 78.8s（18.6%，其中一次 40.8s）
+#:   · 读 engine 源码 6 次 / 27.5s（6.5%）· Edit `_common.py`/`contract.yaml` 4 次 / 15.1s
+#: 结论：**不是 agent 懒，是首屏没给 e2e 契约与适配器契约**。本块把它钉在最顶部，
+#: 并把首屏压到 ≤60 行（超过 60 行就没人读 —— 与 `brief.md` 的 80 行上限同源）。
+_FASTSTART_MAX_LINES = 60
+
+#: opcheck 适配器（`<卡>/_common.py`）的必需符号（`scripts/opcheck.py::REQUIRED`）。
+#: 只在**缺失时**才给一步到位模板 —— 契约本身就是判据，不需要 agent 读源码反推。
+_ADAPTER_SIGS = (
+    "build_inputs(params, seed=, device=) -> (inp..., meta)",
+    "reference(*inp, params, chunk=) -> out",
+    "runner_kwargs(params) -> dict",
+    "get_runner(name, ...) -> fn",
+    "run_isolated(fn, *inp) -> (out, [被改写的输入名])",
+)
+
+
+def _card_yaml(card, name, default):
+    """读卡里的 YAML（失败给 default）。**只读，不猜**。"""
+    try:
+        import yaml
+        p = Path(card) / name
+        d = yaml.safe_load(p.read_text(encoding="utf-8"))
+        return default if d is None else d
+    except Exception:                                    # noqa: BLE001
+        return default
+
+
+def _e2e_contract_lines(card_dir) -> list:
+    """e2e 门契约：**命令模板 + 输出要求 + 失败看哪个 rule_id**。
+
+    attempt-67 的 60.7% 首跑时间都花在这件事上：agent 不知道 e2e 门的契约，
+    于是读 `scripts/opcheck.py` 源码 19 次、试跑 8 次、还去改 `_common.py` 补
+    `run_isolated`。契约其实只有三行，全部可从卡内 YAML 机械推出（不读源码）。
+    """
+    card = Path(str(card_dir))
+    contract = _card_yaml(card, "contract.yaml", {})
+    contract = contract if isinstance(contract, dict) else {}
+    shapes = _card_yaml(card, "shapes.yaml", {})
+    shape_ids = [str(k) for k in shapes] if isinstance(shapes, dict) else []
+    if not shape_ids:
+        shape_ids = [str(k) for k in (contract.get("shapes") or {})] or ["pub-2048"]
+    gates = contract.get("gates") or []
+    template = ""
+    if isinstance(gates, list) and gates and isinstance(gates[0], dict):
+        template = str(gates[0].get("template") or "")
+    template = template or "correctness"
+    cmd = " && ".join(
+        'python3 -I scripts/opcheck.py %s --contract "$OPS_CARD/contract.yaml" '
+        '--variants "$OPS_VARIANT" --shape %s' % (template, s)
+        for s in shape_ids[:2])
+    tol = ((contract.get("tolerance") or {}).get("vs_fp32_ref") or {})
+    tol = tol if isinstance(tol, dict) else {}
+    declared = str(contract.get("e2e") or "").strip()
+    lines = ["## e2e 门契约（照抄即可；**不要读 `scripts/opcheck.py` 源码**）", ""]
+    if declared:
+        lines.append("- 已声明 `contract.yaml::e2e` → 直接跑：`%s`" % declared[:200])
+    else:
+        lines += ["- 本卡**还没声明** e2e 门 → 在 `contract.yaml` 末尾加一行"
+                  "（与 `gates` 同一份契约），然后重跑 `loop.py next`：",
+                  "",
+                  "```yaml",
+                  "e2e: " + cmd,
+                  "```"]
+    lines += [
+        "- 输出要求：**rc=0 才算过**；数值判据取 `tolerance.vs_fp32_ref`"
+        "（max_abs=%s / cosine=%s）；超时（124）按失败算"
+        % (tol.get("max_abs", "-"), tol.get("cosine", "-")),
+        "- 失败时看 `loop.py status --json | jq .blocked[]` 的 `rule_id`"
+        "（e2e/promote 相关：`gate.e2e` / `gate.promote`），按 `how_to_satisfy` 做；"
+        "**不要读 opcheck / engine 源码反推契约**",
+    ]
+    # 适配器契约：只在该卡真的缺符号时才印（缺了 e2e 一定跑不起来）。
+    common = card / "_common.py"
+    try:
+        src = common.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        src = ""
+    missing = [s.split("(")[0] for s in _ADAPTER_SIGS
+               if s.split("(")[0] not in src]
+    if missing:
+        lines += [
+            "",
+            "- `_common.py` 缺 opcheck 适配器符号：%s —— **一步到位补丁**（复制即用）："
+            % ", ".join("`%s`" % m for m in missing),
+            "```python",
+            "def run_isolated(fn, *inp):",
+            "    clones = [t.clone() if torch.is_tensor(t) else t for t in inp]",
+            "    out = fn(*clones)",
+            "    mutated = [n for n, a, b in zip(INPUT_NAMES, inp, clones)",
+            "               if torch.is_tensor(a) and not torch.equal(a, b)]",
+            "    return out, mutated",
+            "# INPUT_NAMES = 卡里 build_inputs 返回的张量名元组（与 zip 同序）",
+            "```",
+            "  另外两条签名约束（不改就报 adapter 契约不满足）："
+            "`reference(*inp, params, chunk=)` 必须收 `chunk`；"
+            "`build_inputs` 末尾多返回一个 `dict(p)` 当 meta。",
+        ]
+    return lines
+
+
+def _trim_to_budget(lines, budget, keep_tail=()):
+    """把块压到 `budget` 行：**先删可选段，再截断尾部**，但保留 `keep_tail`。
+
+    为什么要有硬截断：首屏的价值在「agent 真的读完」。attempt-67 的 brief 顶部
+    有 ~55 行，agent 仍读完（说明它能读 60 行）；再长就没人读，也就失去意义。
+    """
+    if len(lines) <= budget:
+        return list(lines)
+    keep = list(keep_tail)
+    body = lines[:budget - len(keep) - 1]
+    return body + ["- …（首屏超 %d 行已截断：完整内容见 `loop.py status --json`）"
+                   % budget] + keep
+
+
 def _render_faststart(ctx: dict) -> str:
     """从 `nextstep.plan_next` 生成「本轮第一件事」块（失败返回空串，不阻塞）。
 
@@ -59,6 +179,9 @@ def _render_faststart(ctx: dict) -> str:
         return "<!-- faststart 生成失败：%s -->\n" % type(e).__name__
     det = plan.get("detail") or {}
     lines = ["## ⚡ 本轮第一件事（自动生成：照做，不要先通读其它文档）", ""]
+    # ★ FIX15：e2e 门契约**必须在第一屏**（attempt-67 首跑 60.7% 的时间在猜它）。
+    _e2e = _e2e_contract_lines(ctx["card_dir"])
+    lines += _e2e + [""]
     lines.append("- 任务类型：`%s`%s" % (
         plan.get("task_type") or "?",
         (" · tag=`%s`" % det.get("tag")) if det.get("tag") else ""))
@@ -176,6 +299,9 @@ def _render_faststart(ctx: dict) -> str:
     lines += ["", "**不许**：① 重跑已测过的基线（账本里有）；② 用 lightop 换库/基线复测"
               "代替 HIP；③ 通读 docs/judgment / 引擎源码（本简报已汇总）；"
               "④ 自己写 /tmp 脚本代替引擎工具；⑤ 用 `2>/dev/null` 吞错误。"]
+    # ★ FIX15：首屏硬上限 60 行（超了就没人读）。截断提示保留在最后一条，
+    # 指向 `status --json`/`next --json` —— 详情不丢，只是不在首屏。
+    lines = _trim_to_budget(lines, _FASTSTART_MAX_LINES)
     return "\n".join(lines).rstrip() + "\n"
 
 
