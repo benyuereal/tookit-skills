@@ -650,7 +650,7 @@ def do_round(a, card, cand, run_root, record_dir, filename, round_no, prev):
     util, gate = floor_metrics(card, cand_ms)
 
     # ---- 3) 引擎审计 ----
-    claim_status, claim_fails, no_record, claim_out = read_claim(card, tag, variant)
+    claim_status, claim_fails, no_record, _claim_out = read_claim(card, tag, variant)
     if no_record:
         rec = dict(base, verdict="REVERT", cand_ms=cand_ms, base_ms=base_ms,
                    vs_ref=round(vs_ref, 4) if vs_ref else None,

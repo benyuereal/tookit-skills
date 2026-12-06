@@ -152,7 +152,7 @@ def _shape_key(rec):
 def _caliber_complete(rec):
     c = rec.get("caliber") or {}
     need = ("what", "alloc_in_timing", "state", "input_strategy", "timer",
-            "rounds", "statistic", "nl" if False else "n")
+            "rounds", "statistic", "n")
     return all(k in c for k in need)
 
 

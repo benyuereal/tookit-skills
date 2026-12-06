@@ -41,7 +41,7 @@ _CARD = None  # 占位；下面按原文搬入（_FallbackCard + _CARD 加载）
 _engine = _sibling  # 与 loop.py::_engine 同实现（本模块搬入的代码按原名调用）
 
 
-OK, WARN = "\033[32m", "\033[33m"
+OK, WARN = "\033[32m", "\033[33m"  # 两个都被 loop.py::_REEXPORTS 按名 getattr 再导出，不能删
 
 
 REPO_ROOT = next((p for p in Path(__file__).resolve().parents if (p / ".git").exists()),

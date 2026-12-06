@@ -2,7 +2,7 @@
 
 > 用途：**按「我要干什么」找文件，不按文件名猜。**
 >
-> 本文件由 `scripts/` 与 `Plugins/ops/engine/` 的实际文件生成，
+> 本文件由 `scripts/`、`Plugins/ops/engine/` 与 `Plugins/ops/pipeline/` 的实际文件生成，
 > 并由 `Plugins/ops/tests/test_code_map.py` 守住：新增 .py 而不更新地图，测试会红。
 > 地图会腐烂，除非有人守。
 
@@ -44,7 +44,7 @@
 | 查「这个操作以前谁做过」 | `scripts/atlas_query.py` / `scripts/recall.py` | 图谱查询 / 跨卡检索 |
 | 算分：深度/覆盖/质量 | `scripts/scorecard.py` / `scripts/depth.py` | 三维可机检 |
 
-## 四、全量清单（按角色分组，共 163 个文件）
+## 四、全量清单（按角色分组，共 169 个文件）
 
 ### ① 驱动一次优化（入口）
 
@@ -255,6 +255,17 @@
 | `Plugins/ops/engine/mcp_tool_owners.py` | MCP 工具归属表：20 条工具 → 门/简报/提示的消费方（防漏登） |
 | `Plugins/ops/engine/perf_targets.py` | 每张卡的**性能目标**：从该卡 roofline 推达标线（带宽利用率 / 算力利用率 / 达成率），供 nextstep 的收工门当硬判据 —— 跑赢基线不算交付 |
 
+### ⑩ pipeline/（Blackboard/调度/影子，P0-D/P1/P2 新增）
+
+| 文件 | 职责 |
+|---|---|
+| `Plugins/ops/pipeline/blackboard.py` | Blackboard 单一状态 + brief/status/stage 三种渲染视图（P0-D 骨架，**不接运行时**） |
+| `Plugins/ops/pipeline/contracts.py` | Stage/Tool/Artifact/Action 契约的唯一形状与枚举单源（P0-D/P2-A） |
+| `Plugins/ops/pipeline/scheduler.py` | Blackboard → 下一步 stage 决策（P2-B **影子**；fallback 契约 S4→S2、S1→S0） |
+| `Plugins/ops/pipeline/shadow.py` | Blackboard 只读影子：构建 / 三种视图渲染 / 与旧渲染对账 diff（P1-B/P2-A） |
+| `Plugins/ops/pipeline/stage_registry.py` | 7 个 StageSpec 的唯一注册表：requires/tools/produces/gate/fallback（P2-B 影子） |
+| `Plugins/ops/pipeline/stop_policy.py` | 停止判定的唯一策略：四来源阈值 + 影子对账（P1-A，**影子模式**） |
+
 ---
 
 ## 五、这张地图怎么维护
@@ -264,4 +275,6 @@
 3. `pytest Plugins/ops/tests/test_code_map.py` 必须绿。
 
 测试守两件事：**仓库里每个 .py 都在地图里**、**地图里每个路径都真实存在**。
+（`test_code_map.py` 的路径正则认 `scripts/` 与 `engine/`；`pipeline/` 组由生成器的
+`missing/extra` 双向检查兜底。）
 只守前者会留下死链，只守后者会漏新文件。

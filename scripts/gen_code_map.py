@@ -4,7 +4,8 @@
 
 ## 为什么需要它
 
-`scripts/` 有 66 个 .py，`engine/` 有 7 个模块。实测的定位成本：
+`scripts/` 有 110 个 .py，`engine/` 有 54 个模块，`pipeline/` 有 7 个模块。
+实测的定位成本：
 
 * 同名文件：`scripts/floor.py`（CLI）与 `engine/floor.py`（库）都在，
   `scripts/*_probe.py` 有 5 个（硬件探针），`engine/probe.py`（采信号）是第 6 个；
@@ -20,7 +21,10 @@
 import ast
 from pathlib import Path
 
-REPO = Path("/workspace/tookit-skills")
+# 仓库根 = 本文件（scripts/）的上一级。**不要写死 /workspace/...**
+# —— P3 之后仓库会在 clone/容器/验收目录里各有一份，写死会读到别人的树
+# （生成器第一次跑就把 /workspace/tookit-skills 的 docs/CODE_MAP.md 覆盖了）。
+REPO = Path(__file__).resolve().parents[1]
 
 # 角色分组：每组的顺序 = 一个 agent 实际干活时的顺序
 GROUPS = [
@@ -217,6 +221,14 @@ GROUPS = [
         ("Plugins/ops/engine/perf_targets.py",
          "每张卡的**性能目标**：从该卡 roofline 推达标线（带宽利用率 / 算力利用率 / 达成率），供 nextstep 的收工门当硬判据 —— 跑赢基线不算交付"),
     ]),
+    ("⑩ pipeline/（Blackboard/调度/影子，P0-D/P1/P2 新增）", [
+        ("Plugins/ops/pipeline/blackboard.py", "Blackboard 单一状态 + brief/status/stage 三种渲染视图（P0-D 骨架，**不接运行时**）"),
+        ("Plugins/ops/pipeline/contracts.py", "Stage/Tool/Artifact/Action 契约的唯一形状与枚举单源（P0-D/P2-A）"),
+        ("Plugins/ops/pipeline/scheduler.py", "Blackboard → 下一步 stage 决策（P2-B **影子**；fallback 契约 S4→S2、S1→S0）"),
+        ("Plugins/ops/pipeline/shadow.py", "Blackboard 只读影子：构建 / 三种视图渲染 / 与旧渲染对账 diff（P1-B/P2-A）"),
+        ("Plugins/ops/pipeline/stage_registry.py", "7 个 StageSpec 的唯一注册表：requires/tools/produces/gate/fallback（P2-B 影子）"),
+        ("Plugins/ops/pipeline/stop_policy.py", "停止判定的唯一策略：四来源阈值 + 影子对账（P1-A，**影子模式**）"),
+    ]),
 ]
 
 
@@ -228,6 +240,10 @@ def collect_actual():
         if p.name == "__init__.py":
             continue
         actual.add("Plugins/ops/engine/%s" % p.name)
+    for p in sorted((REPO / "Plugins/ops/pipeline").glob("*.py")):
+        if p.name == "__init__.py":
+            continue
+        actual.add("Plugins/ops/pipeline/%s" % p.name)
     return actual
 
 
@@ -248,20 +264,26 @@ def main():
     listed = {rel for _, items in GROUPS for rel, _ in items}
     actual = collect_actual()
     missing = sorted(actual - listed)
-    extra = sorted(listed - actual)
+    # 死链 = 地图里写了、但文件不存在。**不能**用 listed - actual 算：
+    # GROUPS 里还包含 scripts/tools/*.py、prompts/stages/*.md、skills/*/references
+    # 等「有效但不在 collect_actual 强制范围内」的路径 —— 那样会天天误报，
+    # 生成器永远 rc=1（2026-12-06 C1 修复）。
+    dead = sorted(p for p in listed if not (REPO / p).is_file())
     if missing:
         print("!! 未分组（必须补进 GROUPS）：")
         for m in missing:
             print("   %-40s %s" % (m, first_doc_line(REPO / m)))
-    if extra:
-        print("!! 地图里有但仓库里没有：", extra)
+    if dead:
+        print("!! 地图里有但仓库里没有（死链，必须从 GROUPS 删掉）：")
+        for d in dead:
+            print("   %s" % d)
 
     L = []
     L.append("# 代码地图（CODE_MAP）")
     L.append("")
     L.append("> 用途：**按「我要干什么」找文件，不按文件名猜。**")
     L.append(">")
-    L.append("> 本文件由 `scripts/` 与 `Plugins/ops/engine/` 的实际文件生成，")
+    L.append("> 本文件由 `scripts/`、`Plugins/ops/engine/` 与 `Plugins/ops/pipeline/` 的实际文件生成，")
     L.append("> 并由 `Plugins/ops/tests/test_code_map.py` 守住：新增 .py 而不更新地图，测试会红。")
     L.append("> 地图会腐烂，除非有人守。")
     L.append("")
@@ -326,13 +348,15 @@ def main():
     L.append("3. `pytest Plugins/ops/tests/test_code_map.py` 必须绿。")
     L.append("")
     L.append("测试守两件事：**仓库里每个 .py 都在地图里**、**地图里每个路径都真实存在**。")
+    L.append("（`test_code_map.py` 的路径正则认 `scripts/` 与 `engine/`；`pipeline/` 组由生成器的")
+    L.append("`missing/extra` 双向检查兜底。）")
     L.append("只守前者会留下死链，只守后者会漏新文件。")
     L.append("")
 
     out = REPO / "docs/CODE_MAP.md"
     out.write_text("\n".join(L), encoding="utf-8")
     print("写出 %s（%d 个文件，%d 行）" % (out, len(listed), len(L)))
-    if missing or extra:
+    if missing or dead:
         return 1
     return 0
 
