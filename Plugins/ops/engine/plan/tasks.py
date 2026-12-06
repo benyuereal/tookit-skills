@@ -304,7 +304,7 @@ def _methods_trace_hint(card, methods) -> str:
 
 
 def ablate_state(card, tag) -> dict:
-    """ablate 的下游：`<卡>/runs/ablate/*.jsonl` 里有没有**该冠军**的归因记录。"""
+    """ablate 的下游：`<卡>/runs/ablate/*.jsonl` 里有没有**该冠军**的**可 claim** 归因。"""
     recs = _jsonl_records(card, "ablate")
     hits = [r for r in recs
             if str(r.get("champion") or r.get("tag") or "") == str(tag)]
@@ -327,14 +327,48 @@ def ablate_state(card, tag) -> dict:
     # ★ 2026-12-04 修：**删掉"有记录但没冠军字段 ⇒ done"的兜底**。
     #
     # 这正是 `docs/judgment/JUDGMENT-TABLE.md` 行 11 明令禁止的「把没做归因当做完了」。
-    done = bool(measurable)
+    #
+    # ★ 2026-12-07 再修（FRAMEWORK-ABSORB）：**「测到数」≠「有可 claim 的归因」**。
+    #
+    # `measurable_n > 0` 只说明「账本里有消融件的 cand_ms」，不说明归因能进结论。
+    # attempt-70 实测（op-silu-mul）：`runs/ablate` 有 7 条记录、`measurable_n=2`、
+    # 但**每一项都 `claimable=False`**（`script_status=no_significant_attribution`：
+    # 跨 measure_mode / baseline 漂移）⇒ 真正的归因是 0 条，`ablate_state` 却回
+    # `done=True`。于是 next 认为归因做完了、直接往下走，而方法级状态永远停在
+    # `unverified_methods` —— 「消融没反馈到决策」的第二因就在这里：
+    # 引擎把「测了但不可 claim」读成了「归因完成」。
+    #
+    # 现在的判据分三层（都比 `measurable_n>0` 严，且都能指到记录字段）：
+    #   claimable  —— 记录里至少一项 `claimable=True`（判据来自唯一的
+    #                 scripts/tools/ablate.py，本函数不重算）
+    #   老记录（无 claimable 字段）：退回 `measured_n`（新版编排写的可测计数）
+    #                 或 `attribution_evidence` 是否存在，仍不认「全 None」
+    claimable_docs = []
+    for r in measurable:
+        changes = [c for c in (r.get("changes") or []) if isinstance(c, dict)]
+        if any(c.get("claimable") is True for c in changes):
+            claimable_docs.append(r)
+        elif not changes and (r.get("measured_n") or 0) > 0:
+            # 老编排（engine/ablate.py 被删之前）写的是 measured_n + attribution_evidence
+            if r.get("attribution_evidence") and r.get("script_status") == "ok":
+                claimable_docs.append(r)
+    done = bool(claimable_docs)
+    n_blocked = len(measurable) - len(claimable_docs)
+    if done:
+        reason = "已有 %d 条可 claim 的消融归因" % len(claimable_docs)
+    elif measurable:
+        reason = ("runs/ablate 有 %d 条可测记录，但**没有一项可 claim**"
+                  "（判据脚本拒绝：跨口径/baseline 漂移/不显著）—— 归因还没成立"
+                  % n_blocked)
+    elif hits:
+        reason = "runs/ablate 有 %d 条记录但**没有一项真正测到**（all_missing）" % len(hits)
+    elif recs:
+        reason = "runs/ablate 有 %d 条记录，但没有冠军 %r 的" % (len(recs), tag)
+    else:
+        reason = "runs/ablate 为空"
     return {"done": done, "records": len(recs), "hits": len(hits),
-            "measurable_n": len(measurable),
-            "reason": ("已有 %d 条可测消融记录" % len(measurable)) if measurable else
-                   ("runs/ablate 有 %d 条记录但**没有一项真正测到**（all_missing）"
-                    % len(hits) if hits else
-                    ("runs/ablate 有 %d 条记录，但没有冠军 %r 的" % (len(recs), tag)
-                     if recs else "runs/ablate 为空"))}
+            "measurable_n": len(measurable), "claimable_n": len(claimable_docs),
+            "blocked_n": n_blocked, "reason": reason}
 
 
 def isa_state(card, cand, rec) -> dict:
