@@ -1,0 +1,37 @@
+variants:
+- name: ref-heavy
+  source: 本卡 _common.py 的 fp32 参考
+  status: reference
+  role: correctness_only
+  applies_to:
+  - s0
+  mutates_inputs: false
+  semantics:
+    inputs:
+    - x1
+    - x2
+    outputs:
+    - y
+    mutates: []
+    traffic_passes: 3
+    note: fp32 参考，只用于正确性对照，不是性能候选
+  note: '**不得用于性能对比**：未优化的参考实现'
+- name: silu-single-pass
+  source: 本卡 _common.py 的 Triton 单趟融合 kernel
+  status: candidate
+  role: candidate
+  applies_to:
+  - s0
+  constraints:
+  - n = M*H 任意；n % BLOCK == 0 时走无 mask 分支
+  - sigmoid 必须在 fp32 里算（bf16 算会掉精度）
+  mutates_inputs: false
+  semantics:
+    inputs:
+    - x1
+    - x2
+    outputs:
+    - y
+    mutates: []
+    traffic_passes: 3
+    note: 读 x1 + 读 x2 + 写 y = 3 趟 = 201.3 MB，中间值全在寄存器

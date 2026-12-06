@@ -1,0 +1,11 @@
+{
+  "kernel": "_read_kernel",
+  "launches": 5,
+  "grbm_min": 336509,
+  "tcc_hit": 35498,
+  "tcc_miss": 4196410,
+  "touched_bytes": 541684224,
+  "dram_read_bytes": 537140480,
+  "l2_hit_rate": 0.008388178570989729,
+  "sector_bytes": 128
+}

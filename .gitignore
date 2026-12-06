@@ -82,3 +82,9 @@ Plugins/ops/skills/*/kernels/gen/
 kernels/*.so
 kernels/gen/*.so
 kernels/gen/*.o
+
+# 归档区按原路径保留 `runs/`（结构可原样恢复），但不能被上面的 `**/runs/` 当成
+# 运行时产物忽略：忽略 + 已跟踪 = `git ls-files -ci` 常年报警，下次改动还得 -f。
+# 只放行归档区，卡内 `runs/` 仍然全忽略（证据不入库的约定不变）。
+!updates/archive/**/runs/
+!updates/archive/**/runs/**

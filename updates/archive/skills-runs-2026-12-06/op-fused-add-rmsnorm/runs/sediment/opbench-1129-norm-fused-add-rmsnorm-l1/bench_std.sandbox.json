@@ -1,0 +1,43 @@
+{
+  "task": "op-fused-add-rmsnorm",
+  "shapes": [
+    {
+      "uuid": "pub-8192",
+      "axes": {
+        "H": 4096,
+        "M": 8192
+      },
+      "median_ms": 0.16224,
+      "min_ms": 0.16112,
+      "iters": 50,
+      "warmup": 10,
+      "l2_flush_bytes": 33554432,
+      "_repeats": [
+        0.16208,
+        0.16224,
+        0.16224
+      ]
+    }
+  ],
+  "impl": "scripts/fused_add_rmsnorm_hip.py:fused_add_rmsnorm  —  HIP 单 kernel 寄存器驻留，2 读 2 写全融合（kernels/fa_rms_final.hip，build.sh 编）",
+  "detail": {
+    "generated_by": "Plugins/ops/engine/loop.py::write_bench_std",
+    "card": "op-fused-add-rmsnorm",
+    "measure_mode": "event_isolated",
+    "min_ms_source": "ab.py 逐轮采集（同一次 event_isolated 循环里的最小值）",
+    "median_ms_by_repeat": {
+      "pub-8192|H=4096,M=8192": [
+        0.16208,
+        0.16224,
+        0.16224
+      ]
+    },
+    "note": "本文件的数字来自 loop.py run 调起的 bench/ab.py（GPU event、event_isolated 口径）。**由引擎生成** —— 手写的同形状文件不满足这条链路的可复现契约。"
+  },
+  "denominator": {
+    "peak_id": "peak_achievable:copy",
+    "value_gbs": 1350.0
+  },
+  "comparable": false,
+  "comparable_reason": "pre-stamp"
+}

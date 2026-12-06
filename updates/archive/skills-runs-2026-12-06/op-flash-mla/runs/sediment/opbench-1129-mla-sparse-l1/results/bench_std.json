@@ -1,0 +1,46 @@
+{
+  "task": "mla-sparse-l1",
+  "shapes": [
+    {
+      "uuid": "pub-S512",
+      "axes": {
+        "H": 16,
+        "SKV": 8192,
+        "TOPK": 256,
+        "D": 576,
+        "KVG": 1,
+        "DV": 512,
+        "S": 512
+      },
+      "median_ms": 0.14824,
+      "min_ms": 0.14272,
+      "iters": 50,
+      "warmup": 10,
+      "l2_flush_bytes": 33554432
+    },
+    {
+      "uuid": "pub-S2048",
+      "axes": {
+        "H": 16,
+        "SKV": 8192,
+        "TOPK": 256,
+        "D": 576,
+        "KVG": 1,
+        "DV": 512,
+        "S": 2048
+      },
+      "median_ms": 0.48784,
+      "min_ms": 0.48512,
+      "iters": 50,
+      "warmup": 10,
+      "l2_flush_bytes": 33554432
+    }
+  ],
+  "denominator": {
+    "peak_id": "peak_achievable:read",
+    "value_gbs": 1870.0
+  },
+  "impl": "scripts/sparse_mla_fwd.py:sparse_mla_fwd  —  flash_mla 1.2.0 AOT asm sparse_prefill_fwd（bf16 KV 直读，无 gather 物化）",
+  "comparable": false,
+  "comparable_reason": "pre-stamp"
+}

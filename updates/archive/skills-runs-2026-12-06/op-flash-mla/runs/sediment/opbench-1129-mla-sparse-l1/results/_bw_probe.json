@@ -1,0 +1,10 @@
+{
+  "tensor_mb": 2048.0,
+  "iters": 30,
+  "median_ms": 1.07904,
+  "min_ms": 1.07296,
+  "gbs_median": 1990.2,
+  "gbs_min": 2001.5,
+  "denominator_gbs": 1870.0,
+  "achieved_over_denominator": 1.0643
+}

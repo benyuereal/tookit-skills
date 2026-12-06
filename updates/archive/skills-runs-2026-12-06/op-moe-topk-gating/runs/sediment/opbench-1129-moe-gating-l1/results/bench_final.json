@@ -1,0 +1,113 @@
+{
+  "env": {
+    "torch": "2.11.0",
+    "hip": "6.3.26113",
+    "device": "BW1101",
+    "gcnArchName": "gfx938:sramecc+:xnack-",
+    "L2_MB": 8.0,
+    "python": "3.10.12"
+  },
+  "impl": "scripts/gating_impl.py:gating_topk_softmax  —  aiter.topk_softmax(need_renorm=False) 单 kernel 融合，softmax 后取 top-8 原始概率（不归一化）",
+  "protocol": {
+    "timer": "torch.cuda.Event (GPU event, 非 wall clock)",
+    "measure_mode": "event_isolated",
+    "l2_flush_bytes": 33554432,
+    "warmup": 10,
+    "iters": 50,
+    "repeats": 3
+  },
+  "reference_empty_kernel": {
+    "one": {
+      "median_ms": 0.007360000163316727,
+      "min_ms": 0.006560000125318766,
+      "round_medians": [
+        0.00687999976798892,
+        0.007360000163316727,
+        0.007679999805986881
+      ],
+      "round_mins": [
+        0.006560000125318766,
+        0.006560000125318766,
+        0.006719999946653843
+      ],
+      "iters": 50,
+      "warmup": 10,
+      "repeats": 3,
+      "l2_flush_bytes": 33554432,
+      "p90_of_first_round_ms": 0.012000000104308128
+    },
+    "two": {
+      "median_ms": 0.009759999811649323,
+      "min_ms": 0.009279999881982803,
+      "round_medians": [
+        0.009759999811649323,
+        0.009759999811649323,
+        0.009999999776482582
+      ],
+      "round_mins": [
+        0.009279999881982803,
+        0.009279999881982803,
+        0.009279999881982803
+      ],
+      "iters": 50,
+      "warmup": 10,
+      "repeats": 3,
+      "l2_flush_bytes": 33554432,
+      "p90_of_first_round_ms": 0.015200000256299973
+    },
+    "incremental_per_launch_ms": 0.002399999648332596
+  },
+  "tiers": [
+    {
+      "uuid": "pub-decode-128",
+      "axes": {
+        "E": 64,
+        "TOPK": 8,
+        "M": 128
+      },
+      "median_ms": 0.019600000232458115,
+      "min_ms": 0.01583999954164028,
+      "round_medians": [
+        0.0186399994418025,
+        0.019600000232458115,
+        0.020400000736117363
+      ],
+      "round_mins": [
+        0.01583999954164028,
+        0.01583999954164028,
+        0.01583999954164028
+      ],
+      "iters": 50,
+      "warmup": 10,
+      "repeats": 3,
+      "l2_flush_bytes": 33554432,
+      "p90_of_first_round_ms": 0.030559999868273735
+    },
+    {
+      "uuid": "pub-prefill-8192",
+      "axes": {
+        "E": 64,
+        "TOPK": 8,
+        "M": 8192
+      },
+      "median_ms": 0.02848000079393387,
+      "min_ms": 0.023360000923275948,
+      "round_medians": [
+        0.0284000001847744,
+        0.02848000079393387,
+        0.02848000079393387
+      ],
+      "round_mins": [
+        0.023360000923275948,
+        0.0235190000385046,
+        0.023520000278949738
+      ],
+      "iters": 50,
+      "warmup": 10,
+      "repeats": 3,
+      "l2_flush_bytes": 33554432,
+      "p90_of_first_round_ms": 0.03807999938726425
+    }
+  ],
+  "elapsed_s": 14.204281091690063
+}

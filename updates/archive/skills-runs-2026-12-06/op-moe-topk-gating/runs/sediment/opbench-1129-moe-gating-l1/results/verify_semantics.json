@@ -1,0 +1,32 @@
+{
+  "env": {
+    "device": "BW1101",
+    "torch": "2.11.0"
+  },
+  "tiers": {
+    "M128": {
+      "idx_order_eq": true,
+      "idx_set_eq": true,
+      "w_max_abs": 2.9802322387695312e-08,
+      "w_rel": 8.421815027465644e-08,
+      "rowsum_min": 0.32401204109191895,
+      "rowsum_max": 0.6444858908653259,
+      "not_normalized": true,
+      "renorm_true_gives_sum_one": true,
+      "topk_then_softmax_gives_sum_one": true,
+      "passes_task_semantics": true
+    },
+    "M8192": {
+      "idx_order_eq": true,
+      "idx_set_eq": true,
+      "w_max_abs": 5.960464477539063e-08,
+      "w_rel": 1.1851983891731652e-07,
+      "rowsum_min": 0.28421786427497864,
+      "rowsum_max": 0.6774410009384155,
+      "not_normalized": true,
+      "renorm_true_gives_sum_one": true,
+      "topk_then_softmax_gives_sum_one": true,
+      "passes_task_semantics": true
+    }
+  }
+}

@@ -1,0 +1,22 @@
+{
+  "pub-S512": {
+    "flash_mla": {
+      "median_ms": 0.15744,
+      "min_ms": 0.14816
+    },
+    "boltops": {
+      "median_ms": 0.59256,
+      "min_ms": 0.58848
+    }
+  },
+  "pub-S2048": {
+    "flash_mla": {
+      "median_ms": 0.4976,
+      "min_ms": 0.49328
+    },
+    "boltops": {
+      "median_ms": 1.80536,
+      "min_ms": 1.79984
+    }
+  }
+}

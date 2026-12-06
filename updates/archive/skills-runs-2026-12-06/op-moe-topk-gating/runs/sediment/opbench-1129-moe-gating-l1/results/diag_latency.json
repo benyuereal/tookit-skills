@@ -1,0 +1,54 @@
+{
+  "env": {
+    "device": "BW1101"
+  },
+  "rows": [
+    {
+      "M": 128,
+      "impl": "aiter-topk-softmax",
+      "iso_median_ms": 0.02416000049561262,
+      "iso_min_ms": 0.018880000337958336,
+      "host_ms": 0.014817083720117807,
+      "throughput_ms": 0.015070749601970116,
+      "graph_ms": 0.012263999879360199,
+      "recompute_verified": true
+    },
+    {
+      "M": 128,
+      "impl": "torch-split",
+      "iso_median_ms": 0.09247999638319016,
+      "iso_min_ms": 0.08991999924182892,
+      "host_ms": 0.04021410054216783,
+      "throughput_ms": 0.07130843043948212,
+      "graph_ms": 0.06483994722366333,
+      "recompute_verified": false
+    },
+    {
+      "M": 8192,
+      "impl": "aiter-topk-softmax",
+      "iso_median_ms": 0.02848000079393387,
+      "iso_min_ms": 0.02319999970495701,
+      "host_ms": 0.014882849839826425,
+      "throughput_ms": 0.02033006710310777,
+      "graph_ms": 0.019127950072288513,
+      "recompute_verified": true
+    },
+    {
+      "M": 8192,
+      "impl": "torch-split",
+      "iso_median_ms": 0.2905595004558563,
+      "iso_min_ms": 0.2868799865245819,
+      "host_ms": 0.04552538351466258,
+      "throughput_ms": 0.2754287103501459,
+      "graph_ms": 0.2697356939315796,
+      "recompute_verified": false
+    }
+  ],
+  "empty": {
+    "iso": 0.007679999805986881,
+    "host": 0.005888279993087053,
+    "throughput": 0.006051679762701194,
+    "graph": 0.0025359999388456346
+  },
+  "flush_32MB_ms": 0.041999999433755875
+}

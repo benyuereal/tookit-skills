@@ -1,0 +1,71 @@
+Callback: Queue 0x7fed10400000 aborting with error : HSA_STATUS_ERROR_EXCEPTION: An HSAIL operation resulted in a hardware exception. code: 0x1016
+>>>>>>>> KERNEL VMFault !!!! <<<<<<
+
+>>>>>>>> PID: 2851440, SIGNAL: 0 !!!! <<<<<<
+
+>>>>>>>> FOR DEVICE 0x559bd0bd9dc0 <<<<<<
+
+
+===========================================================================================
+=========> HOSTQUEUE <0x559c0c514d10>: VMFault HSA QUEUE ANALYSIS <=========
+HOSTQUEUE <0x559c0c514d10>: base_address 0x7fed10400000
+HOSTQUEUE <0x559c0c514d10>: hsa queue id 1, stream id 0
+HOSTQUEUE <0x559c0c514d10>: get hsa queue W/R ptr: write index: 29, read index: 28
+
+HOSTQUEUE <0x559c0c514d10>: >>>>>>>> DUMP AQL 0x7ff2d0f64000 PACKET WITH INDEX 28 <<<<<<<<<
+HOSTQUEUE <0x559c0c514d10>: >>>>>>>> MATCH KERNEL COMMAND <<<<<<<<<
+HOSTQUEUE <0x559c0c514d10>: header: 0xb02
+HOSTQUEUE <0x559c0c514d10>: setup: 3
+HOSTQUEUE <0x559c0c514d10>: workgroup: x:256, y:1, z:1
+HOSTQUEUE <0x559c0c514d10>: grid: x:256, y:1, z:1
+HOSTQUEUE <0x559c0c514d10>: group_segment_size: 0
+HOSTQUEUE <0x559c0c514d10>: private_segment_size: 0
+HOSTQUEUE <0x559c0c514d10>: completion_signal: 0x0
+HOSTQUEUE <0x559c0c514d10>: kernel_object: 0x7ff112ab2cc0
+HOSTQUEUE <0x559c0c514d10>: device id: 0
+timeout: the monitored command dumped core
+shape M=128 E=64 K=8  gating_dtype=torch.float32
+[OK] torch.softmax + torch.topk (2 kernels)
+  idx_set_eq       = True
+  idx_order_eq     = True
+  w_maxdiff_vs_ref = 0.000e+00
+  row0 idx = [11, 26, 42, 39, 18, 30, 14, 17]
+  row0 w   = [0.098895, 0.068409, 0.052639, 0.046691, 0.043115, 0.039615, 0.037159, 0.034655]
+  row0 wsum= 0.421178   ref wsum=0.421178
+  all-rows wsum in [0.324012, 0.644486]
+shape M=128 E=64 K=8  gating_dtype=torch.float32
+[OK] aiter.topk_softmax(w,idx,tei,g,need_renorm=False)
+  idx_set_eq       = True
+  idx_order_eq     = True
+  w_maxdiff_vs_ref = 2.980e-08
+  row0 idx = [11, 26, 42, 39, 18, 30, 14, 17]
+  row0 w   = [0.098895, 0.068409, 0.052639, 0.046691, 0.043115, 0.039615, 0.037159, 0.034655]
+  row0 wsum= 0.421178   ref wsum=0.421178
+  all-rows wsum in [0.324012, 0.644486]
+shape M=128 E=64 K=8  gating_dtype=torch.float32
+[OK] aiter.topk_softmax(...,need_renorm=True)
+  idx_set_eq       = True
+  idx_order_eq     = True
+  w_maxdiff_vs_ref = 2.456e-01
+  row0 idx = [11, 26, 42, 39, 18, 30, 14, 17]
+  row0 w   = [0.234806, 0.162423, 0.124981, 0.110859, 0.102368, 0.094057, 0.088225, 0.082281]
+  row0 wsum= 1.000000   ref wsum=0.421178
+  all-rows wsum in [1.000000, 1.000000]
+shape M=128 E=64 K=8  gating_dtype=torch.float32
+[OK] aiter.moe_c_topk_softmax(w,idx,tei,g)
+  idx_set_eq       = True
+  idx_order_eq     = True
+  w_maxdiff_vs_ref = 2.980e-08
+  row0 idx = [11, 26, 42, 39, 18, 30, 14, 17]
+  row0 w   = [0.098895, 0.068409, 0.052639, 0.046691, 0.043115, 0.039615, 0.037159, 0.034655]
+  row0 wsum= 0.421178   ref wsum=0.421178
+  all-rows wsum in [0.324012, 0.644486]
+shape M=128 E=64 K=8  gating_dtype=torch.float32
+Traceback (most recent call last):
+  File "/tmp/opbench-run/arm-C/moe-gating-l1/attempt-1/scripts/probe_one.py", line 122, in <module>
+    sys.exit(main())
+  File "/tmp/opbench-run/arm-C/moe-gating-l1/attempt-1/scripts/probe_one.py", line 105, in main
+    out = lightop.moe_fused_gate(g, bias, 1, 1, K, 0, 1.0)
+  File "/usr/local/lib/python3.10/dist-packages/lightop/moe_fused_gate.py", line 18, in moe_fused_gate
+    return op.moe_fused_gate(
+RuntimeError: moe_fused_gate: unsupported configuration: experts=64, groups=1, topk_group=1, topk=8, shared=0. Supported: group=1 experts={128,160,192,256,288,384,512} topk={7,8,14,22}; (experts,groups)={(128,4),(256,8),(384,4),(384,8),(384,16)} with topk<=4*groups (384 experts additionally requires topk>=2 and shared=0); (254,2) topk={7,14} shared=2; (896,1) topk=16 shared=0. No unvalidated dynamic fallback is allowed. In vLLM HCU, set VLLM_HCU_USE_FUSE_MOE_GATE=0 to use the standard router.
