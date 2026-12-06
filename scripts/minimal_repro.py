@@ -1,56 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """minimal_repro —— kernel 崩了/算错了，用递减实验定位到根因。
-
 ## 为什么需要它（D24 的 90 分钟）
-
 2026-11-25 FlashMLA 崩了，我花了 90 分钟才想到「做一个 5 行最小 kernel 试试」。
 那次递减实验的走向：
-
-```
-① 完整 kernel                    -> 崩
-② 35 行 __shfl_down 归约         -> 崩
-③ 空 kernel，64 线程             -> 崩
-④ 空 kernel，32/128/256 线程     -> 全崩
-⑤ 换成别的算子预编译的 .so       -> 崩   ← 到这里会误判成「平台坏了」
-⑥ 换设备绑定方式                 -> **好了**
-```
-
-**关键在第 ⑦ 层：递减只减了「被测对象」，没减「怎么调用它」。**
-第 ⑤ 层之后我已经证明了「不是我的代码」，但没证明「不是我的用法」。
-又花了 40 分钟。
-
-## 这个工具做什么
-
-它不「自动找出根因」——那不可能。它做两件事：
-
-1. **强制你按固定顺序做递减实验**，每一层只改一个变量。
-   顺序是按「最可能翻转」排的：先减计算，再减尺寸，再换实现，
-   **最后换调用方式**（那是最容易被忘掉的一层）。
-
-2. **记录每一层的结果**，并**在最后两层特意提示**：
-   「你已经证明了不是被测对象的问题 —— 现在该怀疑调用方式了。」
-   这句话是 D24 的教训变成的机器判据。
-
-## 用法
-
-    # 层的定义写在 JSON 里，工具负责跑、记录、并在该提醒时提醒
-    python3 -I scripts/minimal_repro.py --plan plan.json
-    python3 -I scripts/minimal_repro.py --init > plan.json   # 生成模板
-    python3 -I scripts/minimal_repro.py --selftest
-
-plan.json 结构：
-    {
-      "what": "FlashMLA H=64 崩",
-      "layers": [
-        {"id": "L1", "desc": "完整 kernel", "cmd": "python3 probe.py", "expect": "crash"},
-        ...
-      ]
-    }
-
-每层跑完记 ok / crash / timeout。**工具会在「所有层都崩」时
-明确提示去查调用方式** —— 这是它存在的唯一理由。
 """
+
 import argparse
 import json
 import subprocess
@@ -65,7 +20,6 @@ CANONICAL_LAYERS = [
     ("L5", "换实现", "用**别的算子**已编译好的产物 —— 排除「我的代码」"),
     ("L6", "换调用方式", "**最容易漏掉的一层**：设备绑定 / 环境变量 / API 用法"),
 ]
-
 
 def run_layer(layer, timeout=180):
     """跑一层，返回 'ok' / 'crash' / 'timeout' / 'error'。**不抛异常。**"""
@@ -83,14 +37,8 @@ def run_layer(layer, timeout=180):
     except OSError as ex:
         return "error:%s" % str(ex)[:40]
 
-
 def analyze(results):
     """从层结果推断该往哪查。返回 (结论, 是否该提醒查调用方式)。
-
-    判据（这是 D24 唯一的可复用结论）：
-      · 找到第一个 ok —— 它前一层就是翻转点，那就是根因层
-      · **全部崩** —— 说明问题不在被测对象。**必须去查调用方式。**
-        这正是 D24 第 ⑤ 层之后的状态，当时我没想到。
     """
     statuses = [r["status"] for r in results]
     if "ok" not in statuses:
@@ -103,7 +51,6 @@ def analyze(results):
     return ("翻转点：第 %s 层（%s）崩、下一层通过。"
             "**根因是被减掉的那个成分。**" % (flip["id"], flip["desc"]), False)
 
-
 def plan_doc(what):
     """生成 plan 模板。层用 CANONICAL_LAYERS，命令留空待填。"""
     return {
@@ -114,7 +61,6 @@ def plan_doc(what):
         ],
         "note": "x".replace("x", ""),
     }
-
 
 def selftest():
     """不依赖 GPU —— 用假命令验判据。"""
@@ -146,7 +92,6 @@ def selftest():
 
     print("\nselftest PASS（4 项）")
     return 0
-
 
 def main(argv=None):
     ap = argparse.ArgumentParser(
@@ -205,7 +150,6 @@ def main(argv=None):
         print("=" * 62)
         return 1
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

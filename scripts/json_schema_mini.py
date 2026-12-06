@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
 """零依赖 JSON Schema 子集校验器（技能库快照数据自校验用）。
-
 支持关键字子集：type（含多类型数组/["x","null"]）、required、properties、
 items、enum、const、minLength、minimum、maximum、minItems、pattern、
 additionalProperties(bool)。不实现的键一律忽略（宽松降级，不误报）。
-
-用法: python json_schema_mini.py <schema.json> <data.json> [data2.json ...]
-退出码: 0=全部通过  1=存在校验错误  2=用法/文件错误
 """
+
 import json
 import re
 import sys
@@ -20,14 +17,12 @@ TYPES = {
     "null": type(None),
 }
 
-
 def _is_type(v, t):
     if t == "integer":
         return isinstance(v, int) and not isinstance(v, bool)
     if t == "number":
         return isinstance(v, (int, float)) and not isinstance(v, bool)
     return isinstance(v, TYPES[t])
-
 
 def validate(value, schema, path, errors):
     t = schema.get("type")
@@ -71,7 +66,6 @@ def validate(value, schema, path, errors):
         if "maximum" in schema and value > schema["maximum"]:
             errors.append("%s: %r > maximum %r" % (path, value, schema["maximum"]))
 
-
 def main():
     if len(sys.argv) < 3:
         print(__doc__.strip().splitlines()[-1], file=sys.stderr)
@@ -101,7 +95,6 @@ def main():
         else:
             print("PASS %s" % dp)
     sys.exit(1 if bad else 0)
-
 
 if __name__ == "__main__":
     main()

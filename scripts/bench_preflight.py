@@ -1,38 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """bench_preflight —— 跑任何 bench 之前的前置检查。**默认开，不是可选项。**
-
 ## 为什么要有它
-
 2026-11-25 的 5 小时，根因是 `cuda:N`(N>=4) 让自定义 kernel 崩。
 工具里没有任何地方在「跑 bench 之前」检查这个。
-`env_probe.py` 写出来了，但**如果没人记得跑它，等于没写**。
-
-判决：把它接进 bench 入口，默认执行。想跳过必须显式 `--skip-preflight`，
-而那个开关只在「已经手工验过环境」时才该用。
-
-## 三层检查，按代价从低到高
-
-1. **设备绑定**（~10 秒）：cuda:N vs HIP_VISIBLE_DEVICES + cuda:0 对照
-   —— 最贵的一坑，最便宜的一查
-2. **构建产物**（~1 秒）：传给 bench 的 .so 比源码新吗？符号在吗？
-3. **卡干净**（~2 秒）：委托 gpu_guard（使用率 / 可分配）
-
-## 用法（在 ab.py 的 main 里）
-
-    from bench_preflight import preflight
-    preflight(device=a.device, sources=[("kernels/x.so", "kernels/x.hip")])
-
-返回 True 表示可以继续。**任何一项失败都返回 False，不抛异常** ——
-让调用方决定是退出还是显式跳过。
 """
+
 import sys
 from pathlib import Path
 
 _SCRIPTS = Path(__file__).resolve().parent
 if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
-
 
 def _norm_device(device):
     """把 'cuda:4' / '4' / None 统一成物理卡号或 None。"""
@@ -46,14 +25,8 @@ def _norm_device(device):
     except ValueError:
         return None
 
-
 def preflight(device=None, sources=None, emit=None, skip_bind=False):
     """跑前置检查。返回 True=可以继续，False=不要跑。
-
-    device  : 'cuda:4' 或 4，用于定位检查哪张卡
-    sources : [(so_path, src_path, [symbols...]), ...] 要验的构建产物
-    emit    : 输出函数，默认 print
-    skip_bind: 跳过设备绑定检查（**只在已经手工验过时用**）
     """
     if emit is None:
         def emit(m):
@@ -133,7 +106,6 @@ def preflight(device=None, sources=None, emit=None, skip_bind=False):
         emit("[preflight] **前置检查未全过。测出来的数字不可信。**")
     return ok_all
 
-
 def selftest():
     """不依赖 GPU —— 验设备号解析与失败传播。"""
     assert _norm_device("cuda:4") == 4
@@ -164,7 +136,6 @@ def selftest():
 
     print("\nselftest PASS（3 项）")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(selftest())

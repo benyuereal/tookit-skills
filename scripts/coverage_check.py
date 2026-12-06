@@ -1,60 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """覆盖率守门 —— 读 `coverage json`，按阈值表检查关键模块，红则 rc≠0（T2，2026-12-06）。
-
 ## 为什么要有这个门
-
 测试分层（默认 unit / 完整套件）与测试去重，动机都是**降低跑测试的墙钟时间**；
 代价必须盯住：关键模块的覆盖不能因为「把重测试移出默认道」或「合并重复用例」
-而悄悄流失。这个脚本把「流失」变成可判定的数字：
-
-- **完整套件**（`--full`，不加 marker 过滤）对关键模块的行覆盖，
-  与 main 基线相比**每模块下降 > 2pt 即红**；
-- 默认 unit 套件的覆盖单独记录（可低于完整套件，只做观测，不参与验收）；
-- 模块从 coverage json 里消失（没被 import / 路径改了 / 测试删没了）也**算红**
-  ——「测不到」不等于「没回归」。
-
-阈值表（`KEY_MODULES`）就是**完整套件在 main 上的实测基线 - 2.0pt**，
-生成方式见 `--emit-thresholds`；2pt 的余量用来吸收测试顺序/flaky 造成的正常抖动。
-
-## 口径（重要）
-
-1. 测的是 **in-process 行覆盖**（`coverage run -m pytest`），
-   子进程里的代码（E2E 调 `loop.py` 子进程、maker 编译等）**不计入**；
-   因此覆盖数字是「进程内可测部分」的下界，不是全链路覆盖。
-2. 只统计 `Plugins/ops/engine`、`Plugins/ops/pipeline`、`Plugins/ops/hooks/ops_gate.py`
-   这些关键路径（跑 coverage 时用 `--source=` 限定，减少开销）。
-3. **默认套件不作为验收**：T2 只要求完整套件不降；默认 unit 覆盖单独记录
-   （见 `docs/operations/COVERAGE.md` 的数字表）。
-
-## 用法
-
-    # 1) 容器内跑完整套件 + coverage（在仓库根）
-    python3 -m coverage run --source=Plugins/ops/engine,Plugins/ops/pipeline,Plugins/ops/hooks \\
-        -m pytest -q Plugins/ops/tests Plugins/ops/hooks tests --ignore=tests/e2e -p no:cacheprovider
-    python3 -m coverage json -o /tmp/cov-full.json --pretty-print
-
-    # 2) 守门：只看阈值表（绝对下限，= 基线 - 2pt）
-    python3 -I scripts/coverage_check.py --coverage-json /tmp/cov-full.json
-
-    # 3) 守门：与基线 json 对比（分层/去重后验收；双保险）
-    python3 -I scripts/coverage_check.py --coverage-json /tmp/cov-after.json \\
-        --baseline /tmp/cov-full-main.json --max-drop 2
-
-    # 4) main 基线变化后重新生成阈值表（把输出贴回 KEY_MODULES）
-    python3 -I scripts/coverage_check.py --emit-thresholds /tmp/cov-full-main.json
-
-    # 5) 机器可读 + markdown（贴文档/CI 用）
-    python3 -I scripts/coverage_check.py --coverage-json /tmp/cov.json \\
-        --json /tmp/coverage-gate.json --markdown /tmp/coverage-gate.md
-
-退出码：0=全绿；1=有红（低于阈值/下降超限/模块缺失）；2=输入错误（json 缺失/损坏等）。
-
-## 谁消费它
-
-- 人工/CI 在**合并测试分层（T0）与去重（T1）分支前**跑一次完整套件覆盖，再跑本脚本；
-- 不接进默认 unit 套件（unit 套件本身跑不了完整覆盖），只在完整套件流程里用。
 """
+
 from __future__ import annotations
 
 import argparse
@@ -118,17 +69,14 @@ _STATUS_RED = "RED"
 _STATUS_MISSING = "MISSING"
 _STATUS_INFO = "info"
 
-
 def _die(msg: str) -> None:
     """输入/数据错误的统一出口：打印 stderr 并以 rc=2 退出。"""
     print("[coverage_check] " + msg, file=sys.stderr)
     raise SystemExit(2)
 
-
 def _floor10(x: float) -> float:
     """向下取到 0.1（阈值取整只会更宽松 ≤0.1pt，不改变 >2pt 的语义）。"""
     return math.floor(x * 10.0) / 10.0
-
 
 def _norm_key(key: str, root: Path) -> str:
     """把 coverage json 里的路径规范成仓库相对路径（UNIX 分隔符）。"""
@@ -143,7 +91,6 @@ def _norm_key(key: str, root: Path) -> str:
             pass
     return k
 
-
 def _entry_stats(entry: dict) -> tuple[int, int]:
     """返回 (statements, covered_lines)；summary 缺失时从行表兜底。"""
     summary = entry.get("summary")
@@ -156,12 +103,10 @@ def _entry_stats(entry: dict) -> tuple[int, int]:
     missing = entry.get("missing_lines") or []
     return len(executed) + len(missing), len(executed)
 
-
 def _pct(stmts: int, covered: int) -> float:
     if stmts <= 0:
         return 100.0
     return 100.0 * covered / stmts
-
 
 def load_coverage(path: Path, root: Path) -> dict[str, dict]:
     """读 coverage json -> {仓库相对路径: entry}。多重路径键合并取覆盖高者。"""
@@ -190,7 +135,6 @@ def load_coverage(path: Path, root: Path) -> dict[str, dict]:
             out[key] = entry
     return out
 
-
 def _find(measured: dict[str, dict], module: str) -> dict | None:
     entry = measured.get(module)
     if entry is not None:
@@ -202,13 +146,11 @@ def _find(measured: dict[str, dict], module: str) -> dict | None:
             return v
     return None
 
-
 def _match_pattern(measured: dict[str, dict], pattern: str) -> list[str]:
     if "*" in pattern:
         pre, _, post = pattern.partition("*")
         return sorted(k for k in measured if k.startswith(pre) and k.endswith(post))
     return [pattern] if pattern in measured else []
-
 
 def load_thresholds(path: Path) -> dict[str, float]:
     """--thresholds 覆盖表（测试/临时实验用）；schema = {模块相对路径: 最低覆盖率%}。"""
@@ -226,7 +168,6 @@ def load_thresholds(path: Path) -> dict[str, float]:
         except (TypeError, ValueError):
             _die("thresholds 里 %r 不是数字：%r" % (k, v))
     return out
-
 
 def evaluate(
     measured: dict[str, dict],
@@ -289,7 +230,6 @@ def evaluate(
         rows.append(row)
     return rows
 
-
 def info_rows(measured: dict[str, dict], patterns: tuple[str, ...]) -> list[dict]:
     rows = []
     for pattern in patterns:
@@ -303,7 +243,6 @@ def info_rows(measured: dict[str, dict], patterns: tuple[str, ...]) -> list[dict
                 }
             )
     return rows
-
 
 def render_table(rows: list[dict], baseline_used: bool) -> str:
     """markdown 表：有基线时多两列（基线% / Δpt）。"""
@@ -335,7 +274,6 @@ def render_table(rows: list[dict], baseline_used: bool) -> str:
             )
     return "\n".join(lines)
 
-
 def render_human(rows: list[dict], extras: list[dict], baseline_used: bool, max_drop: float = MAX_DROP_PT) -> str:
     red = [r for r in rows if r["status"] in (_STATUS_RED, _STATUS_MISSING)]
     ok = len(rows) - len(red)
@@ -359,7 +297,6 @@ def render_human(rows: list[dict], extras: list[dict], baseline_used: bool, max_
                    % (ok, "、也没比基线下降超限" if baseline_used else ""))
     return "\n".join(out)
 
-
 def _emit_thresholds(measured: dict[str, dict], modules: list[str]) -> str:
     lines = []
     for m in modules:
@@ -374,7 +311,6 @@ def _emit_thresholds(measured: dict[str, dict], modules: list[str]) -> str:
         pct = _pct(stmts, covered)
         lines.append('    "%s": %.1f,  # 基线 %.2f%%' % (m, _floor10(pct - MAX_DROP_PT), pct))
     return "\n".join(lines)
-
 
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(
@@ -451,7 +387,6 @@ def main(argv: list[str] | None = None) -> int:
         p.write_text(json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     return 0 if not red else 1
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

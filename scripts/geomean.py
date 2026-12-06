@@ -1,63 +1,18 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """geomean —— 跨 shape 的几何平均加速比，作为主指标。
-
 为什么主指标换成它
 ------------------
 两条独立的理由，指向同一个结论：
-
-1. **达成率会饱和，几何平均不会。**
-   CompoundingKernel（arXiv:2611.19230）明确不用 SOL 分做奖励，
-   理由是「SOL 在高加速比处会趋平」——优化到 80% 以后，
-   每一点进步在分数上几乎看不出来，奖励信号就消失了。
-
-2. **我们刚被达成率的分母坑过一次（差 10.9 倍）。**
-   把 aiter 的 fp8 实现值 49.8 TF 当成 fp8 峰值，
-   于是「还有 11 倍空间」被读成「8.9%，已到顶」——
-   分母一错，结论方向就反。而「相对基线的比值」不需要峰值这个分母，
-   少一个能出错的地方。
-
-3. **几何平均防「挑一个好看的形状报数」。**
-   算术平均会被一个 10× 的形状拉高；几何平均不会。
-   这与论文用 209 题几何平均（4.40×）而不是最好那题是同一个道理。
-
-口径
-----
-一切以**基线**为 1.0：`speedup = base_ms / cand_ms`（>1 表示更快）。
-几何平均 = exp(mean(ln(speedup)))，等价于各形状加速比的连乘开 n 次方。
-
-缺形状怎么办
-------------
-**不插值、不跳过、不假装通过。** 缺一个形状就报出来，并给出
-「已覆盖 n/m」的覆盖率。只有完整覆盖才允许把 geomean 当结论写进卡。
-
-用法
-----
-    from geomean import geomean_speedup, summarize_shapes
-    r = geomean_speedup({"s1": (0.4, 1.0), "s2": (0.9, 1.0)}, expected=["s1","s2","s3"])
-    print(r)
-
-命令行：
-    python3 -I scripts/geomean.py --demo
-    python3 -I scripts/geomean.py --selftest
 """
+
 import argparse
 import json
 import math
 import sys
 
-
 def geomean_speedup(pairs, expected=None, min_shapes=2):
     """pairs: {shape: (cand_ms, base_ms)} → 汇总 dict。
-
-    返回字段：
-      geomean          几何平均加速比（只算有值的形状）
-      coverage         "n/m" 覆盖率
-      complete         是否覆盖了 expected 里的每一个形状
-      per_shape        {shape: speedup}
-      missing          expected 里没测到的形状
-      gate             能否当主结论用（complete 且 n >= min_shapes）
-      reasons          gate 为 False 的原因
     """
     if not pairs:
         return {"geomean": None, "coverage": "0/0", "complete": False,
@@ -103,7 +58,6 @@ def geomean_speedup(pairs, expected=None, min_shapes=2):
         "reasons": reasons,
     }
 
-
 def summarize_shapes(r):
     """人读的一行摘要（写进卡片的 conclusion 用）。"""
     if r["geomean"] is None:
@@ -112,7 +66,6 @@ def summarize_shapes(r):
     if not r["gate"]:
         s += " caveat 不可作主结论：" + "；".join(r["reasons"])
     return s
-
 
 def demo():
     cases = {
@@ -130,7 +83,6 @@ def demo():
         print()
     print("注意最后一个：算术平均 4.00x，几何平均只有 2.15x ——")
     print("这正是几何平均要防的「挑一个好看的形状报数」。")
-
 
 def selftest():
     # 基本正确性
@@ -163,7 +115,6 @@ def selftest():
     print("\nselftest PASS")
     return 0
 
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description="跨 shape 几何平均加速比")
     ap.add_argument("--selftest", action="store_true")
@@ -188,7 +139,6 @@ def main(argv=None):
         print(summarize_shapes(r))
         print("逐形状: %s" % r["per_shape"])
     return 0 if r["gate"] or not exp else 1
-
 
 if __name__ == "__main__":
     sys.exit(main())

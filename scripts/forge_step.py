@@ -1,26 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """forge_step —— 「诊断 → 造变体 → 编译 → 测量」里**造+编译**的那一环。
-
 它是什么、不是什么
 ------------------
 是：把 `kernel_scaffold` 生成的库形态骨架变成**一个已编译、已体检、可加载的变体文件**
-    （`runs/forged/<name>.py` + `_kernels/<name>.so`），供 `_common.get_runner` 动态注册。
-不是：决定「该造什么」。那一步是诊断（roofline / PMC / ISA），本文件只负责
-    「给定模板+参数，把它变成能测的东西，并**证明**它是合法的」。
-
-为什么必须体检（这不是可选的礼貌，是这条链路唯一的正确性保证）
-------------------------------------------------------------
-1. **private 必须为 0**：寄存器数组一旦溢出到私有内存，慢 3.3 倍且**不会报错**。
-   实测 `VEC` 从编译期常量改成运行期变量：private 0→528B，0.165→0.538ms。
-   这种退化在跑分里看起来只是「这个方向不行」，会让人**把对的改法判成错的**。
-2. **threads 必须等于 THREADS**：`__launch_bounds__` 没写对时编译器会静默截断，
-   grid 与每 CTA 工作量不匹配 → 漏算，同样不报错。
-3. **H 必须恰好等于 THREADS*8*VEC**：不等就是越界读或漏读。
-
-三条都是「错了也跑得动、但算错的」那一类。体检不通过就**拒绝产出变体**，
-而不是产出一个待会会被测出「慢」的假变体 —— 那会污染方向预算。
 """
+
 import json
 import subprocess
 import sys
@@ -42,15 +27,12 @@ from template_render import render as _render_tpl  # noqa: E402
 MAX_PRIVATE_BYTES = 0
 MAX_VGPR = 256                      # 超了这个数就必然溢出，宁可早起不来
 
-
 class ForgeStepError(RuntimeError):
     """造变体失败。**带可读原因**，且失败时不留下半成品。"""
-
 
 def _run(cmd, timeout=300):
     p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     return p.returncode, (p.stdout or "") + (p.stderr or "")
-
 
 def expected_vec(H, threads):
     """H 对应的 VEC；不可整除时返回 None（调用方必须报错，不能猜）。"""
@@ -58,7 +40,6 @@ def expected_vec(H, threads):
         return None
     vec = H // (threads * 8)
     return vec if 1 <= vec <= 8 else None
-
 
 # 实测的选参依据（2026-11-24 prefill-8k / H=4096 / gfx938，event_isolated，
 # **同一轮 bench、共用一次 base 测量** —— 这是唯一可比的口径）：
@@ -98,16 +79,8 @@ PARAM_BASIS = {
     "model_limit": "只在 H=4096 一个形状上验证过；换形状要重测，不能照搬。",
 }
 
-
 def choose_params(H, threads_pref=(256, 128, 512, 64), write_ro=1):
     """给定 H，选一组 (THREADS, WARPS, VEC)。返回 dict 或抛 ForgeStepError。
-
-    **这是起点，不是最优值。** 实测三组 VEC>=2 的极差 0.62%（噪声内），
-    所以「选哪个」对结果几乎没有影响；真正要避开的是 VEC=1（慢 27%）。
-    优先级因此是「保证 VEC 够大、线程数尽量少」。
-
-    **不要用本函数的返回值当定论**：拿它只造一个变体等于让先验替我决定胜负。
-    正确用法是 `enumerate_params` 一次造 K 组，让 judge() 判。
     """
     for t in threads_pref:
         v = expected_vec(H, t)
@@ -119,22 +92,9 @@ def choose_params(H, threads_pref=(256, 128, 512, 64), write_ro=1):
         "THREADS∈%s、VEC≤8。**不提供兜底**——兜底会产出一个算错的变体。"
         % (H, list(threads_pref)))
 
-
 def enumerate_params(H, threads_pref=(256, 128, 512, 64), max_variants=4,
                      write_ro=1):
     """枚举 H 对应的**全部合法参数组合**，按实测依据排序。返回 list[dict]。
-
-    为什么不是「选一个」：`choose_params` 给的是有依据的**起点**，不是最优。
-    实测（prefill-8k）：256/VEC2 = 0.1846ms，512/VEC1 = 0.2299ms，差 24%。
-    两者都合法、都能编译、都不报错 —— 唯一的区别是跑出来快慢。
-    所以「选哪个」这个决定**必须交给测量**，不能由默认值替我决定。
-
-    排序仍是先验的（VEC 大优先、线程少优先，见 PARAM_BASIS），
-    但那只决定**先试谁**，不决定**谁赢**。赢家由 judge() 判
-    （3×MAD 显著性），不是由 min(ms) 判 —— 没有 MAD 的「最快」是噪声。
-
-    反向：H 匹配不上任何组合时抛错，不返回空列表。
-    空列表会被调用方当成「没什么可测」，从而静默跳过 —— 那是另一类失败。
     """
     out = []
     for t in threads_pref:
@@ -151,7 +111,6 @@ def enumerate_params(H, threads_pref=(256, 128, 512, 64), max_variants=4,
     out.sort(key=lambda p: (-p["VEC"], p["THREADS"]))
     return out[:max_variants]
 
-
 def generate(template, params, out_hip):
     """生成 .hip 源码。返回 (path, src)。"""
     out = Path(out_hip)
@@ -162,7 +121,6 @@ def generate(template, params, out_hip):
     if rc != 0 or not out.is_file():
         raise ForgeStepError("scaffold 生成失败：%s" % msg[-600:])
     return out, out.read_text(encoding="utf-8")
-
 
 def compile_so(hip_path, so_path, params, arch="gfx938"):
     """编译成 .so。参数**必须**同时以 -D 传入，源码里的 @X@ 已展开但宏仍可被覆盖。"""
@@ -176,7 +134,6 @@ def compile_so(hip_path, so_path, params, arch="gfx938"):
     if rc != 0 or not so.is_file():
         raise ForgeStepError("hipcc 失败：%s" % msg[-900:])
     return so
-
 
 def inspect(so_path, threads=None):
     """读编译产物资源画像。返回 dict（vgpr/private/threads/lds/...）。"""
@@ -194,7 +151,6 @@ def inspect(so_path, threads=None):
     if not ks:
         raise ForgeStepError("产物里没有 kernel metadata（不是合法 kernel .so？）")
     return ks[0]
-
 
 def health_check(prof, expect_threads=None):
     """三条必过判据。返回 (ok, [问题...])。**问题必须非空才 ok=False**。"""
@@ -218,7 +174,6 @@ def health_check(prof, expect_threads=None):
                 % (got, expect_threads))
     return (not probs), probs
 
-
 def write_adapter(name, template, params, hip_rel, so_name,
                   entry="fused_rms_launch", forge_dir=None, input_names=None):
     """写变体 adapter。**只在体检通过后调用**。"""
@@ -237,18 +192,9 @@ def write_adapter(name, template, params, hip_rel, so_name,
         encoding="utf-8")
     return f
 
-
 def forge_variant(name, template, params, H, outdir, entry="fused_rms_launch",
                   arch="gfx938", adapters_dir=None, card=None, input_names=None):
     """完整一步：生成 → 编译 → 体检 → 写 adapter。
-
-    体检不过就抛，**并且删掉半成品**（不留一个会被误加载的 .so）。
-    返回 dict：可被 advance 写进报告的证据。
-
-    **目录必须是同一个**：`_common.get_runner` 只认 `<卡>/runs/forged/*.py`，
-    而 adapter 里的 .so 路径是相对于它自己算的（`HERE/_kernels/`）。
-    第一次实现把 .so 放 /tmp、adapter 放仓库根 —— 变体生成成功但加载不到，
-    且报错是「未知变体」，完全看不出是路径问题。传 card= 就两者都落在卡里。
     """
     if card is not None:
         # outdir 是 .hip 的落点；.so 恒在 adapters_dir/_kernels 下
@@ -286,7 +232,6 @@ def forge_variant(name, template, params, H, outdir, entry="fused_rms_launch",
                          "vgpr_spill", "sgpr_spill")},
             "health": "ok"}
 
-
 def selftest():
     """无 GPU 也要能跑的部分：参数选择与体检判据。"""
     # 4096 必须选实测最优档（VEC=2 优先），不是「第一个能整除」
@@ -316,7 +261,6 @@ def selftest():
     print("[ok] 参数选择 + 三条体检判据（含反向）")
     return 0
 
-
 def main(argv=None):
     import argparse
     ap = argparse.ArgumentParser(description=__doc__)
@@ -339,7 +283,6 @@ def main(argv=None):
     r = forge_variant(a.name, a.template, params, a.H, a.outdir)
     print(json.dumps(r, ensure_ascii=False, indent=2))
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -1,17 +1,8 @@
 #!/usr/bin/env python3
 """probe_stream — 本机流式带宽实测（只读 / copy / 纯写三种口径分开命名）。
-
 **输出的是「实测流式峰值」，不是型号标称值。** 本机实测只读 ≈1.7 TB/s，型号名 BW1100 标称 1.1 TB/s，
 差 20 个百分点以上；拿标称当分母会把「还有 1.8×」判成「到顶」。每次输出都重复这句，防止数字被摘走。
 口径（分别命名，不能混）：read_peak = reduce/sum（分母 1× 字节）；copy_peak = copy 读+写（分母 2×，
-另给单边 side_value）；write_peak = fill（分母 1×）。小 buffer 跑不进 HBM 稳态，数字偏低是常态，
-所以逐尺寸单独报，默认 16/64/256/1024 MiB。
-
-用法：
-    python3 -I scripts/probe_stream.py --json | --check | --selftest
-    --check 与 constants.yaml 对账（偏差 >2% 报警）；--selftest 无 GPU 也能跑。
-依赖标准库 + 可选 torch；没有 torch/GPU 时明确说「无法探测」，不崩、不静默给默认值。
-退出码：0 正常；1 对账偏差 >2%；2 一个尺寸都没测成。
 """
 
 import argparse
@@ -29,7 +20,6 @@ DEFAULT_SIZES, PHASES, TOLERANCE_PCT = (16, 64, 256, 1024), ("read", "copy", "wr
 DISCLAIMER = ("实测流式峰值（本机当场跑出来的）——不是型号标称值。标称带宽只是型号名，"
               "用它当分母会把「还有空间」判成「到顶」。")
 
-
 def _torch():
     """惰性导入 torch；不可用时返回 (None, 原因)，由调用方明确降级。"""
     try:
@@ -39,7 +29,6 @@ def _torch():
     if not torch.cuda.is_available():
         return None, "torch 在，但 torch.cuda.is_available() = False（无可见 DCU）"
     return torch, None
-
 
 def _measure(torch, fn, reps=7, warmup=3):
     """CUDA/HIP event 计时，取中位数 + MAD；不用 wall clock（异步队列只量到 launch）。"""
@@ -57,17 +46,14 @@ def _measure(torch, fn, reps=7, warmup=3):
     return {"median_ms": med, "mad_ms": statistics.median([abs(x - med) for x in xs]),
             "n": len(xs)}
 
-
 def payload_bytes(phase, size_bytes):
     """每种口径的分母字节数——写死在函数里，而不是注释里。"""
     return 2 * size_bytes if phase == "copy" else size_bytes
-
 
 def caliber(phase):
     return {"read": "流式只读（reduce/sum），分母 = 1× 字节数",
             "copy": "copy 读+写，分母 = 2× 字节数（R+W 各一份）",
             "write": "纯写（fill），分母 = 1× 字节数"}[phase]
-
 
 def probe(torch, sizes, reps, phases=PHASES):
     """逐尺寸、逐口径测量；分配在计时之外，分配完后释放再进下一个尺寸。"""
@@ -98,7 +84,6 @@ def probe(torch, sizes, reps, phases=PHASES):
         torch.cuda.empty_cache()
     return out
 
-
 def _load_constants(path):
     """复用 op-roofline/tools/probe_peak.py 的极简 YAML 读取（同一套规则只有一份实现）。"""
     mod_path = PEAK_TOOLS / "probe_peak.py"
@@ -111,7 +96,6 @@ def _load_constants(path):
         return mod.load_constants(path), None
     except Exception as exc:                  # 读不到就降级为「对账不可用」，不崩
         return {}, "constants 读取失败：%s" % exc
-
 
 def check(results, consts, tol=TOLERANCE_PCT):
     """与 constants.yaml 对账。峰值口径 = 各尺寸最大值（与 constants「多次峰值」一致），
@@ -147,7 +131,6 @@ def check(results, consts, tol=TOLERANCE_PCT):
         items.append(item)
     return items
 
-
 def print_human(results, checks, consts_path, err=None):
     print("== 流式带宽实测 ==\n  %s" % DISCLAIMER)
     if err:
@@ -181,7 +164,6 @@ def print_human(results, checks, consts_path, err=None):
     if any(c["status"] == "warn" for c in checks):
         print("⇒ 手抄常数与实测不符：先确认口径（尺寸/锁频/卡上负载），再改 constants.yaml。")
 
-
 def selftest():
     """不碰 GPU：验口径算术、对账逻辑、降级路径。"""
     assert payload_bytes("read", 100) == payload_bytes("write", 100) == 100
@@ -204,7 +186,6 @@ def selftest():
     print("[ok] 环境探测：%s" % ("torch + GPU 可用" if t else "无法探测（%s）" % err))
     print("\nselftest PASS")
     return 0
-
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="本机流式带宽实测（read/copy/write 三种口径分开）",
@@ -244,7 +225,6 @@ def main(argv=None):
         return code
     print_human(results, checks, a.constants, err)
     return code
-
 
 if __name__ == "__main__":
     sys.exit(main())

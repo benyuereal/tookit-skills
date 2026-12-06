@@ -1,36 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """measure_mode —— 测量模式的单一真源。**它决定一个结论能不能被 claim。**
-
 为什么这个文件存在
 ------------------
 R0 跑出的第一条记录说 `fused-3pass-triton` 比 `lightop-fused` **快 17.4%**。
-同一形状、同一对实现，`ledger.md`（event 隔离）记的是**慢 6.7%**。**符号相反。**
-
-根因不是测量误差，是结构缺口：`bench/ab.py` 用的是 `back_to_back`
-（无 per-iter sync），自己写着「偏乐观约 23%」，而 `loop.py` 写记录时
-**这个字段一个字都没进 record**（实测 `grep -c measure_mode loop.py` = 0）。
-
-更严重的是：那个「23%」本身也是错的。实测两个实现的乐观度分别是
-1.506 / 1.166（`k₁/k₂ = 1.292`）——**偏差逐实现变化，不存在任何可移植的修正因子**。
-所以只有一条路：同模式才能比，且 back_to_back 永远不可 claim。
-
-与 judge() 的关系（关键）
-------------------------
-`judge()` 只能判**噪声**（MAD），判不了**偏差**（bias）。
-实测证据：
-    R0 背靠背   : Δ/(3×MAD) = 79 倍   ← 看似极度显著，符号是反的
-    ledger 隔离 : Δ/(3×MAD) = 1.01 倍 ← 只勉强过线，符号是对的
-符号错的口径「显著性」高 78 倍，因为 back_to_back 的 MAD 极小（它测理想流水），
-而偏差是系统性的、被极小的 MAD 完全掩盖。
-
-⇒ **measure_mode 必须是独立前置门，不能折进显著性检验。**
-
-用法
-----
-    from measure_mode import MODES, claimable, same_mode
-    python3 -I scripts/measure_mode.py --selftest
 """
+
 import sys
 
 # 三态。**只有 claimable=True 的模式能产出「加速」结论。**
@@ -67,17 +42,8 @@ MODES = {
     },
 }
 
-
 def normalize(mode):
     """把带说明的口径字符串归一成 MODES 的键。
-
-    为什么需要：适配器习惯写人读的口径（`"event_isolated, per-iter sync"`、
-    `"back-to-back, no per-iter sync"`），而本模块的键是裸名。原实现直接
-    `MODES.get(str(mode))` ⇒ 带说明的串永远查不到 ⇒ `claimable()` 恒 False
-    ⇒ **该卡任何 run 都只能是 INCONCLUSIVE**（2026-12-05 实测 op-flash-mla：
-    实测 −5.4% 仍被判「口径不可 claim」）。
-
-    只做前缀/别名匹配，**不做模糊猜测**：认不出就返回 "unknown"（不可 claim）。
     """
     m = str(mode or "").strip().lower()
     if m in MODES:
@@ -96,11 +62,9 @@ def normalize(mode):
         return "back_to_back"
     return "unknown"
 
-
 def claimable(mode):
     """这个模式能不能产出可 claim 的「加速」结论。"""
     return bool((MODES.get(normalize(mode)) or {}).get("claimable"))
-
 
 def same_mode(base_mode, cand_mode):
     """base 与 cand 必须同模式，否则比值无意义。"""
@@ -112,12 +76,8 @@ def same_mode(base_mode, cand_mode):
                        % (base_mode, cand_mode))
     return True, "同模式：%s" % base_mode
 
-
 def downgrade_decision(decision, mode):
     """把一个 ACCEPTED_* 结论按测量模式降级。
-
-    返回 (decision, why_suffix)。不改变 REJECTED_* ——
-    拒绝结论不需要「可信」这个前提（拒绝本来就是保守的）。
     """
     if not str(decision).startswith("ACCEPTED"):
         return decision, ""
@@ -126,7 +86,6 @@ def downgrade_decision(decision, mode):
     return ("INCONCLUSIVE",
             "；测量模式=%s 不可用于主张（可用于筛方向），"
             "ACCEPTED 降级为 INCONCLUSIVE" % mode)
-
 
 def problems(record):
     """一条 record 的 measure_mode 问题列表。空列表 = 没问题。"""
@@ -142,7 +101,6 @@ def problems(record):
         probs.append("decision=%s 但 measure_mode=%s 不可 claim —— 必须降级"
                      % (record.get("decision"), m))
     return probs
-
 
 # ------------------------------------------------------------------ selftest
 
@@ -192,7 +150,6 @@ def selftest():
 
     print("\nselftest PASS（%d 项）" % 10)
     return 0
-
 
 if __name__ == "__main__":
     if "--selftest" in sys.argv:

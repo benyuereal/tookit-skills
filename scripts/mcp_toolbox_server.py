@@ -1,42 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """把 `Plugins/ops/tools/registry.py` 的工具**注册成真正的 MCP tools**。
-
 > 2026-12-06 P0-B：注册集合/注册名不再在本文件手写，而是**由 registry 单源校验**：
 > 每个 `@_tool()` 装饰的 handler 名字必须能在 registry 里查到（`mcp_name` 或
 > 兼容 alias），模块 import 时断言「已注册集合 == registry.mcp_names()」，
-> 漂一条就起不来（fail-closed）。真源与 5 个消费点的清单见
-> `docs/design/2026-12-06-pipeline-blackboard-design.md` §7。
-
-## 为什么必须这样做（2026-12-03 真臂实测）
-
-上一轮臂 agent 调了 36 次工具，**引擎工具 0 次使用**：
-  · 它想「逐 kernel 耗时分解」→ 自己写 `/tmp/probe.py`
-  · 我们有 `kernel_trace` / `pmc_counters` / `att_trace` / `kernel_stack` → 全没调
-
-复盘时业主指出根因（**这是最关键的一句**）：
-> 「next 输出里面提示工具就一定执行吗？我记得 pydantic ai 我开发 agent 的时候
->   会给当前 agent 一些**工具属性**，他可以通过这些工具属性拿到相关的工具去使用」
-
-**完全正确。** 我们之前只有三层里的「第 0 层：文字描述」：
-
-| 层 | Pydantic AI | 我们（改前） | 我们（改后） |
-|---|---|---|---|
-| 0 文字 | — | `status`/`next` 输出一段 markdown | 保留（辅助） |
-| **1 Tool Schema** | `@agent.tool` 自动生成 JSON Schema | ❌ 无（`TOOLS` 是 dict） | ✅ **FastMCP `@mcp.tool()`** |
-| **2 注册** | `agent.tools` | ❌ `settings.json = {}` | ✅ **`--mcp-config`** |
-| **3 执行回传** | 框架执行 + 结果回模型 | ❌ agent 得自己 Bash | ✅ **MCP 协议** |
-
-**Skill 机制是通的（agent 调了 2 次），恰恰证明「注册」才是关键** ——
-同样的 agent，注册了的（Skill）会用，没注册的（工具）不会。
-
-## 设计约束
-
-1. **不复制业务逻辑**：每个 tool 只是「调现有脚本 + 返回输出」，真源仍在 `toolbox.py`
-2. **超时保护**：profiler 类工具可能跑几十秒，必须设上限（默认 180s）
-3. **路径安全**：card 参数必须解析成绝对路径且存在，否则 fail-closed
-4. **输出截断**：MCP 返回给模型的文本不能无限长（默认 8KB）
-5. **失败可读**：rc≠0 时把 stderr 尾部带回去，让 agent 知道为什么失败
 """
 
 from __future__ import annotations
@@ -66,7 +33,6 @@ mcp = FastMCP("ops-toolbox")
 _REGISTERED: list[str] = []
 _REGISTRY = None
 
-
 def _registry():
     """按路径加载 `Plugins/ops/tools/registry.py`（工具单一真源）。"""
     global _REGISTRY
@@ -83,12 +49,8 @@ def _registry():
     _REGISTRY = m
     return m
 
-
 def _tool():
     """注册装饰器：**名字必须先登记在 registry 里**，否则 import 即报错。
-
-    为什么不用裸 `@mcp.tool()`：那样注册名与 registry 是两套手写事实，
-    加工具忘登记 / 改名不同步都不会被发现（2026-12-05 的三套清单就是这么漂的）。
     """
     def _deco(fn):
         spec = _registry().by_mcp_name(fn.__name__)
@@ -100,17 +62,10 @@ def _tool():
         return mcp.tool()(fn)
     return _deco
 
-
 # ─────────────────────────────────────────── 基础设施
-
 
 def _isa_text_from_tool_out(out: str):
     """`isa_probe --json` 的输出是 JSON；真正的汇编在 `isa_path` 指向的文件里。
-
-    2026-12-06 attempt-62 实测：直接把工具 JSON 当 text 落成 `.ISA` →
-    门的 isa_histogram 数到的是 JSON 里的字段/字符串，不是本轮 kernel 汇编，
-    轻则读旧证据、重则 SIMT 假放行。这里解析 JSON 取 `isa_path` 的真实文本。
-    返回 (text, isa_path or None)。
     """
     try:
         import json as _json
@@ -128,12 +83,8 @@ def _isa_text_from_tool_out(out: str):
               file=sys.stderr)
     return out, None
 
-
 def _record_isa_evidence(so_path, kernel: str, text: str, isa_path=None) -> None:
     """把反汇编结果连同**源码指纹**落到 `<卡>/runs/isa/<kernel>.json`。
-
-    卡从 so_path 往上找（找 candidates.yaml）—— MCP 的 isa_probe 只收 so_path，
-    不收 card，所以只能这样反推。找不到卡就什么都不做（不猜）。
     """
     import importlib.util as _u
     p = Path(so_path).expanduser().resolve()
@@ -155,9 +106,7 @@ def _record_isa_evidence(so_path, kernel: str, text: str, isa_path=None) -> None
     spec.loader.exec_module(m)
     m.record_isa(str(card), kernel=kernel, text=text, isa_path=isa_path)
 
-
 _TOOLBOX = None
-
 
 def _toolbox_tools():
     """读 `engine/toolbox.py` 的 TOOLS 表（17 条），按 id 建索引并缓存。"""
@@ -177,18 +126,9 @@ def _toolbox_tools():
         _TOOLBOX = {}
     return _TOOLBOX
 
-
 def _run_tool(card: str, tool_id: str, extra: str = "",
               timeout: int = DEFAULT_TIMEOUT):
     """**真执行** TOOLS 表里登记的 cmd（`{card}` 换成卡路径）。查不到返回 None。
-
-    ## 为什么（2026-12-05 业主要求：注册到 MCP 的工具都要能真调用）
-    之前这 10 个工具走 `_show_help` → `loop.py toolbox --show <id>`，**只返回使用说明**，
-    名字却叫 distill_knowledge / card_doctor / check_*。实测 attempt-56：agent 调
-    `distill_knowledge` 想沉淀，拿到「命令怎么写」以为做完了，随后自己跑命令还因相对
-    路径报错。TOOLS 表里明明有真 `cmd`，MCP 包装没接上 —— 缺的只是这一层。
-
-    查不到 cmd 时返回 None，调用方退回 `_show_help`：宁可给说明，也不要假装执行过。
     """
     ent = _toolbox_tools().get(tool_id)
     if not ent or not ent.get("cmd"):
@@ -205,11 +145,9 @@ def _run_tool(card: str, tool_id: str, extra: str = "",
     out = _run(cmd, timeout=timeout, cwd=REPO)
     return "[已执行] %s\n%s" % (cmd, out)
 
-
 def _shq(s) -> str:
     import shlex
     return shlex.quote(str(s))
-
 
 def _resolve_card(card: str) -> Path:
     """把 card 解析成绝对路径。**不存在就抛**（fail-closed，别让工具静默跑空）。"""
@@ -222,13 +160,8 @@ def _resolve_card(card: str) -> Path:
         raise ValueError("卡目录不存在：%s" % p)
     return p
 
-
 def _land_evidence(cmd, text: str) -> None:
     """把每次工具执行的输出落盘到 <进程 cwd>/results/tool_evidence.jsonl。
-
-    为什么（2026-12-03）：report.md 由 `loop.py run` 生成，agent 没有
-    Write 事件，所以「调了工具但证据进不了报告」。让工具自己落盘，
-    引擎写 report 时直接读这份文件，是最短且不依赖 agent 自觉的路径。
     """
     try:
         parts = [str(x) for x in (cmd if isinstance(cmd, list) else [cmd])]
@@ -251,7 +184,6 @@ def _land_evidence(cmd, text: str) -> None:
     except Exception as e:                      # noqa: BLE001
         print("[warn] _land_evidence: 工具证据落盘失败，报告证据段会缺失："
               "%s: %s" % (type(e).__name__, e), file=sys.stderr)
-
 
 def _run(cmd: list[str] | str, *, timeout: int = DEFAULT_TIMEOUT,
          cwd: Path | None = None) -> str:
@@ -288,18 +220,15 @@ def _run(cmd: list[str] | str, *, timeout: int = DEFAULT_TIMEOUT,
     _land_evidence(cmd, text)
     return text
 
-
 def _loop(card: str, *args: str, timeout: int = DEFAULT_TIMEOUT) -> str:
     """调 `loop.py <args>`。"""
     c = _resolve_card(card)
     cmd = [sys.executable, "-I", str(ENGINE / "loop.py"), "-C", str(c)] + list(args)
     return _run(cmd, timeout=timeout, cwd=c)
 
-
 def _scripts(name: str, *args, timeout: int = DEFAULT_TIMEOUT) -> str:
     cmd = [sys.executable, "-I", str(SCRIPTS / name)] + [str(a) for a in args]
     return _run(cmd, timeout=timeout, cwd=REPO)
-
 
 # ─────────────────────────── 文档类工具的统一包装（2026-12-05）
 #
@@ -315,21 +244,15 @@ HELP_BANNER = (
     "要真正执行，照下面「命令」那行去跑（把 {card} 换成真实卡路径）。\n"
     "───── 工具清单与用法 ─────\n\n")
 
-
 def _show_help(card: str, tool_id: str) -> str:
     """`loop.py toolbox --show <id>` 的包装：返回使用说明 + 顶部声明。"""
     return HELP_BANNER + _loop(card, "toolbox", "--show", tool_id)
 
-
 # ─────────────────────────────────────────── 17 个 tools
-
 
 @_tool()
 def toolbox_list() -> str:
     """列出引擎全部 17 个工具（id / 什么时候该用 / 命令）。
-
-    **在你不确定该用什么工具时先调这个。** 每个工具都有明确的适用场景，
-    比你自己写脚本更准（它们内置了本机的口径/计数器/反汇编细节）。
     """
     # 2026-12-03：原来调 `tool_probe.py --list`，但那脚本没有 --list 参数
     # （是 Claude 实测时发现的：它拿到 rc=2 后自己去看 usage 报的）。
@@ -351,15 +274,9 @@ def toolbox_list() -> str:
     except Exception as e:                            # noqa: BLE001
         return "✗ 读 registry 失败：%s" % e
 
-
 @_tool()
 def pmc_counters(filter: str = "", source: str = "xml") -> str:
     """本卡可用 PMC 计数器清单（从 rocprofiler XML 解析，可选与真机核对）。
-
-    用途：确认「我想测的那个指标」在本卡到底存不存在。
-    Args:
-        filter: 只显示名字含该子串的计数器（如 "SQ" / "VGPR" / "LDS"，空=全部）
-        source: xml（默认，离线解析，61 条）或 live（真机枚举，约 1645 条）
     """
     args = ["--list"]
     if filter:
@@ -368,17 +285,9 @@ def pmc_counters(filter: str = "", source: str = "xml") -> str:
         args += ["--source", source]
     return _scripts("tools/pmc_counters.py", *args)
 
-
 @_tool()
 def kernel_trace(card: str, kernel_filter: str = "", iters: int = 1) -> str:
     """每次 kernel launch 的 grid / 耗时 / LDS / VGPR 占用（rocprofv2 --kernel-trace）。
-
-    用途：**逐 kernel 拆耗时**。比你自己写 probe.py 准 —— 它用 rocprofv2 的
-    dispatch trace，不是 Python 侧 event 计时。
-    Args:
-        card: 卡目录（绝对路径或相对 cwd）
-        kernel_filter: 只看名字含该子串的 kernel（空=全部）
-        iters: 每档迭代次数（默认 1，够看占比；要精测用 measure_mode）
     """
     c = _resolve_card(card)
     outdir = c / "runs" / "kernel-trace"
@@ -394,17 +303,9 @@ def kernel_trace(card: str, kernel_filter: str = "", iters: int = 1) -> str:
     return _scripts("tools/rocprof_trace.py", "--mode", "kernel-trace",
                     "--out", str(outdir), "--", *drv, timeout=400)
 
-
 @_tool()
 def att_trace(card: str, timeout_s: int = 240) -> str:
     """**指令级执行流 trace**（= AMD SQTT 的等价物，rocprofv2 --plugin att）。
-
-    用途：看 kernel **真实执行了什么指令、卡在哪种 stall**。
-    注意：本机 ATT 的**后处理**缺 matplotlib 和 librocprofv2_att.so，
-    所以只保证「采集原件可核验」，不保证能出可视化报告。
-    Args:
-        card: 卡目录
-        timeout_s: 采集超时（默认 240s）
     """
     c = _resolve_card(card)
     outdir = c / "runs" / "att"
@@ -412,7 +313,6 @@ def att_trace(card: str, timeout_s: int = 240) -> str:
            "--card", str(c), "--iters", "1", "--warmup", "1"]
     return _scripts("tools/rocprof_trace.py", "--mode", "att", "--out", str(outdir),
                     "--", *drv, timeout=timeout_s)
-
 
 @_tool()
 def kernel_stack(card: str) -> str:
@@ -427,40 +327,23 @@ def kernel_stack(card: str) -> str:
     return _scripts("tools/rocprof_trace.py", "--mode", "kernel-stack",
                     "--out", str(outdir), "--", *drv, timeout=400)
 
-
 @_tool()
 def measure_mode_help(card: str) -> str:
     """口径核对：`event_batched` vs `event_isolated` 的差别与适用场景。
-
-    用途：**跨臂比较数字之前必须调这个** —— 两种口径在小算子上差 4 倍
-    （38.6µs vs 9.3µs），混比会得出完全错误的结论。
     """
     out = _run_tool(card, "measure_mode")
     return out if out is not None else _show_help(card, "measure_mode")
 
-
 @_tool()
 def method_options(card: str, intent: str = "") -> str:
     """候选方法清单：**哪些方法已经被证伪、为什么**（读 strategy_memory）。
-
-    用途：**动手前先查这个** —— 避免重复试已经死掉的方法（今天实测 8 条已判死）。
-    Args:
-        card: 卡目录
-        intent: 你打算做的方向（如 "降 VGPR" / "换 HIP"），用于过滤
     """
     out = _run_tool(card, "method_options")
     return out if out is not None else _show_help(card, "method_options")
 
-
 @_tool()
 def isa_probe(so_path: str, kernel: str, expect: str = "") -> str:
     """反汇编：看 kernel 编译后**真实用了什么指令**（dccobjdump）。
-
-    用途：当你声称「我用了 ds_read_b128 / v_mfma」时，**用它验证真的出现了**。
-    Args:
-        so_path: 编译产物路径（.so / .co / .hsaco）
-        kernel: kernel 符号名
-        expect: 你期待出现的指令片段（如 "ds_read_b128"），用于高亮
     """
     if not Path(so_path).expanduser().is_file():
         return "✗ 产物不存在：%s\n（先编译，再反汇编）" % so_path
@@ -479,22 +362,14 @@ def isa_probe(so_path: str, kernel: str, expect: str = "") -> str:
               "%s: %s" % (type(e).__name__, e), file=sys.stderr)
     return out
 
-
 @_tool()
 def explore_surfaces(card: str, scenario: str = "") -> str:
     """列出攻击面（11 条预枚举 + 标出已判死的方向）。
-
-    用途：**别凭空想方向** —— 这里预枚举了可攻击的面，每条挂一条定律，
-    已判死 2 次的方向会标 SEALED。
-    Args:
-        card: 卡目录
-        scenario: 场景过滤（bandwidth-bound / compute-bound / latency-bound / mixed）
     """
     args = ["enumerate"]
     if scenario:
         args += ["--scenario", scenario]
     return _loop(card, *args)
-
 
 @_tool()
 def design_space(card: str, limit: int = 20) -> str:
@@ -509,7 +384,6 @@ def design_space(card: str, limit: int = 20) -> str:
         out += "\n（注：TOOLS 登记的命令固定 `--top 5`，limit=%s 未生效；要改条数请直接跑 scripts/tools/design_space.py）" % limit
     return out
 
-
 @_tool()
 def ablate_help(card: str, spec: str = "") -> str:
     """消融怎么做：回答「我这轮改动里**哪一项**真的有效」。
@@ -523,7 +397,6 @@ def ablate_help(card: str, spec: str = "") -> str:
     out = _run_tool(card, "ablate", extra=_shq(spec))
     return out if out is not None else _show_help(card, "ablate")
 
-
 @_tool()
 def check_means(card: str) -> str:
     """检查候选的 `means` 字段是否可判真假（「我要 X 但还没 Y」的写法）。
@@ -532,7 +405,6 @@ def check_means(card: str) -> str:
     """
     out = _run_tool(card, "check_means")
     return out if out is not None else _show_help(card, "check_means")
-
 
 @_tool()
 def check_diagnosis(card: str) -> str:
@@ -543,7 +415,6 @@ def check_diagnosis(card: str) -> str:
     out = _run_tool(card, "check_diagnosis")
     return out if out is not None else _show_help(card, "check_diagnosis")
 
-
 @_tool()
 def check_closed_loop(card: str) -> str:
     """闭环检查：从问题 → 假设 → 改动 → 实测 → 结论，链条是否完整。
@@ -553,14 +424,9 @@ def check_closed_loop(card: str) -> str:
     out = _run_tool(card, "check_closed_loop")
     return out if out is not None else _show_help(card, "check_closed_loop")
 
-
 @_tool()
 def compare_bench(card: str, tags: str = "", a: str = "", b: str = "") -> str:
     """多变体对比：把几个变体的耗时/口径放在一张表里比。
-
-    用途：**跨变体比较时必须核对口径**（event_batched vs event_isolated 不可混比）。
-    Args:
-        tags: 逗号分隔的变体名（空=所有可跑的）
     """
     paths = [a, b] if (a and b) else [x for x in (tags or "").split() if x]
     if len(paths) < 2:
@@ -569,7 +435,6 @@ def compare_bench(card: str, tags: str = "", a: str = "", b: str = "") -> str:
     out = _run_tool(card, "compare_bench",
                      extra="%s %s" % (_shq(paths[0]), _shq(paths[1])))
     return out if out is not None else _show_help(card, "compare_bench")
-
 
 @_tool()
 def distill_knowledge(card: str) -> str:
@@ -580,32 +445,19 @@ def distill_knowledge(card: str) -> str:
     out = _run_tool(card, "distill_knowledge")
     return out if out is not None else _show_help(card, "distill_knowledge")
 
-
 @_tool()
 def check_expect(card: str) -> str:
     """候选声明的预期（isa_expect / predicted_effect 等）是否自洽。
-
-    用途：**声明「我用了 ds_read_b128」之前先跑它** —— 声明和实现对不上会在
-    escalate 时被翻出来，那时已经在错误方向上烧了预算。
-    Args:
-        card: 卡目录
     """
     out = _run_tool(card, "check_expect")
     return out if out is not None else _show_help(card, "check_expect")
 
-
 @_tool()
 def explore(card: str) -> str:
     """列候选方向（TOOLS 登记的 `scripts/tools/explore.py`）。
-
-    与 `explore_surfaces` 的区别：那个走 `loop.py enumerate`（11 条预枚举攻击面），
-    这个是工具脚本版的方向枚举 —— 两条路都留着，别混用。
-    Args:
-        card: 卡目录
     """
     out = _run_tool(card, "explore")
     return out if out is not None else _show_help(card, "explore")
-
 
 @_tool()
 def card_doctor(card: str) -> str:
@@ -616,7 +468,6 @@ def card_doctor(card: str) -> str:
     out = _run_tool(card, "card_doctor")
     return out if out is not None else _show_help(card, "card_doctor")
 
-
 @_tool()
 def engine_status(card: str) -> str:
     """引擎当前状态（进度 / 最优 / 待做 / 可用工具）。
@@ -625,15 +476,10 @@ def engine_status(card: str) -> str:
     """
     return _loop(card, "status", "--json")
 
-
 # ─────────────────────────────────────────── 入口
-
 
 def _assert_registry_consistent() -> None:
     """已注册 MCP 工具集合必须 == registry.mcp_names()（漂一条直接崩，不许静默）。
-
-    这是 5 个消费点里 MCP 那一处的**运行时锁**；`tests/test_tool_registry.py`
-    与 `Plugins/ops/tests/test_mcp_tool_owners.py` 是 CI 锁。
     """
     want = list(_registry().mcp_names())
     got = list(_REGISTERED)
@@ -644,15 +490,12 @@ def _assert_registry_consistent() -> None:
     if len(got) != len(set(got)):
         raise RuntimeError("MCP 工具有重复注册：%s" % got)
 
-
 _assert_registry_consistent()
-
 
 def main() -> int:
     # MCP server 走 stdio（Claude Code 的 --mcp-config 默认协议）
     mcp.run()
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

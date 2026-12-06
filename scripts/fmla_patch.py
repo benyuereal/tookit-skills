@@ -1,28 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """fmla_patch —— 给 FlashMLA-das 打 d=512 支持补丁。
-
 ## 为什么要有这个脚本（不是为了省事）
-
 2026-11-25 踩了两次：
-
-  ① **改错了文件**：一直在改 `dense_decode_hip.h`，而它是 hipify 自动
-     生成的（文件第一行就写着）。setup.py 编的是 api.cpp，
-     include 的是不带 `_hip` 的 `dense_decode.h`。
-     也就是说：**改了一整天，编译器从来没读过那个文件。**
-     每次"改动消失"都是 hipify 重新生成覆盖了它。
-  ② 改了 `csrc/extension/flash_fwd_mla_kernel_fp8.h` 但没同步 `_hip.h`
-     （hipify 产物），编译用的是 `_hip.h`，等于没改
-
-**凡是「手工编辑 → 编译 → 发现没生效」的循环，都应该变成幂等脚本。**
-这样至少能一行命令确认「补丁在不在」。
-
-## 用法
-
-    python3 -I scripts/fmla_patch.py --check     # 只检查，不修改（退出码 0=全在）
-    python3 -I scripts/fmla_patch.py --apply     # 打补丁（幂等）
-    python3 -I scripts/fmla_patch.py --selftest
+① **改错了文件**：一直在改 `dense_decode_hip.h`，而它是 hipify 自动
 """
+
 import argparse
 import pathlib
 import sys
@@ -70,10 +53,8 @@ PATCHES = [
     ),
 ]
 
-
 def _p(path):
     return REPO / path
-
 
 def check(emit=print):
     """检查补丁是否都在。**锚点变了也要报 False** —— 不能静默通过。"""
@@ -104,18 +85,8 @@ def check(emit=print):
             ok = False
     return ok
 
-
 def _already_applied(s, new):
     """补丁是否已打。
-
-    判据是「新文本的关键行在不在」，不是「新文本整体在不在」——
-    因为 new 里常常包含 old 的原文（我们是在前面插几行），
-    打了补丁之后 `new in s` 成立，但更常见的失败是有人在 new 上
-    又改了一行（比如调了注释），此时整体匹配失败但补丁实际上在。
-
-    这里退一步：取 new 里最长的那行代码（去掉注释），
-    它出现在文件里就算打过了。**这条判据对「锚点消失」和
-    「从未打过」仍能区分** —— 后者 old 一定还在。
     """
     code = [ln.strip() for ln in new.splitlines()
             if ln.strip() and not ln.strip().startswith("//")]
@@ -123,12 +94,8 @@ def _already_applied(s, new):
         return False
     return max(code, key=len) in s
 
-
 def _selftest_guard_order():
     """反向用例：old 还在时必须报 False，哪怕 new 的某行已存在。
-
-    这是 2026-11-25 真实踩到的 bug —— 补丁把一行**本来就存在**的代码
-    复制到 if 之前，于是「最长代码行在不在」永远为真，check 永远通过。
     """
     old = "    if (x) {\n        p = q;\n    }"
     new = "    p = q;\n    if (x) {\n        p = q;\n    }"
@@ -141,10 +108,6 @@ def _selftest_guard_order():
         old not in s_unpatched and _already_applied(s_unpatched, new))
     assert not applied, "old 还在却被判成已应用 —— 这就是那个 bug"
     print("[ok] 反向：old 还在时不会误判为已应用")
-
-
-
-
 
 def apply(emit=print):
     n = 0
@@ -166,7 +129,6 @@ def apply(emit=print):
         else:
             emit("⚠ 锚点不匹配，跳过：%s（%s）" % (desc, f))
     return n
-
 
 def selftest():
     """不碰真仓库 —— 用临时目录验 check/apply 的幂等性。"""
@@ -204,7 +166,6 @@ def selftest():
     finally:
         REPO = saved
 
-
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description=__doc__,
@@ -220,7 +181,6 @@ def main(argv=None):
         return 0 if check() else 1
     apply()
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -1,30 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """design_space —— 枚举 tile 配置并预测哪个好。
-
 为什么需要它（v6 的 C3）
 ------------------------
 `derive.py` 能算**给定配置**的地板，`matmul.py` 能算**给定 tile** 的资源与预测。
-但**没有任何东西枚举这些组合**，也不能回答「BM 128→64 会让 remaining
-从 0.3 降到 0.1 还是升到 0.5」。
-
-没有这个，agent 只能「试一个、看结果、再试」，**没有先验——那不是研发，是盲试**。
-
-本工具做三件事
---------------
-1. 枚举 (BM, BN, BK, warps, stages, split_k)
-2. 用 `models/matmul.py` 的 `_legality` 过滤，**每个被拒的给出具体理由**
-3. 用模型预测每个合法配置的 util / 耗时，按 predicted_remaining 排序
-
-**关键纪律**：预测来自 `matmul.py` 的经验式，不是物理定律。
-输出必带 `model_limit`，且只用于**排序**，不用于宣布结论。
-
-用法
-----
-    python3 -I scripts/design_space.py --card gemm-bf16 --shape prefill-8k
-    python3 -I scripts/design_space.py --m 8192 --n 8192 --k 8192 --json
-    python3 -I scripts/design_space.py --selftest
 """
+
 import argparse
 import importlib.util
 import itertools
@@ -48,13 +29,11 @@ GRID = {
     "split_k": (1, 2, 4),
 }
 
-
 def _model():
     spec = importlib.util.spec_from_file_location("_mm", str(MODEL))
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return m
-
 
 def shape_of(card, shape_name):
     """从卡片 / skill 的 shapes.yaml 取 (M, N, K)。取不到返回 None。"""
@@ -69,7 +48,6 @@ def shape_of(card, shape_name):
     if m and n and k:
         return int(m), int(n), int(k)
     return None
-
 
 def enumerate_space(m, n, k, grid=None, dtype_bytes=2, lds_sub_rows=None):
     """枚举 + 过滤 + 预测。返回 {"configs": [...], "rejected": [...], "stats": {...}}。"""
@@ -110,7 +88,6 @@ def enumerate_space(m, n, k, grid=None, dtype_bytes=2, lds_sub_rows=None):
                       "rejected": len(rejected)},
             "model_limit": mm.analyze(m, n, k)["model_limit"]}
 
-
 def show(res, top=12, as_json=False):
     if as_json:
         print(json.dumps(res, ensure_ascii=False, indent=1))
@@ -144,7 +121,6 @@ def show(res, top=12, as_json=False):
     print()
     print("⚠ " + res["model_limit"][:100])
     print("   预测只用于**排序**，不用于宣布结论。")
-
 
 # ---------------------------------------------------------------- selftest
 
@@ -190,7 +166,6 @@ def selftest():
     print("\nselftest PASS（7 项）")
     return 0
 
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description="枚举 tile 配置并预测")
     ap.add_argument("--card")
@@ -223,7 +198,6 @@ def main(argv=None):
                           lds_sub_rows=a.lds_sub_rows)
     show(res, top=a.top, as_json=a.json)
     return 0 if res["configs"] else 1
-
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -1,66 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """branch —— K-Branch 运行器的**生成骨架**：空间 → 生成 → 体检。
-
 它是什么、不是什么
 ------------------
 是：把「同一方法 × K 组超参」变成一个**可落盘、可体检、可交给引擎去测**的分支列表：
-    1. **展开空间**：`--space` 的笛卡尔积 → 组合列表；超 `--max-branches` 截断并告警
-    2. **生成分支**：triton 走**基准实现源码的文本参数替换**；hip 走 `forge_step`
-       （kernel_scaffold 模板 → hipcc 编译 → inspect_so 体检）；每个分支落在
-       `<卡>/../branch-<tag>/<组合hash>/`（**不写进卡目录**，不污染卡）
-    3. **体检**：Triton 分支必须过 `python3 -m py_compile`；HIP 分支必须过
-       `inspect_so` 的 private==0 / VGPR<=256 / threads 与 `__launch_bounds__` 一致，
-       不过的分支 `status=failed`，**不进入候选**
-
-不是（这是本文件与 loop.py 的分工，不要在这里补）：
-    - **不实现计时**。选优必须复用 `loop.py run` 的同口径（event_batched、同批 base
-      重测、50 iters、L2 flush 在 event 对之外、acc_probe、3×MAD），另写计时器就是
-      重犯 `/tmp/sweep.py` 那次「12 组全平」的口径错误。
-    - **不调 loop.py**：本文件只产出「可测的东西 + 体检证据」，不跑实验、不判定。
-    - **不写 runs/**：账本/交付物只能由引擎写（见 engine/receipts.py 的写权边界）。
-    - 不选优、不排序、不宣布结论。`design_space.py` 的模型预测不准，这里也**不用它选优**。
-
-为什么 Triton 分支用「文本参数替换」而不是重新生成
-------------------------------------------------
-上一轮 agent 的真实 baseline 是 `baselines/impl.py` 里手写的 Triton kernel + `CFG`
-dict；`BM`/`BK`/`num_warps` 这些旋钮就写在源码文本里（如 `g1=dict(BM=128, ...)`）。
-从零生成一个 Triton 骨架（kernel_scaffold 的 triton 模板只有 reduce-lastdim）会得到
-**另一个实现**，测出来的差异里混着结构差异，不是「同方法 × K 超参」。
-所以这里只做**最小、可审计**的替换：把 `<参数>=<数字>` 换成新值，其余一个字不动。
-找不到锚点（参数名根本不在源码里）→ `Unsplittable`，明确失败，绝不糊弄一个假分支。
-
-用法
-----
-    python3 -I scripts/branch.py --card <卡目录> --tag <候选tag> \\
-        --space '{"g1.BM":[64,128,256],"backend":["triton"],"threads":[128,256]}' \\
-        --max-branches 6 [--dry-run] [--json]
-
-空间语义
---------
-- `backend` 是**维度**（必须是 `triton` 或 `hip`），不写默认 `["triton"]`；
-  它不进分支的 `params`，但进组合 hash（同参数不同 backend 是两个分支）。
-- 其它键是**参数轴**，值必须是整数；键支持 `作用域.参数` 形式（如 `g1.BM`），
-  只替换该作用域（`g1=dict(...)`）里的锚点；不带作用域表示替换源码中**全部**
-  同名锚点（如 `BM` 会把 g1/g2/comb 的 `BM=` 一起换掉）。
-- 名字大小写敏感（`BM` ≠ `bm`），因为它是源码里的字面量。
-
-交付给 loop.py 接线的契约（本文件**只保证**这些）
-----------------------------------------------
-- 分支目录：`<卡>/../branch-<tag>/<组合hash>/`
-- 每分支落 `branch.json`（id/backend/params/status/failed_why/impl_path/entry/health）
-- Triton：`<分支目录>/<基准文件名>`（如 `impl.py`），兄弟 `.py`（如 `kernels.py`）原样复制
-- HIP：`<分支目录>/<hash>.hip` + `<分支目录>/<hash>.so`
-- `entry`：Triton 分支用 `_common.py` 里 `m.<fn>` 的引用 + AST 推断（如 `moe_layer`）；
-  HIP 分支用模板的 host 入口（fused-add-reduce → `fused_rms_launch`）
-- 选优留给 loop.py：`loop.py run <branch-tag> --impl-str <impl_path>:<entry>` 同口径测
-
-退出码
-------
-0  至少一个分支 `ready`（或 fatal 之前的正常完成）
-1  所有分支都 `failed`（JSON 仍会完整打印，**不崩**）
-2  参数/卡/空间非法（fatal）
 """
+
 import argparse
 import ast
 import hashlib
@@ -101,12 +46,6 @@ class FatalError(RuntimeError):
 
 def parse_space(text):
     """`--space` JSON → (axes, backends)。axes 保持 JSON 插入顺序（确定性）。
-
-    反向要求（fatal，不静默吞）：
-      - 不是 JSON 对象 / 空对象 → 报错
-      - 轴值不是非空 list → 报错
-      - 非 backend 轴的每个值必须是 int（bool 不算 int）
-      - backend 只接受 triton/hip
     """
     try:
         raw = json.loads(text)
@@ -196,14 +135,6 @@ def _decl_impl(card):
 
 def resolve_base(card, tag, impl_override, warnings):
     """定位 `--tag` 对应的**基准实现源码**。返回 {path, source, via, entry}。
-
-    优先级（每一步都写清来源，便于审计「这个分支是从哪份源码切出来的」）：
-      ① `--impl` 显式覆盖
-      ② variants.yaml：candidate.tag → candidate.variant → variant.source 里的 .py 路径
-      ③ candidates.yaml::defaults.impl 的 `path`
-      ④ `<卡>/baselines/impl.py`
-      ⑤ `<卡>/_common.py`
-    找不到就抛 BranchError —— 让 Triton 分支逐个 failed，而不是编一个来源。
     """
     if impl_override:
         p = Path(impl_override)
@@ -280,13 +211,6 @@ def resolve_base(card, tag, impl_override, warnings):
 
 def detect_entry(card, base_path, src, explicit, decl_entry, warnings):
     """推断分支入口（branch.json / loop.py --impl-str 用）。
-
-    顺序：
-      ① `--entry` / candidates.yaml::defaults.impl 里声明的入口
-      ② `_common.py` 里 `m.<fn>` / `impl.<fn>` 的引用（A 臂交付卡的真实入口就在这里，
-         如 `lambda *a, **kw: m.moe_layer(*a)` → `moe_layer`）
-      ③ 若基准是 `_common.py` 本身 → `get_runner`（loop.py 的变体工厂入口）
-      ④ AST 里最后一个非下划线顶层函数（兜底；不确定时只告警，不假装确定）
     """
     if explicit:
         return explicit
@@ -322,9 +246,6 @@ def detect_entry(card, base_path, src, explicit, decl_entry, warnings):
 
 def _replace_anchors(text, pname, value):
     """把文本里的 `<pname>=<数字>` 全部换成 `<pname>=<value>`。返回 (新文本, 命中数)。
-
-    `(?<![\\w.])` 防止把 `num_warps` 里的 `warps` 当成锚点、也防止改 `x.BM=...`
-    这种属性赋值（那是别的语义，不该被参数扫描改）。
     """
     pat = re.compile(r"(?<![\w.])" + re.escape(pname) + r"\s*=\s*-?\d+(?![\w.])")
 
@@ -336,9 +257,6 @@ def _replace_anchors(text, pname, value):
 
 def _scope_span(src, scope):
     """找 `scope = dict(...)` / `scope = {...}` 的作用域区间 [start, end)。
-
-    返回 None 表示源码里没有这个作用域（→ Unsplittable，而不是退化成全局替换：
-    全局替换一个拼错的作用域名会悄悄改错地方）。
     """
     for opener, closer in (("dict(", ")"), ("{", "}")):
         pat = re.compile(r"(?<![\w.])" + re.escape(scope)
@@ -362,9 +280,6 @@ def _scope_span(src, scope):
 
 def apply_substitutions(src, params):
     """按 params 顺序做文本替换。返回 (新源码, {参数: 命中次数})。
-
-    找不到锚点 → Unsplittable（带「试过什么」的原因，便于人判断是参数名写错、
-    还是这份实现本来就没有这个旋钮）。
     """
     hits = {}
     for name, value in params.items():
@@ -415,9 +330,6 @@ def anchor_hits(src, name):
 
 def copy_siblings(base_path, outdir):
     """把基准实现同目录的兄弟 .py 一起复制（如 impl.py 依赖 kernels.py）。
-
-    不复制的原因不是省事：Triton 分支要做 `py_compile` 之后被 loop.py 真正 import，
-    少了 kernels.py 会「编译过、一跑就 ImportError」，那是最难查的失败。
     """
     copied = []
     for sib in sorted(base_path.parent.glob("*.py")):
@@ -566,11 +478,6 @@ def pick_H(card):
 
 def normalize_hip_params(card, template, raw_params, H):
     """空间参数 → kernel_scaffold 的完整参数 dict（缺的按 forge_step 的依据补）。
-
-    这里复用 forge_step 的两条实测规则，不另立一套：
-      - `choose_params(H)`：H 决定 (THREADS, WARPS, VEC) 的合法起点
-      - `expected_vec(H, threads)`：H 必须恰好等于 THREADS*8*VEC（否则越界读/漏读，
-        能编译、能跑、但算错 —— 这是本仓库反复踩过的坑，必须在生成前拦）
     """
     fs = _load_forge_step()
     ks = _load_kernel_scaffold()
@@ -632,9 +539,6 @@ HIP_ENTRY = {"fused-add-reduce": "fused_rms_launch",
 def make_hip_branch(card, combo, branch_root, dry_run, template_override,
                     entry_override, branch_id=None):
     """生成一个 HIP 分支（kernel_scaffold → hipcc → inspect_so 体检）。
-
-    dry-run 只验证「能生成 .hip 源码」（不落盘、不编译），因为验收明确不许在
-    GPU 被占时真跑 HIP 编译；真生成模式下若 hipcc 不可用，本分支 failed，不崩。
     """
     params_raw = {str(k).upper(): v for k, v in combo["params"].items()}
     digest = combo_hash(combo)

@@ -1,41 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """env_probe —— 跑任何 kernel/bench 之前，先确认环境真的能用。
-
 ## 为什么必须有它（2026-11-25 的 5 小时）
-
 那天 FlashMLA 调试花了 5 个多小时、给出 3 次错误结论，最后发现根因是
 **`cuda:N`（N>=4）指定设备号会让自定义 kernel 崩**，而
-`HIP_VISIBLE_DEVICES=N` + `cuda:0` 就正常。同一张卡、同一个 .so、同一个 kernel。
-
-这个事实**任何一次 30 秒的裸测就能发现**。而整套工具里没有一个地方
-在「跑 kernel 之前先验证环境」—— `gpu_guard` 只查卡是否可测，
-不查设备**指定方式**。
-
-## 它查什么（每条都有实证）
-
-① **每张卡真跑一次 kernel** —— 不只是 `device_count()` 或分配显存。
-   `torch.cuda.mem_get_info` 显示 140GB 空闲，不代表能跑 kernel。
-
-② **两种设备绑定方式对照**
-     HIP_VISIBLE_DEVICES=N + cuda:0    vs    cuda:N
-   任一崩 → 直接报「设备绑定方式有问题」，不往下走。
-   **这是 2026-11-25 那 5 小时的根因，本条会在 30 秒内抓到。**
-
-③ **构建产物可信度**：.so 是否比源码新、产物里找不找得到预期符号。
-   实测踩过：补丁在文件里，编译器却从没读过（改的是 hipify 生成物）。
-
-④ **arch 匹配**：编译目标 vs 实际设备。
-
-## 用法
-
-    python3 -I scripts/env_probe.py                 # 查所有卡，给出可用清单
-    python3 -I scripts/env_probe.py --card 4        # 只查一张
-    python3 -I scripts/env_probe.py --selftest
-    python3 -I scripts/env_probe.py --json
-
-退出码：0 = 至少一张卡可用；1 = 没有可用卡（**不要硬跑**）。
 """
+
 import argparse
 import json
 import os
@@ -68,7 +38,6 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m) {
 # 设备绑定方式：这两组必须都成立，否则说明绑定方式有问题
 BIND_MODES = ("env", "direct")
 
-
 def _run_py(code, timeout=120, env=None):
     """跑一段 Python，返回 (ok, stdout, stderr)。不抛异常。"""
     e = dict(os.environ)
@@ -83,7 +52,6 @@ def _run_py(code, timeout=120, env=None):
         return False, "", "超时"
     except OSError as ex:
         return False, "", str(ex)
-
 
 # ── ① 单卡：能不能真跑 ────────────────────────────────────────
 #
@@ -119,7 +87,6 @@ extern "C" void probe_launch(void* p) { _probe_k<<<1, 64>>>((float*)p); }
 
 _CACHE = Path.home() / ".cache" / "dcu-toolkit"
 
-
 def _ensure_probe_so():
     """编译（或复用）探针 .so。返回路径。"""
     _CACHE.mkdir(parents=True, exist_ok=True)
@@ -139,12 +106,10 @@ def _ensure_probe_so():
         raise RuntimeError("探针编译失败：%s" % (r.stderr or r.stdout)[:200])
     return so
 
-
 # 探测代码逐字放在 scripts/templates/env_one_card.py：模板里用
 # `ctypes.CDLL(os.environ["PROBE_SO"])` 加载自定义 .so，并调用
 # `probe_launch`；必须同时测纯 torch 与自定义 kernel **两条路径**。
 _ONE_CARD = render("env_one_card.py")
-
 
 def probe_one(card, build_dir=None):
     """在一张卡上真跑一次 matmul。返回 (ok, detail)。
@@ -163,18 +128,11 @@ def probe_one(card, build_dir=None):
     tail = msg[-1] if msg else "无输出"
     return False, tail[:80]
 
-
 # ── ② 两种绑定方式对照（本次 5 小时的根因）────────────────────
 _DIRECT = _ONE_CARD.replace('"cuda:0"', '"cuda:%d"')
 
-
 def probe_bind_modes(card):
     """对照两种设备指定方式。返回 (ok, detail)。
-
-    **前提**：调用方的执行环境里没有预设 HIP_VISIBLE_DEVICES。
-    如果设了（loop.py 就是这么调的：它设 env 不传 --device），
-    那么进程内的 cuda:N 语义已经从物理号变成逻辑号，
-    「直接指定物理卡 N」这件事根本不存在，不该判它失败。
     """
     import os
     preset = os.environ.get("HIP_VISIBLE_DEVICES")
@@ -218,15 +176,9 @@ def probe_bind_modes(card):
         return False, "重映射崩但直接指定正常（少见，需查）"
     return False, "两种方式都崩：%s" % (d_env or d_direct)
 
-
 # ── ③ 构建产物可信度 ────────────────────────────────────────
 def check_build(src, so=None, symbols=None):
     """验证 .so 确实是从 src 编出来的、且含预期符号。
-
-    实测踩过（D17）：改了 `dense_decode_hip.h`，但它是 hipify 生成物，
-    编译器读的是 `dense_decode.h` —— 改了一整天，产物里没有那些改动。
-
-    返回 (ok, [detail...])。
     """
     src, so = Path(src), Path(so or Path(src).with_suffix(".so"))
     out = []
@@ -252,7 +204,6 @@ def check_build(src, so=None, symbols=None):
                 out.append("✗ 产物里找不到符号 %s —— 代码没进二进制" % s)
     return ok, out
 
-
 # ── ④ arch 匹配 ───────────────────────────────────────────
 def check_arch(expect="gfx938"):
     """编译目标与实际设备是否一致。返回 (ok, detail)。"""
@@ -264,7 +215,6 @@ def check_arch(expect="gfx938"):
     if expect in arch:
         return True, "实际 %s，与预期一致" % arch
     return False, "实际 %s，预期含 %s" % (arch, expect)
-
 
 def check(card=None, emit=print):
     """跑全部检查。返回 (可用卡列表, 是否有问题)。"""
@@ -320,7 +270,6 @@ def check(card=None, emit=print):
 
     return good, bool(problems)
 
-
 def selftest():
     """不依赖 GPU —— 用构造的输入验判据。"""
     # ① check_build：源码比产物新时必须报错
@@ -361,7 +310,6 @@ def selftest():
     print("\nselftest PASS（5 项，仅第 2 项需要 GPU 且应安全失败）")
     return 0
 
-
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description=__doc__,
@@ -387,7 +335,6 @@ def main(argv=None):
             print("✗ 没有可用卡 —— 不要硬跑")
 
     return 0 if cards else 1
-
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -1,40 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """design_metrics —— v2 设计验收指标（attempt 级 telemetry，只读）。
-
 用途：把「任务提示词 / 任务卡 / 门分层」这些设计改动是否真的让优化变清晰，
 压成可比较的数字，而不是只看感觉。正式验收对象是 **attempt-66（v2）vs 基线
 （attempt-64 或 65）**，见 `docs/design/DESIGN-METRICS.md`。
-
-用法：
-    # 单个 attempt（attempt 目录 / attempt 名 / transcript jsonl 均可）
-    python3 -I scripts/design_metrics.py --attempt attempt-64
-    python3 -I scripts/design_metrics.py --attempt attempt-65 --json /tmp/m65.json
-
-    # 与基线对比（输出对比表；JSON 里是 baseline/candidate/comparison）
-    python3 -I scripts/design_metrics.py --attempt attempt-66 \
-        --compare baseline attempt-64 --json /tmp/cmp.json --markdown /tmp/cmp.md
-
-    # 只读 mount 下跑（live transcript 被 guard 归档时用）
-    python3 -I scripts/design_metrics.py --attempt /tmp/opbench-archive/.../attempt-64
-
-指标（JSON 顶层同名键）：
-    engine_read_ratio     Read/Grep/Bash 文件读取命中 engine/ 的调用数 / 总工具调用数
-    time_to_first_run_s   首个 loop.py run（无则首个真实代码写）耗时，秒
-    tool_usage_by_task    按当前 TaskType/phase（engine 输出里的「任务类型/下一步」）
-                          或按命令归类；两者都给（by_phase / by_command）
-    blocked_resolution    门拒绝次数、rule 归类、显式 rule_id 覆盖率、被拒到下次 run 的轮数
-    records_claimable     账本 records 数、decisions 分布、bench_std 可 claim 形状数、accuracy.ok
-    archaeology_thoughts  thinking 命中 escalation/perf_targets/opt_matrix/loop_run 的次数
-
-约束（写进实现，不靠自觉）：
-  · 只读：transcript / attempt 目录一律以只读方式打开，绝不回写；
-  · 不跑 GPU / 真臂，不 import engine 运行时；
-  · 口径与 `scripts/analyze_transcript.py` 同风格（同样的 transcript 解析方式、
-    同样的「attempt 目录 → claude projects 真 transcript」路径约定）；
-  · 无数据时输出 null（不是 0、不是 NaN、不崩）：`json.dumps(..., allow_nan=False)`
-    必须永远可序列化。
 """
+
 import argparse
 import datetime
 import glob
@@ -126,7 +97,6 @@ _TS_RE = re.compile(
     r"^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2}):(\d{2})"
     r"(?:\.(\d{1,6}))?(Z|[+-]\d{2}:?\d{2})?$")
 
-
 # ---------------------------------------------------------------------------
 # 小工具
 # ---------------------------------------------------------------------------
@@ -136,7 +106,6 @@ def _env_list(name, default):
     if raw.strip():
         return [p for p in raw.split(os.pathsep) if p.strip()]
     return list(default)
-
 
 def _expand_roots(patterns):
     """允许 glob / ~ / env 覆盖；返回去重后的目录列表。"""
@@ -154,7 +123,6 @@ def _expand_roots(patterns):
             seen.add(rp)
             uniq.append(p)
     return uniq
-
 
 def _parse_ts(s):
     """ISO8601 → epoch 秒；无法解析返回 None（绝不抛）。"""
@@ -180,17 +148,14 @@ def _parse_ts(s):
     except ValueError:
         return None
 
-
 def _iso(epoch):
     if epoch is None:
         return None
     return datetime.datetime.fromtimestamp(
         epoch, tz=datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
-
 def _round(v, nd=4):
     return None if v is None else round(float(v), nd)
-
 
 def _pct(a, b):
     """b 相对 a 的变化百分比（a 为 0/None → None，不做 0 除）。"""
@@ -198,12 +163,10 @@ def _pct(a, b):
         return None
     return round((float(b) - float(a)) / abs(float(a)) * 100.0, 2)
 
-
 def _ratio(num, den):
     if den is None or den <= 0:
         return None
     return round(float(num) / float(den), 4)
-
 
 def _shlex_tokens(text):
     try:
@@ -212,11 +175,9 @@ def _shlex_tokens(text):
     except ValueError:
         return text.split()
 
-
 def _attempt_number(name):
     m = re.search(r"attempt-(\d+)", str(name or ""))
     return int(m.group(1)) if m else None
-
 
 def _attempt_in_path(path, att):
     """attempt 名在路径里精确命中（attempt-1 不能命中 attempt-10）。"""
@@ -224,7 +185,6 @@ def _attempt_in_path(path, att):
         if part == att or part.endswith("-" + att):
             return True
     return False
-
 
 # ---------------------------------------------------------------------------
 # attempt / transcript 定位（只读）
@@ -284,7 +244,6 @@ def _resolve_attempt_dir(ref, tried=None):
                     return Path(hit)
     return None
 
-
 def _project_key_from_meta(meta):
     """meta.cwd（相对 /workspace 或绝对）→ claude projects 目录名。"""
     cwd = str((meta or {}).get("cwd") or "")
@@ -295,7 +254,6 @@ def _project_key_from_meta(meta):
     if not cwd.startswith("/"):
         return None
     return cwd.replace(os.sep, "-").replace("/", "-").lstrip("-")
-
 
 def _transcript_candidates(att, project_key=None):
     """返回 [(优先级, 目录, [jsonl...])]，优先级小者优先。"""
@@ -332,12 +290,8 @@ def _transcript_candidates(att, project_key=None):
     out.sort(key=lambda x: (x[0], -sum(os.path.getsize(f) for f in x[2])))
     return out
 
-
 def _resolve_transcripts(ref, attempt_dir=None, explicit=None):
     """解析 transcript 文件列表。
-
-    返回 (files, source)；files 为空表示找不到（指标里相应项为 null）。
-    source ∈ {explicit, dir, live, archive, missing}。
     """
     if explicit:
         p = Path(os.path.expanduser(str(explicit)))
@@ -358,7 +312,6 @@ def _resolve_transcripts(ref, attempt_dir=None, explicit=None):
     pri, _d, files = cands[0]
     return files, ("live" if pri <= 1 else "archive")
 
-
 def _load_meta(attempt_dir):
     if not attempt_dir:
         return {}
@@ -369,7 +322,6 @@ def _load_meta(attempt_dir):
         return obj if isinstance(obj, dict) else {}
     except (OSError, ValueError):
         return {}
-
 
 # ---------------------------------------------------------------------------
 # transcript 解析
@@ -393,7 +345,6 @@ def _block_text(content):
     if isinstance(content, dict):
         return _block_text(content.get("text") or content.get("content"))
     return ""
-
 
 def _iter_transcript(files):
     """按文件顺序产出事件 dict。
@@ -457,7 +408,6 @@ def _iter_transcript(files):
                     seq += 1
                     yield ev
 
-
 # ---------------------------------------------------------------------------
 # 命令 / 工具分类
 # ---------------------------------------------------------------------------
@@ -473,10 +423,8 @@ def _engine_path_kind(path):
         return "gate"
     return None
 
-
 def _is_engine_path(path):
     return _engine_path_kind(path) is not None
-
 
 def _engine_subcommand(cmd):
     """从 Bash 命令里取 loop.py 的子命令（取不到返回 None）。"""
@@ -491,12 +439,10 @@ def _engine_subcommand(cmd):
                 return tok
     return None
 
-
 def _segments(cmd):
     """按 shell 语句分隔（; && || 换行）切段；不切管道 ——
     grep 模式里的 `\\|` 会被误当成管道（attempt-64 实测踩到）。"""
     return [s.strip() for s in re.split(r"[;\n]|&&|\|\|", cmd or "") if s.strip()]
-
 
 def _first_word(seg):
     toks = _shlex_tokens(seg)
@@ -515,12 +461,8 @@ def _first_word(seg):
         return t
     return ""
 
-
 def _bash_read_kinds(cmd):
     """Bash 里「读 engine/门实现源码」的命令 → {"engine": bool, "gate": bool}。
-
-    覆盖 cat/sed/head/tail/grep/rg/... 直接读文件；也覆盖先 cd 进 engine/ 再用
-    相对路径读 `loop_run_*.py` / `plan/` / `persist/`；同一命令可同时含两类（多标签）。
     """
     out = {"engine": False, "gate": False}
     if not cmd:
@@ -546,29 +488,16 @@ def _bash_read_kinds(cmd):
                     out[kind] = True
     return out
 
-
 def _bash_reads_engine(cmd):
     """Bash 里是否读了 engine/门实现源码（任一类别命中即可）。"""
     kinds = _bash_read_kinds(cmd)
     return kinds["engine"] or kinds["gate"]
 
-
 def _bash_card_read(cmd):
     return bool(cmd) and "Plugins/ops/skills/" in cmd and not _bash_reads_engine(cmd)
 
-
 def analyze_tool(name, inp):
     """单次工具调用 → 结构化分类（多标签：一次 compound Bash 可同时读+跑）。
-
-    返回 dict：
-      category     主分类（用于分布表：engine_run / engine_read / engine_cli /
-                   write_code / write_other / card_read / file_read /
-                   probe_tool / skill_load / shell_other / other）
-      engine_read  这次调用是否读了 engine/ 源码（Read/Grep 或 Bash 文件读）
-      engine_run   是否执行了 loop.py run
-      engine_cli   是否执行了 loop.py 其它子命令
-      read_grep    engine_read 是否来自 Read/Grep 工具（vs Bash 文件读）
-      code_write   是否写了卡内真实代码（.py/.hip/...，非 report/yaml）
     """
     info = {"category": "other", "engine_read": False, "engine_run": False,
             "engine_cli": False, "read_grep": False, "code_write": False,
@@ -624,12 +553,8 @@ def analyze_tool(name, inp):
         return info
     return info
 
-
 def _is_code_write_path(fp):
     """卡内真实代码写的路径判定。
-
-    注意：attempt 目录本身在 `.../runs/arm-C/...` 下，不能用裸 `/runs/` 判负
-    （attempt-64 实测踩到：impl-kpack4.py 被误判成 write_other）。
     """
     if not fp or "skills/" not in fp:
         return False
@@ -637,7 +562,6 @@ def _is_code_write_path(fp):
     if "/runs/" in tail or "/.artifacts/" in tail:
         return False
     return os.path.splitext(fp)[1].lower() in CODE_EXTS
-
 
 # ---------------------------------------------------------------------------
 # 各指标计算
@@ -665,7 +589,6 @@ def _compute_timeline(uses, evs, t0):
         "basis": ("loop_run" if first_run is not None
                   else ("code_write" if first_write is not None else None)),
     }
-
 
 def _compute_blocked(evs, use_by_id):
     """门拒绝事件 + 被拒到下一次 run 的轮数。"""
@@ -739,16 +662,8 @@ def _compute_blocked(evs, use_by_id):
         "rejections": rej,
     }
 
-
 def _rule_id_candidates(text):
     """从一段文本里抽所有可能的 rule_id（三种写法），去重保序。
-
-    支持：
-      · `[gate.masked_stderr]`（v2 PreToolUse hook 文本）
-      · `"rule_id": "gate.purpose_exempt"`（status/next --json 的 blocked[]）
-      · `rule_id=perf_evidence.missing_isa` / `rule_id: ...`（旧文案）
-    同一门可能同时出现父/子 rule（`[gate.perf_evidence]` + `.isa`），这里都收，
-    `_explicit_rule_id` 再取最具体的一个。
     """
     t = text or ""
     ids = []
@@ -762,14 +677,12 @@ def _rule_id_candidates(text):
             uniq.append(i)
     return uniq
 
-
 def _explicit_rule_id(text):
     """门文本里的显式 rule_id（去重后取最具体的一条；没有返回 None）。"""
     ids = _rule_id_candidates(text)
     if not ids:
         return None
     return max(ids, key=len)
-
 
 def _classify_rejection(text, marker):
     """门拒绝 → 稳定 rule 名（v1 没有 rule_id，只能按文案归类）。"""
@@ -796,13 +709,11 @@ def _classify_rejection(text, marker):
         return "engine:direction-budget"
     return "engine:other"
 
-
 def _first_reason_line(text, marker):
     for ln in (text or "").splitlines():
         if marker in ln:
             return ln.strip()[:300]
     return (text or "").strip().splitlines()[0][:300] if text.strip() else ""
-
 
 def _compute_phases(evs):
     """从 engine 输出里抽「任务类型 / 下一步（task）」并回填到每次工具调用。"""
@@ -818,7 +729,6 @@ def _compute_phases(evs):
         elif ev["kind"] == "tool_use" and cur:
             by_phase[cur] += 1
     return dict(by_phase.most_common())
-
 
 def _compute_tool_usage(evs):
     by_cmd = Counter()
@@ -838,7 +748,6 @@ def _compute_tool_usage(evs):
         "share": share,
         "total": total,
     }
-
 
 def _read_ledger(paths):
     """读账本 jsonl（只读）→ records list；坏行/坏文件跳过不抛。"""
@@ -861,24 +770,16 @@ def _read_ledger(paths):
                     records.append(rec)
     return records
 
-
 def _decisions_of(records):
     return dict(Counter(str(r.get("decision") or "UNKNOWN")
                         for r in records).most_common())
-
 
 def _is_claimable_decision(rec):
     dec = str((rec or {}).get("decision") or "")
     return dec.startswith("ACCEPTED") or dec == "CALIBRATION_ONLY"
 
-
 def _compute_records(attempt_dir, meta):
     """本轮账本（own）vs 卡历史账本（history）分开统计。
-
-    own：`attempt/skill/.artifacts/**/runs/loop/*.jsonl`（引擎本轮真的写了记录）。
-    history：`attempt/skill/Plugins/ops/skills/*/runs/loop/*.jsonl`（卡共享历史，
-    臂拷贝/回填带进来的旧记录，**不是本轮证据**，不能计入 claimable）。
-    attempt-66 实测：own=0 但 history=514 —— 混在一起会把空转轮算成有记录。
     """
     own_paths, history_paths = [], []
     if attempt_dir:
@@ -934,7 +835,6 @@ def _compute_records(attempt_dir, meta):
         "meta_status": (meta or {}).get("status"),
     }
 
-
 def _bench_std_info(attempt_dir):
     info = {"present": False, "claimable": None, "shapes": 0,
             "claimable_shapes": 0, "verdicts": {}, "file": None}
@@ -967,7 +867,6 @@ def _bench_std_info(attempt_dir):
         info["claimable_shapes"] = ck
         break
     return info
-
 
 def _compute_archaeology(evs):
     thinker = [ev for ev in evs if ev["kind"] == "thinking"]
@@ -1003,7 +902,6 @@ def _compute_archaeology(evs):
         "definition": "thinking 文本命中 escalation/perf_targets/opt_matrix/loop_run 的次数；"
                       "hit_time_share = 命中块的 thinking 时长占比",
     }
-
 
 # ---------------------------------------------------------------------------
 # 主计算
@@ -1126,7 +1024,6 @@ def compute_metrics(ref, transcript=None, attempt_dir=None):
         },
     }
 
-
 # ---------------------------------------------------------------------------
 # 对比
 # ---------------------------------------------------------------------------
@@ -1138,7 +1035,6 @@ def _get_path(d, dotted):
             return None
         cur = cur[part]
     return cur
-
 
 def _eval_threshold(kind, target, base_val, cand_val):
     if kind == "must_true":
@@ -1167,7 +1063,6 @@ def _eval_threshold(kind, target, base_val, cand_val):
             return "N/A"
         return "PASS" if c <= b * (1.0 + target / 100.0) else "FAIL"
     return "N/A"
-
 
 def compare_metrics(base, cand):
     entries = []
@@ -1245,7 +1140,6 @@ def compare_metrics(base, cand):
         "verdict": verdict,
     }
 
-
 # ---------------------------------------------------------------------------
 # markdown 渲染
 # ---------------------------------------------------------------------------
@@ -1259,11 +1153,9 @@ def _fmt(v):
         return ("%.4f" % v).rstrip("0").rstrip(".")
     return str(v)
 
-
 def _fmt_cmp(v):
     """--compare 表里的缺失值显示 n/a（不是 0、不是 —，避免被读成 0）。"""
     return "n/a" if v is None else _fmt(v)
-
 
 def render_md(m):
     tr = m["transcript"]
@@ -1376,7 +1268,6 @@ def render_md(m):
                 _fmt(m.get("extras", {}).get("writes"))))
     return "\n".join(L) + "\n"
 
-
 def render_compare_md(cmp):
     L = ["# 设计验收指标对比：%s vs %s" % (cmp["baseline_attempt"],
                                           cmp["candidate_attempt"]), ""]
@@ -1405,7 +1296,6 @@ def render_compare_md(cmp):
           "阈值定义见 `docs/design/DESIGN-METRICS.md`。"]
     return "\n".join(L) + "\n"
 
-
 # ---------------------------------------------------------------------------
 # CLI
 # ---------------------------------------------------------------------------
@@ -1417,7 +1307,6 @@ def _write_text(path, text):
     if out.parent and not out.parent.exists():
         out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(text, encoding="utf-8")
-
 
 def main(argv=None):
     ap = argparse.ArgumentParser(
@@ -1473,7 +1362,6 @@ def main(argv=None):
     _write_text(a.markdown, md)
     _write_text(a.json, payload)
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

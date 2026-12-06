@@ -1,39 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """efficiency — MFU / MBU 利用率计算器（分母带来源，放置条件必填）。
-
-    MFU = achieved_flops / peak_flops     # Model FLOPs Utilization
-    MBU = achieved_bw    / peak_bw        # Model Bandwidth Utilization
-
+MFU = achieved_flops / peak_flops     # Model FLOPs Utilization
+MBU = achieved_bw    / peak_bw        # Model Bandwidth Utilization
 这个文件存在的唯一理由是「分母」和「测量条件」在别处被漏掉过很多次。
-所以它不是单纯的除法：三条硬规则写死在代码里，违反就返回 {"error": ...}，
-不猜、不取默认值、不把 >1 的结果截成 1.0。
-
-硬规则
-------
-1. 分母必须带来源三件套 `{id, value, date}`，且 caliber 必须是 achievable：
-     nominal（1100 标称带宽 / 560 标称算力）是规格上限，不可复跑，不当分母；
-     impl_measured（49.8 TF 那条 aiter opus）只代表一条实现，不当分母。
-   缺 id / 缺值 / 缺日期 / 日期格式不合法 → 拒绝计算。
-
-2. 放置条件缺失时拒绝计算（efficiency_from_record）。
-   算 MFU/MBU 必须知道这次测量跑在什么条件下：
-   grid / ctas_per_cu / vgpr / lds_per_cta。缺任何一个、或为 null（未知）、
-   或 vgpr==0（错误值，不是缺省）→ 拒绝。不猜一个默认值。
-
-3. 精度必须匹配：bf16 上限 279 TF、fp8 上限 579.7 TF 是两个数。
-   用 bf16 的分母算 fp8 的达成率会得 178% —— 本模块对 MFU/MBU > 1.0
-   一律报「分母错」，不当成正常值。
-
-用法
-----
-    python3 -I scripts/efficiency.py --flops 260.5 --precision bf16
-    python3 -I scripts/efficiency.py --bw 1108 --pattern rw_1to1
-    python3 -I scripts/efficiency.py --record <file.json> --index 0
-    python3 -I scripts/efficiency.py --selftest
-
-退出码：0 = 算出结果；1 = 拒绝计算（结果里有 error）；2 = 用法/文件错误。
 """
+
 import argparse
 import datetime
 import json
@@ -95,16 +67,13 @@ PLACEMENT_REQUIRED = ("vgpr", "lds_per_cta", "ctas_per_cu", "grid")
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _MISSING = object()
 
-
 class EfficiencyError(ValueError):
     """所有「拒绝计算」都走这里，最终转成 {"error": "..."}。"""
-
 
 # --------------------------------------------------------------- 基础校验
 
 def _is_number(v):
     return isinstance(v, (int, float)) and not isinstance(v, bool)
-
 
 def _positive_number(v, what):
     if not _is_number(v):
@@ -117,12 +86,8 @@ def _positive_number(v, what):
         raise EfficiencyError("%s=%r 必须 > 0（0/负数不是有效测量值）" % (what, v))
     return v
 
-
 def _iso_date(val, where):
     """返回 YYYY-MM-DD 字符串；日期缺失或格式不合法都抛错。
-
-    YAML 会把 `verified_on: 2026-11-23` 解析成 datetime.date，
-    也可能有人写成字符串或带时间；只接受这两种能归一成 ISO 日期的形态。
     """
     if isinstance(val, datetime.datetime):
         return val.date().isoformat()
@@ -139,7 +104,6 @@ def _iso_date(val, where):
     raise EfficiencyError(
         "%s 缺少合法来源日期：需要 YYYY-MM-DD（实际 %r）。"
         "没有来源日期的分母一律拒绝 —— 本仓因分母错吃过五次亏。" % (where, val))
-
 
 def _make_denominator(den_id, value, date, caliber, unit, source):
     """构造分母三件套。任何一项不达标就抛错，绝不放行。"""
@@ -160,7 +124,6 @@ def _make_denominator(den_id, value, date, caliber, unit, source):
         "source": str(source or ""),
     }
 
-
 def _load_yaml(path, what):
     try:
         import yaml
@@ -179,15 +142,10 @@ def _load_yaml(path, what):
         raise EfficiencyError("%s 顶层必须是 mapping" % p)
     return doc
 
-
 # --------------------------------------------------------------- 分母来源
 
 def resolve_peak_denominator(precision, constants_path=None):
     """精度 → achievable 算力峰值三件套。
-
-    bf16: compute.bf16_gemm_peak_tf.value         = 279.0 TF
-    fp8 : compute.fp8_peak_layers.achievable.value = 579.7 TF
-    两者不共用：拿 bf16 的 279 算 fp8 会得出 178%。
     """
     canonical = PRECISION_ALIASES.get(str(precision).strip().lower())
     if canonical is None:
@@ -237,15 +195,8 @@ def resolve_peak_denominator(precision, constants_path=None):
     return _make_denominator(
         "compute.fp8_peak_layers.achievable_tf", value, date, caliber, unit, source)
 
-
 def resolve_bw_denominator(pattern, ladder_path=None):
     """访存模式 → achievable 带宽三件套（四档，不取平均）。
-
-    r_only   1965（2_read_only）
-    w_only   1692（2_write_only）
-    rw_1to1  1680（2_rw_1to1）
-    rw_2to1  1730（2_rw_2to1）
-    1_nominal 1100 是产品标称，永不当分母。
     """
     key = str(pattern).strip().lower()
     layer = PATTERN_LAYERS.get(key)
@@ -285,7 +236,6 @@ def resolve_bw_denominator(pattern, ladder_path=None):
         "%s (confidence=%s, impl=%s)" % (path.name, node.get("confidence"),
                                          node.get("impl")))
 
-
 # --------------------------------------------------------------- MFU / MBU
 
 def compute_mfu(achieved_flops, precision, constants_path=None):
@@ -322,7 +272,6 @@ def compute_mfu(achieved_flops, precision, constants_path=None):
     except EfficiencyError as e:
         return {"error": str(e)}
 
-
 def compute_mbu(achieved_bw, pattern, ladder_path=None):
     """achieved_bw 单位 GB/s。返回 {"mbu", "numerator", "denominator"} 或 {"error"}。"""
     try:
@@ -345,7 +294,6 @@ def compute_mbu(achieved_bw, pattern, ladder_path=None):
         }
     except EfficiencyError as e:
         return {"error": str(e)}
-
 
 # --------------------------------------------------------------- record 入口
 
@@ -375,13 +323,9 @@ def ridge_point(precision="bf16", pattern="rw_2to1",
         "formula": "ridge = peak_flops(TF) × 1e12 / (peak_bw(GB/s) × 1e9)",
     }
 
-
 def classify_bound(flops, bytes_moved, precision="bf16", pattern="rw_2to1",
                    band=0.15, **kw):
     """按算术强度判该看 MFU 还是 MBU。
-
-    band：ridge 附近的灰区（默认 ±15%）。落在灰区里两个都报，
-    因为此时两条腿都可能顶到——强行二选一会误导。
     """
     if not (flops and bytes_moved and bytes_moved > 0):
         return {"error": "判 bound 需要 flops 与 bytes_moved 都已知"
@@ -403,7 +347,6 @@ def classify_bound(flops, bytes_moved, precision="bf16", pattern="rw_2to1",
             "primary_metric": which, "reason": why,
             "report": (["MBU"] if which == "MBU" else
                        ["MFU"] if which == "MFU" else ["MFU", "MBU"])}
-
 
 def efficiency(record, card=None, constants_path=None, ladder_path=None):
     """按 roofline 自动选指标，只报该看的那个。
@@ -432,7 +375,6 @@ def efficiency(record, card=None, constants_path=None, ladder_path=None):
         out[m.lower()] = r
     return out
 
-
 def _grid_ctas(val):
     """grid → 总 CTA 数；非法返回 None。整数就是总数，列表取积。"""
     if isinstance(val, int) and not isinstance(val, bool):
@@ -446,15 +388,9 @@ def _grid_ctas(val):
         return math.prod(val)
     return None
 
-
 def derive_occupancy(placement, cu=CU_COUNT, vgpr_budget=VGPR_BUDGET,
                      lds_budget=LDS_BUDGET):
     """从 grid/vgpr/lds 推出 ctas_per_cu 与 waves_per_cu。**推导，不是猜。**
-
-    公式（与 inspect_so.py 同一口径）：
-        CTA/CU = min(vgpr_budget / (vgpr × threads_per_cta), lds_budget / lds_per_cta)
-    threads_per_cta 由 grid 与 CTA 数反推不可靠，所以调用方应显式给
-    `threads_per_cta`；不给就只推得出上界，宁可返回空也不给假值。
     """
     out = {}
     vgpr = placement.get("vgpr")
@@ -482,7 +418,6 @@ def derive_occupancy(placement, cu=CU_COUNT, vgpr_budget=VGPR_BUDGET,
         else:
             out["waves_per_cu"] = waves
     return out
-
 
 def _require_placement(record):
     """取 placement 并逐字段校验；缺/未知/错误值一律抛错。"""
@@ -550,14 +485,12 @@ def _require_placement(record):
                 "record.placement.waves_per_cu=%r 非法（必须是 ≥1 的整数）" % (w,))
     return plc
 
-
 def _first_number(record, keys):
     for k in keys:
         v = record.get(k)
         if _is_number(v):
             return float(v)
     return None
-
 
 def _card_meta(card):
     """card 可以是 dict / 路径 / card id；只取显式字段，不解析散文。"""
@@ -578,17 +511,9 @@ def _card_meta(card):
             meta[k] = doc[k]
     return meta
 
-
 def efficiency_from_record(record, card=None, constants_path=None,
                            ladder_path=None):
     """从一条 results/perf record 直接算 MFU 和/或 MBU；缺 placement 就拒。
-
-    分子来源（按优先级）：
-      achieved_flops / achieved_tflops / achieved_tf / tflops   [TFLOPS]
-      achieved_bw / achieved_gbs / bw_gbs                       [GB/s]
-    若只有 median_us + flops（总 FLOPs）或 bytes（总字节）→ 现算速率。
-    精度/模式取 record 的 precision/pattern，缺时用 card 的显式字段补。
-    placement **只从 record 取**，card 不能替它作证。
     """
     try:
         plc = _require_placement(record)
@@ -646,16 +571,10 @@ def efficiency_from_record(record, card=None, constants_path=None,
     except EfficiencyError as e:
         return {"error": str(e)}
 
-
 # --------------------------------------------------------------- CLI
 
 def _cli_flops_to_tflops(value, unit="tflops"):
     """--flops 的单位必须**显式给**，不许按大小猜。
-
-    第一版按「≥1e6 视为 FLOP/s」自动换算——那是在替用户猜单位。
-    `--flops 1.37e11` 本意是 137 GFLOP 总量（应除以耗时得 TFLOPS），
-    却被当成速率换算成 0.137 TFLOPS，MFU 变成 0.0005。
-    静默猜测单位正是本仓反复栽的那类错（cf. 1724 当分母、49.8 当上限）。
     """
     u = str(unit).lower()
     if u not in ("tflops", "flops_per_s"):
@@ -664,10 +583,8 @@ def _cli_flops_to_tflops(value, unit="tflops"):
         return value / 1e12, "flops_per_s"
     return value, "tflops"
 
-
 def _print(obj):
     print(json.dumps(obj, indent=2, ensure_ascii=False))
-
 
 def _has_error(obj):
     if not isinstance(obj, dict):
@@ -675,7 +592,6 @@ def _has_error(obj):
     if "error" in obj:
         return True
     return False
-
 
 def selftest():
     """不碰 GPU、不写文件。真常数验算 + 六条反向用例。"""
@@ -741,7 +657,6 @@ def selftest():
     print("\n".join(checks))
     print("\nselftest PASS（%d 项）" % len(checks))
     return 0
-
 
 def main(argv=None):
     ap = argparse.ArgumentParser(
@@ -823,7 +738,6 @@ def main(argv=None):
         return 2
     _print(out)
     return 1 if _has_error(out) else 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

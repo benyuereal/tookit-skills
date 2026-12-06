@@ -21,7 +21,6 @@ REQ.update({k: ("metric", "claim_text", "claimed_value", "claim_unit")
 REQ["manifest"] = ()
 NUM = re.compile(r"[-+]?\d+(?:\.\d+)?(?:[eE][-+]?\d+)?")
 
-
 def cells(line):
     """按未转义竖线切：`\\|` 是内容（RESULTS2 的 `layer \\|\\| CE`），不处理会切错列。"""
     ps = re.split(r"(?<!\\)\|", line.strip())
@@ -31,33 +30,27 @@ def cells(line):
         ps = ps[:-1]
     return [c.strip() for c in ps]
 
-
 def clean(s):
     return re.sub(r"[`*]", "", s or "").replace("\\|", "|").strip()
-
 
 def num(s):
     m = NUM.search(clean(s))
     return float(m.group()) if m else None
 
-
 def nums(s):
     # 区间 208-251 的短横是分隔符不是负号；e-6 前是字母，不受影响
     return [float(x) for x in NUM.findall(re.sub(r"(?<=\d)-(?=\d)", " ", clean(s)))]
-
 
 def is_sep(line):
     """分隔行 |---|---|。数据行也有短横（1456–1827），不能整行匹配长短横。"""
     c = cells(line)
     return bool(c) and all(re.fullmatch(r":?-{3,}:?", x) for x in c)
 
-
 def delta(claimed, ours):
     """派生量。缺一侧 → None；绝不用 0 表示一致，否则没跑与跑对不可分。"""
     if ours is None or not isinstance(claimed, (int, float)) or claimed == 0:
         return None
     return round((ours - claimed) / claimed * 100.0, 2)
-
 
 def mk(f, i, line, kind, stage, metric, claimed=None, unit=None, **kw):
     """构造一条记录。claimed=None 进 missing，不 pad 默认值。"""
@@ -86,7 +79,6 @@ def mk(f, i, line, kind, stage, metric, claimed=None, unit=None, **kw):
     d["human_pending"] = [h for h in HUMAN if h not in d]
     return d
 
-
 # ── 表格处理器：(file, line, lineno, ctx) -> [record...]，认行不认文件 ──────────
 def h_summary(f, ln, i, ctx):
     c = cells(ln)
@@ -104,7 +96,6 @@ def h_summary(f, ln, i, ctx):
                       denominator_gbs=ctx["d"], suffix="-bw"))
     return out
 
-
 def h_kernel(f, ln, i, ctx):
     c = cells(ln)
     if len(c) < 3 or "—" in c[2]:
@@ -115,7 +106,6 @@ def h_kernel(f, ln, i, ctx):
                "us" if us else "gbs", baseline_desc="peak %s" % ctx["d"],
                denominator_gbs=None if us else ctx["d"])]
 
-
 def h_fusion(f, ln, i, ctx):
     c = cells(ln)
     if len(c) < 4:
@@ -125,13 +115,11 @@ def h_fusion(f, ln, i, ctx):
                v[0] if v else None, "us", baseline_desc="unfused (%s)" % clean(c[3]),
                falsified="slower" in c[3], has_control=True, why="无 m=4096 绝对值")]
 
-
 def h_pattern(f, ln, i, ctx):
     b = [float(x) for x in re.findall(r"\*\*([\d.]+)\*\*", ln)]
     return [mk(f, i, ln, "measurement", "proj_pat_ceiling", "range_gbs", b, "gbs",
                shape=clean(cells(ln)[0]), baseline_desc="linear %s" % ctx["d"],
                denominator_gbs=ctx["d"])] if b else []
-
 
 def h_sens(f, ln, i, ctx):
     c = cells(ln)
@@ -140,7 +128,6 @@ def h_sens(f, ln, i, ctx):
     return [mk(f, i, ln, "claim", "sensitivity", "speedup_x", num(c[3]), "x",
                shape="m=16384", baseline_desc="sensitivity §9",
                falsified="slower" in (c[3] + c[-1]).lower())]
-
 
 def h_verdict2(f, ln, i, ctx):
     c = cells(ln)
@@ -161,7 +148,6 @@ def h_verdict2(f, ln, i, ctx):
                baseline_desc="RESULTS2 §0 自述对照", falsified=fals, has_control=False,
                denominator_gbs=ctx["d"] if unit == "gbs" else None)]
 
-
 def h_w22(f, ln, i, ctx):
     c = cells(ln)
     if len(c) < 3 or num(c[2]) is None:
@@ -172,13 +158,11 @@ def h_w22(f, ln, i, ctx):
                denominator_gbs=ctx["d"], has_control=True,
                falsified=bool(re.search(r"MB=[234]", n)))]
 
-
 def h_w24(f, ln, i, ctx):
     c = cells(ln)
     return [mk(f, i, ln, "measurement", "proj4_loop_shape", "speedup_x", num(c[3]),
                "x", shape="m=%s" % clean(c[0]), baseline_desc="proj3 S=1",
                baseline_value=num(c[1]))] if len(c) >= 4 and num(c[3]) is not None else []
-
 
 def h_route(f, ln, i, ctx):
     c = cells(ln)
@@ -192,13 +176,11 @@ def h_route(f, ln, i, ctx):
                falsified=bool(re.search(r"slower|worse|rejected|does not fit|no",
                                         c[1], re.I)))]
 
-
 def h_vgpr(f, ln, i, ctx):
     c = cells(ln)
     return [mk(f, i, ln, "measurement", clean(c[0]) + ":vgpr", "count", int(num(c[1])),
                "count", baseline_desc="aicc resource report")
             ] if len(c) >= 2 and num(c[1]) is not None else []
-
 
 def h_overlap(f, ln, i, ctx):
     c = [x for x in cells(ln) if x]   # 表头有 `layer || CE`，空串按内容剔除
@@ -209,14 +191,12 @@ def h_overlap(f, ln, i, ctx):
                num(hid) if hid else None, "pct", baseline_desc="sequential 对照",
                has_control=True, why="无 'N % of' 隐藏比例")]
 
-
 def h_correctness(f, ln, i, ctx):
     c = cells(ln)
     v = nums(c[2]) if len(c) >= 3 and "/" in c[2] else []
     return [mk(f, i, ln, "measurement", "correctness:" + clean(c[0]), "abs_error",
                v[0], "string", shape="m=%s" % clean(c[1]), baseline_desc="fp64 gold")
             ] if v else []
-
 
 TABLES = [
     (r"\|\s*baseline\s*\|\s*new\s*\|", h_summary), (r"traffic \(bytes moved\)", h_kernel),
@@ -226,7 +206,6 @@ TABLES = [
     (r"\|\s*route\s*\|\s*result\s*\|", h_route), (r"\|\s*kernel\s*\|\s*VGPRs", h_vgpr),
     (r"\|\s*schedule\s*\|\s*wall", h_overlap), (r"vs fp64 gold", h_correctness),
 ]
-
 
 def prose(f, i, ln, ctx):
     """散文只认分母声明与天花板断言；其余不抽，宁缺毋滥。"""
@@ -241,13 +220,11 @@ def prose(f, i, ln, ctx):
                       "x", baseline_desc="文档自述上限"))
     return out
 
-
 def find(root, pat):
     for p in sorted(root.glob("*.md")):
         for ln in p.read_text(encoding="utf-8", errors="replace").splitlines():
             if re.search(pat, ln):
                 return ln
-
 
 def defs(root):
     out = []
@@ -259,7 +236,6 @@ def defs(root):
                 out.append(mk(rel, i, ln, "define", "define:" + m.group(1),
                               "define_value", int(m.group(2)), "count"))
     return out
-
 
 def extract(root):
     root = Path(root)
@@ -283,7 +259,6 @@ def extract(root):
                 recs += prose(fn, i, ln, ctx)
     return recs + defs(root)
 
-
 def build(root, out):
     root, recs = Path(root), None
     recs = extract(root)
@@ -303,7 +278,6 @@ def build(root, out):
     out.write_text("\n".join(json.dumps(x, ensure_ascii=False)
                              for x in [man] + recs) + "\n", encoding="utf-8")
     return recs, out
-
 
 def selftest():
     """正向证明该抽真抽到；反向证明不该抽真报 missing。"""
@@ -346,7 +320,6 @@ def selftest():
     print("selftest PASS")
     return 0
 
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("root", nargs="?", default="/workspace/mhc_kernels")
@@ -361,7 +334,6 @@ def main(argv=None):
           % (len(recs), out, sum(1 for r in recs if r.get("missing")),
              sum(len(r.get("human_pending", [])) for r in recs)))
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

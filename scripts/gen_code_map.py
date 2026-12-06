@@ -135,8 +135,6 @@ GROUPS = [
         ("scripts/variant_forge.py", "从现有 Triton 模板生成**参数化变体**"),
         ("scripts/forge_step.py", "「诊断 → 造变体 → 编译 → 测量」里造+编译的那一环"),
         ("scripts/tools/design_space.py", "枚举 tile 配置并预测哪个好"),
-        ("scripts/branch.py", "K-Branch 生成骨架：空间 → 生成变体 → 体检（**不实现计时**，"
-                              "选优复用 loop.py run 同口径）"),
         ("scripts/tools/method_options.py", "从方法目录里挑「当前瓶颈轴该试哪些方法」：只排序、不判定"),
         ("scripts/innovate.py", "P0–P3 全失效后的算法级重写候选：gate（P0–P3 否证）+ precondition 三态判定，只排序、不判定"),
         ("scripts/fmla_patch.py", "给 FlashMLA-das 打 d=512 支持补丁"),
@@ -145,8 +143,6 @@ GROUPS = [
         ("scripts/attribution.py", "阶段消融的 CLI：menu 出本轮该试的轴 / prompt 给 agent / record 写账本 / show 读回"),
     ]),
     ("⑦ 评分与治理（深度 / 覆盖 / 质量）", [
-        ("scripts/scorecard.py", "三维（深度/覆盖/质量）可机检评分卡"),
-        ("scripts/depth.py", "把「优化有多深」变成一个可以算出来的数（DS）"),
         ("scripts/self_iteration.py", "「自我迭代能力」评分器（六步链路是否接通）"),
         ("scripts/self_evolve.py", "把这一轮的赢家封存成下一代的基线，再打一轮"),
         ("scripts/calibrate.py", "EV 事前校准：expected_effect 到底兑不兑现"),
@@ -154,7 +150,6 @@ GROUPS = [
         ("scripts/rank_impls.py", "跨实现排序的唯一口径"),
         ("scripts/skill_eval.py", "把 `<skill>/evals/evals.json` 里的用例真的跑一遍"),
         ("scripts/run_evals.py", "evals 静态检查器：结构 + 全库 id 唯一性"),
-        ("scripts/evalrate.py", "「可靠评估/小时」作为一等指标"),
         ("scripts/design_metrics.py",
          "v2 设计验收指标（attempt 级 telemetry，只读）：engine 读占比 / 首次 run 耗时 / 工具分布"),
         ("scripts/review_apply.py", "把人的审阅结果落到卡片 progress —— **人只有降级权，没有提权**"),
@@ -164,7 +159,6 @@ GROUPS = [
         ("scripts/gen_card_index.py", "每张卡根目录的 `INDEX.md`（agent 只读这一页）"),
         ("scripts/gen_gaps.py", "生成 op-atlas/gaps.md：已知未覆盖 + 证据缺口"),
         ("scripts/gen_tool_registry.py", "由 tool_probe 的**实跑结果**生成工具注册表"),
-        ("scripts/atlas_query.py", "图谱的两个交付物：在哪（where）与用哪个（select）"),
         ("scripts/recall.py", "跨卡检索 memory/ledger.jsonl：按 (bound,signal)/card 过滤"),
         ("scripts/state.py", "状态看板：扫 progress.stage，输出阶段分布"),
         ("scripts/ingest.py", "按 ingest/schema.yaml 从外部语料抽吸纳记录"),
@@ -346,8 +340,7 @@ def main():
         ("判一个实现对不对", "`scripts/opcheck.py`", "正确性 / padding / 边界"),
         ("判一次 run 算不算数", "`scripts/opverify.py`", "按 contract.yaml 裁决"),
         ("看硬件还能榨多少", "`scripts/pmc.py` / `probe_pattern.py` / `isa_probe.py`", "PMC / 访存上限 / 汇编"),
-        ("查「这个操作以前谁做过」", "`scripts/atlas_query.py` / `scripts/recall.py`", "图谱查询 / 跨卡检索"),
-        ("算分：深度/覆盖/质量", "`scripts/scorecard.py` / `scripts/depth.py`", "三维可机检"),
+        ("查「这个操作以前谁做过」", "`scripts/recall.py`", "跨卡检索"),
     ]
     for what, where, note in entry:
         L.append("| %s | %s | %s |" % (what, where, note))

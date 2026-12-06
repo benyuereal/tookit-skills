@@ -1,27 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """gen_gaps —— 生成 op-atlas/gaps.md：已知未覆盖 + 证据缺口。
-
 为什么需要它
 ------------
 46 张卡容易被当成「全覆盖」。实际：
-  - 五个家族零实测（linear-attn / kv / sampling / quant / memory）
-  - 24 张 measured 里 14 张挂不上可复跑的证据文件
-「用覆盖数掩盖深度不足」是本项目一路最警惕的那类自我美化。
-
-gaps.md 是**生成物**，不手写。两份内容：
-
-1. **证据缺口**（业主 2026-11-23 裁决要求）：
-   `missing_evidence` 不许只打一行 stderr 就过去，必须机读列出卡片名。
-   连续两批仍 missing 的卡要降级 draft —— 由 E25 读本文件的历史判断。
-
-2. **未覆盖算子 + 零实测家族**：为什么没覆盖、补的前提。
-
-用法
-----
-    python3 -I scripts/gen_gaps.py            # 写 gaps.md
-    python3 -I scripts/gen_gaps.py --check    # 只校验是否同步（CI 用）
 """
+
 import argparse
 import json
 import sys
@@ -65,7 +49,6 @@ ZERO_MEASURED_REASON = {
     "memory": "embedding-lookup 1 张 draft；属访存类，判据与 rope 同源但未跑",
 }
 
-
 def _load_cards():
     import yaml
     out = []
@@ -73,7 +56,6 @@ def _load_cards():
         d = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
         out.append(d)
     return out
-
 
 def evidence_status(card):
     """返回 (状态, 证据列表)。状态 ∈ ok / missing / hash_mismatch。"""
@@ -97,14 +79,8 @@ def evidence_status(card):
                        % (Path(e["path"]).name, want[:8], got[:8]))
     return ("hash_mismatch" if bad else "ok"), bad
 
-
 def compute_state(cards):
     """当前一批的 missing 名单 + 与上一批比的连续计数。
-
-    **计数按「批」而非「运行次数」递增**：同一批内重复生成不累加。
-    判据是 missing 名单是否变化——名单没变就是同一批（幂等），变了才算新一批。
-    第一版每次生成都 +1，于是同一批跑三次就变成「连续 3 批」，
-    会误触发降级。
     """
     prev = {}
     if STATE.is_file():
@@ -128,7 +104,6 @@ def compute_state(cards):
         # 名单没变 = 同一批（幂等，不递增）；名单变了 = 新一批（递增）
         streak[cid] = prev_n if same_batch else prev_n + 1
     return missing, mismatched, streak
-
 
 def render(cards, missing, mismatched, streak):
     from template_render import render as render_template
@@ -196,7 +171,6 @@ def render(cards, missing, mismatched, streak):
         n_ok=len(measured) - len(missing),
     )
 
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description="生成 gaps.md（含证据缺口）")
     ap.add_argument("--check", action="store_true", help="只校验是否同步（CI 用）")
@@ -223,7 +197,6 @@ def main(argv=None):
     print("已生成 %s（缺证据 %d 张，哈希不符 %d 张）"
           % (GAPS.relative_to(REPO), len(missing), len(mismatched)))
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

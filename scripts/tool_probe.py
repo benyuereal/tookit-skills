@@ -1,35 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """tool_probe —— 逐个真跑一遍，把工具可用性变成机器判据。
-
 为什么不能靠印象
 ----------------
 本仓已经五次在"工具有什么"上出错：
-  - `surfaces.yaml` 写着 occupant 用 `SQ_WAVES` —— 本机 CSV 根本没这列
-  - `op-profiling/SKILL.md` 的 hipprof 示例带 `--` —— 本版直接报 Invalid arg
-  - `SQ_LDS_BANK_CONFLICT` 被当成冲突证据 —— 实测故意构造冲突后仍是 0
-  - 文档写 `scripts/ab.py` —— 实际在 7 个 skill 的 bench/ 下，且 7 份全不同
-  - R0–R4 对照表里把 `ncu` 映射成 PMC，但没验证过哪些计数器真能采
-
-每一条都是「文档说有 / 实际没有」，而**没有任何测试会报错**。
-
-本工具做的事
-------------
-对每个候选工具，跑一条**最小但真实**的探测命令，记录：
-  available   命令成功且有预期输出
-  degraded    命令能跑，但能力比预期弱（如只能读字节不能读助记符）
-  missing     命令不存在或直接失败
-  unverified  需要交互/权限/长跑，本次没验
-
-**`unverified` 不是失败，但也不许当成可用。** 判据里只能写 available 的。
-
-用法
-----
-    python3 -I scripts/tool_probe.py                # 人读
-    python3 -I scripts/tool_probe.py --json
-    python3 -I scripts/tool_probe.py --write        # 写 references/tool-status.md
-    python3 -I scripts/tool_probe.py --selftest     # 不需要任何外部工具
 """
+
 import argparse
 import json
 import os
@@ -46,7 +22,6 @@ TIMEOUT = 60
 
 _SCRIPTS = Path(__file__).resolve().parent
 
-
 def _render_template(name, **ctx):
     """读 scripts/templates/<name>.md；本文件只提供动态行与统计。
 
@@ -56,7 +31,6 @@ def _render_template(name, **ctx):
         sys.path.append(str(_SCRIPTS))
     from template_render import render
     return render(name, **ctx)
-
 
 def run(cmd, timeout=TIMEOUT, env=None):
     """跑一条命令，返回 (rc, stdout+stderr 的尾部)。异常一律转成 rc=-1。"""
@@ -74,10 +48,8 @@ def run(cmd, timeout=TIMEOUT, env=None):
     except Exception as ex:                       # noqa: BLE001
         return -3, str(ex)[:200]
 
-
 def which(name):
     return shutil.which(name)
-
 
 # ------------------------------------------------------------------ 探测项
 # 每项：id / 用途 / 对应哪个阶段 / 命令 / 判定函数
@@ -97,7 +69,6 @@ def probe_hipprof():
     if has_pmc and has_trace:
         return "available", detail
     return "degraded", detail
-
 
 def probe_hipprof_pmc_real():
     """真采一次 PMC（需要空闲 GPU）。这是最有价值的一条，因为它同时验证 CSV 列。"""
@@ -134,7 +105,6 @@ def probe_hipprof_pmc_real():
         return "degraded", "CSV 缺列 %s（共 %d 列）" % (miss, len(cols))
     return "available", "CSV %d 列，关键列齐全；实例列如 TA_TA_BUSY[0..]" % len(cols)
 
-
 def probe_rocm_smi():
     for n in ("hy-smi", "rocm-smi"):
         p = which(n)
@@ -144,7 +114,6 @@ def probe_rocm_smi():
                 return "available", "%s 可读（%d 行）" % (n, len(out.splitlines()))
             return "degraded", "%s 存在但 rc=%s" % (n, rc)
     return "missing", "hy-smi / rocm-smi 都不在 PATH"
-
 
 def probe_dccobjdump():
     cands = ["dccobjdump", "/opt/dtk/llvm/bin/dccobjdump"]
@@ -157,7 +126,6 @@ def probe_dccobjdump():
             "%s 可用；--architecture 支持列表里%s含 gfx938（已知只到 gfx928）"
             % (p, "" if arch_ok else "**不**"))
 
-
 def probe_llvm_readelf():
     for c in ("/opt/dtk/llvm/bin/llvm-readelf", "llvm-readelf"):
         if which(c) or Path(c).is_file():
@@ -166,7 +134,6 @@ def probe_llvm_readelf():
                 return "available", out.splitlines()[0][:80]
     return "missing", "llvm-readelf 不存在（VGPR/LDS 资源画像需要它）"
 
-
 def probe_llvm_objdump():
     for c in ("/opt/dtk/llvm/bin/llvm-objdump", "llvm-objdump"):
         if which(c) or Path(c).is_file():
@@ -174,7 +141,6 @@ def probe_llvm_objdump():
             if rc == 0:
                 return "available", out.splitlines()[0][:80]
     return "missing", "llvm-objdump 不存在（助记符级反汇编缺这一入口）"
-
 
 def probe_hipcc():
     p = which("hipcc")
@@ -193,7 +159,6 @@ def probe_hipcc():
     if not so.is_file():
         return "degraded", "rc=0 但产物不存在"
     return "available", "编译 gfx938 .so 成功（%d B）" % so.stat().st_size
-
 
 def probe_inspect_so():
     """端到端：编译 + 读资源。这是 S4 的底座。"""
@@ -218,7 +183,6 @@ def probe_inspect_so():
     return ("available", "能读 VGPR/spill/LDS 并算 CTA/CU") if has_vgpr \
         else ("degraded", "跑通但输出里没有 VGPR 列")
 
-
 def probe_rocgdb():
     p = which("rocgdb") or which("gdb")
     if not p:
@@ -230,7 +194,6 @@ def probe_rocgdb():
             return "degraded", "只有通用 gdb；无 ROCm 扩展（GPU 侧无 coredump 支持）"
         return "available", out.splitlines()[0][:80]
     return "degraded", "%s 存在但 --version 失败" % p
-
 
 def probe_bw_calibrate():
     f = REPO / "scripts/bw_calibrate.py"
@@ -248,7 +211,6 @@ def probe_bw_calibrate():
         return "degraded", "只有 %d 档有 achievable（应 4 档）" % n
     return "available", "四档齐全，sclk=%s" % sclk
 
-
 def probe_compute_peak():
     f = REPO / "scripts/calibrate_bf16_peak.py"
     alt = REPO / "Plugins/ops/skills/op-roofline/tools/calibrate_bf16_peak.py"
@@ -265,7 +227,6 @@ def probe_compute_peak():
         return "degraded", "有常数 %s TF 但复跑脚本找不到" % bf.get("value")
     return "available", "bf16=%s TF，reproduce=%s" % (bf.get("value"), rep or "（仓内脚本）")
 
-
 def probe_gpu_lock():
     lock = Path(os.environ.get("OPBENCH_LOCK_DIR") or "/tmp", "opbench-gpu.lock")
     flock = which("flock")
@@ -277,7 +238,6 @@ def probe_gpu_lock():
     return "available", "flock 可用；锁文件 %s%s" % (
         lock, "（已存在）" if lock.exists() else "（尚未创建）")
 
-
 def probe_kfd():
     if Path("/dev/kfd").exists():
         try:
@@ -286,9 +246,6 @@ def probe_kfd():
         except Exception:                          # noqa: BLE001
             return "available", "/dev/kfd 存在"
     return "missing", "/dev/kfd 不存在（无 GPU）"
-
-
-
 
 # ---------------------------------------------------------------- 六类扩展探测
 # 业主 2026-11-24：工具要按六类注册，目标是「充分的排查定位能力」。
@@ -304,13 +261,11 @@ def probe_hipgdb():
                 return "available", "%s; %s" % (c, ver[:60])
     return "missing", "hipgdb 不在 /opt/dtk/bin 也不在 PATH"
 
-
 def probe_rocm_bandwidth_test():
     for c in ("/opt/dtk/bin/rocm-bandwidth-test", "rocm-bandwidth-test"):
         if which(c) or Path(c).is_file():
             return "available", "%s exists (not run: occupies whole card ~30s)" % c
     return "missing", "rocm-bandwidth-test not under /opt/dtk/bin"
-
 
 def probe_rocminfo():
     c = which("rocminfo") or "/opt/dtk/bin/rocminfo"
@@ -320,7 +275,6 @@ def probe_rocminfo():
     if rc != 0:
         return "degraded", "rocminfo rc=%s" % rc
     return "available", "enumerated %d Agents" % out.count("Agent ")
-
 
 def probe_builtin_readelf_nm():
     if not which("hipcc"):
@@ -350,13 +304,11 @@ def probe_builtin_readelf_nm():
         return "available", "readelf/nm/c++filt/addr2line all present; .text + symtab readable"
     return "degraded", "readelf .text=%s nm sym=%s" % (has_text, has_sym)
 
-
 def probe_dccobjdump_extract():
     tool = REPO / "Plugins/ops/skills/op-hip-compile/inspect_so.py"
     if tool.is_file():
         return "available", "usable via inspect_so.py wrapper (see inspect_so probe)"
     return "missing", "inspect_so.py absent"
-
 
 def probe_hipcc_resource_usage():
     """hipcc --resource-usage: docs claim it shows VGPR/LDS. MEASURED: unsupported."""
@@ -374,7 +326,6 @@ def probe_hipcc_resource_usage():
     return "missing", ("this DTK reports 'unsupported option --resource-usage' "
                        "(the surfaces.yaml line is wrong)")
 
-
 def probe_hipcc_dumpversion():
     p = which("hipcc")
     if not p:
@@ -383,7 +334,6 @@ def probe_hipcc_dumpversion():
     if rc == 0 and out.strip():
         return "available", "hipcc %s" % out.strip().splitlines()[0][:40]
     return "degraded", "rc=%s" % rc
-
 
 def probe_hipconfig():
     c = which("hipconfig") or "/opt/dtk/bin/hipconfig"
@@ -396,7 +346,6 @@ def probe_hipconfig():
     if out2.strip():
         return ("available" if rc2 == 0 else "degraded"), out2.strip().splitlines()[0][:70]
     return "degraded", "no output"
-
 
 def probe_numeric_tools():
     try:
@@ -419,7 +368,6 @@ def probe_numeric_tools():
     return ("available" if ok else "degraded",
             "numpy %s / torch %s; ULP=%.2f (expect 1.00)" % (np_v[:6], t_v[:6], ulp[0]))
 
-
 def probe_nan_inf():
     try:
         import torch
@@ -431,7 +379,6 @@ def probe_nan_inf():
     return ("available" if (n == 1 and i == 1) else "degraded",
             "isnan=%d isinf=%d (expect 1 each)" % (n, i))
 
-
 def probe_dmesg():
     p = which("dmesg")
     if not p:
@@ -442,7 +389,6 @@ def probe_dmesg():
     gpu = sum(1 for ln in out.splitlines()
               if any(k in ln.lower() for k in ("amdgpu", "hcu", "gpu", "kfd")))
     return "available", "%d lines, %d GPU-related" % (len(out.splitlines()), gpu)
-
 
 def probe_driver_version():
     out = []
@@ -461,7 +407,6 @@ def probe_driver_version():
         return "missing", "cannot read driver/DTK version"
     return "available", "; ".join(out)
 
-
 def probe_gpu_reset():
     p = which("hy-smi") or which("rocm-smi")
     if not p:
@@ -470,7 +415,6 @@ def probe_gpu_reset():
     if rc != 0:
         return "degraded", "%s --showtemp rc=%s" % (p, rc)
     return "available", "can read temp/state (reset itself needs root, unverified)"
-
 
 def probe_occupancy_smi():
     p = which("hy-smi")
@@ -482,7 +426,6 @@ def probe_occupancy_smi():
     return ("available", "HCU%% utilisation readable") if "%" in out \
         else ("degraded", "no utilisation column")
 
-
 def probe_time_align():
     f = REPO / "scripts/pmc.py"
     if not f.is_file():
@@ -492,7 +435,6 @@ def probe_time_align():
         return "available", "PMC CSV carries BeginNs/EndNs, alignable with wall clock"
     return "degraded", "pmc.py does not use BeginNs/EndNs"
 
-
 def probe_counter_probe():
     f = REPO / "scripts/pmc_probe.py"
     if not f.is_file():
@@ -500,7 +442,6 @@ def probe_counter_probe():
     rc, out = run([sys.executable, "-I", str(f), "--selftest"])
     return ("available", "selftest passes; three-state table for any PMC CSV") \
         if rc == 0 else ("degraded", "selftest failed")
-
 
 def probe_bounds_check():
     if not which("hipcc"):
@@ -516,21 +457,17 @@ def probe_bounds_check():
         else ("missing", "hipcc -fsanitize=address fails: %s"
               % out[-100:].replace("\n", " "))
 
-
 def probe_bandwidthtest():
     for c in ("/opt/dtk/bin/BandwidthTest", "BandwidthTest"):
         if which(c) or Path(c).is_file():
             return "available", "%s exists (not run: occupies whole card)" % c
     return "missing", "BandwidthTest not under /opt/dtk/bin"
 
-
 def probe_miopendriver():
     for c in ("/opt/dtk/bin/MIOpenDriver", "MIOpenDriver"):
         if which(c) or Path(c).is_file():
             return "available", "%s exists (not run)" % c
     return "missing", "MIOpenDriver absent"
-
-
 
 TOOLS = [
     # (id, 覆盖阶段, 用途, 探测函数, 缺失时的降级路径, 补的代价)
@@ -606,7 +543,6 @@ TOOLS = [
      "无厂家基线可对", "已有（未跑）"),
 ]
 
-
 def collect(only=None):
     out = []
     for tid, stage, use, fn, fallback, cost in TOOLS:
@@ -622,7 +558,6 @@ def collect(only=None):
                     "fallback": fallback, "cost": cost,
                     "probe_s": round(time.time() - t0, 1)})
     return out
-
 
 def render_md(rows):
     row_lines = ["| `%s` | %s | **%s** | %s | %s |"
@@ -641,7 +576,6 @@ def render_md(rows):
         rows=(body + "\n") if body else "",
         stats=stats,
     )
-
 
 def selftest():
     """不需要任何外部工具：只验判定逻辑与渲染。"""
@@ -671,7 +605,6 @@ def selftest():
     print("\nselftest PASS")
     return 0
 
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description="工具可用性实测")
     ap.add_argument("--json", action="store_true")
@@ -698,7 +631,6 @@ def main(argv=None):
         OUT_MD.write_text(render_md(rows), encoding="utf-8")
         print("\n已写 -> %s" % OUT_MD.relative_to(REPO))
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -1,27 +1,8 @@
 #!/usr/bin/env python3
 """pmc — PMC CSV 的可执行解析器（唯一权威实现；说明页在 `op-profiling/references/counters.md` 附 B）。
-
 它只负责**选对行、排掉噪声、按实例求和、打印原值**；不解释、不判定。
 判读口径与三级证据纪律见 `Plugins/ops/skills/op-profiling/SKILL.md` §四/§五/§六。
-
 四条硬规则（每一条都对应一次真实读错，见 §五）：
-  1. 稳态行 = 单次 launch 中 **GRBM 最小** 的行；PMC 下首次 launch 的 GRBM 虚高 ~40%，绝不取首行。
-  2. 自动选主 kernel 先排噪声前缀（`_ZN2at` / `_ZN7rocprim` / `_ZN12_GLOBAL__N_1` / `_ZN2c10` /
-     `_ZN3c10`），再按**单次** GRBM 取最大 —— 否则 `randperm` 内部 kernel 会夺冠。
-  3. `TA_*` / `TCP_*` / `TCC_*` 的 `[n]` 是按 CU 编号跨 SE 的实例，只能**求和**；
-     `max(TA_TA_BUSY)/GRBM` 会得出 352% 的荒谬值，逐编号均值/比大小也无意义（CU 编号只有 0..8 存在）。
-  4. CU 数、每 MMA 的 FLOPs 等硬件常数**不许写死默认值**：必须显式传入，否则打印 `unknown(<原因>)`。
-
-输出只给原值；**不下结论**（没有 bound/ratios/facts 字段）。MBU/MFU、非MFMA VALU/MFMA
-要不要算、拿什么当分母，由写报告的人自己定。
-
-用法：
-    python3 -I scripts/pmc.py /tmp/pmcout/x.csv                      # 自动选主 kernel
-    python3 -I scripts/pmc.py x.csv --kernel 'main_kernel' --cu 64   # 显式指定 + 给 CU 数
-    python3 -I scripts/pmc.py x.csv --row max-dur --json             # 取最慢行 / 机器可读
-    python3 -I scripts/pmc.py --selftest                             # 无 CSV、无 GPU 的自检
-
-退出码：0 = 正常输出；1 = 输入不可解析（找不到数据行 / 指定 kernel 不存在）；2 = 用法错误。
 """
 
 import argparse
@@ -43,7 +24,6 @@ NOTE = {"SQ_INSTS_VALU": "含 MFMA，未拆分（非MFMA = 本值 − FLOPs/8192
         "TCC_HIT": "DRAM 字节按 miss 项 × 128 B 折算，hit 不是字节",
         "TCC_MISS": "miss 项 × 128 B = DRAM 读字节（颗粒粒度是推导值，需显式确认）"}
 
-
 def f(v):
     """CSV 单元格 → float；空/坏值 → None（缺就是缺，不当 0）。"""
     try:
@@ -51,11 +31,9 @@ def f(v):
     except (TypeError, ValueError):
         return None
 
-
 def base(name):
     """去掉 kernel 名的模板参数后缀：`foo<S=128>` → `foo`。"""
     return re.sub(r"\(.*", "", name or "")
-
 
 def total(row, key):
     """KEY 或 KEY[0..N]：有实例列就跨实例求和（TA_*/TCP_*/TCC_* 都是这种）。"""
@@ -67,11 +45,9 @@ def total(row, key):
         i += 1
     return sum(vals) if vals else None
 
-
 def read_rows(text):
     """读 CSV，只保留有 GRBM_COUNT 的数据行（表头/尾注行被剃掉）。"""
     return [r for r in csv.DictReader(io.StringIO(text)) if r.get("GRBM_COUNT")]
-
 
 def pick_kernel(rows, kernel=None):
     """返回 (kernel, 同 kernel 的数据行)。不给 kernel 时先排噪声，再按单次 GRBM 取最大。"""
@@ -84,7 +60,6 @@ def pick_kernel(rows, kernel=None):
     top = max(cand, key=lambda r: f(r["GRBM_COUNT"]) or 0.0)
     return top["KernelName"], [r for r in rows if base(r["KernelName"]) == base(top["KernelName"])]
 
-
 def pick_row(same, mode="steady"):
     """steady = 单次 GRBM 最小（首行虚高）；max-dur = 墙钟最长（只查长尾时用）。"""
     if mode == "max-dur":
@@ -92,7 +67,6 @@ def pick_row(same, mode="steady"):
     else:
         key = lambda r: f(r.get("GRBM_COUNT")) or 0.0                            # noqa: E731
     return min(same, key=key)
-
 
 def parse(text, kernel=None, row_mode="steady", cu=None, counters=COUNTERS):
     """解析一份 PMC CSV，返回只含原值的 dict。cu 不给就是 unknown（不许写死）。"""
@@ -129,7 +103,6 @@ def parse(text, kernel=None, row_mode="steady", cu=None, counters=COUNTERS):
         "counters_note": "原值；跨实例已求和。不在此算 MBU/MFU 或任何比值。",
     }
 
-
 def print_human(res):
     if "error" in res:
         print("error: %s" % res["error"])
@@ -143,7 +116,6 @@ def print_human(res):
         print("%-32s %s  %s" % (k, shown, e["note"]))
     print("note: PMC 墙钟 ≠ bench 耗时；CU 数须显式给，# 缺了就写 unknown。")
 
-
 SAMPLE = """Index,KernelName,GRBM_COUNT,BeginNs,EndNs,grd,wgr,
 0,_ZN2at6native29normal_and_transformEii,500,0,1000,,
 1,_ZN7rocprim7detail12radix_sortE,900,0,2000,,
@@ -151,7 +123,6 @@ SAMPLE = """Index,KernelName,GRBM_COUNT,BeginNs,EndNs,grd,wgr,
 3,main_kernel<S=128>,1000000,0,12000,512,256,
 4,main_kernel<S=128>,1010000,0,11000,512,256,
 """
-
 
 def selftest():
     """用内联 CSV 验四条硬规则；不需要真 CSV、不需要 GPU。"""
@@ -182,7 +153,6 @@ def selftest():
     print("\nselftest PASS")
     return 0
 
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description="PMC CSV 解析器：只打印机械原值，不下结论")
     ap.add_argument("csv", nargs="?", help="hipprof --pmc 产出的 CSV 路径")
@@ -212,7 +182,6 @@ def main(argv=None):
     else:
         print_human(res)
     return 1 if "error" in res else 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

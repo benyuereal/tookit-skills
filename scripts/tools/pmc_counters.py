@@ -1,47 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """pmc_counters —— **本卡可用 PMC 计数器清单**（从 XML 定义解析 + 可选与真机核对）。
-
 ## 为什么需要这个文件
-
 写 PMC 采集配置（`rocprof -i pmc.txt`）时，第一件事是「这卡到底有哪些计数器」。
 以前只能靠人翻 `/opt/dtk/rocprofiler/lib/rocprofiler/metrics.xml` 或跑
-`rocprof --list-basic`（输出 176 KB，人看不完）。本脚本把它变成一条命令：
-
-    python3 -I scripts/pmc_counters.py --list
-    python3 -I scripts/pmc_counters.py --list --filter SQ_INSTS
-    python3 -I scripts/pmc_counters.py --list --json
-
-## 数据来源（每条都带 `source_file`，不猜）
-
-| 文件 | 内容 | 角色 |
-|---|---|---|
-| `lib/rocprofiler/gfx_metrics.xml` | 基础计数器（按 gfx 家族分段，`base=` 继承） | 权威定义 |
-| `lib/rocprofiler/metrics.xml` | 派生指标（`expr=` 公式，`gfx*_expr` 段） | 权威定义 |
-| `libexec/rocprofiler/counters/basic_counters.xml` | rocprofv2 侧（`ROCPROFILER_METRICS_PATH`） | 旁证 |
-| `libexec/rocprofiler/counters/derived_counters.xml` | rocprofv2 侧派生 | 旁证 |
-| `rocprof --list-basic` / `--list-derived` | **本卡真机枚举** | 实测核对 |
-
-## 本机实测的两个硬事实（2026-12-03，gfx938）
-
-1. **四个 XML 里都没有 `gfx938` 段**（`grep -c gfx938` 全为 0）。所以「gfx938 的
-   官方定义段」不存在，只能按家族回退：`gfx938 → gfx9`（`gfx9` 段真实存在）。
-   回退事实写进输出的 `notes` 与每条的 `section`，**不当成 gfx938 原生定义**。
-2. 真机权威是 `rocprof --list-basic`：gfx938 上有 **1645 个唯一基础计数器名**
-   （含 `[0-31]` 之类分块实例），远多于 XML 家族段的 28 条。所以本脚本默认
-   `--source xml`（快、离线、可读），需要「本卡到底有没有」时用 `--source live`
-   或 `--verify`（后者逐条核对 XML 名是否出现在真机枚举里）。
-
-## 用法
-
-    python3 -I scripts/pmc_counters.py --list                 # XML 家族回退清单
-    python3 -I scripts/pmc_counters.py --list --filter LDS
-    python3 -I scripts/pmc_counters.py --list --source live   # 真机枚举（~3 s，需 GPU 工具）
-    python3 -I scripts/pmc_counters.py --list --verify        # XML ∩ 真机
-    python3 -I scripts/pmc_counters.py --json --filter SQ
-
-退出码：0 成功；2 用法错误；3 找不到任何计数器定义；4 XML 与真机核对不上（`--verify` 时）。
 """
+
 import argparse
 import json
 import os
@@ -75,7 +39,6 @@ _METRIC_RE = re.compile(r"<metric\s+([^>]*)>")
 _ATTR_RE = re.compile(r'([\w:-]+)\s*=\s*("([^"]*)"|([^\s>]+))')
 _ARCH_RE = re.compile(r"gfx([0-9]+)([a-z]*)")
 
-
 # --------------------------------------------------------------------------- #
 # 解析
 # --------------------------------------------------------------------------- #
@@ -87,18 +50,13 @@ def attrs(blob):
         out[key] = m.group(3) if m.group(3) is not None else m.group(4)
     return out
 
-
 def read_text(path):
     """读文件；二进制/编码异常时用 replace 兜底（只用于解析名称与描述）。"""
     with open(path, "rb") as f:
         return f.read().decode("utf-8", errors="replace")
 
-
 def parse_xml_file(path, kind):
     """解析一个定义文件 → `{section: {"base": str|None, "metrics": [{...}]}}`。
-
-    `metrics.xml` 顶部有 `#include "gfx_metrics.xml"` 这种**非 XML 行**，
-    所以这里不交给 ElementTree，直接用正则扫段（容错优先，名称/描述就够了）。
     """
     text = read_text(path)
     sections = {}
@@ -122,7 +80,6 @@ def parse_xml_file(path, kind):
         sections[name] = {"base": a.get("base"), "metrics": metrics}
     return sections
 
-
 def load_definitions(files=XML_FILES):
     """加载全部定义文件 → `[{path, kind, role, sections, exists, error}]`。"""
     out = []
@@ -136,7 +93,6 @@ def load_definitions(files=XML_FILES):
                 item["error"] = "%s: %s" % (type(exc).__name__, exc)
         out.append(item)
     return out
-
 
 # --------------------------------------------------------------------------- #
 # 架构解析（gfx938 无原生段 → 家族回退）
@@ -155,7 +111,6 @@ def detect_arch():
         return None, "rocminfo 输出里没有 gfx 架构名"
     return "gfx%s%s" % (m.group(1), m.group(2)), "rocminfo"
 
-
 def which(candidates):
     for c in candidates:
         if os.path.isabs(c):
@@ -166,7 +121,6 @@ def which(candidates):
             if found:
                 return found
     return None
-
 
 def family_chain(arch):
     """`gfx938` → `["gfx938", "gfx93", "gfx9"]`（由具体到家族，只保留长度 ≥4）。
@@ -184,19 +138,14 @@ def family_chain(arch):
             out.append(name)
     return out
 
-
 def resolve_section(arch, available):
     """在**已存在的段名**里找最具体的那个；返回 `(section, is_fallback)`。
-
-    `gfx938` 的本机实况：`gfx938`/`gfx93` 都不存在，`gfx9` 存在
-    ⇒ 返回 `("gfx9", True)` —— 用家族段但**必须标记 fallback**，不能冒充原生。
     """
     chain = family_chain(arch)
     for i, name in enumerate(chain):
         if name in available:
             return name, i > 0
     return None, False
-
 
 def expand_section(section, sections):
     """沿 `base=` 链累积指标（子段覆盖父段同名指标）。返回 `(metrics, used_sections)`。"""
@@ -211,7 +160,6 @@ def expand_section(section, sections):
         for met in sections[name]["metrics"]:
             merged[met["name"]] = dict(met, section=name)
     return list(merged.values()), order
-
 
 def collect(arch, sources):
     """汇总计数器清单（去重后按名称排序）。`sources` 是 `load_definitions()` 的结果。"""
@@ -249,7 +197,6 @@ def collect(arch, sources):
             uniq[key] = c
     return sorted(uniq.values(), key=lambda c: (c["name"], c["kind"])), notes
 
-
 # --------------------------------------------------------------------------- #
 # 真机枚举 / 核对
 # --------------------------------------------------------------------------- #
@@ -279,7 +226,6 @@ def live_counters(kind):
             "returncode": r.returncode, "names": names,
             "unique": sorted(set(base))}
 
-
 def verify_against_live(counter_list):
     """逐条核对：XML 名字是否出现在本卡真机枚举里。返回核对摘要。"""
     live = live_counters("basic")
@@ -295,7 +241,6 @@ def verify_against_live(counter_list):
             "matched_names": hit, "unmatched_names": miss,
             "live_basic": live, "live_derived": live_derived}
 
-
 # --------------------------------------------------------------------------- #
 # 输出
 # --------------------------------------------------------------------------- #
@@ -305,7 +250,6 @@ def _label(c):
                               if c.get("block") else "")
     return "  %-34s %-4s %-46s %s" % (c["name"], kind, (extra or "-")[:46],
                                      os.path.basename(c["source_file"]))
-
 
 def print_list(counters, arch, notes, verify=None, limit=None):
     print("PMC 计数器清单：arch=%s  共 %d 条（基础 %d / 派生 %d）"
@@ -328,7 +272,6 @@ def print_list(counters, arch, notes, verify=None, limit=None):
         print(_label(c))
     if limit and len(counters) > limit:
         print("  ... 还有 %d 条（--limit 0 看全部）" % (len(counters) - limit))
-
 
 def main(argv=None):
     ap = argparse.ArgumentParser(
@@ -413,7 +356,6 @@ def main(argv=None):
     if a.verify and not payload["verify"].get("checked"):
         return 4
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

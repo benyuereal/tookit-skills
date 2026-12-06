@@ -1,37 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """opmanifest — 执行身份冻结（T10 / P0-1，原 T2，缺陷 D9）。
-
 问题
 ----
 结论说「这个 kernel 是 219.9µs」。但没人能证明 219.9µs 是**这份源码编出来的产物**跑出来的。
-三种错配都会让数字变成别的代码的，而且事后看不出来：
-
-  1. 源码改了没重建        -> 测的是旧产物
-  2. 产物被另一次构建覆盖  -> 测的是别人的产物
-  3. 进程加载的不是这个产物 -> 测的是缓存里另一个
-
-做法
-----
-把「源码 source / 编译产物 build / 进程实际加载的产物 loaded」三者都钉上 sha256 + mtime：
-采集时 `record` 落一份 manifest.json，判定时 `validate` 复核。
-
-契约只声明**要哪些 role、哪些 env 键**；路径由命令行显式给，不扫全盘、不把机器路径写进仓库。
-
-刻意不做
---------
-- **不猜路径**：`--artifact role=path` 显式给；glob 必须唯一匹配，否则报错而不是随便挑一个
-  （`~/.tilelang/cache` 下有 1700+ 个 `executable.so`，猜必错）
-- **不 fail-open**：本工具自身异常 -> 转成问题并按失败处理。
-  反过来 `sys.exit(0)  # don't block if the check itself is broken` 会让判定门静默退化
-  （坏了也放行、没人察觉，能悄悄退化一个月），我们不抄。
-- **不验数字对不对**：只验「这份数字配这份代码」。数字本身归 opverify / op-roofline。
-
-退出码
-------
-record   : 0=写入成功，1=参数或 IO 问题
-validate : 0=一致，1=不一致或无法判定（问题逐条打印）
 """
+
 import argparse
 import datetime
 import glob as globmod
@@ -51,14 +25,12 @@ PLACEHOLDERS = {"", "unknown", "unavailable", "n/a", "na", "none", "null", "nil"
 # 源码比产物新多少秒以内不算违规（文件系统 mtime 抖动 + 同秒重建）
 MTIME_GRACE_S = 1.0
 
-
 def sha256_file(path, chunk=1 << 20):
     h = hashlib.sha256()
     with open(path, "rb") as f:
         for blk in iter(lambda: f.read(chunk), b""):
             h.update(blk)
     return h.hexdigest()
-
 
 def is_placeholder(v):
     """None / unknown / unavailable(<...>) / <模板> 都算「没记录」。"""
@@ -74,7 +46,6 @@ def is_placeholder(v):
     if s.startswith("<") and s.endswith(">"):
         return True
     return False
-
 
 def parse_artifact_spec(spec):
     """把 `role=path` 或 `role=glob` 展开成一个 artifact 记录。glob 必须唯一匹配。"""
@@ -100,7 +71,6 @@ def parse_artifact_spec(spec):
     return {"role": role, "path": os.path.abspath(path),
             "sha256": sha256_file(path), "bytes": st.st_size, "mtime": st.st_mtime}
 
-
 def load_env_from_json(path):
     """从 bench.json 之类的报告里取 env 对象。取不到就报错，不静默放过。"""
     with open(path, "r", encoding="utf-8") as f:
@@ -110,12 +80,8 @@ def load_env_from_json(path):
         raise ValueError("%s 里没有 env 对象（顶层需要 \"env\": {...}）" % path)
     return env
 
-
 def artifacts_from_bench(path, variant):
     """从 bench.json 的 `results[<variant>].artifacts` 取产物路径，展开成 `role=path` 列表。
-
-    这些路径是 bench 进程在**首次调用之后当场抓的**（tilelang 从 JITImpl._kernel_cache
-    的 adapter.libpath，其它变体从 /proc/self/maps 增量），不是事后猜的。
     """
     with open(path, "r", encoding="utf-8") as f:
         d = json.load(f)
@@ -136,7 +102,6 @@ def artifacts_from_bench(path, variant):
         raise ValueError("results[%s].artifacts 是空的：%s"
                          % (variant, art.get("loaded_note") or "bench 没抓到产物路径"))
     return specs
-
 
 def validate_manifest(man, required_roles=None, env_keys=None):
     """返回问题清单（空 = 一致）。任何内部异常都转成问题，**不 fail-open**。"""
@@ -206,7 +171,6 @@ def validate_manifest(man, required_roles=None, env_keys=None):
                      % (type(e).__name__, e))
     return probs
 
-
 def contract_requirements(contract_path):
     """从 contract.yaml 的 manifest 段取 (required_roles, env_keys)。
 
@@ -223,7 +187,6 @@ def contract_requirements(contract_path):
     keys = mf.get("env_keys") or []
     return (list(roles) if isinstance(roles, list) else [],
             list(keys) if isinstance(keys, list) else [])
-
 
 # ------------------------------------------------------------------ 命令
 
@@ -282,7 +245,6 @@ def cmd_record(a):
           % (out, len(arts), ",".join(man["roles"])))
     return 0
 
-
 def cmd_validate(a):
     roles, keys = (None, None)
     if a.contract:
@@ -314,7 +276,6 @@ def cmd_validate(a):
             print("执行身份一致：%d 个产物的 sha256 与 mtime 链未断裂"
                   % len(man.get("artifacts") or []))
     return 0 if not probs else 1
-
 
 def main(argv=None):
     p = argparse.ArgumentParser(
@@ -352,7 +313,6 @@ def main(argv=None):
     except ValueError as e:
         print("参数错误：%s" % e)
         return 1
-
 
 if __name__ == "__main__":
     sys.exit(main())

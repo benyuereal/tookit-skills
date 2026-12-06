@@ -1,46 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """distill_knowledge —— 从卡的 `runs/loop/*.jsonl` 蒸馏 `knowledge/best_known.json`。
-
 ## 为什么要有这个脚本（2026-12-02 实测）
-
 C 臂的工作目录里 `runs/` 被整目录排除 —— 这对**证据**是对的：loop-evidence
 门要求本臂本轮自己产生记录，不能白拿卡的历史账本。但排除证据的同时把
-**知识**也删了：引擎 `status` 报「共记录 0 条」、`next` 让 agent 去跑更慢的
-`baseline-ref` 建基线，而同一张卡历史上已经做到 0.1824 ms。
-
-修复办法是把知识单独落成 `knowledge/best_known.json`（随卡拷贝进臂目录），
-本脚本负责把这张文件从账本里**可复现地**蒸馏出来。
-
-## 采纳规则（宁缺毋滥）
-
-1. `measure_mode` 必须是 `event_isolated`：`back_to_back` 的数不可 claim，
-   也不该进知识（会拿一个不可比的数当历史最好）。
-2. **五元组必须齐全**：caliber_sha256 / impl_sha256 / sclk_mhz / contention /
-   denominator_variant 五格全有值，缺一格就跳过（与迭代下限门同一原则：
-   口径不全的数不进知识，正如不进交付物）。
-3. 每形状取最小 ms。候选测量有两个来源：
-   * 记录自己的 `cand_ms`（该 tag）——仅当 decision ∈ ACCEPTED* / CALIBRATION_ONLY；
-   * 记录里的 `base_ms` —— 那是**同一轮里 denominator_variant 的实测中位**。
-     即使该轮候选被拒（REJECTED_NO_GAIN），分母的数依然有效：被拒的是候选，
-     不是基线。moe 卡的 0.1824 ms 正是这样一条（20261202.jsonl#17 的 base_ms）。
-4. 账本里没有的数不写。`pub-4096` 没测过就写 `ms: null` + note「未测」。
-
-## 幂等
-
-同一份账本 + 同一份人工校订 → 输出逐字节相同：
-  * `updated` 默认取账本里最大的 ts（不是 now；要 now 用 `--stamp-now`）；
-  * 人工核定的条目（ms 与 variant 与蒸馏结果一致）**原样保留** —— 例如
-    iters 是卡作者按 SKILL.md 核定的 50，而旧账本记录里没有 iters 字段；
-  * 人工补的 `refuted_directions`（source != "ledger"）原样保留，排在账本
-    派生的条目前面。
-
-## 用法
-
-    python3 scripts/distill_knowledge.py --card Plugins/ops/skills/op-moe-layer-l1
-    python3 scripts/distill_knowledge.py --card <卡> --dry-run   # 只打印，不写
-    python3 scripts/distill_knowledge.py --card <卡> --check     # 只校验是否最新
 """
+
 from __future__ import annotations
 
 import argparse
@@ -48,7 +13,6 @@ import json
 import sys
 import time
 from pathlib import Path
-
 
 def _claimable_mode(m) -> bool:
     """口径是否可 claim。**唯一真源**是 `scripts/measure_mode.py`。"""
@@ -64,8 +28,6 @@ def _claimable_mode(m) -> bool:
         # 兜底：两种 claimable 口径（与 measure_mode.py 的 MODES 一致）
         return str(m) in ("event_isolated", "event_batched")
 
-
-
 REPO = Path(__file__).resolve().parents[2]
 
 # 五元组：口径指纹 / 实现哈希 / 时钟 / 争用 / 分母变体。
@@ -77,14 +39,10 @@ KNOWLEDGE_REL = Path("knowledge") / "best_known.json"
 DEFAULT_NOTE = ("从 runs/loop 蒸馏 + 人工校订；**不是本轮证据** —— "
                 "loop-evidence 门 / claim / D4 轮次统计都不认它。")
 
-
 # --------------------------------------------------------------------- 读账本
 
 def read_records(card: Path) -> list:
     """读 `<card>/runs/loop/*.jsonl`（按文件名、行序），坏行跳过。
-
-    直接读卡目录，不走 loop.py 的 artifact_dir 重定向：蒸馏是**卡作者**的
-    离线动作，输入就是卡自己那份账本。
     """
     out = []
     for f in sorted((card / "runs" / "loop").glob("*.jsonl")):
@@ -106,7 +64,6 @@ def read_records(card: Path) -> list:
                 out.append(r)
     return out
 
-
 def _shape_of(rec: dict) -> str:
     """记录属于哪个形状（pub-2048 这种名字）。与 nextstep.rec_shape_name 同义，
     脚本独立复制一份：它不该为了读一个字段去 import 引擎。"""
@@ -118,10 +75,8 @@ def _shape_of(rec: dict) -> str:
         return ""
     return str(s or "")
 
-
 def _num(x) -> bool:
     return isinstance(x, (int, float)) and not isinstance(x, bool)
-
 
 def _five(rec: dict):
     """五元组；任一格缺失返回 None（记录不采纳）。"""
@@ -134,11 +89,9 @@ def _five(rec: dict):
             return None
     return five
 
-
 def _accepted(decision) -> bool:
     d = str(decision or "")
     return d.startswith("ACCEPTED") or d == "CALIBRATION_ONLY"
-
 
 def candidates_of(rec: dict) -> list:
     """一条记录能贡献的候选测量（0~2 个），见模块 docstring 的采纳规则。"""
@@ -163,7 +116,6 @@ def candidates_of(rec: dict) -> list:
                     "rec": rec, "five": five, "field": "base_ms"})
     return out
 
-
 def _best_per_shape(recs: list) -> dict:
     """{形状: 胜出候选}。同 ms 时 cand_ms 优先（它是候选自己的数），再按 ts。"""
     cands = []
@@ -175,7 +127,6 @@ def _best_per_shape(recs: list) -> dict:
     for c in cands:
         best.setdefault(c["shape"], c)
     return best
-
 
 # --------------------------------------------------------------------- 写知识
 
@@ -207,10 +158,8 @@ def _entry(c: dict) -> dict:
             % (c["variant"], rec.get("decision")))
     return e
 
-
 def _same(a, b) -> bool:
     return _num(a) and _num(b) and abs(float(a) - float(b)) <= 1e-9
-
 
 def _ledger_refuted(recs: list) -> list:
     """账本里被**机制性证伪**的方向。baseline 轮次是校准口径，不算方向被判死。"""
@@ -226,7 +175,6 @@ def _ledger_refuted(recs: list) -> list:
                     "source": "ledger", "ts": rec.get("ts")})
     return out
 
-
 def _old_doc(card: Path) -> dict:
     p = card / KNOWLEDGE_REL
     try:
@@ -234,7 +182,6 @@ def _old_doc(card: Path) -> dict:
     except (OSError, ValueError):
         return {}
     return d if isinstance(d, dict) else {}
-
 
 def _shapes_of(card: Path) -> list:
     """shapes.yaml 的声明顺序（没装 opverify 时按空表处理，形状从账本补）。"""
@@ -248,7 +195,6 @@ def _shapes_of(card: Path) -> list:
     except Exception:                                    # noqa: BLE001
         return []
     return [str(k) for k in d] if isinstance(d, dict) else []
-
 
 def build(card: Path, stamp_now: bool = False) -> dict:
     """算出 knowledge 文档（不落盘）。"""
@@ -305,7 +251,6 @@ def build(card: Path, stamp_now: bool = False) -> dict:
         "refuted_directions": refuted,
     }
 
-
 def _diff(old: dict, new: dict) -> list:
     """`--check` 的差异摘要（只列变了什么，不打整份文件）。"""
     out = []
@@ -320,7 +265,6 @@ def _diff(old: dict, new: dict) -> list:
         if old.get(k) != new.get(k):
             out.append("%s 变了" % k)
     return out
-
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="从 runs/loop/*.jsonl 蒸馏 knowledge/best_known.json")
@@ -365,7 +309,6 @@ def main(argv=None) -> int:
              ("（%s）" % ", ".join(untested)) if untested else "",
              len(read_records(card)), out), file=sys.stderr)
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

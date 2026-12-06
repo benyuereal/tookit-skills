@@ -1,26 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """attribution.py — 消融归因的结构化产出（**纯读/纯写文件，不跑 bench**）。
-
 三个子命令，对应一条完整链路：
-
-    menu    族名 + 卡信号 -> 本轮该试的轴（agent 的输入菜单，人读）
-    prompt  同上，直接出给 agent 的完整 prompt
-    record  把一次实验的归因/消融写成一个 `Attribution` JSON（后续分析的唯一入口）
-    show    读回一个 JSON，打印占比 + 对账 + 判据
-
-用法:
-    python3 -I scripts/attribution.py menu   --family gemm --card <卡> --bound compute \\
-        --surfaces occupancy,prefetch-depth --achieved-pct 59.1
-    python3 -I scripts/attribution.py prompt --family gemm --card <卡>
-    python3 -I scripts/attribution.py record --card <卡> --family gemm --shape ... \\
-        --measured-us 38.46 --part kloop=24.6:stamp --part store=5.6:stamp \\
-        --ablation "a-path:copy-lds->global-frag=296.0:ci=1.0:numerics=stale A" \\
-        --out <卡>/runs/attribution/2026-12-04.json
-    python3 -I scripts/attribution.py show --path <卡>/runs/attribution/2026-12-04.json
-
-退出码: 0 ok；1 判据不过（加总对不上 / 消融结论不合法）；2 用法或族未定义。
+menu    族名 + 卡信号 -> 本轮该试的轴（agent 的输入菜单，人读）
+prompt  同上，直接出给 agent 的完整 prompt
 """
+
 import argparse
 import sys
 from pathlib import Path
@@ -33,10 +18,8 @@ if str(_ENGINE) not in sys.path:
 
 import attribution as A  # noqa: E402
 
-
 def _split(csv):
     return [s.strip() for s in (csv or "").split(",") if s.strip()]
-
 
 def _parse_part(spec):
     """`kloop=24.6:stamp:note` -> dict。冒号只切前两段，note 里可以有冒号。"""
@@ -47,7 +30,6 @@ def _parse_part(spec):
     return {"stage": stage.strip(), "us": float(us),
             "method": (meta.split(":", 1)[0].strip() if meta else ""),
             "note": (meta.split(":", 1)[1] if ":" in meta else "")}
-
 
 def _parse_ablation(spec):
     """`axis:from->to=delta:ci=..:interaction=..:verdict=..:numerics=..`
@@ -75,7 +57,6 @@ def _parse_ablation(spec):
     row.setdefault("verdict", "measured" if row["delta_us"] is not None else "planned")
     return row
 
-
 def cmd_menu(a):
     fam = A.family(a.family)
     if fam is None:
@@ -88,7 +69,6 @@ def cmd_menu(a):
     print(A.render_menu(fam, picked, a.card or ""))
     return 0
 
-
 def cmd_prompt(a):
     r = A.prompt_from_signals(a.card or "", a.family, bound=a.bound,
                               surfaces=_split(a.surfaces),
@@ -99,7 +79,6 @@ def cmd_prompt(a):
         return 2
     print(r["prompt"])
     return 0
-
 
 def cmd_record(a):
     att = A.Attribution(card=a.card or "", family=a.family, shape=a.shape or "",
@@ -121,7 +100,6 @@ def cmd_record(a):
             print("✗ %s" % prob, file=sys.stderr)
         return 0 if rep["ok"] else 1
     return 0
-
 
 def cmd_show(a):
     att = A.Attribution.read(a.path)
@@ -153,7 +131,6 @@ def cmd_show(a):
     for prob in chk["problems"]:
         print("  - %s" % prob)
     return 0 if chk["ok"] else 1
-
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__,
@@ -202,7 +179,6 @@ def main(argv=None):
 
     a = ap.parse_args(argv)
     return a.func(a)
-
 
 if __name__ == "__main__":
     sys.exit(main())
