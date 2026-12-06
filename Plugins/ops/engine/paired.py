@@ -383,7 +383,23 @@ def cmd_paired(a) -> int:
     env_before = _env_sample(gpu)
     contended, cwhy = _busy(env_before)
     if contended and not getattr(a, "allow_busy", False):
-        return _fail("%s（确实要跑加 --allow-busy，并在记录里标 contended）" % cwhy)
+        # FIX10：与 run 的快速拒测同语义 —— 给稳定 rule_id + 可执行 retry_hint +
+        # retry_after_s，并写窗口标记让 next/status/任务卡也能看到「等 GPU 窗口」。
+        _gw = sibling("gpu_window")
+        if _gw is not None:
+            try:
+                _gw.write_mark(card, kind="paired_busy",
+                               samples=[env_before.get("hcu")], device=gpu,
+                               reason=cwhy)
+                _hint = _gw.retry_text(threshold=_gw.CONTENTION_PCT)
+                _ra = _gw.retry_after_s()
+            except Exception:                        # noqa: BLE001
+                _hint, _ra = "", 60
+        else:
+            _hint, _ra = "", 60
+        return _fail("[gpu.busy] %s；retry_hint=%s；retry_after_s=%d"
+                     "（确实要跑加 --allow-busy，并在记录里标 contended）"
+                     % (cwhy, _hint, _ra))
     if contended is None:
         _warn(cwhy)
     if env_before.get("hcu") is not None:

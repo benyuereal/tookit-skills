@@ -31,6 +31,7 @@ _IMPL = _sibling("loop_impl")
 _PROMOTE = _sibling("loop_promote")
 _VIEWS = _sibling("loop_views")
 _ACTIONS = _sibling("loop_actions")
+_GW = _sibling("gpu_window")   # FIX10：GPU 窗口前置检查（缺失=单文件部署，跳过检查）
 _engine = _sibling  # loop.py::_engine 的同实现（按路径加载）
 
 # ---- 跨模块名字（纯搬运：定义仍在原模块，这里只做名字引用）----
@@ -50,7 +51,11 @@ write_bench_std = _OUTPUT.write_bench_std
 
 
 def measure(a, ctx):
-    """测量：HCU 采样 + repeat_measure 起 bench 子进程（返回首份 ab；失败 rc=1）。"""
+    """测量：GPU 窗口前置检查 + HCU 采样 + repeat_measure 起 bench 子进程。
+
+    返回 None = 继续下一阶段；1 = A/B 子进程失败；2 = **快速拒测**
+    （GPU 窗口被占：没有启动 bench、没有写账本、不计方向 refute，见 FIX10）。
+    """
     card = ctx['card']
     cmd = ctx['cmd']
     ab_json = ctx['ab_json']
@@ -71,11 +76,55 @@ def measure(a, ctx):
                                  'denominator': {}}))
     _t0 = _dt.now()
     _hcu_before = [hcu_sample(gpu) for _ in range(3)]
-    ab = repeat_measure(cmd, ab_json, card, reps, env)
+    # ---- FIX10：测量前 GPU 窗口检查（被占 → 快速拒测，不进长测量）----
+    #
+    # 位置**必须在 repeat_measure 之前**：attempt-66 的 0 记录就是因为等 bench
+    # 子进程起来才被 ab.py 前置检查拒（HCU 100%），白花 35s 且没有重试提示。
+    # 这里命中时直接返回 2：不写 runs/loop、不写 bench_std、不记 receipt、
+    # 不 consume 方向 refute；安静窗口（采样 ≤ 阈值）自动放行。
+    _gw = _GW
+    _skip_pf = bool(ctx.get('_skip_pf'))
+    if _gw is not None:
+        _verdict = _gw.judge(card=card, device=gpu, samples=_hcu_before)
+        if _verdict.get("busy") and not _skip_pf:
+            _gw.write_mark(card, kind="engine_preflight",
+                           samples=_verdict.get("samples"), device=gpu,
+                           reason=_verdict.get("reason") or "")
+            _gw.print_reject(_verdict)
+            # `--json` 模式下给机器一条带 rule_id 的契约行（日志一律 stderr）：
+            # 命令自己没 emit 时 loop.py 的兜底契约没有 rule_id，agent 拿不到拒绝码。
+            if getattr(_OUTPUT, "_JSON_MODE", False):
+                print(json.dumps({"ok": False, "action": "run",
+                                  "rule_id": _gw.RULE_ID,
+                                  "retry_after_s": int(_verdict.get("retry_after_s") or 0),
+                                  "retry_hint": _verdict.get("retry_hint") or "",
+                                  "why": _verdict.get("reason") or ""},
+                                 ensure_ascii=False), file=sys.stderr, flush=True)
+            return 2
+        if _verdict.get("busy") and _skip_pf:
+            print("[gpu.busy] 显式 --skip-preflight：跳过快速拒测"
+                  "（窗口脏时数字不可进 atlas；建议等窗口）——%s"
+                  % (_verdict.get("reason") or ""), flush=True)
+        elif _verdict.get("cleared_mark"):
+            _gw.print_quiet_note(_verdict)
+    _fail_rc = {}
+
+    def _on_fail(rc):
+        _fail_rc['rc'] = rc
+
+    ab = repeat_measure(cmd, ab_json, card, reps, env, fail_hook=_on_fail)
     _t1 = _dt.now()
     _hcu = _hcu_before + [hcu_sample(gpu) for _ in range(2)]
     if ab is None:
+        # A/B 失败归因：rc=2 + 采样超 ab 前置阈值 → 写窗口标记并给 retry_hint；
+        # 采样干净 → 明说「不是窗口问题」。两种情况都不写账本记录。
+        if _gw is not None:
+            _gw.record_ab_failure(card, rc=_fail_rc.get('rc'), samples=_hcu,
+                                  device=gpu)
         return 1
+    # 成功测量 → 上次的窗口脏标记作废（下次不用再等）
+    if _gw is not None:
+        _gw.clear_mark(card)
     ctx.update({
         'ab': ab,
         '_t0': _t0,

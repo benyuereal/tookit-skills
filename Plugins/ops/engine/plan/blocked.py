@@ -357,6 +357,17 @@ RULES = {
         "retry_hint": "补完重试；不要手写 roofline.json 冒充分析产物",
     },
     # ── 环境 / 预算 ─────────────────────────────────────────────────
+    #: FIX10：测量前 GPU 窗口被占（HCU>20% 或上次 ab 前置检查 rc=2）→ run 快速拒测。
+    "gpu.busy": {
+        "threshold": ("测量前目标卡 HCU 连续 3 次 ≤20%（引擎快速拒测阈值；"
+                      "ab.py 前置检查更严：≤10%）"),
+        "how_to_satisfy": ("等 GPU 安静窗口：`hy-smi` 轮询目标卡，HCU 连续 3 次 ≤20% 后"
+                           "重跑同一条 `loop.py run`（引擎自动放行；不要 --force、"
+                           "不要用 --skip-preflight 逃）"),
+        "retry_hint": ("先 `sleep 60` 再 `hy-smi` 复采；窗口安静后自动放行。"
+                       "`retry_after_s` 见 blocked[].current；本轮快速拒测没有记录、"
+                       "不计方向 refute"),
+    },
     "env.gpu_contended": {
         "threshold": "测量窗口必须 clean（采样期 HCU≈0、sclk 稳定）；脏窗口的 Δ 不可 claim",
         "how_to_satisfy": "`hy-smi` 轮询到目标卡 HCU 持续 <10% 再重测；窗口信息会写进 records 的 window",
@@ -431,6 +442,7 @@ _PATTERNS = (
     ("perf.target_not_met", ("性能目标", "达成率", "70%", "不许收工")),
     ("gate.perf_evidence", ("性能证据", "缺**必需的性能证据**", "PMC", "ISA")),
     ("gate.isa_expect", ("ISA 对账", "isa_expect")),
+    ("gpu.busy", ("GPU 窗口", "窗口被占", "gpu.busy", "没有干净卡")),
     ("budget.exhausted", ("预算", "到点")),
 )
 
