@@ -146,7 +146,7 @@ def _load_module(key: str, path: Path):
 
 
 V2 = _load_module("_w1_v2_shadow_under_test", ENGINE / "v2_shadow.py")
-LV = _load_module("_w1_loop_views_under_test", ENGINE / "loop_views.py")
+LV = _load_module("_w1_loop_views_under_test", ENGINE / "loop.py")
 
 
 @pytest.fixture(autouse=True)

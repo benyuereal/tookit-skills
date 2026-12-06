@@ -58,7 +58,7 @@ def _load(name, path):
 
 
 loop = _load("_e2e_loop", ENGINE / "loop.py")
-gates = _load("_e2e_gates", ENGINE / "loop_gates.py")
+gates = _load("_e2e_gates", ENGINE / "loop.py")
 deliv = loop._DELIV
 # 防回归：临时卡的记录不许灌进真实 memory/ledger（与 test_bench_std_contract 同）
 loop.MEMORY_WRITE = False

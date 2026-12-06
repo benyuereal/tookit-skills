@@ -96,7 +96,7 @@ def plan_deliver(ctx, phase="champion_e2e"):
         #   用冠军记录自己的 base_variant 显式当对照，复现原判定后再过 e2e 门；
         #   只在「base == 冠军」这一种状态下补，正常卡命令一字不变。
         try:
-            _promoted = str((_load("loop_base")._read_promoted_base(card)
+            _promoted = str((_load("loop")._read_promoted_base(card)
                              or {}).get("base") or "")
         except Exception:                                     # noqa: BLE001
             _promoted = ""
