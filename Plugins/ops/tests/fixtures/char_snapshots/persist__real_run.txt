@@ -27,7 +27,7 @@
       "wrote": true
     },
     "brief": {
-      "lines": 167,
+      "lines": 173,
       "status": "written",
       "wrote": true
     },
