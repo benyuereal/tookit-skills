@@ -1,7 +1,7 @@
 # P0 验收报告（2026-12-06）
 
 > 范围：P0-A ~ P0-G 七轨 + ISA 门 P0 修复，全部已 push origin/main（HEAD 45863c9）。
-> 设计：`docs/design/2026-12-06-pipeline-blackboard-design.md`；计划：`docs/design/REFACTOR-EXECUTION-PLAN.md`。
+> 设计：`docs/design/2026-12-06-pipeline-blackboard-design.md`；计划：`docs/design/2026-12-06-pipeline-blackboard-design.md` 附录 E。
 
 ## 1. 一句话结论
 

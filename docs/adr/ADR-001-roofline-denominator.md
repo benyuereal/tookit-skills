@@ -4,7 +4,7 @@
 - **范围**：`Plugins/ops/engine/perf_targets.py`（唯一入口）、`scripts/brief.py`（渲染）、
   `tests/test_roofline_consistency.py`（断言）；不改 gate 语义、不改 `roofline.json` 业务数据。
 - **关联**：`docs/design/2026-12-06-pipeline-blackboard-design.md` §5（RooflineSnapshot）、
-  §8（gate 分层：S1 Profile 出口断言）、§12（P0 迁移）；`docs/design/REFACTOR-EXECUTION-PLAN.md` A 轨。
+  §8（gate 分层：S1 Profile 出口断言）、§12（P0 迁移）；`docs/design/2026-12-06-pipeline-blackboard-design.md` 附录 E（A 轨）。
 
 ---
 
@@ -172,7 +172,7 @@ util = 31.9%      ceiling.max_tf = None（该卡只给 floor_us；status=partial
   也不产出一个范围不明的 TF。若后续要恢复“账本→achieved”，必须先在卡里声明
   账本记录与模型的**同范围**关系（新的 `measured_scope` 约定），单独立项。
 
-### 尚未迁移的消费方（本轨 scope 之外，已写 `updates/handoff/REFACTOR-P0-NOTES.md`）
+### 尚未迁移的消费方（本轨 scope 之外，已写 `updates/handoff/archive/2026-12/REFACTOR-P0-NOTES.md`）
 
 `nextstep._perf_snapshot` / `_route_eval_hint`、`strategy.py` 的 `performance.util`、
 `escalation.py::_bottleneck`、`persist.py` faststart 的 `util=`。它们目前仍读原始字段；

@@ -1,7 +1,7 @@
 # 静默宽异常审计（P1-E）
 
 > 日期：2026-12-06 · 审计基线：`dfbae18`（P1-E 起始 HEAD） · 执行：P1-E 轨
-> 关联：P0-E `docs/design/CODE-QUALITY-AUDIT.md` §2.7「异常处理反模式」、`docs/design/REFACTOR-EXECUTION-PLAN.md`
+> 关联：P0-E `docs/design/CODE-QUALITY-AUDIT.md` §2.7「异常处理反模式」、`docs/design/2026-12-06-pipeline-blackboard-design.md` 附录 E
 > 结论：**engine+scripts 69 处、hooks 5 处（合计 74）**；本轮低风险修复 **13 处**（4 个 commit，仅加 stderr 警告）；剩余静默 **56 处**（已全部带 `# noqa: BLE001` 意图标记）；C 类 **10 处本轮不改**（改判据=改行为，交 P2 评审）。
 
 <!-- p1e-silent-except-baseline: silent=56 audited=69 fixed=13 audit_commit=dfbae18 date=2026-12-06 -->
