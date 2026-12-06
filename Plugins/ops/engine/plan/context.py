@@ -324,6 +324,13 @@ class _PlanCtx:
         self.pending = pending
         self.proposed = proposed
         self.refuted = refuted
+        # FIX18：`_prepare_candidates` 算出来的 refuted 判死结果。
+        #   · `refuted_dead`    {candidate_id: 判死原因}（判据复用 FIX12）
+        #   · `dead_candidates` 被判死的候选对象（给 detail/文案用，不改卡数据）
+        #   · `pool_note`       队列被 refuted 清空时的「候选池耗尽」文案（否则空串）
+        self.refuted_dead = {}
+        self.dead_candidates = []
+        self.pool_note = ""
         self.calib = calib
         self.route_info = _route_info
         self.route_kind = _route_kind_name
@@ -513,6 +520,50 @@ def _prepare_candidates(ctx) -> None:
                        if str(c.get("direction") or "") not in _sealed_dirs]
             proposed = [c for c in proposed
                         if str(c.get("direction") or "") not in _sealed_dirs]
+
+    # ★ FIX18（attempt-69 实测）：**refuted 段判死的候选也不许派**。
+    #
+    # 已封方向那道过滤只认 `directions[].status=exhausted / refutes>=2`；
+    # `refuted:` 里「方向级条目点名了某个候选」（方向没封、但这个候选已被
+    # 契约/实测排除）的情况它看不见 —— 于是 next 派了 `implement p4-precision-drop`
+    # （fp8 rel_err 2.18% > rtol 0.02，contract 早已排除），agent 白写一遍实现。
+    #
+    # 判据全部复用 FIX12（`plan/refuted.py` 只调用 loop.py 的
+    # `refuted_verdicts` / `direction_refuted_index`，不新增阈值）：
+    #   · 实现级判死 / 同 change_scope 重跑 / 方向预算超限 → 由 `refuted_verdicts` 判；
+    #   · 方向级条目**点名这个候选 id** 且没有可区分的 change_scope → fail-closed；
+    #   · 同方向**新候选**（id 不同 / change_scope 不同）**仍放行** —— 那是 FIX12
+    #     修掉的 impl-gate32 误判，这里不许回退。
+    _dead_before = list(pending) + list(proposed)
+    try:
+        from plan.refuted import (pool_exhausted_note as _pool_note,
+                                  refuted_candidate_index as _refuted_idx)
+        _ref_dead = _refuted_idx(cands, _dead_before)
+    except Exception:                                    # noqa: BLE001
+        _ref_dead, _pool_note = {}, None
+    if _ref_dead:
+        _hit = [c for c in _dead_before if str(c.get("id") or "") in _ref_dead]
+        print("[refuted] 跳过已判死的候选：%s（refuted 段已裁定；FIX12 判据，"
+              "run 也会拒 —— 不要再派它们）"
+              % ", ".join("%s(%s)" % (c.get("id"),
+                                      str(_ref_dead.get(str(c.get("id")))
+                                          or "")[:48])
+                          for c in _hit[:MAX_LISTED]),
+              file=sys.stderr)
+        pending = [c for c in pending
+                   if str(c.get("id") or "") not in _ref_dead]
+        proposed = [c for c in proposed
+                    if str(c.get("id") or "") not in _ref_dead]
+    # 「队列被 refuted 判死清空」的文案（只在真的清空时非空；否则空串不改旧输出）。
+    ctx.pool_note = ""
+    if _pool_note is not None and not pending and not proposed:
+        try:
+            ctx.pool_note = _pool_note(cands, _dead_before)
+        except Exception:                                # noqa: BLE001
+            ctx.pool_note = ""
+    ctx.refuted_dead = _ref_dead
+    ctx.dead_candidates = [c for c in _dead_before
+                           if str(c.get("id") or "") in (_ref_dead or {})]
 
     done_variants = {str(r.get("tag")) for r in recs if r.get("tag")}
     for _c in pending + proposed:

@@ -202,12 +202,34 @@ def _tool_cmd(tool_id: str, card) -> str:
 
 
 def _pending_segment_tag(card):
-    for _c in (_load_candidates(card) or []):
+    """已登记的 pending 分段 HIP 候选（impl-hip-gemm1/2）→ id；没有则空串。
+
+    FIX18：**refuted 判死的候选不算**。本函数原来直接读原始 `candidates`，
+    于是 `next` 会点名一条 `run` 一定会拒的 tag（attempt-69：next 点名的
+    候选已被 refuted 判死）。判据复用 FIX12 的 `plan/refuted.py`
+    （其内部只调 loop.py 的 `refuted_verdicts`/`direction_refuted_index`）。
+    """
+    _doc = None
+    try:
+        _doc = _load("card").load_candidates(Path(str(card))) or {}
+    except Exception:                                    # noqa: BLE001
+        _doc = None
+    if not isinstance(_doc, dict):
+        _doc = {"candidates": _load_candidates(card) or []}
+    _all = [c for c in (_doc.get("candidates") or []) if isinstance(c, dict)]
+    _dead = set()
+    try:
+        from plan.refuted import refuted_ids as _refuted_ids
+        _dead = _refuted_ids(_doc, _all)
+    except Exception:                                    # noqa: BLE001
+        _dead = set()
+    for _c in _all:
         _cid = str(_c.get("id") or _c.get("variant") or "")
         _cl = str(_c.get("language") or "").strip().lower()
         if (_cid in ("impl-hip-gemm1", "impl-hip-gemm2")
                 and str(_c.get("status") or "pending") == "pending"
-                and _cl == "hip"):
+                and _cl == "hip"
+                and _cid not in _dead):
             return _cid
     return ""
 

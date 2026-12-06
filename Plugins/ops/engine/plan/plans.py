@@ -315,13 +315,32 @@ def plan_implement(ctx, phase="main"):
                       language_exit=_language_exit_detail(card))
     if phase == "main":
         # ================================================================ ④ implement
+        #
+        # ★ FIX18（attempt-69）：**implement 只收 `status=pending/todo` 的候选**。
+        #
+        # 原实现把 `pending + proposed` 一起收：`proposed` 是 `propose.py` 生成的
+        # **拟做**（status=proposed，变体与实现都还不存在），语义是「还没轮到、
+        # 需要人先确认方向」。把它派成 implement 等于让 agent 去实现一条引擎自己
+        # 都还没认可的候选 —— 与 `propose.py` 模块说明的边界直接冲突
+        #（「生成的拟做不是待做，run 会且应该拒绝」）。
+        #
+        # 同时 `refuted` 判死候选已在 `_prepare_candidates` 里被剔出 pending/proposed
+        #（FIX18 第一半），这里再显式只认 pending 一个状态，两道闸门各管一件事：
+        #   · `_prepare_candidates`：**refuted 判死**（复用 FIX12 判据）；
+        #   · 这里：**status 白名单**（pending/todo 才可实现）。
         todo = []
         _rejected_ids = {id(c) for c, _ in premise_rejected}
-        for c in pending + proposed:
+        for c in pending:
             if id(c) in _rejected_ids:
                 continue                       # 已被上面拒掉（premise_rejected 已提前算）
             if c.get("variant") not in variants:
                 todo.append(c)
+        # 拟做（proposed）不能当实现动作：它没有经过方向确认，也还没登记实现手段。
+        # 不静默丢 —— 后面 `direction` 分支会把它当「出题」的产物交代给 agent。
+        if proposed and not todo:
+            print("[implement] 队列里只有拟做（status=proposed，%d 条）：它们**不是待做** —— "
+                  "先按方向/手段确认并改成 status=pending，再实现"
+                  % len(proposed), file=sys.stderr)
         # ★ level 调度（2026-12-05）：**与 `run` 的强制门同源**。
         #
         # run 回「按瓶颈路由最低应从 P2 起做」）。引擎不能给一条自己会拒绝的指令。
@@ -1655,9 +1674,11 @@ def plan_direction(ctx, phase="main"):
                     % (_q(_REPO / "scripts" / "pmc_probe.py"), _q(card),
                        _rel(cid, "pmc.txt")),
                 ])
+            _pool = str(getattr(ctx, "pool_note", "") or "")
             return mk("direction",
-                      "队列里没有候选（待做 0 / 拟做 0）—— 先按 roofline 的 bound/layer "
-                      "定方向：explore 从通用信号出题，生成的是拟做，还要实现才能跑"
+                      ("队列里没有候选（待做 0 / 拟做 0）—— 先按 roofline 的 bound/layer "
+                       "定方向：explore 从通用信号出题，生成的是拟做，还要实现才能跑")
+                      + (("。**" + _pool + "**") if _pool else "")
                       + _dir["why_suffix"]
                       + ("" if _pmc["ok"]
                          else "。**提示**：当前没有 PMC 读数（%s）—— 方向可以定，"
@@ -1678,9 +1699,11 @@ def plan_direction(ctx, phase="main"):
         #   必须把它作为 blocked_by 显式说出来 —— 否则 agent 会以为「链走完了」。
         _kn = _knowledge_note(card, know, calib)
         _dir = direction_plan(card, cid, variants)
+        _pool = str(getattr(ctx, "pool_note", "") or "")
         return mk("direction",
                   "队列空（待做 0 / 拟做 0）且没有可 claim 的冠军 —— 回到方向层重新出题："
                   "看 roofline 还有没有没打的方向（生成的是拟做，还要你实现）"
+                  + (("。**" + _pool + "**") if _pool else "")
                   + ((" " + _kn) if _kn else "") + _dir["why_suffix"],
                   _dir["cmd"],
                   upstream=[_rel(cid, "roofline.json")],

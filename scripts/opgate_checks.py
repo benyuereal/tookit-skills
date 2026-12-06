@@ -229,8 +229,26 @@ def _has_e2e_flag(cmd):
             return True
     return False
 
+#: FIX18：`gate.run_target` 原先把两种性质完全不同的判定混在一个 rule_id 下 ——
+#: 「被语言门拒」和「重测冠军不产生新结论」。agent 拿到 `gate.run_target` 不知道
+#: 该解哪一条（attempt-69 实测）。这里按判定各自给号，且与引擎/`next --json`
+#: 的 `blocked[].rule_id` **同名**（同一件事只有一个名字）：
+#:
+#:   · `gate.language`                       —— force_language 门（引擎 precheck 同名）
+#:   · `gate.run_target.champion_remeasure`  —— 重测当前冠军（引擎 `gate.champion_remeasure`
+#:                                              的同族；hook 多一层「tag 是否冠军」前置）
+#:   · `gate.run_target`                     —— 目标选择（分段 HIP 优先于整层重写）
+RULE_LANGUAGE = "gate.language"
+RULE_RUN_TARGET = "gate.run_target"
+RULE_CHAMPION_REMEASURE = "gate.run_target.champion_remeasure"
+
+
 def run_target_problems(cmd, cwd):
     """PreToolUse 预检 `loop.py … run <tag>`：**跑之前**拦掉注定被拒/无意义的动作。
+
+    返回 `[(rule_id, 文案), ...]`（FIX18；原返回纯文案列表，由调用方统一贴
+    `gate.run_target`）。调用方 `hooks/ops_gate.py` 按元组里的 rule_id 生成
+    `[rule_id]` 前缀与对应 `how_to_satisfy`。
     """
     tag = _loop_run_tag(cmd)
     if not tag:
@@ -267,9 +285,13 @@ def run_target_problems(cmd, cwd):
                    "kernels/GEMM1-HIP-PLAN.md）④ `bash kernels/build.sh` "
                    "⑤ `loop.py run impl-hip-gemm1`（或 impl-hip-native，≤1.5x base 才算交付）")
     if force == "hip" and tag != "impl-hip-native" and lang != "hip":
-        probs.append(
-            "强制 HIP 通道未完成：`run %s` 会被语言门拒（卡声明 force_language=hip）。"
-            "本轮只允许 HIP 实现。" % tag + _next_steps)
+        # FIX18：语言门 → `gate.language`（与引擎 `precheck` 的 `RULE_LANGUAGE` 同名，
+        # 也与 `next --json` 的 `blocked[].rule_id` 同名）。原实现贴 `gate.run_target`，
+        # agent 分不清「该换语言」还是「该换 target」。
+        probs.append((RULE_LANGUAGE,
+                      "强制 HIP 通道未完成：`run %s` 会被语言门拒"
+                      "（卡声明 force_language=hip）。本轮只允许 HIP 实现。"
+                      % tag + _next_steps))
     # ①.5 有已登记的分段 HIP 候选 → 优先 run 它，别整层重写 impl-hip-native
     if force == "hip" and tag == "impl-hip-native":
         try:
@@ -277,17 +299,22 @@ def run_target_problems(cmd, cwd):
                 encoding="utf-8", errors="replace")
             if ("- id: impl-hip-gemm1" in _t or "- id: impl-hip-gemm2" in _t) \
                     and "status: pending" in _t:
-                probs.append(
-                    "卡里已登记分段候选 impl-hip-gemm1（gemm1 HIP，按 "
-                    "kernels/GEMM1-HIP-PLAN.md）。**不要整层重写 impl-hip-native**"
-                    "（真臂 attempt-46 整层 dense-8× 实测 7.1× 慢）。" + _next_steps)
+                probs.append((RULE_RUN_TARGET,
+                              "卡里已登记分段候选 impl-hip-gemm1（gemm1 HIP，按 "
+                              "kernels/GEMM1-HIP-PLAN.md）。**不要整层重写 "
+                              "impl-hip-native**"
+                              "（真臂 attempt-46 整层 dense-8× 实测 7.1× 慢）。"
+                              + _next_steps))
         except OSError:
             pass
     # ② champion 重测（换弱 base 也不行）—— 冠军 e2e 转正已在上面豁免
     if champion and str(tag) == str(champion) and "purpose: calibration" not in declared:
-        probs.append(
-            "重测 champion `%s` 不产生新结论（换弱 base 也不行）。" % champion
-            + _next_steps)
+        # FIX18：重测冠军 → 独立 rule_id。FIX16 已给 `--recalibrate` 通道，
+        # 文案带上它（否则 agent 只知道「不许重测」，不知道认证复测怎么走）。
+        probs.append((RULE_CHAMPION_REMEASURE,
+                      "重测 champion `%s` 不产生新结论（换弱 base 也不行）；"
+                      "要认证复测加 `--recalibrate`（判定强制 CALIBRATION_ONLY，"
+                      "不声称收益）。" % champion + _next_steps))
     return probs
 
 def _candidate_direction(card, tag):
