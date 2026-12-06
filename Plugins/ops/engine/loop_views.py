@@ -534,11 +534,39 @@ def _budget_line():
 
 
 
+def _next_v2_block(card):
+    """W1（V2-WIRING-PLAN）：`next --json` 的 v2 只读影子块 → (block|None, warning)。
+
+    开关解析 / 构建 / 降级全在 `engine/v2_shadow.py`；这里只做两件兜底：
+    模块缺失（单文件裁剪部署）→ 不输出（等同 off）；任何异常 → `{"ok": False}`，
+    **绝不改变 rc / 旧字段**。告警文案由调用方打到 stderr（stdout 只留 JSON 契约行）。
+    """
+    try:
+        _v2 = _sibling("v2_shadow")
+        if _v2 is None:
+            return None, ""
+        return _v2.next_block(card)
+    except Exception as _exc:  # noqa: BLE001 - 影子块失败不许影响 next
+        # 连 v2_shadow 都加载不了时读不到它的开关解析；但 `OPS_V2=off` 是硬承诺：
+        # 关了就不许出现 v2 键。这里只做这一个字面量兜底（其余非法值由模块归一）。
+        if (os.environ.get("OPS_V2") or "").strip().lower() == "off":
+            return None, ""
+        return {"ok": False, "error": "%s: %s" % (type(_exc).__name__, _exc)}, ""
+
+
 def cmd_next(a):
     """打印「下一步做什么」—— 给 agent 和人都只用读这几行。"""
     ns = _nextstep()
     plan = ns.plan_next(a.card)
     if _want_json(a):
+        # W1（V2-WIRING-PLAN §3）：附加只读 v2 影子块（默认 shadow，OPS_V2=off 关闭）。
+        # 旧字段一字不改：新键加在末尾，除 `v2` 外旧 JSON 逐字节相同；rc 不受影响。
+        _v2_block, _v2_warn = _next_v2_block(a.card)
+        if _v2_warn:
+            print(_v2_warn, file=sys.stderr)
+        if _v2_block is not None:
+            plan = dict(plan)
+            plan["v2"] = _v2_block
         # 单行：调用方常用 `| tail -1 | json.tool` 取契约行。
         _json_line(_json_dumps(plan, ensure_ascii=False))
     else:
