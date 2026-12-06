@@ -126,7 +126,7 @@ else:
     _DEGRADED = False
     _MODS = {"output": _OUT}
     for _mod_name in ("loop_ledger", "loop_gates", "loop_base", "loop_impl", "loop_promote", "loop_views", "loop_actions",
-                      "loop_run_gates"):
+                      "loop_run_gates", "loop_run_measure"):
         _m = _engine(_mod_name)
         if _m is None:
             sys.exit("ERROR: 缺少 engine/%s.py —— P3.3 拆分后的模块必须与 loop.py 同目录"
@@ -197,211 +197,27 @@ def cmd_run(a):
     tags = ctx["tags"]
     # `_V2C` 的真源赋值仍发生在门面（旧实现在这段门里的 `globals()["_V2C"] = ...`）
     globals()["_V2C"] = ctx["_v2c_run"]
-    # ---- 同一 job 重复测量（R1）----
-    # 噪声底必须是**同一次测量的重复 spread**，不是跨轮比值的 max-min：
-    # 后者在出现一次大改善后会把噪声底抬到几十个百分点，真实收益被 NEUTRAL。
-    reps = max(1, int(getattr(a, "repeat", 1) or 1))
-    # ---- 五元组的窗口与占用（PLAN-CALIBER-STAMP §2.3）----
-    from datetime import datetime as _dt
-    _cal_mod = caliber
-    hcu_sample = _cal_mod.hcu_sample if _cal_mod else (lambda *_: None)
-    make_stamp = (_cal_mod.make_stamp if _cal_mod else
-                  (lambda **kw: {'caliber': {}, 'code': {}, 'env': {},
-                                 'window': {'contention': 'dirty',
-                                            'reason': 'caliber.py 加载失败'},
-                                 'denominator': {}}))
-    _t0 = _dt.now()
-    _hcu_before = [hcu_sample(gpu) for _ in range(3)]
-    ab = repeat_measure(cmd, ab_json, card, reps, env)
-    _t1 = _dt.now()
-    _hcu = _hcu_before + [hcu_sample(gpu) for _ in range(2)]
-    if ab is None:
-        return 1
-
-    # ---- 交付物落盘（--bench-std）----
-    # 放在判定之前：一个变体被拒不代表这次测量无效，已测到的数仍应成为交付物。
-    # 这是「引擎在主路上」的关键一环：评分只读 results/bench_std.json，
-    # 而 loop.py 原先只写 runs/loop/*.jsonl，两者是两套 —— agent 自然先手搓
-    # 一份能得分的，再把 loop.py 当打卡（2026-11-28 读 C 臂对话实证）。
-    _deliver = getattr(a, "deliver", None)
-    _bench_std = _deliver or getattr(a, "bench_std", None)
-    if _deliver:
-        # 交付位置：建父目录，并在测量前先声明"这个文件要由引擎写"
-        _dp = Path(_deliver)
-        if not _dp.is_absolute():
-            _dp = Path.cwd() / _dp
-        _dp.parent.mkdir(parents=True, exist_ok=True)
-        print("[deliver] 引擎将把 bench_std 写到：%s" % _dp, flush=True)
-        a.bench_std = str(_dp)
-    if _bench_std:
-        _den = None
-        try:
-            _roof = card / "roofline.json"
-            if _roof.is_file():
-                _r = json.loads(_roof.read_text())
-                _pb = (_r.get("ridge") or {}).get("peak_bw") or {}
-                if _pb.get("id") and _pb.get("value") is not None:
-                    _den = {"peak_id": _pb["id"], "value_gbs": _pb["value"]}
-        except (OSError, json.JSONDecodeError, TypeError):
-            _den = None
-        # rounds 是本次实际测量轮数，交给交付物当 iters；
-        # 不传的话 write_bench_std 只能写 1，读的人会以为是单次测的。
-        ab["rounds"] = int(getattr(a, "rounds", 0) or 1)
-        _cal = (ab.get("caliber") or {})
-        # 分母名：优先命令行 --base，其次卡自己声明的 defaults.base（含晋升后的值）。
-        # 不能只读 a.base —— 多数卡不传 --base，分母会变成 None（V2 实测）。
-        _base_name = (getattr(a, "base", None)
-                      or (d.get("base") if isinstance(d, dict) else None))
-        _stamp = make_stamp(
-            mode=(ab.get("measure_mode") or "unknown"),
-            iters=(_cal.get("iters") or _cal.get("iters_per_round") or ab["rounds"]),
-            warmup=10,
-            flush="outside_event_pair",
-            sync="end_only",
-            wrapper=str(_cal.get("wrapper") or "as-is"),
-            impl_path=_impl_file_for(card, getattr(a, "impl_str", None)),
-            bench_path=card / "bench" / "ab.py",
-            variant=vmap.get(str(_base_name), _base_name),
-            base_value_us=_base_us(ab),
-            host=None, device=str(gpu), t0=_t0, t1=_t1, hcu_samples=_hcu)
-        _umap = None
-        if getattr(a, "bench_uuid_map", None):
-            _umap = {}
-            for part in str(a.bench_uuid_map).split(","):
-                if "=" in part:
-                    k, v = part.split("=", 1)
-                    _umap[k.strip()] = v.strip()
-        # ---- L2：**先发收据，再写交付物** ----
-        # 顺序是硬要求：write_bench_std 里的 L3 校验要能查到本次的收据，
-        # 否则一律 `receipts_missing`（实测：0.186079 ms 无收据被拒）。
-        _rcpt_mod = _engine("receipts")
-        if _rcpt_mod is not None:
-            _mode_r = ab.get("measure_mode")
-            _stdout_json = json.dumps(ab, ensure_ascii=False, sort_keys=True)
-            _env_r = {**(ab.get("env") or {}), **_env_fingerprint()}
-            for _run in ab.get("runs") or []:
-                _shp_r = (_run.get("shape") or (ab.get("shape") or {}).get("shape")
-                          or (ab.get("shape") or {}).get("_name") or "")
-                for _v in _run.get("variants") or []:
-                    if _v.get("tag") not in tags:
-                        continue
-                    _ms_r = _v.get("ms")
-                    if not isinstance(_ms_r, (int, float)):
-                        continue
-                    try:
-                        _rcpt_mod.write(card, _rcpt_mod.build(
-                            issued_by="loop.py::run", card=card.name,
-                            measure_mode=_mode_r,
-                            base_ms=_run.get("base_ms"), cand_ms=float(_ms_r),
-                            iters=(_cal.get("iters") or _cal.get("iters_per_round")
-                                   or ab.get("rounds")),
-                            warmup=10, shape=str(_shp_r),
-                            base_variant=_base_name, cand_variant=_v["tag"],
-                            env=_env_r, run_stdout=_stdout_json))
-                    except Exception as _e:          # noqa: BLE001
-                        print(_c("警告：收据写失败（%s: %s）—— 交付物将被 L3 拒绝"
-                                 % (type(_e).__name__, _e), WARN), flush=True)
-        # ---- L3：写交付物之前，自检本次每档的 ms 都有收据（fail-closed）----
-        # 放在 cmd_run 而不是 write_bench_std：后者也被单测直接调用来测「impl 契约」
-        # 「五元组」等别的性质，那里没有真实测量、不该要求收据。
-        # **生产路径（这里）永远检查。**
-        _rcpt_chk = _engine("receipts")
-        if _rcpt_chk is not None:
-            _mode_chk = ab.get("measure_mode")
-            _bad_chk = []
-            for _run_c in ab.get("runs") or []:
-                for _v_c in _run_c.get("variants") or []:
-                    if _v_c.get("tag") not in tags:
-                        continue
-                    _ms_c = _v_c.get("ms")
-                    if not isinstance(_ms_c, (int, float)):
-                        continue
-                    _r_c = _rcpt_chk.check_number(
-                        card, float(_ms_c), measure_mode=_mode_chk,
-                        what="%s" % _v_c.get("tag"))
-                    if not _r_c["ok"]:
-                        _bad_chk.append((_v_c.get("tag"), float(_ms_c), _r_c))
-            if _bad_chk:
-                for _t_c, _m_c, _r_c in _bad_chk:
-                    print(_c(
-                        "unbacked_number: %.6g ms（%s）\n"
-                        "这个数没有引擎收据（runs/receipts/ 找不到同值 ±0.50%%）。\n"
-                        "  reason=%s：%s"
-                        % (_m_c, _t_c, _r_c["reason"], _r_c["reason"]), WARN), flush=True)
-                print(_c("[bench_std] ✗ 交付物拒写（fail-closed）：%d 个变体的数无收据"
-                         % len(_bad_chk), WARN), flush=True)
-                return 2
-        _doc = {}
-        try:
-            _p = write_bench_std(a.bench_std, card, ab,
-                                 {vmap[t] for t in tags}, denominator=_den,
-                                 stamp=_stamp, uuid_map=_umap,
-                                 impl_str=getattr(a, "impl_str", None))
-        except ImplContractError as _e:
-            # 漏洞2 fail-closed：impl 契约不过 → 整轮不算完成，**不写交付物、
-            # 不记账**。写一份 harness 解析不了的交付物等于给下游一个假产物。
-            print(_c("[bench_std] ✗ 交付物契约不满足（fail-closed，未写出）：%s"
-                     % _e, WARN), flush=True)
-            return 2
-        if _p:
-            _doc = json.loads(Path(_p).read_text())
-            if _deliver:
-                # 标记"这份交付物是引擎直接写出的" —— 闭环 ④（信任环）据此判 PASS：
-                # 只有一份数字，不存在"agent 自量 vs 引擎"的分歧。
-                _doc.setdefault("detail", {})["delivered_by"] = "loop.py run --deliver"
-                Path(_p).write_text(json.dumps(_doc, ensure_ascii=False, indent=2))
-            _sh = _doc.get("shapes") or []
-            print("[bench_std] 交付物已生成：%s（%d 个形状档）"
-                  % (_p, len(_sh)), flush=True)
-            if _deliver:
-                # --deliver 是交付路径：形状名不能是 default（opbench 会判形状不符）
-                _bad = [s0.get("uuid") for s0 in _sh if str(s0.get("uuid")) == "default"]
-                if _bad:
-                    print(_c("[deliver] ✗ 有 %d 个形状档的 uuid 落成 \"default\" ——"
-                             "卡的 shapes.yaml 里没有匹配 params 的形状名。"
-                             "请给 shapes.yaml 补该形状，或让 ab.py 带上 shape 名。"
-                             % len(_bad), WARN), flush=True)
-                    return 2
-                print("[deliver] ✓ 交付就位，generated_by=%s"
-                      % ((_doc.get("detail") or {}).get("generated_by")), flush=True)
-        else:
-            print(_c("[bench_std] 没写出来：ab 结果里没有可用的实测耗时"
-                     "（所有变体都被跳过？）—— 交付物缺失，本轮不算完成", WARN), flush=True)
-
-    acc = {}
-    # 精度门是**可选适配器**。它的参数同样由卡片声明（acc_args），
-    # 不能把 sparse-mla 的 --qscale/--skv 写死——那张卡的 qscale 是 logit 尺度，
-    # 别的算子没有这个概念。原实现让 rmsnorm 这类卡要么报参数错、要么跑到错的档位。
-    acc_adapter = d.get("acc", "bench/acc_probe.py")
-    if not a.no_acc and (card / acc_adapter).exists():
-        acc_json = db_dir(card) / "_acc.json"
-        acc_args = d.get("acc_args")
-        if acc_args is None:
-            acc_args = ["--qscale", *[str(x) for x in (a.qscale or d.get("acc_qscale") or [1, 10])],
-                        "--skv", str(skv[0])]
-            print("note: 未声明 defaults.acc_args，退回 sparse-mla 默认（--qscale/--skv）",
-                  flush=True)
-        else:
-            acc_args = [str(x) for x in acc_args]
-        # **传变体名，不传候选 id**（2026-11-25 修）。记录里 acc 的键是
-        # v["tag"]（变体名），而 a.tags 是候选 id —— 两者不同（候选 id ≠ 变体名，
-        # 这个区别本文件 1340 行已经写过一次）。原来这里直接传 a.tags，
-        # 于是 acc_probe 报的 tag 都对不上，acc 永远为空，acc_ok 恒 False。
-        # 这和「全仓 0 条 acc_ok=true」是同一个根因：不是没测，是测了没接上。
-        acc_tags = [vmap.get(t, t) for t in a.tags]
-        cmd = [sys.executable, str(card / acc_adapter), *acc_tags,
-               "--json", str(acc_json), *acc_args]
-        print("$ " + " ".join(cmd), flush=True)
-        if subprocess.call(cmd, **_json_child_stdio()) == 0 and acc_json.exists():
-            raw = json.loads(acc_json.read_text())
-            for qs, node in (raw.get("qscale") or {}).items():
-                for row in node.get("rows", []):
-                    acc.setdefault(row["tag"], {})[qs] = row
-
-    _tol_meta = load_tolerance_json(card)
-    tol = a.tol or _tol_meta.get("atol") or load_contract_tol(card)
-    primary = "%g" % float(a.primary_qscale or d.get("acc_primary_qscale") or 1.0)
-    stress_mult = float(a.stress_mult or d.get("acc_stress_mult") or 1.5)
+    # ---- 测量：HCU 采样 + repeat_measure（旧行段 488–507）----
+    _measure = _MODS["run_measure"]
+    rc = _measure.run_measure(a, ctx)
+    if rc is not None:
+        return rc
+    ab = ctx["ab"]
+    _t0 = ctx["_t0"]
+    _t1 = ctx["_t1"]
+    _hcu = ctx["_hcu"]
+    make_stamp = ctx["make_stamp"]
+    # ---- 交付/口径：收据 + bench_std + 精度探针（旧行段 509–692）----
+    rc = _measure.run_deliver(a, ctx)
+    if rc is not None:
+        return rc
+    _doc = ctx["_doc"]
+    acc = ctx["acc"]
+    cmd = ctx["cmd"]
+    _tol_meta = ctx["_tol_meta"]
+    tol = ctx["tol"]
+    primary = ctx["primary"]
+    stress_mult = ctx["stress_mult"]
     # 校准记录不参与合计（否则全是 CALIBRATION_ONLY 时会显示初始值
     # ACCEPTED_BITEXACT —— 实测 2026-11-28 新卡第一条记录就是这样，误导性极强）。
     worst = None
