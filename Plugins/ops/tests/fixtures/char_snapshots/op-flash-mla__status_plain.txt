@@ -1,0 +1,66 @@
+# rc: 0
+# command: loop.py -C <TMP>/repo/Plugins/ops/skills/op-flash-mla status
+第 0 轮 · EVALUATING(ab_test) · 已试 0 方向（0 失败）
+
+卡片      <TMP>/repo/Plugins/ops/skills/op-flash-mla
+下一步    跑实验 —— 按瓶颈路由先做 **P2**（memory bound（roofline.bound=memory；compute_util=31.9%（目标 75%）；achieved/achievable=0.3
+命令      python3 -I <REPO>/Plugins/ops/engine/loop.py -C <TMP>/repo/Plugins/ops/skills/op-flash-mla run hip-glm-as-ablation
+<role>
+算子优化执行者。任务 op-flash-mla｜卡 <TMP>/repo/Plugins/ops/skills/op-flash-mla
+当前阶段：has_candidate —— 有候选可跑，先看清时间花在哪，再决定改哪里
+</role>
+
+<rules>
+1. 产数只用引擎口径：PMC 计数器 / rocprofv2 trace / loop.py run。用 Bash+python 自写 probe 产出的数不可 claim。
+2. 调过分析类工具，就必须把它的关键数字（kernel 名 + 耗时/占比）写进 report 的「## 依据（工具输出）」段。不引用等于没调。
+3. 命令逐字抄 `status` 给的，不要自己拼路径、不要改参数名。
+</rules>
+
+<context>
+候选：待做 1 / 已判死 43
+已知最好：hip-glm-as-ablation 0.2253 ms（decode-glm53 档）｜ gap 3.1387359034880666 ｜ 可及率 0.31859959893048134
+瓶颈：mixed（limiter=—）（判据 refuted:cross_head_kv_reuse_g64 的实测：S=128/320k 时 DRAM 348 MB）
+死路（已封，别再试）：bm64_vgpr_squeeze、gemm_is_bottleneck、l2_table_wrong_scale 等 43 条
+预算剩 —s ｜ 账本 — 条
+</context>
+
+<next>
+工具：kernel_trace   参数：{"card": "<TMP>/repo/Plugins/ops/skills/op-flash-mla", "kernel_filter": "", "iters": 1}
+命令：python3 -I <REPO>/Plugins/ops/engine/loop.py -C <TMP>/repo/Plugins/ops/skills/op-flash-mla run hip-glm-as-ablation
+做完判据：见 status 的「下一步」
+注：先调工具拿时间分布，再按分布挑候选；不许跳过工具直接 run。
+</next>
+
+工具      mcp__ops-toolbox__toolbox_list —— 本卡**没有 baselines/impl.py**，照不出真实 kernel —— 先看工具清单/补实现，别调 kernel_trace（会 rc=1）
+参数      {}
+          ★ 跑上面的命令之前，先调用这个工具（**照上面的参数原样传**）；
+            把返回的关键数字（如 kernel 名 + 耗时占比）贴进报告的 evidence
+多轮编排（推荐）
+  单轮实验之外，还有多轮自动编排：计划 → 前提门 → 批量跑 top-K → 复规划 → 停
+  命令  python3 -I <REPO>/scripts/advance.py --card <TMP>/repo/Plugins/ops/skills/op-flash-mla --max-rounds 3
+简报      无（卡里还没有 knowledge/brief.md；先按 SKILL.md 走）
+候选      待做 1 / 拟做 0 / 已判死 43 / 停滞可作父代 1 / 共记录 0 条
+已知最好  decode-glm53     0.2253 ms（hip-glm-maxn32, 100 iters, sclk 1200）
+          decode-v41       未测
+          decode-m1        未测
+          decode-m32       未测
+          decode-s128      未测
+          prefill-320k     未测
+          prefill-8k       未测
+          prefill-glm53    未测
+          prefill-glm53-8k 未测
+轮次      独立实验 0 轮 / 重跑 0 次（D4 只数前者）
+方向      bypass-tilelang-codegen 0/2 · fp8-kv-direct-read-qbf16 0/2 · grid-tail 1/2 · prefill-fp8-kv-bh64 0/2 · prefill-gather-coalesce 0/2 · raise-heads-per-wave 1/2 · raise-occupancy 1/2 · shorten-max-chain 1/2
+
+可跑候选（1 条，按优先级；被拦住的见上面 caveat）：
+  [1] hip-glm-as-ablation — 若跳过 AllReduce 真有效，保留它应显著变慢；差值即该项贡献
+口径      roofline: binding=memory limiter=-
+          (roofline 无 pmc_crosscheck，无法自洽校验)
+
+可用工具（当前状态：有候选待跑 —— 我要跑候选，但还没确认它可不可跑）
+  · check_means       手工候选先写清算理再开跑      python3 -I <REPO>/scripts/tools/check_means.py <TMP>/repo/Plugins/ops/skills/op-flash-mla
+  · check_expect      候选的 expect 必须是数值      python3 -I <REPO>/scripts/tools/check_expect.py --skill <TMP>/repo/Plugins/ops/skills/op-flash-mla
+  · isa_probe         反汇编：看 kernel 编成了什么  python3 -I <REPO>/scripts/tools/isa_probe.py /opt/dtk/lib/hipblaslt/library/extop_gfx928.co
+  · kernel_trace      每次 launch 的 grid/耗时/占用 python3 -I <REPO>/scripts/tools/rocprof_trace.py --mode kernel-trace --out /tmp/kernel-trace -- python3 -I <REPO>/scripts/pmc_kernel_driver.py --card <TMP>/repo/Plugins/ops/skills/op-flash-mla --iters 1 --warmup 1
+  · pmc_counters      本卡可用 PMC 计数器清单       python3 -I <REPO>/scripts/tools/pmc_counters.py --list --filter SQ
+  另有 15 个工具按状态另显（全部清单 + 何时用：python3 -I <REPO>/Plugins/ops/engine/loop.py -C <卡> toolbox --all）

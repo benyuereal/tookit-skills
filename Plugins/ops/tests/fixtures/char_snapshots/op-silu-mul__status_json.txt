@@ -1,0 +1,3 @@
+# rc: 0
+# command: loop.py -C <TMP>/repo/Plugins/ops/skills/op-silu-mul status --json
+{"card": "op-silu-mul", "next": {"action": "fix", "reason": "这条候选还不能跑，预检发现 1 个问题（见下）。先照修，修完再 next", "cmd": ""}, "candidates": {"pending": 6, "proposed": 0, "refuted": 1, "stalled": 0}, "records": {"total": 0, "rounds": 0, "reruns": 0}, "knowledge": {"s0": {"ms": 0.21912, "variant": "vec0", "iters": 56, "sclk_mhz": 1200}}, "brief": "简报      无（卡里还没有 knowledge/brief.md；先按 SKILL.md 走）", "directions": {"baseline": {"refutes": 0, "exhausted": false}, "fusion-boundary": {"refutes": 3, "exhausted": true}, "vmem-vector-width": {"refutes": 1, "exhausted": false}}, "best": {}}

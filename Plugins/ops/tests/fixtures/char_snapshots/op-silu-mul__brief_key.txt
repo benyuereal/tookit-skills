@@ -1,0 +1,4 @@
+# filtered: 当前最强|可及率|已证伪|优化策略|该往哪走（brief 关键行，非全文）
+# rc: 0
+# command: brief.py --card <CARD> --dry-run
+- 当前最强：暂无（账本无 ACCEPTED、knowledge/best_known.json 也没给数）

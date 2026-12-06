@@ -1,0 +1,62 @@
+# rc: 0
+# command: loop.py -C <TMP>/repo/Plugins/ops/skills/op-silu-mul status
+第 0 轮 · BASELINE(fix) · 已试 0 方向（0 失败）
+
+卡片      <TMP>/repo/Plugins/ops/skills/op-silu-mul
+下一步    fix —— 这条候选还不能跑，预检发现 1 个问题（见下）。先照修，修完再 next
+命令      
+<role>
+算子优化执行者。任务 op-silu-mul｜卡 <TMP>/repo/Plugins/ops/skills/op-silu-mul
+当前阶段：has_candidate —— 有候选可跑，先看清时间花在哪，再决定改哪里
+</role>
+
+<rules>
+1. 产数只用引擎口径：PMC 计数器 / rocprofv2 trace / loop.py run。用 Bash+python 自写 probe 产出的数不可 claim。
+2. 调过分析类工具，就必须把它的关键数字（kernel 名 + 耗时/占比）写进 report 的「## 依据（工具输出）」段。不引用等于没调。
+3. 命令逐字抄 `status` 给的，不要自己拼路径、不要改参数名。
+</rules>
+
+<context>
+候选：待做 6 / 已判死 1
+已知最好：vec4-single-pass-triton 0.2191 ms（s0 档）｜ gap — ｜ 可及率 —
+瓶颈：memory（limiter=—）（判据 bootstrap 按访问模式 elementwise-2in 算出的分母：201.327 MB）
+死路（已封，别再试）：vec4-single-pass
+预算剩 —s ｜ 账本 — 条
+</context>
+
+<next>
+工具：kernel_trace   参数：{"card": "<TMP>/repo/Plugins/ops/skills/op-silu-mul", "kernel_filter": "", "iters": 1}
+命令：—
+做完判据：见 status 的「下一步」
+注：先调工具拿时间分布，再按分布挑候选；不许跳过工具直接 run。
+</next>
+
+工具      mcp__ops-toolbox__toolbox_list —— 本卡**没有 baselines/impl.py**，照不出真实 kernel —— 先看工具清单/补实现，别调 kernel_trace（会 rc=1）
+参数      {}
+          ★ 跑上面的命令之前，先调用这个工具（**照上面的参数原样传**）；
+            把返回的关键数字（如 kernel 名 + 耗时占比）贴进报告的 evidence
+多轮编排（推荐）
+  单轮实验之外，还有多轮自动编排：计划 → 前提门 → 批量跑 top-K → 复规划 → 停
+  命令  python3 -I <REPO>/scripts/advance.py --card <TMP>/repo/Plugins/ops/skills/op-silu-mul --max-rounds 3
+简报      无（卡里还没有 knowledge/brief.md；先按 SKILL.md 走）
+候选      待做 6 / 拟做 0 / 已判死 1 / 停滞可作父代 0 / 共记录 0 条
+已知最好  s0 0.2191 ms（vec0, 56 iters, sclk 1200）
+轮次      独立实验 0 轮 / 重跑 0 次（D4 只数前者）
+方向      baseline 0/2 · fusion-boundary 3/2（已封） · vmem-vector-width 1/2
+caveat 候选 vec0-single-pass 属于方向 fusion-boundary，该方向已证伪 3 次（exhausted）⇒ 回 op-constrain 重定约束，别再在这个方向上生成候选
+caveat 候选 vec0-no-fusion.single_pass 属于方向 fusion-boundary，该方向已证伪 3 次（exhausted）⇒ 回 op-constrain 重定约束，别再在这个方向上生成候选
+
+可跑候选（4 条，按优先级；被拦住的见上面 caveat）：
+  [1] vec4-no-fusion.single_pass — 若融合真有效，去掉它应显著变慢；差值即 fusion.single_pass 的贡献
+  [1] vec4-granularity-8192 — granularity 变大应摊薄发射开销，但可能牺牲并行；差值即该项贡献
+  [1] vec4-single-pass-triton — 更小的 program 粒度，看是否影响发射摊薄
+口径      roofline: binding=memory limiter=-
+          (roofline 无 pmc_crosscheck，无法自洽校验)
+
+可用工具（当前状态：有候选待跑 —— 我要跑候选，但还没确认它可不可跑）
+  · check_means       手工候选先写清算理再开跑      python3 -I <REPO>/scripts/tools/check_means.py <TMP>/repo/Plugins/ops/skills/op-silu-mul
+  · check_expect      候选的 expect 必须是数值      python3 -I <REPO>/scripts/tools/check_expect.py --skill <TMP>/repo/Plugins/ops/skills/op-silu-mul
+  · isa_probe         反汇编：看 kernel 编成了什么  python3 -I <REPO>/scripts/tools/isa_probe.py /opt/dtk/lib/hipblaslt/library/extop_gfx928.co
+  · kernel_trace      每次 launch 的 grid/耗时/占用 python3 -I <REPO>/scripts/tools/rocprof_trace.py --mode kernel-trace --out /tmp/kernel-trace -- python3 -I <REPO>/scripts/pmc_kernel_driver.py --card <TMP>/repo/Plugins/ops/skills/op-silu-mul --iters 1 --warmup 1
+  · pmc_counters      本卡可用 PMC 计数器清单       python3 -I <REPO>/scripts/tools/pmc_counters.py --list --filter SQ
+  另有 15 个工具按状态另显（全部清单 + 何时用：python3 -I <REPO>/Plugins/ops/engine/loop.py -C <卡> toolbox --all）

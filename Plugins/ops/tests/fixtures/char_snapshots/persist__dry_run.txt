@@ -1,0 +1,142 @@
+# persist_attempt(dry_run=True) 报告（路径/时间戳已归一化）
+{
+  "artifact_dirs": [
+    "<TMP>/attempt-1/skill/.artifacts/C/op-moe-layer-l1_attempt-1"
+  ],
+  "attempt": "<TMP>/attempt-1",
+  "card": "op-moe-layer-l1",
+  "card_dir": "<TMP>/repo/Plugins/ops/skills/op-moe-layer-l1",
+  "detail": {
+    "accepted_variants": {
+      "status": "no-op",
+      "variants": {}
+    },
+    "base": {
+      "base": "impl-kpack",
+      "history_added": 0,
+      "history_total": 12,
+      "status": "repo-newer",
+      "ts": "<TS>",
+      "wrote": false
+    },
+    "brief": {
+      "lines": null,
+      "status": "unavailable",
+      "wrote": false
+    },
+    "candidates_merge": {
+      "added": {
+        "candidates": [
+          "char-impl-x"
+        ],
+        "directions": [
+          "char-probe"
+        ],
+        "refuted": [
+          "char-impl-y"
+        ]
+      },
+      "status": "would-write"
+    },
+    "direction_counts": {
+      "merged": {},
+      "status": "no-op"
+    },
+    "knowledge": {
+      "status": "would-write",
+      "updated": "<TS>",
+      "wrote": true
+    },
+    "ledger": {
+      "added": 2,
+      "added_keys": [
+        "2026-12-02T15:34:02|impl-hip|aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "2026-12-02T15:36:00|impl-kpack|bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      ],
+      "files": [
+        {
+          "added": 2,
+          "after": 2,
+          "before": 0,
+          "file": "20261202.jsonl"
+        }
+      ],
+      "records_after": 2,
+      "status": "would-write"
+    },
+    "overlay": {
+      "sha256": "b8c6372de729a99cfaa9027157f7b7fa7cde0574112981a5c5170b3a35ec89fd",
+      "status": "would-write",
+      "updated_at": "<TS>",
+      "wrote": true
+    },
+    "promote_accepted": {
+      "base": {
+        "base": "impl-hip",
+        "evidence_kind": "independent_reference",
+        "ms": 0.1542,
+        "prev": "impl-kpack",
+        "record_sha": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "shape": "pub-2048",
+        "source": "persist:promote_accepted",
+        "source_tag": "impl-hip",
+        "ts": "<TS>"
+      },
+      "status": "would-write"
+    },
+    "receipts": {
+      "added": [
+        "20261202T153326-aaaaaa.json"
+      ],
+      "skipped": [],
+      "status": "would-write",
+      "total": 1
+    },
+    "roofline": {
+      "status": "no-ledger"
+    },
+    "sediment": {
+      "count": 1,
+      "skipped": [],
+      "status": "ok",
+      "wrote": [
+        "kernels/CHAR-FAQ.md"
+      ]
+    }
+  },
+  "dry_run": true,
+  "errors": [],
+  "finished_at": "<TS>",
+  "ok": true,
+  "readback": {
+    "base_variant": null,
+    "evidence": null,
+    "ledger_n": null,
+    "ok": null,
+    "overlay": false,
+    "skipped": "dry_run"
+  },
+  "repo_root": "<TMP>/repo",
+  "skipped": [
+    {
+      "reason": "2 行记录因去重键命中被跳过（ts+tag+impl_sha256/cand_ms；含 .artifacts 主位置与卡内镜像的重复行）",
+      "what": "ledger"
+    },
+    {
+      "reason": "仓库 base.json ts='2026-12-05T03:56:53' 不早于 attempt ts='2026-12-02T16:00:00'（不倒退）",
+      "what": "base"
+    }
+  ],
+  "started_at": "<TS>",
+  "warnings": [
+    "scripts/brief.py 不存在或加载失败，本轮跳过简报刷新：<TMP>/repo/Plugins/ops/skills/op-moe-layer-l1/knowledge/brief.md"
+  ],
+  "written": {
+    "base": false,
+    "history": 0,
+    "knowledge": true,
+    "ledger": 2,
+    "overlay": true,
+    "receipts": 1
+  }
+}
