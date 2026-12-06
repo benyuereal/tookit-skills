@@ -110,11 +110,15 @@ def read_records(card, include_noise=False):
 
 
 
-def repeat_measure(cmd, ab_json, card, reps, env):
+def repeat_measure(cmd, ab_json, card, reps, env, fail_hook=None):
     """同一 job 跑 reps 次，返回首份 ab 并给每个变体附 repeat_ms / repeat_spread。
 
     R1：噪声底必须是**同一次测量**的重复 spread，不是跨轮比值的 max-min。
     失败返回 None（调用方负责退出码）。
+
+    `fail_hook(rc)`（FIX10，可选）：子进程失败时把 rc 交给调用方**归因**
+    （测量层据此区分「窗口脏」与「参数/构建错」并写窗口标记）。默认 None =
+    行为与旧实现完全一致；hook 自己抛异常不影响失败返回。
     """
     ab_list = []
     for r in range(max(1, int(reps or 1))):
@@ -123,6 +127,12 @@ def repeat_measure(cmd, ab_json, card, reps, env):
         rc = subprocess.call(cmd_r, env=env, **_json_child_stdio())
         if rc != 0 or not out.exists():
             print(_c("A/B 失败（rc=%d，第 %d/%d 次），没有记录" % (rc, r + 1, reps), WARN))
+            if fail_hook is not None:
+                try:
+                    fail_hook(rc)
+                except Exception as e:              # noqa: BLE001
+                    print("[warn] repeat_measure.fail_hook 失败（不影响退出码）："
+                          "%s: %s" % (type(e).__name__, e), file=sys.stderr)
             return None
         ab_list.append(json.loads(out.read_text()))
     ab = ab_list[0]

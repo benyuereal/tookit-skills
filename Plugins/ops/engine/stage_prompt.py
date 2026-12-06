@@ -80,6 +80,25 @@ def _load_yaml(p: Path) -> Dict[str, Any]:
 _PERF_VIEW_KEY = "_stage_prompt_perf_targets"
 
 
+def _gpu_window():
+    """加载 engine/gpu_window.py（FIX10）；失败返回 None（不许让任务卡崩）。"""
+    try:
+        import importlib.util as _ilu
+        key = "_ops_engine_gpu_window"
+        m = sys.modules.get(key)
+        if m is None:
+            p = Path(__file__).resolve().parent / "gpu_window.py"
+            if not p.is_file():
+                return None
+            spec = _ilu.spec_from_file_location(key, str(p))
+            m = _ilu.module_from_spec(spec)
+            sys.modules[key] = m
+            spec.loader.exec_module(m)
+        return m
+    except Exception:                                    # noqa: BLE001
+        return None
+
+
 def _roofline_view(card: Path):
     """`perf_targets.roofline_view(card)` —— gap/可及率的**唯一口径**（ADR-001）。
 
@@ -222,7 +241,7 @@ def build_fields(
 
     args_json = json.dumps(tool_args or {}, ensure_ascii=False)
 
-    return {
+    fields = {
         "task_id": card.name,
         "card": str(card),
         "stage": stage,
@@ -250,6 +269,21 @@ def build_fields(
         "receipt_n": "—",
         "open_items": "—",
     }
+    # FIX10：GPU 窗口忙 → 任务卡里出现「等 GPU 窗口」。
+    # 用**既有占位符**注入（verify / missing / block_reason），不新增模板占位符：
+    # 没有窗口标记时输出与 v1 逐字节一致（char 快照/兼容性都不破）。
+    _gw = _gpu_window()
+    _note = ""
+    if _gw is not None:
+        try:
+            _note = _gw.prompt_note(Path(card), plan) or ""
+        except Exception:                                # noqa: BLE001
+            _note = ""
+    if _note:
+        fields["verify"] = _note + " ｜ " + str(fields.get("verify") or "")
+        fields["missing"] = _note + " ｜ " + str(fields.get("missing") or "—")
+        fields["block_reason"] = _note + " ｜ " + str(fields.get("block_reason") or "—")
+    return fields
 
 
 # ---------------------------------------------------------------------------

@@ -558,6 +558,14 @@ def cmd_next(a):
     """打印「下一步做什么」—— 给 agent 和人都只用读这几行。"""
     ns = _nextstep()
     plan = ns.plan_next(a.card)
+    # FIX10：上次测量被 GPU 窗口拒过 → blocked[] 里给 gpu.busy +「等 GPU 窗口」。
+    # 只读窗口标记、**不现场采样**（否则 next 输出会随机器负载变化，快照/断言 flaky；
+    # 为什么这样取舍见 engine/gpu_window.py::plan_blockers 的 docstring）。
+    _gwb = _gpu_blockers(a.card, plan)
+    if _gwb:
+        plan = dict(plan)
+        # 放最前：窗口被占是「现在就能解」的阻塞（人读只显示前 4 条）
+        plan["blocked"] = _gwb + list(plan.get("blocked") or [])
     if _want_json(a):
         # W1（V2-WIRING-PLAN §3）：附加只读 v2 影子块（默认 shadow，OPS_V2=off 关闭）。
         # 旧字段一字不改：新键加在末尾，除 `v2` 外旧 JSON 逐字节相同；rc 不受影响。
@@ -1041,6 +1049,17 @@ def _blocked_lines(items, limit=_BLOCKED_SHOW):
     return _BLOCKED.render_lines(items, limit=limit)
 
 
+def _gpu_blockers(card, plan):
+    """FIX10：GPU 窗口标记 → `gpu.busy` 五字段（next/status 共用；失败返回 []）。"""
+    mod = _engine("gpu_window")
+    if mod is None:
+        return []
+    try:
+        return mod.plan_blockers(Path(str(card)), plan)
+    except Exception:                                    # noqa: BLE001
+        return []                                        # 窗口提示坏了不许让 next/status 崩
+
+
 def _gate_blockers(card, plan, recs, cands):
     """`status` 的阻塞全量 = plan 的阻塞 + **运行期才会撞到的门**（P4-C）。
 
@@ -1120,6 +1139,10 @@ def _gate_blockers(card, plan, recs, cands):
                     % (len(_diag), ", ".join(_diag[:4])))
         if _e:
             items.append(_e)
+    # ⑤ FIX10：GPU 窗口忙（上次测量被快速拒测过）→ 给「等 GPU 窗口」的机器可读阻塞。
+    # 与 run 的快速拒测同源（engine/gpu_window.py）；只读窗口标记，不现场采样。
+    # 放最前：窗口被占是「现在就能解」的阻塞（status 人读只显示前 4 条）。
+    items = _gpu_blockers(card, plan) + items
     return _blocked_merge(items)
 
 
