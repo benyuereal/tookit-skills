@@ -506,15 +506,23 @@ def test_stop_policy_injection_overrides_blackboard_stop():
 
 
 def test_tasks_injection_uses_p5a_contracts():
-    # 剥掉实现证据 → 路由回到 implement（FIX4 后真卡默认能从卡内产物派生 IMPL_CODE）
+    # 剥掉实现证据 → 路由回到 implement（FIX4 后真卡默认能从卡内产物派生 IMPL_CODE）；
+    # 同时清空**运行态**（账本/历史/收据/裁决）：活卡 runs/ 会把 RECEIPTS 派生进
+    # evidence、ledger.total>0 ⇒ has_records=True 而 has_impl=False，触发
+    # state.records_without_impl 状态矛盾 ⇒ Decision 被 blocked、command 为空
+    # （在带 runs/ 的工作树里必红；干净 clone 过 —— 夹具不 hermetic）。
+    # 本用例只测 TaskSpec 注入，不吃卡上的运行态数据。
     bb = _fixture("op-moe-layer-l1")["bb"]
     bb = dataclasses.replace(
         bb,
         evidence={
             kind: ref for kind, ref in bb.evidence.items()
             if kind not in (C.ArtifactKind.IMPL_CODE, C.ArtifactKind.BUILD,
-                            C.ArtifactKind.ISA_SIDECAR)
+                            C.ArtifactKind.ISA_SIDECAR, C.ArtifactKind.RECEIPTS,
+                            C.ArtifactKind.VERDICT)
         },
+        ledger=BB.LedgerSummary(),
+        history=[],
     )
     customized = dict(D.DEFAULT_TASKS)
     customized["implement"] = dataclasses.replace(
