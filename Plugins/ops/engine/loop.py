@@ -252,6 +252,26 @@ def _fake_card_dir_problem(card):
     return ""
 
 
+def _flush_purpose_warnings():
+    """把读卡层登记的 purpose 补登提示投递到 stderr（真实运行路径唯一输出口）。
+
+    读卡层（engine/card.py）在纯函数调用链里只登记、不打印（见
+    engine/purpose_policy.py::warn_once）；CLI 进程结束前在这里统一打一次，
+    保证 arm 里仍然看得见「豁免件缺 exempt_reason，已自动登记」的提示。
+    `OPS_PURPOSE_WARN=0` 静音输出（不影响判据）。
+    """
+    mod = sys.modules.get("_ops_engine_card")
+    if mod is None:                       # 本命令没读卡：没有待发提示
+        return
+    flush = getattr(mod, "flush_purpose_warnings", None)
+    if flush is None:                     # 旧版 card：没有投递 API
+        return
+    try:
+        flush(sys.stderr)
+    except Exception:                     # noqa: BLE001
+        pass                              # 诊断提示投递失败不许影响命令退出码
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -533,7 +553,10 @@ def main():
                "paired": lambda x: _engine("paired").cmd_paired(x),
                "ablate": lambda x: _engine("ablate").cmd_ablate(x)}[a.cmd]
     if not _want_json(a):
-        return handler(a) or 0
+        try:
+            return handler(a) or 0
+        finally:
+            _flush_purpose_warnings()
     # --json 契约：日志走 stderr，stdout 只留契约行。命令自己没给契约行时，
     # 兜底给一条 `{ok,action,tag,why}`（写命令的失败路径就是这么来的）。
     real = _OUT.begin_json()
@@ -552,6 +575,7 @@ def main():
                                   ensure_ascii=False))
         sys.stdout = real
         _OUT.end_json()
+        _flush_purpose_warnings()
     return rc
 
 

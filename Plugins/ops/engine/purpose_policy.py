@@ -40,6 +40,9 @@ agent 在某轮真臂里发现「消融件（`purpose: ablation`）不受层/语
    按 purpose 对账成**不可 claim**（shapes 清空 + claimable=false）—— 不进
    `bench_std` 可 claim 列表、不写 best/冠军。
 6. `next` 不得把豁免 purpose 的候选推荐成「实现/claim/promote」动作。
+7. 补登提示**先登记、后投递**：读卡层只调 `warn_once()`（零 I/O），真实运行
+   路径结束前调 `flush_warnings()`；`OPS_PURPOSE_WARN=0` 只静音**输出**，
+   不影响判据与自动登记。
 
 ## 纪律
 
@@ -48,6 +51,9 @@ agent 在某轮真臂里发现「消融件（`purpose: ablation`）不受层/语
 就是两份判据漂移）。
 """
 from __future__ import annotations
+
+import os
+import sys
 
 # ------------------------------------------------------------------ 常量
 #: 正常用途的规范值（卡里 `purpose: performance` 就是它）
@@ -216,7 +222,9 @@ def normalize_document(doc, where="<candidates>"):
          `PurposePolicyError`，由读卡层转成 fail-closed 的 SystemExit）；
       ② 豁免候选**强制记录** `exempt_reason`（缺就自动登记，不空着）；
       ③ 豁免候选强制 `counts_as_optimization=false`（就算卡里写成 true 也纠正）。
-    返回 `(doc, warnings)`：warnings 是给人看的补登提示（调用方决定是否打印）。
+    返回 `(doc, warnings)`：warnings 是给人看的补登提示。**本函数不打印**
+    （纯）：读卡层用 :func:`warn_once` 登记，真实运行路径结束前用
+    :func:`flush_warnings` 投递一次 —— 见文件末尾「提示投递」一节。
     """
     if not isinstance(doc, dict):
         return doc, []
@@ -363,10 +371,82 @@ def run_exempt_notice(tag, cand) -> str:
                "归因对照" if purpose_of(cand) == "ablation" else "校准认证"))
 
 
+# ------------------------------------------------------------------ 提示投递
+# 补登提示（exempt_reason 缺失自动登记）以前由读卡层直接 print(stderr)。
+# 读卡层会被 shadow/decision/render 这些「纯函数、不许有输出」的调用链调用，
+# 于是提示是否出现取决于「这张卡是否已被更早的用例加载过」—— INT-1 实测
+# 顺序依赖（test_decision_table 单文件 3 failed / 全量不触发）。
+# 现在拆成两段，职责单一：
+#   ① warn_once()        —— 读卡层调用：只**登记**（去重），零 I/O；
+#   ② flush_warnings()   —— 真实运行路径（loop.py CLI）调用：唯一打印口。
+# 这样「纯函数无输出」不靠测试顺序、也不靠放宽断言，而是本模块的硬保证。
+#
+#: 提示开关：默认输出；`OPS_PURPOSE_WARN=0/off/false/no` 关闭**输出**。
+#: 注意只管提示投递，不影响判据/自动登记（关掉它们也照旧发生）。
+WARN_ENV = "OPS_PURPOSE_WARN"
+
+#: 进程级待发提示（去重）。只在内存里排队，不落盘、不打印。
+_PENDING_WARNINGS = []
+_PENDING_SEEN = set()
+
+
+def warn_enabled() -> bool:
+    """提示开关是否打开（只看显式关闭值；未设置 = 开）。"""
+    raw = os.environ.get(WARN_ENV)
+    if raw is None:
+        return True
+    return str(raw).strip().lower() not in ("0", "off", "false", "no")
+
+
+def warn_once(warns) -> list:
+    """登记补登提示（去重；**不打印**），返回本次新登记的消息。
+
+    这是提示的**唯一登记口**：调用本函数不会产生任何 I/O，所以 shadow /
+    decision / render 等纯函数调用链可以安全经过读卡层。
+    """
+    new = []
+    for w in warns or ():
+        msg = str(w)
+        if msg in _PENDING_SEEN:
+            continue
+        _PENDING_SEEN.add(msg)
+        _PENDING_WARNINGS.append(msg)
+        new.append(msg)
+    return new
+
+
+def pending_warnings() -> list:
+    """尚未投递的提示（副本；测试/审计用，不打印）。"""
+    return list(_PENDING_WARNINGS)
+
+
+def drain_warnings() -> list:
+    """取出并清空待发提示（不打印；测试用）。"""
+    out = list(_PENDING_WARNINGS)
+    del _PENDING_WARNINGS[:]
+    _PENDING_SEEN.clear()
+    return out
+
+
+def flush_warnings(stream=None) -> int:
+    """真实运行路径的**唯一打印入口**：待发提示写到 stream（默认 stderr）。
+
+    `OPS_PURPOSE_WARN=0` 时静音（队列照常清空，避免同进程后续重复登记）。
+    返回写出的条数。
+    """
+    msgs = drain_warnings()
+    if not msgs or not warn_enabled():
+        return 0
+    out = stream if stream is not None else sys.stderr
+    for m in msgs:
+        print("[purpose] " + m, file=out)
+    return len(msgs)
+
+
 __all__ = [
     "NORMAL_PURPOSE", "PURPOSE_WHITELIST", "PURPOSE_ALIASES", "EXEMPT_PURPOSES",
     "ABLATION_ONLY", "CALIBRATION_ONLY", "AUTO_EXEMPT_REASON", "DELIVERY_ARGS",
-    "CALIBRATION_DENIED_ARGS",
+    "CALIBRATION_DENIED_ARGS", "WARN_ENV",
     "PurposePolicyError",
     "raw_purpose", "purpose_of", "is_exempt_purpose", "is_normal_purpose",
     "exempt_reason_of", "exempt_decision", "candidate_by_tag",
@@ -374,4 +454,6 @@ __all__ = [
     "normalize_document", "annotate_record", "claim_block_reason",
     "delivery_block_reason", "delivery_notice", "delivery_denied",
     "run_exempt_notice",
+    "warn_enabled", "warn_once", "pending_warnings", "drain_warnings",
+    "flush_warnings",
 ]

@@ -32,6 +32,9 @@ agent 发现「消融件（`purpose: ablation`）不受层/语言门约束」，
    gate 允许的 run（ab_test）仍允许（否则「遍历性」被破坏）。
 7. **后门文案**：`OPS_GATE_PERF_EVIDENCE=off` 不再出现在 prompt/brief/
    错误文案里；hook 里该开关仅 pytest 生效，arm 内出现会落 WARN。
+8. **提示投递**（FIX5，2026-12-06）：补登提示在读卡层**只登记不打印**
+   （纯函数链零 I/O），真实 CLI 路径 flush 到 stderr；`OPS_PURPOSE_WARN=0`
+   只静音输出，不影响自动登记。
 
 属性化：purpose × decision 的笛卡尔积全部断言「无可主张出口」。
 """
@@ -196,6 +199,88 @@ def test_exempt_candidate_cannot_be_already_adopted(tmp_path, status):
     with pytest.raises(SystemExit) as ei:
         _card_mod().load_candidates(card)
     assert "豁免" in str(ei.value)
+
+
+# ======================================================================
+# 1b. 补登提示的投递（P4-B/P5-B 顺序依赖修复，FIX5）
+# ======================================================================
+def _live_policy():
+    """读卡层**实际使用**的 purpose_policy 实例。
+
+    card.py 按路径加载 policy（模块名 `_ops_engine_purpose_policy`），与测试
+    自己的 `_pp()`（`_p4b_purpose_policy`）不是同一个实例 —— 投递队列挂在
+    card 那个实例上，断言必须看它，否则测的是空气。
+    """
+    return _card_mod()._purpose_policy()
+
+
+def _warn_card(tmp_path, name):
+    """一张含两个豁免候选（都没写 exempt_reason）的最小卡。"""
+    return make_card(
+        tmp_path,
+        [cand("ablation", id="c-warn-a", variant="v-warn-a"),
+         cand("calibration", id="c-warn-b", variant="v-warn-b")],
+        name=name)
+
+
+def test_first_load_hint_is_registered_not_printed(tmp_path, capsys):
+    """首次加载**只登记、不打印**：纯函数链不许依赖「谁先读卡」。"""
+    pp = _live_policy()
+    pp.drain_warnings()
+    card = _warn_card(tmp_path, "op-p4b-warn")
+    capsys.readouterr()
+
+    doc = _card_mod().load_candidates(card)
+    out = capsys.readouterr()
+
+    assert out.out == "" and out.err == "", (
+        "读卡层第一次加载直接打印了：%r —— 纯函数链会因此依赖调用顺序" % (out.err,))
+    assert doc["candidates"][0]["exempt_reason"], "自动登记照旧（提示沉默不影响判据）"
+    pending = pp.pending_warnings()
+    assert any("c-warn-a" in m for m in pending), pending
+
+
+def test_hint_flushed_by_real_run_path_and_switch_off(tmp_path, capsys, monkeypatch):
+    """真实运行路径显式 flush 才输出；`OPS_PURPOSE_WARN=0` 只静音输出。"""
+    monkeypatch.delenv("OPS_PURPOSE_WARN", raising=False)
+    pp = _live_policy()
+    pp.drain_warnings()
+    _card_mod().load_candidates(_warn_card(tmp_path, "op-p4b-flush"))
+    capsys.readouterr()                     # 读卡期必须零输出
+
+    n = _card_mod().flush_purpose_warnings()
+    err = capsys.readouterr().err
+    assert n >= 1 and "[purpose]" in err and "exempt_reason" in err, (n, err)
+    assert pp.pending_warnings() == [], "投递后队列必须清空（不重复提示）"
+
+    # 关闭提示：静音输出，但自动登记（判据）照旧发生 —— 不是静默跳过校验
+    monkeypatch.setenv("OPS_PURPOSE_WARN", "0")
+    card2 = _warn_card(tmp_path, "op-p4b-flush-off")
+    doc = _card_mod().load_candidates(card2)
+    capsys.readouterr()
+    assert _card_mod().flush_purpose_warnings() == 0
+    out = capsys.readouterr()
+    assert out.out == "" and out.err == "", (out.out, out.err)
+    assert all(c["exempt_reason"] for c in doc["candidates"])
+
+
+def test_cli_flushes_hint_to_stderr_but_keeps_stdout_json(tmp_path, capsys, monkeypatch):
+    """arm 可见性：真实 CLI 必须把提示打到 stderr，且不污染 --json 的 stdout。"""
+    monkeypatch.delenv("OPS_PURPOSE_WARN", raising=False)
+    pp = _live_policy()
+    pp.drain_warnings()
+    card = _warn_card(tmp_path, "op-p4b-cli")
+    loop = _loop()
+    capsys.readouterr()
+
+    monkeypatch.setattr(sys, "argv", ["loop.py", "-C", str(card), "queue", "--json"])
+    rc = loop.main()
+    cap = capsys.readouterr()
+
+    assert rc == 0, cap.err
+    assert "[purpose]" in cap.err and "c-warn-a" in cap.err, cap.err
+    last = cap.out.strip().splitlines()[-1]
+    assert "candidates" in json.loads(last), last
 
 
 # ======================================================================

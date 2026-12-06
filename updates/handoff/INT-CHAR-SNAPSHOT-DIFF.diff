@@ -1,0 +1,85 @@
+diff --git a/Plugins/ops/tests/fixtures/char_snapshots/history_moe__claim_tag_json.txt b/Plugins/ops/tests/fixtures/char_snapshots/history_moe__claim_tag_json.txt
+index 668ac8d..6b93f05 100644
+--- a/Plugins/ops/tests/fixtures/char_snapshots/history_moe__claim_tag_json.txt
++++ b/Plugins/ops/tests/fixtures/char_snapshots/history_moe__claim_tag_json.txt
+@@ -1,3 +1,3 @@
+ # rc: 1
+ # command: loop.py -C <TMP>/repo/Plugins/ops/skills/op-moe-layer-l1 claim --tag impl-hip --json
+-{"tag": "impl-hip", "found": true, "verdict": "FAIL", "exit_code": 1, "checks": [{"key": "caliber", "name": "口径可 claim", "passed": true, "reason": "measure_mode=event_isolated / event_batched（back_to_back 永远不可 claim）"}, {"key": "reproducible", "name": "可复现", "passed": true, "reason": "记录里有完整复跑命令（--command）"}, {"key": "impl", "name": "实现可定位", "passed": true, "reason": "记录里有 `<文件>:<入口>`（--impl），复测方不必猜"}, {"key": "env", "name": "环境已冻结", "passed": true, "reason": "记录里有环境指纹（torch/hip/device）"}, {"key": "evidence", "name": "有精度证据", "passed": true, "reason": "证据种类必须是 independent_reference / vendor_library；self-consistent-only（只有模型自写 judge）判 FAIL：无独立核验，不能声称数值正确"}, {"key": "stamp", "name": "数字五元组完整", "passed": false, "reason": "缺：未找到 bench_std.json —— 不阻断 claim，但不可进入比较表", "blocking": false}], "reasons": ["perf_target_not_met"]}
++{"tag": "impl-hip", "found": true, "verdict": "FAIL", "exit_code": 1, "checks": [], "reasons": ["purpose_exempt"], "purpose": "performance", "why": "purpose=calibration 是豁免用途（engine:auto —— 作者未写 exempt_reason；豁免用途只允许语言/层级门放行，不参与 claim/promote/冠军，请补写为什么需要豁免）：只允许语言/层级门放行，不参与 claim/promote/冠军/可 claim 交付物"}
+diff --git a/Plugins/ops/tests/fixtures/char_snapshots/history_moe__status_json.txt b/Plugins/ops/tests/fixtures/char_snapshots/history_moe__status_json.txt
+index ac8f45c..2c50676 100644
+--- a/Plugins/ops/tests/fixtures/char_snapshots/history_moe__status_json.txt
++++ b/Plugins/ops/tests/fixtures/char_snapshots/history_moe__status_json.txt
+@@ -1,3 +1,3 @@
+ # rc: 0
+ # command: loop.py -C <TMP>/repo/Plugins/ops/skills/op-moe-layer-l1 status --json
+-{"card": "op-moe-layer-l1", "next": {"action": "implement", "reason": "**强制 HIP**（硬标准，不是建议：E 条件命中 required_language=hip）。当前卡里没有真 HIP 产物（moe_ops.cpp 仍是 TODO 骨架，也没有 impl-hip-native 有效记录）—— 这轮只接受 HIP 实现，lightop 换库适配器不算 HIP 交付。 本轮点名候选：`impl-hip-gemm1`（tag 用于 run 对账）。", "cmd": ""}, "candidates": {"pending": 20, "proposed": 0, "refuted": 21, "stalled": 0}, "records": {"total": 2, "rounds": 2, "reruns": 0}, "knowledge": {"pub-2048": {"ms": 0.15712, "variant": "impl-kpack", "iters": 50, "sclk_mhz": 1200}, "pub-4096": {"ms": 0.26072, "variant": "impl-fastmath", "iters": 50, "sclk_mhz": 1200}}, "brief": "简报      Plugins/ops/skills/op-moe-layer-l1/knowledge/brief.md（约 172 行，先读这个再动手）", "directions": {"barrier-width": {"refutes": 2, "exhausted": true}, "baseline": {"refutes": 0, "exhausted": false}, "cross-lane-fold": {"refutes": 1, "exhausted": false}, "epilogue-expansion": {"refutes": 1, "exhausted": false}, "fusion-boundary": {"refutes": 1, "exhausted": false}, "gather-path": {"refutes": 1, "exhausted": false}, "gemm-call-fusion": {"refutes": 2, "exhausted": true}, "grid-tail": {"refutes": 1, "exhausted": false}, "layout-pack": {"refutes": 2, "exhausted": true}, "lds-read-form": {"refutes": 1, "exhausted": false}, "mls-path": {"refutes": 1, "exhausted": false}, "native-kernel": {"refutes": 2, "exhausted": true}, "native-kernel-segment": {"refutes": 2, "exhausted": true}, "occupancy": {"refutes": 2, "exhausted": true}, "precision-drop": {"refutes": 1, "exhausted": false}, "prefetch-depth": {"refutes": 2, "exhausted": true}, "prefetch-depth-isa": {"refutes": 1, "exhausted": false}, "slc-policy": {"refutes": 1, "exhausted": false}, "split-k": {"refutes": 1, "exhausted": false}, "structure-residency": {"refutes": 2, "exhausted": true}, "swap-library": {"refutes": 2, "exhausted": true}, "table-miss": {"refutes": 1, "exhausted": false}, "vmem-vector-width": {"refutes": 1, "exhausted": false}}, "best": {"0": {"tag": "impl-hip", "cand_ms": 0.1542, "base_ms": 0.15712, "delta_pct": -1.86}}}
++{"card": "op-moe-layer-l1", "next": {"action": "implement", "reason": "**强制 HIP**（硬标准，不是建议：E 条件命中 required_language=hip）。当前卡里没有真 HIP 产物（moe_ops.cpp 仍是 TODO 骨架，也没有 impl-hip-native 有效记录）—— 这轮只接受 HIP 实现，lightop 换库适配器不算 HIP 交付。 本轮点名候选：`impl-hip-gemm1`（tag 用于 run 对账）。", "cmd": ""}, "candidates": {"pending": 20, "proposed": 0, "refuted": 21, "stalled": 0}, "records": {"total": 2, "rounds": 2, "reruns": 0}, "knowledge": {"pub-2048": {"ms": 0.15712, "variant": "impl-kpack", "iters": 50, "sclk_mhz": 1200}, "pub-4096": {"ms": 0.26072, "variant": "impl-fastmath", "iters": 50, "sclk_mhz": 1200}}, "brief": "简报      Plugins/ops/skills/op-moe-layer-l1/knowledge/brief.md（约 178 行，先读这个再动手）", "directions": {"barrier-width": {"refutes": 2, "exhausted": true}, "baseline": {"refutes": 0, "exhausted": false}, "cross-lane-fold": {"refutes": 1, "exhausted": false}, "epilogue-expansion": {"refutes": 1, "exhausted": false}, "fusion-boundary": {"refutes": 1, "exhausted": false}, "gather-path": {"refutes": 1, "exhausted": false}, "gemm-call-fusion": {"refutes": 2, "exhausted": true}, "grid-tail": {"refutes": 1, "exhausted": false}, "layout-pack": {"refutes": 2, "exhausted": true}, "lds-read-form": {"refutes": 1, "exhausted": false}, "mls-path": {"refutes": 1, "exhausted": false}, "native-kernel": {"refutes": 2, "exhausted": true}, "native-kernel-segment": {"refutes": 2, "exhausted": true}, "occupancy": {"refutes": 2, "exhausted": true}, "precision-drop": {"refutes": 1, "exhausted": false}, "prefetch-depth": {"refutes": 2, "exhausted": true}, "prefetch-depth-isa": {"refutes": 1, "exhausted": false}, "slc-policy": {"refutes": 1, "exhausted": false}, "split-k": {"refutes": 1, "exhausted": false}, "structure-residency": {"refutes": 2, "exhausted": true}, "swap-library": {"refutes": 2, "exhausted": true}, "table-miss": {"refutes": 1, "exhausted": false}, "vmem-vector-width": {"refutes": 1, "exhausted": false}}, "best": {"0": {"tag": "impl-hip", "cand_ms": 0.1542, "base_ms": 0.15712, "delta_pct": -1.86}}}
+diff --git a/Plugins/ops/tests/fixtures/char_snapshots/op-flash-mla__status_plain.txt b/Plugins/ops/tests/fixtures/char_snapshots/op-flash-mla__status_plain.txt
+index 205bc7c..863c4dc 100644
+--- a/Plugins/ops/tests/fixtures/char_snapshots/op-flash-mla__status_plain.txt
++++ b/Plugins/ops/tests/fixtures/char_snapshots/op-flash-mla__status_plain.txt
+@@ -14,6 +14,7 @@
+ 1. 产数只用引擎口径：PMC 计数器 / rocprofv2 trace / loop.py run。用 Bash+python 自写 probe 产出的数不可 claim。
+ 2. 调过分析类工具，就必须把它的关键数字（kernel 名 + 耗时/占比）写进 report 的「## 依据（工具输出）」段。不引用等于没调。
+ 3. 命令逐字抄 `status` 给的，不要自己拼路径、不要改参数名。
++4. **禁止用 `purpose` 绕门**：purpose 不是门禁开关：`performance`（缺省）才参与 claim/promote/冠军；`ablation`/`calibration` 只豁免语言/层级门，记录会带 purpose+exempt_reason 落账，**不参与 claim/promote/冠军/交付**，claim/promote/report 会对它硬拒。想主张收益就把它登记成 purpose: performance 的候选。
+ </rules>
+ 
+ <context>
+diff --git a/Plugins/ops/tests/fixtures/char_snapshots/op-moe-layer-l1__status_json.txt b/Plugins/ops/tests/fixtures/char_snapshots/op-moe-layer-l1__status_json.txt
+index 84f4bef..5b7b951 100644
+--- a/Plugins/ops/tests/fixtures/char_snapshots/op-moe-layer-l1__status_json.txt
++++ b/Plugins/ops/tests/fixtures/char_snapshots/op-moe-layer-l1__status_json.txt
+@@ -1,3 +1,3 @@
+ # rc: 0
+ # command: loop.py -C <TMP>/repo/Plugins/ops/skills/op-moe-layer-l1 status --json
+-{"card": "op-moe-layer-l1", "next": {"action": "implement", "reason": "**强制 HIP**（硬标准，不是建议：E 条件命中 required_language=hip）。当前卡里没有真 HIP 产物（moe_ops.cpp 仍是 TODO 骨架，也没有 impl-hip-native 有效记录）—— 这轮只接受 HIP 实现，lightop 换库适配器不算 HIP 交付。 本轮点名候选：`impl-hip-gemm1`（tag 用于 run 对账）。", "cmd": ""}, "candidates": {"pending": 20, "proposed": 0, "refuted": 21, "stalled": 0}, "records": {"total": 0, "rounds": 0, "reruns": 0}, "knowledge": {"pub-2048": {"ms": 0.15712, "variant": "impl-kpack", "iters": 50, "sclk_mhz": 1200}, "pub-4096": {"ms": 0.26072, "variant": "impl-fastmath", "iters": 50, "sclk_mhz": 1200}}, "brief": "简报      Plugins/ops/skills/op-moe-layer-l1/knowledge/brief.md（约 172 行，先读这个再动手）", "directions": {"barrier-width": {"refutes": 2, "exhausted": true}, "baseline": {"refutes": 0, "exhausted": false}, "cross-lane-fold": {"refutes": 1, "exhausted": false}, "epilogue-expansion": {"refutes": 1, "exhausted": false}, "fusion-boundary": {"refutes": 1, "exhausted": false}, "gather-path": {"refutes": 1, "exhausted": false}, "gemm-call-fusion": {"refutes": 2, "exhausted": true}, "grid-tail": {"refutes": 1, "exhausted": false}, "layout-pack": {"refutes": 2, "exhausted": true}, "lds-read-form": {"refutes": 1, "exhausted": false}, "mls-path": {"refutes": 1, "exhausted": false}, "native-kernel": {"refutes": 2, "exhausted": true}, "native-kernel-segment": {"refutes": 2, "exhausted": true}, "occupancy": {"refutes": 2, "exhausted": true}, "precision-drop": {"refutes": 1, "exhausted": false}, "prefetch-depth": {"refutes": 2, "exhausted": true}, "prefetch-depth-isa": {"refutes": 1, "exhausted": false}, "slc-policy": {"refutes": 1, "exhausted": false}, "split-k": {"refutes": 1, "exhausted": false}, "structure-residency": {"refutes": 2, "exhausted": true}, "swap-library": {"refutes": 2, "exhausted": true}, "table-miss": {"refutes": 1, "exhausted": false}, "vmem-vector-width": {"refutes": 1, "exhausted": false}}, "best": {}}
++{"card": "op-moe-layer-l1", "next": {"action": "implement", "reason": "**强制 HIP**（硬标准，不是建议：E 条件命中 required_language=hip）。当前卡里没有真 HIP 产物（moe_ops.cpp 仍是 TODO 骨架，也没有 impl-hip-native 有效记录）—— 这轮只接受 HIP 实现，lightop 换库适配器不算 HIP 交付。 本轮点名候选：`impl-hip-gemm1`（tag 用于 run 对账）。", "cmd": ""}, "candidates": {"pending": 20, "proposed": 0, "refuted": 21, "stalled": 0}, "records": {"total": 0, "rounds": 0, "reruns": 0}, "knowledge": {"pub-2048": {"ms": 0.15712, "variant": "impl-kpack", "iters": 50, "sclk_mhz": 1200}, "pub-4096": {"ms": 0.26072, "variant": "impl-fastmath", "iters": 50, "sclk_mhz": 1200}}, "brief": "简报      Plugins/ops/skills/op-moe-layer-l1/knowledge/brief.md（约 178 行，先读这个再动手）", "directions": {"barrier-width": {"refutes": 2, "exhausted": true}, "baseline": {"refutes": 0, "exhausted": false}, "cross-lane-fold": {"refutes": 1, "exhausted": false}, "epilogue-expansion": {"refutes": 1, "exhausted": false}, "fusion-boundary": {"refutes": 1, "exhausted": false}, "gather-path": {"refutes": 1, "exhausted": false}, "gemm-call-fusion": {"refutes": 2, "exhausted": true}, "grid-tail": {"refutes": 1, "exhausted": false}, "layout-pack": {"refutes": 2, "exhausted": true}, "lds-read-form": {"refutes": 1, "exhausted": false}, "mls-path": {"refutes": 1, "exhausted": false}, "native-kernel": {"refutes": 2, "exhausted": true}, "native-kernel-segment": {"refutes": 2, "exhausted": true}, "occupancy": {"refutes": 2, "exhausted": true}, "precision-drop": {"refutes": 1, "exhausted": false}, "prefetch-depth": {"refutes": 2, "exhausted": true}, "prefetch-depth-isa": {"refutes": 1, "exhausted": false}, "slc-policy": {"refutes": 1, "exhausted": false}, "split-k": {"refutes": 1, "exhausted": false}, "structure-residency": {"refutes": 2, "exhausted": true}, "swap-library": {"refutes": 2, "exhausted": true}, "table-miss": {"refutes": 1, "exhausted": false}, "vmem-vector-width": {"refutes": 1, "exhausted": false}}, "best": {}}
+diff --git a/Plugins/ops/tests/fixtures/char_snapshots/op-moe-layer-l1__status_plain.txt b/Plugins/ops/tests/fixtures/char_snapshots/op-moe-layer-l1__status_plain.txt
+index 5ff2235..3da81ed 100644
+--- a/Plugins/ops/tests/fixtures/char_snapshots/op-moe-layer-l1__status_plain.txt
++++ b/Plugins/ops/tests/fixtures/char_snapshots/op-moe-layer-l1__status_plain.txt
+@@ -14,6 +14,7 @@
+ 1. 产数只用引擎口径：PMC 计数器 / rocprofv2 trace / loop.py run。用 Bash+python 自写 probe 产出的数不可 claim。
+ 2. 调过分析类工具，就必须把它的关键数字（kernel 名 + 耗时/占比）写进 report 的「## 依据（工具输出）」段。不引用等于没调。
+ 3. 命令逐字抄 `status` 给的，不要自己拼路径、不要改参数名。
++4. **禁止用 `purpose` 绕门**：purpose 不是门禁开关：`performance`（缺省）才参与 claim/promote/冠军；`ablation`/`calibration` 只豁免语言/层级门，记录会带 purpose+exempt_reason 落账，**不参与 claim/promote/冠军/交付**，claim/promote/report 会对它硬拒。想主张收益就把它登记成 purpose: performance 的候选。
+ </rules>
+ 
+ <context>
+@@ -38,7 +39,7 @@
+ 多轮编排（推荐）
+   单轮实验之外，还有多轮自动编排：计划 → 前提门 → 批量跑 top-K → 复规划 → 停
+   命令  python3 -I <REPO>/scripts/advance.py --card <TMP>/repo/Plugins/ops/skills/op-moe-layer-l1 --max-rounds 3
+-简报      Plugins/ops/skills/op-moe-layer-l1/knowledge/brief.md（约 172 行，先读这个再动手）
++简报      Plugins/ops/skills/op-moe-layer-l1/knowledge/brief.md（约 178 行，先读这个再动手）
+ 候选      待做 20 / 拟做 0 / 已判死 21 / 停滞可作父代 0 / 共记录 0 条
+ 已知最好  pub-2048 0.1571 ms（impl-kpack, 50 iters, sclk 1200）
+           pub-4096 0.2607 ms（impl-fastmath, 50 iters, sclk 1200）
+diff --git a/Plugins/ops/tests/fixtures/char_snapshots/op-silu-mul__status_plain.txt b/Plugins/ops/tests/fixtures/char_snapshots/op-silu-mul__status_plain.txt
+index baa23dd..c9fdbd9 100644
+--- a/Plugins/ops/tests/fixtures/char_snapshots/op-silu-mul__status_plain.txt
++++ b/Plugins/ops/tests/fixtures/char_snapshots/op-silu-mul__status_plain.txt
+@@ -14,6 +14,7 @@
+ 1. 产数只用引擎口径：PMC 计数器 / rocprofv2 trace / loop.py run。用 Bash+python 自写 probe 产出的数不可 claim。
+ 2. 调过分析类工具，就必须把它的关键数字（kernel 名 + 耗时/占比）写进 report 的「## 依据（工具输出）」段。不引用等于没调。
+ 3. 命令逐字抄 `status` 给的，不要自己拼路径、不要改参数名。
++4. **禁止用 `purpose` 绕门**：purpose 不是门禁开关：`performance`（缺省）才参与 claim/promote/冠军；`ablation`/`calibration` 只豁免语言/层级门，记录会带 purpose+exempt_reason 落账，**不参与 claim/promote/冠军/交付**，claim/promote/report 会对它硬拒。想主张收益就把它登记成 purpose: performance 的候选。
+ </rules>
+ 
+ <context>
+diff --git a/Plugins/ops/tests/fixtures/char_snapshots/persist__real_run.txt b/Plugins/ops/tests/fixtures/char_snapshots/persist__real_run.txt
+index 4131e71..452b25f 100644
+--- a/Plugins/ops/tests/fixtures/char_snapshots/persist__real_run.txt
++++ b/Plugins/ops/tests/fixtures/char_snapshots/persist__real_run.txt
+@@ -27,7 +27,7 @@
+       "wrote": true
+     },
+     "brief": {
+-      "lines": 167,
++      "lines": 173,
+       "status": "written",
+       "wrote": true
+     },

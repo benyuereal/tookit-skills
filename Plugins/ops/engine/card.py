@@ -205,10 +205,29 @@ def normalize_candidates(d, path="<candidates>"):
         except _pp.PurposePolicyError as e:
             # 与「必须是 dict 或 list」同一处置：坏 schema 不许静默当空卡。
             raise SystemExit(str(e))
-        # 补登提示走 stderr（读卡层不往 stdout 打日志：--json 契约「stdout 只有 JSON」）
-        for _w in _warns:
-            print("[purpose] " + str(_w), file=sys.stderr)
+        # 补登提示**只登记、不打印**（P4-B/P5-B 顺序依赖修复，2026-12-06）：
+        # 读卡层会被 shadow/decision/render 这些「纯函数、不许有输出」的调用链
+        # 调用，直接 print(stderr) 会让「纯函数无输出」取决于测试顺序
+        # （INT-1 实测：test_decision_table 单文件 3 failed、全量不触发）。
+        # 真实运行路径（loop.py CLI）结束前调 flush_purpose_warnings() 统一输出。
+        _warn_once = getattr(_pp, "warn_once", None)
+        if _warn_once is not None:                    # 旧版 policy：没有投递 API，跳过
+            _warn_once(_warns)
     return d
+
+
+def flush_purpose_warnings(stream=None) -> int:
+    """真实运行路径的 purpose 提示唯一输出口（供 loop.py CLI 调用）。
+
+    纯函数/读卡路径只登记不打印（见 `purpose_policy.warn_once`）；这里是
+    「arm 里仍然看得见」的那一次投递，默认写 stderr（不污染 --json 的 stdout）。
+    返回写出的条数。
+    """
+    pp = _purpose_policy()
+    flush = getattr(pp, "flush_warnings", None) if pp is not None else None
+    if flush is None:
+        return 0
+    return flush(stream)
 
 
 #: `load_candidates` 的缓存：{卡片绝对路径: (stamp, 归一化+overlay 后的 dict)}。
