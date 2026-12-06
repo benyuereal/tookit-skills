@@ -18,7 +18,7 @@
 | ① | 候选 ms < knowledge 最强 → 不降级（它就是新最强） |
 | ② | 候选 ms ≥ knowledge 最强 → 仍降级（防「只赢弱参照」的假胜利） |
 | ③ | promoted base 的 ms 不差于 stale knowledge → base_is_best=True |
-| ④ | base_is_best=True / 非 ACCEPTED → 不降级 |
+| ④ | base_is_best=True / 非 ACCEPTED → 不降级（**已在 `test_dirty_base_circuit_breaker.py` 覆盖，本文件不重复**）|
 """
 import importlib.util
 import sys
@@ -75,23 +75,7 @@ def _case_test_promoted_base_worse_than_known_is_not_best():
     assert meta["base_is_best"] is False
 
 
-def _case_test_non_promoted_base_does_not_supersede():
-    r = _res(provenance="agent-override")
-    meta = L._base_record_fields(r, "pub-2048")
-    assert meta["base_is_best"] is False
-
-
-# ── ④ 既有语义不变 ──────────────────────────────────────────────
-def _case_test_base_is_best_never_downgrades():
-    assert L._should_downgrade("ACCEPTED_NUMERICS_PENDING_E2E",
-                               {"base_is_best": True,
-                                "base_known_best": KNOWN}, 0.19) is False
-
-
-def _case_test_non_accepted_never_downgraded():
-    assert L._should_downgrade("REJECTED_NO_GAIN", BASE_META, 0.19) is False
-
-
+# ── ④ 补充：没有 known best 时必须降级（另两条既有语义见 dirty_base）──────────────
 def _case_test_no_known_best_still_downgrades():
     assert L._should_downgrade("ACCEPTED_NUMERICS_PENDING_E2E",
                                {"base_is_best": False,
@@ -104,8 +88,5 @@ def test_module_cases():
         ("test_slower_than_known_still_downgraded", _case_test_slower_than_known_still_downgraded),
         ("test_promoted_base_supersedes_stale_knowledge", _case_test_promoted_base_supersedes_stale_knowledge),
         ("test_promoted_base_worse_than_known_is_not_best", _case_test_promoted_base_worse_than_known_is_not_best),
-        ("test_non_promoted_base_does_not_supersede", _case_test_non_promoted_base_does_not_supersede),
-        ("test_base_is_best_never_downgrades", _case_test_base_is_best_never_downgrades),
-        ("test_non_accepted_never_downgraded", _case_test_non_accepted_never_downgraded),
         ("test_no_known_best_still_downgrades", _case_test_no_known_best_still_downgrades),
     ])

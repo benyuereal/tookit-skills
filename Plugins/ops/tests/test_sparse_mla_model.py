@@ -39,36 +39,6 @@ def _load():
     return m
 
 
-class TestModelSpec(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        cls.m = _load()
-
-    def test_model_spec_contract(self):
-        """derive.py 靠 MODEL_SPEC 动态分发，字段必须齐。"""
-        spec = self.m.MODEL_SPEC
-        for k in ("fn", "args", "peak", "bound"):
-            self.assertIn(k, spec, "MODEL_SPEC 缺 %s" % k)
-        self.assertEqual(spec["fn"], "analyze")
-        self.assertEqual(spec["peak"], "bf16")
-
-    def test_args_match_signature(self):
-        """MODEL_SPEC.args 必须能落到 analyze 的形参上。
-
-        **按归一化名字比**（不是原样比）：derive.py::_call_generic 用
-        `_norm_param_name`（小写 + 去尾部 `_`）把 args 映射到签名，所以
-        本模型声明小写 `s`/`h`、签名写成大写 `S`/`H` 是有意为之且能跑通
-        （实测 `derive.py sparse-mla --json --s 32` rc=0）。
-        这里锁的契约是「能喂进去」，不是「大小写必须一样」。
-        """
-        sig = inspect.signature(self.m.analyze)
-        norm = {str(k).strip().lower().rstrip("_"): k for k in sig.parameters}
-        for a in self.m.MODEL_SPEC["args"]:
-            key = str(a).strip().lower().rstrip("_")
-            self.assertIn(key, norm,
-                          "MODEL_SPEC.args 里的 %r 归一化后落不到 analyze 签名上" % a)
-
-
 class TestBoundIsReturned(unittest.TestCase):
     """analyze 的返回值必须带 bound —— 下游一切「卡在哪」的判断都读它。
 

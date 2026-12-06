@@ -7,7 +7,7 @@
 
 | 层 | 机制 | 本文件覆盖 |
 |---|---|---|
-| L1 | 写权边界（执行自由、伪造不自由）| `TestL1WriteBoundary` |
+| L1 | 写权边界 **hook 接线**（模块层判据见 `test_guard.py`）| `TestL1WriteBoundary`（2 条 hook 路径）|
 | L2 | 引擎发收据 | `TestL2Receipts` |
 | L3 | 三出口溯源（`receipts_missing` / `unbacked_number` / `caliber_mismatch`）| `TestL3Exit` |
 | L4 | 按时间拦的进度门 | `TestL4BudgetGate` |
@@ -43,11 +43,6 @@ def receipts():
 
 
 @pytest.fixture(scope="module")
-def guard():
-    return _load(ENGINE / "guard.py", "_acct_guard")
-
-
-@pytest.fixture(scope="module")
 def gate():
     return _load(HOOKS / "ops_gate.py", "_acct_gate")
 
@@ -74,36 +69,6 @@ def _mk_receipt(receipts, card, **kw):
 
 # ═══════════════════════════════════════════════════════════ L1 写权边界
 class TestL1WriteBoundary:
-    def test_blocks_ledger_write(self, guard, card):
-        """防：伪造账本（=伪造"引擎测过"）。"""
-        assert guard.engine_artifact_reason(card / "runs" / "loop" / "x.jsonl")
-
-    def test_blocks_deliverable_write(self, guard, card):
-        """防：手写 bench_std.json 冒充交付物。"""
-        assert guard.engine_artifact_reason(card / "results" / "bench_std.json")
-
-    def test_blocks_receipt_write(self, guard, card):
-        """防：伪造收据（收据是"这数可信"的唯一凭证）。"""
-        assert guard.engine_artifact_reason(card / "runs" / "receipts" / "x.json")
-
-    def test_allows_own_script_write(self, guard, card):
-        """**关键回归**：写自己的分析脚本必须放行（业主否掉了"脚本白名单"）。"""
-        assert not guard.engine_artifact_reason(card / "scripts" / "probe_kernels.py")
-
-    def test_allows_running_probe_script(self, guard):
-        """**关键回归**：执行不再被拦（旧黑名单只拦 ab.py/acc_probe.py，绕得过）。"""
-        assert guard.guard_no_bench("python3 scripts/probe_kernels.py") is None
-        assert guard.guard_no_bench("python3 bench/ab.py --help") is None
-
-    def test_no_exec_blacklist(self, guard):
-        """防：有人把 `_EXEC_TARGETS` 黑名单加回来。"""
-        assert not hasattr(guard, "_EXEC_TARGETS")
-
-    def test_normalization_blocks_bypass(self, guard, card):
-        """防：`runs/loop/../loop/x.jsonl` 归一化绕过。"""
-        assert guard.engine_artifact_reason(
-            card / "runs" / "loop" / ".." / "loop" / "x.jsonl")
-
     def test_hook_blocks_artifact_write(self, gate, card):
         """真 hook 路径：写引擎产物 → BLOCK。"""
         payload = {"tool_name": "Write",
