@@ -15,10 +15,7 @@ kind: tool
 
 ## 不适用场景
 
-- 只想量一个数、不做迭代 → 走 `op-bench`
-- 只做四闸四档判定、不改代码 → 走 `op-gate`
-- 只是查某算子的实现/形状/档位 → 查对应的 `op-<算子名>` 卡，不启动本循环
-- 编译期问题（aicc/编译选项/寄存器）→ 走 `op-hip-compile`
+- 只量一个数 / 只做四闸四档判定 / 编译移植 → 分别走 `op-bench` / `op-gate` / `hip-kernel`；只查某算子的实现/形状/档位 → 查对应的 `op-<算子名>` 卡，不启动本循环
 
 ## 一、定位
 
@@ -113,6 +110,21 @@ kind: tool
 > **为什么单列一节**：2026-12-02 的 MoE 实验里，agent 诊断对了瓶颈（gemm1 占 55%），
 > 但**归因错了**（以为是 A gather，实测只差 0.84%），然后没有"去看别人怎么组织这条流水线"
 > 这条路，只能在 Triton 里反复扫 tile（全平）。registry 就是补这条路。
+
+## 五·三、知识索引：契约 / 口径 / 门禁 / 选型 / 源码改（不复制正文）
+
+一轮循环里除「找改动」外的固定知识按问题查表；正文与判定逻辑仍在原 skill（P3.5 Phase A 只加索引，旧文件原位可用）：
+
+| 要回答 | 去哪（现位置；合并目标在 P3.2） |
+|---|---|
+| 怎么算对（字段/容差分级/不变量/地板依据） | `op-contract/SKILL.md` + `data/ops/schema/contract.schema.json` |
+| 怎么量（口径三问/六条判据/MAD/显著性/地板判定） | `op-bench/SKILL.md` + `scripts/opbench.py` |
+| 能不能判通过（五道门/四档/回退留痕） | `op-gate/SKILL.md` + `scripts/opverify.py` |
+| 选哪个库、流水线怎么排 | `op-stack-design/references/libraries.md` + `pipeline-laws.md` |
+| 源码改（定位→取源→编译→patch→回归→留痕） | `op-source-patch/SKILL.md` + `references/engine-recipes.yaml` |
+| 编译调优/移植、roofline 预测+PMC 读数+判停 | 新域 `hip-kernel/SKILL.md`、`perf-roofline/SKILL.md`（旧 `op-hip-compile`/`op-roofline`/`op-profiling` 原位保留） |
+
+> 合并期纪律：旧 SKILL.md 是当前权威、新域只是入口；Phase C 删旧前，本表、`Plugins/ops/SKILL.md` 索引与 `test_doc_links` 的 skill 清单必须同批改。
 
 ## 六、变体怎么生成（不手改生产文件）
 
@@ -223,13 +235,4 @@ python3 loop.py -C <卡> verify --tag <id>                           # 跑 done_
 
 ### 知识层到底值不值钱：`cases/knowledge-audit.md`
 
-10 个 case 的事后审计，回答「卡/场景表/判据有没有真的改变做法」：
-
-- 知识层参与了 **7/11（64%）** 的关键决定，但**纯粹靠它定案的只有 4 条**
-- 它的主要价值是**防止方向性错误**（别直接改 kernel、别指望同引擎重叠），
-  **不是**告诉你优化点在哪
-- 4 条判据是**被教训出来的**（等 FLOPs、记账怀疑、SQ 扫描、launch 地板）
-  ⇒ 本仓的增量主要来自实战反哺，不是先验设计
-
-**它没有回答、也回答不了的是：没有知识层会不会一样好。** 那需要 A/B，
-协议写在文末（需要独立执行者——我知道预期答案，无法假装不知道）。
+10 个 case 事后审计：知识层参与 **7/11（64%）** 的关键决定，但纯粹靠它定案的只有 4 条；主要价值是**防止方向性错误**（别直接改 kernel、别指望同引擎重叠），不是告诉你优化点在哪。它没有回答「没有知识层会不会一样好」——那需要 A/B（协议在文末，需独立执行者）。
