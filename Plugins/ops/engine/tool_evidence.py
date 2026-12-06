@@ -20,7 +20,7 @@ from typing import List
 
 #: 分析类工具（只有这些算"依据"；engine_status 之类不算瓶颈证据）
 ANALYSIS_TOOLS = {
-    "kernel_trace", "rocprof_trace", "pmc_counters", "att_trace",
+    "kernel_trace", "rocprof_trace", "pmc_counters", "pmc_tools", "att_trace",
     "isa_probe", "kernel_stack", "method_options",
 }
 

@@ -346,6 +346,26 @@ def _playbook_context(tool, card, root=None):
     }
 
 
+#: 设备号占位符的默认值：环境 `OPS_GPU` > `0`（与 loop.py 的选卡约定一致）。
+def _default_device() -> str:
+    import os as _os
+    return str(_os.environ.get("OPS_GPU") or "0").strip() or "0"
+
+
+def render_device(cmd: str) -> str:
+    """把命令里的 `{device}` 换成真实设备号。
+
+    **为什么不能留占位**（FIX17）：`{card}` 是文档化的、agent 会被明确告知替换；
+    而 `{device}` 是新引入的**可选**参数，留在命令里 agent 只会原样执行
+    `--device {device}`，被 argparse/驱动当成非法设备号直接失败 ——
+    采集工具「看起来注册了但跑不通」，和 pmc 旧死锁是同一类问题。
+    """
+    text = str(cmd or "")
+    if "{device}" in text:
+        text = text.replace("{device}", _default_device())
+    return text
+
+
 def render_command(tool, card, root=None):
     """把 `cmd` 渲染成**可直接复制执行**的命令：脚本路径绝对化。
 
@@ -368,6 +388,7 @@ def render_command(tool, card, root=None):
             except (KeyError, TypeError, ValueError):   # pragma: no cover - 模板漂移
                 pass                                   # 退回字面量
     cmd = str(tool.get("cmd") or "").replace("{card}", _card_arg(card))
+    cmd = render_device(cmd)
     rel = str(tool.get("path") or "")
     if rel:
         abs_p = str(resolve_script(tool, root))
@@ -565,7 +586,9 @@ def detail():
             "tool": t.get("tool"),
             "maps_to": t.get("maps_to"),
             "known_issue": t.get("known_issue"),
-            "cmd": t["cmd"],
+            # `{card}` 保留（模板有说明：渲染时换成真实卡路径）；
+            # `{device}` 必须换成真设备号，否则命令原样执行必失败（FIX17）。
+            "cmd": render_device(t["cmd"]),
         } for t in TOOLS],
     )
 

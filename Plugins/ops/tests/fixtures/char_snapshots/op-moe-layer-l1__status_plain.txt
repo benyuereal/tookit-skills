@@ -11,9 +11,9 @@
     阈值：卡内 force_language（如 hip）要求新候选声明并实现对应语言
     当前：要求实现语言 hip；队列里需声明 language: hip 的可实现候选
     重试：补完重跑 `loop.py next`；**purpose: ablation/calibration 只许做诊断，不能当交付**
-  - [gate.perf_evidence.pmc] 调用 MCP 工具 `pmc_counters`（真执行，会落盘 `runs/pmc/<ts>.json`，含 geometry / metrics / profiled_source_sha256）
-    阈值：direction 要求的 PMC 证据必须存在且新鲜（runs/pmc/*.json，指纹对得上源码）
-    当前：卡里没有任何 PMC 记录（runs/pmc/ 空）
+  - [gate.perf_evidence.pmc] 调用 MCP 工具 `pmc_collect(card, device=0)` —— **真采一次**，落盘 `runs/pmc/<ts>.json`（含 geometry / metrics / profiled_source_sha256，门按它指纹判新鲜）；只想看本卡有哪些计数器列名用 `pmc_counters`（**只列清单，不落盘**）
+    阈值：direction 要求的 PMC 证据必须存在且新鲜（runs/pmc/*.json 中 status=collected，指纹对得上源码）
+    当前：卡里没有任何 PMC 记录（runs/pmc/ 空）—— 还没采过
     重试：采完直接重跑同一条 `loop.py run`；源码没变不用重采，门只看产物指纹
   - [gate.perf_evidence.isa] 调用 MCP 工具 `isa_probe`（真执行，会落盘 `runs/isa/<kernel>.ISA`）
     阈值：direction 要求的 ISA 证据必须存在且新鲜（runs/isa/<kernel>.ISA + sidecar 指纹）

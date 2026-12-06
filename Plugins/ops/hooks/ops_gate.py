@@ -1014,7 +1014,8 @@ def _ctx_mod():
     except Exception:                       # noqa: BLE001
         return None
 
-TRACE_TOOLS = ("kernel_trace", "pmc_counters", "att_trace", "kernel_stack")
+TRACE_TOOLS = ("kernel_trace", "pmc_counters", "att_trace", "kernel_stack",
+               "pmc_collect")
 
 def _reusable_trace_reason(card_dir):
     mod = _ctx_mod()
@@ -1421,7 +1422,8 @@ def _evidence_gate(payload):
     fp = str(ti.get("file_path") or "")
     if not fp.endswith("report.md"):
         return ALLOW, ""
-    if not _mcp_named(payload, ("kernel_trace", "pmc_counters", "isa_probe", "att_trace")):
+    if not _mcp_named(payload, ("kernel_trace", "pmc_counters", "pmc_collect",
+                                    "isa_probe", "att_trace")):
         return ALLOW, ""
     body = str(ti.get("content") or "")
     if any(k in body for k in ("依据", "kernel", "Kernel", "PMC", "占比", "耗时分布")):

@@ -66,7 +66,10 @@ PRODUCERS: dict[C.ArtifactKind, tuple[Producer, ...]] = {
     C.ArtifactKind.ROOFLINE_SNAPSHOT: (
         _agent("analyze", "{card}/roofline.json"),
     ),
-    C.ArtifactKind.PMC: (_tool("pmc_counters", "runs/pmc/*.json", "runs.pmc"),),
+    # FIX17：PMC 的**真生产者**是 pmc_collect（真采集、落 runs/pmc/<ts>.json）；
+    # pmc_counters 只列计数器清单、不落盘 —— 把它当生产者是 attempt-69 的死锁根源。
+    C.ArtifactKind.PMC: (_tool("pmc_collect", "runs/pmc/*.json", "runs.pmc"),
+                         _tool("pmc_counters", "计数器列名清单（不落盘，无证据）")),
     C.ArtifactKind.ISA: (_tool("isa_probe", "runs/isa/*.ISA", "runs.isa"),),
     C.ArtifactKind.TRACE: (_tool("kernel_trace", "runs/kernel-trace/*.json", "runs.kernel-trace"),),
     C.ArtifactKind.ATT: (_tool("att_trace", "runs/att/*.json", "runs.att"),),

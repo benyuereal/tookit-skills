@@ -2674,8 +2674,9 @@ def _report_fragments():
     return frags
 def _report_fill(tpl, **ctx):
     return _REPORT_PH.sub(lambda m: str(ctx.get(m.group(1), "")), tpl)
-_TOOL_EVIDENCE_NAMES = ("kernel_trace", "pmc_counters", "isa_probe", "att_trace",
-                        "kernel_stack", "where_time_goes", "why_slow")
+_TOOL_EVIDENCE_NAMES = ("kernel_trace", "pmc_counters", "pmc_collect", "isa_probe",
+                        "att_trace", "kernel_stack", "where_time_goes",
+                        "why_slow")
 def _mcp_calls_this_round():
     """扫当前会话 transcript，返回本轮调过的 MCP 工具名集合。
 
@@ -3959,7 +3960,7 @@ def _next_stage_tool(plan, card):
         _tid, _ta = {
             "no_candidate":  ("toolbox_list", {}),
             "has_candidate": ("kernel_trace", None),
-            "has_champion":  ("pmc_counters", None),
+            "has_champion":  ("pmc_collect", None),
         }.get(_st, ("", {}))
         if _tid and _ta is None:
             try:
@@ -4721,7 +4722,7 @@ def _cmd_status_impl(a):
                 _stg_map = {
                     "no_candidate":  ("toolbox_list", {}),
                     "has_candidate": ("kernel_trace", None),
-                    "has_champion":  ("pmc_counters", None),
+                    "has_champion":  ("pmc_collect", None),
                 }
                 _act0 = str((_plan or {}).get("action") or "")
                 _st0 = ("no_candidate" if _act0 in ("explore", "card") else
@@ -4749,7 +4750,7 @@ def _cmd_status_impl(a):
         _stage_tool = {
             "no_candidate":  ("toolbox_list",  "先看清这张卡能用哪些工具，再动手"),
             "has_candidate": ("kernel_trace",  "先看时间花在哪个 kernel 上，再决定改哪里"),
-            "has_champion":  ("pmc_counters",  "先看为什么慢（带宽/算力/延迟/寄存器），再决定下一步"),
+            "has_champion":  ("pmc_collect",   "先真采一次 PMC（带宽/算力/延迟/寄存器），再决定下一步"),
         }
         _act = str(_plan.get("action") or "")
         _st = ("no_candidate" if _act in ("explore", "card") else
@@ -4778,7 +4779,8 @@ def _cmd_status_impl(a):
                             pass
             except OSError:
                 pass
-            _need_impl = _tid in ("kernel_trace", "pmc_counters", "att_trace", "kernel_stack")
+            _need_impl = _tid in ("kernel_trace", "pmc_counters", "pmc_collect",
+                                  "att_trace", "kernel_stack")
             _has_impl = (_rc_tmp / "baselines" / "impl.py").is_file()
             if _need_impl and not _has_impl:
                 _tid, _twhy = ("toolbox_list",

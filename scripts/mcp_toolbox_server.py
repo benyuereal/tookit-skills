@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -321,19 +322,19 @@ def _show_help(card: str, tool_id: str) -> str:
     return HELP_BANNER + _loop(card, "toolbox", "--show", tool_id)
 
 
-# ─────────────────────────────────────────── 17 个 tools
+# ─────────────────────────────────────────── MCP tools
 
 
 @_tool()
 def toolbox_list() -> str:
-    """列出引擎全部 17 个工具（id / 什么时候该用 / 命令）。
+    """列出引擎全部工具（id / 什么时候该用 / 命令）。
 
     **在你不确定该用什么工具时先调这个。** 每个工具都有明确的适用场景，
     比你自己写脚本更准（它们内置了本机的口径/计数器/反汇编细节）。
     """
     # 2026-12-03：原来调 `tool_probe.py --list`，但那脚本没有 --list 参数
     # （是 Claude 实测时发现的：它拿到 rc=2 后自己去看 usage 报的）。
-    # 2026-12-06 P0-B：改读 `tools/registry.py`（20 条单一真源，含 meta 工具），
+    # 2026-12-06 P0-B：改读 `tools/registry.py`（21 条单一真源，含 meta 工具），
     # 不再读 toolbox.TOOLS（那是展示层，少了 meta）。
     try:
         reg = _registry()
@@ -367,6 +368,108 @@ def pmc_counters(filter: str = "", source: str = "xml") -> str:
     if source and source != "xml":
         args += ["--source", source]
     return _scripts("tools/pmc_counters.py", *args)
+
+
+#: PMC 证据字段的白名单（**不把整份 CSV / 全量 metrics 回传**：那是几万字符，
+#: 会把 agent 的上下文烧光，而且它要的是「能不能过门 + 落哪了」）。
+_PMC_SUMMARY_KEYS = (
+    "status", "tool", "kernel", "launches", "wall_ns", "cu", "cu_detected",
+    "collector_overhead_s", "profiled_source_sha256", "source_csv", "csv_bytes",
+    "csv_columns", "row_index", "row_mode", "analysis_status", "reason",
+    "evidence_path", "gpu_fingerprint", "kernel_event_timing",
+)
+
+
+def _pmc_evidence_summary(evidence_path) -> str:
+    """读刚落盘的 `runs/pmc/<ts>.json`，只回传「过门需要的那几个字段 + 指标摘要」。
+
+    为什么不是直接回 `--json` 的完整输出：真机实测一份 PMC 证据 ~40–120 KB
+    （csv_header 206 列、csv_metric_row、counters 全表）。MCP 的返回会整段进
+    agent 上下文，回全量等于让它拿不到重点。这里给：
+      · 落盘路径（agent 要能指给门看）
+      · status / 指纹（门判新鲜度的两个判据）
+      · geometry + 关键计数器值（判断瓶颈要用）
+    """
+    import json as _json
+    try:
+        doc = _json.loads(Path(str(evidence_path)).read_text(
+            encoding="utf-8", errors="replace"))
+    except (OSError, ValueError) as e:
+        return "（证据摘要读取失败：%s: %s；路径 = %s）" % (
+            type(e).__name__, e, evidence_path)
+    if not isinstance(doc, dict):
+        return "（证据不是 JSON 对象；路径 = %s）" % evidence_path
+    lines = ["落盘：%s" % evidence_path]
+    for k in _PMC_SUMMARY_KEYS:
+        if k in doc and doc.get(k) not in (None, "", {}, []):
+            v = doc[k]
+            if k == "gpu_fingerprint" and isinstance(v, dict):
+                v = {kk: v.get(kk) for kk in ("same_window", "contended")
+                     if kk in v}
+            lines.append("  %-22s %s" % (k, v))
+    geo = doc.get("geometry") or {}
+    if isinstance(geo, dict) and geo:
+        lines.append("  geometry               %s" % geo)
+    metrics = doc.get("metrics") or {}
+    if isinstance(metrics, dict):
+        got = {k: v for k, v in metrics.items() if v is not None}
+        pick = [k for k in ("GRBM_COUNT", "SQ_INSTS_VALU", "SQ_INSTS_LDS",
+                            "SQ_INSTS_VMEM_RD", "TCC_MISS", "TA_TA_BUSY")
+                if k in got]
+        if pick:
+            lines.append("  metrics（节选）        %s"
+                         % {k: got[k] for k in pick})
+        lines.append("  metrics 总数           %d（完整值见上面落盘文件）"
+                     % len(got))
+    nxt = str(doc.get("next_step") or "")
+    if nxt:
+        lines.append("  next_step              %s" % nxt)
+    return "\n".join(lines)
+
+
+@_tool()
+def pmc_collect(card: str, device: str = "", iters: int = 8) -> str:
+    """**真跑一次 PMC 采集**并落盘 `runs/pmc/<ts>.json`（PMC 证据的唯一生产者）。
+
+    用途：**性能证据门要 PMC 证据时调它**。它会真的起 hipprof/rocprof 采一次
+    kernel 的硬件计数器，落一份带 `profiled_source_sha256` 的证据 —— 门按这份
+    指纹判「代码没变可免采集」。采完直接重跑同一条 `loop.py run` 即可。
+
+    与 `pmc_counters` 的区别（**别混**）：
+      · `pmc_counters`：只列本卡有哪些计数器列名，**不落盘、不算证据**；
+      · `pmc_collect`：真采集，落 `runs/pmc/<ts>.json`，**这才过得了证据门**。
+
+    Args:
+        card: 卡目录（绝对路径或相对 cwd）；卡里必须有 baselines/impl.py
+              （采的是这个 kernel，没有它就没法采）
+        device: GPU 设备号（如 "0"；空 = 不设 HIP_VISIBLE_DEVICES）
+        iters: 采集窗口内迭代次数（默认 8；越大越稳但越慢）
+
+    失败时：工具不可用会返回 `explicit-unavailable`（对应 rule_id
+    `gate.perf_evidence.pmc.unavailable`）—— 那是**环境缺 DTK**，不是让你重试。
+    """
+    c = _resolve_card(card)
+    args = ["collect", "--card", str(c), "--iters", str(max(1, int(iters)))]
+    if str(device or "").strip():
+        args += ["--device", str(device).strip()]
+    out = _scripts("pmc_tools.py", *args, timeout=1200)
+    text = out if isinstance(out, str) else str(out)
+    # 从工具输出里抠出落盘路径（`--json` 关了，human 行是「PMC 证据：<path>」；
+    # 失败时 ToolUnavailable 的 message 里有「证据=<path>」/「未落盘」）。
+    landed = ""
+    m = re.search(r"PMC 证据：\s*(\S+\.json)", text)
+    if m:
+        landed = m.group(1)
+    else:
+        m = re.search(r"证据=([^；)\s]+\.json)", text)
+        if m:
+            landed = m.group(1)
+    summary = ("（未找到落盘路径；可能是采集工具不可用或采集失败）"
+               if not landed else _pmc_evidence_summary(landed))
+    head = ("✗ PMC 采集没有产出可用证据（这不是「已采集」，别当成过门依据）\n"
+            if (not landed or "explicit-unavailable" in text
+                or "✗ rc=" in text) else "✓ PMC 采集完成\n")
+    return "%s%s\n── 工具输出 ──\n%s" % (head, summary, text)
 
 
 @_tool()
