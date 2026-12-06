@@ -51,3 +51,30 @@ def run_unittest_cases(owner):
         _fail_report(failures, len(names))
     if ran == 0 and skipped:
         raise unittest.SkipTest("all %d case(s) skipped: %s" % (len(skipped), "; ".join(skipped)))
+
+
+def run_class_cases(owner):
+    """普通 pytest class（非 TestCase）里执行本类全部 `_case_*` 方法。"""
+    klass = type(owner)
+    names = [n for n in _case_names(klass) if _selected(n)]
+    failures = []
+    for name in names:
+        try:
+            getattr(owner, name)()
+        except Exception:
+            failures.append("--- %s ---\n%s" % (name, traceback.format_exc()))
+    if failures:
+        _fail_report(failures, len(names))
+
+
+def run_function_cases(cases):
+    """执行模块级 `_case_*` 函数（无 fixture 参数），cases=[(name, callable), ...]。"""
+    picked = [(n, f) for (n, f) in cases if _selected(n)]
+    failures = []
+    for name, func in picked:
+        try:
+            func()
+        except Exception:
+            failures.append("--- %s ---\n%s" % (name, traceback.format_exc()))
+    if failures:
+        _fail_report(failures, len(picked))
