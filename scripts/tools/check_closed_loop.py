@@ -1,23 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """闭环四查：把「产出被下一环消费」变成机器能判的东西。
-
 背景（`updates/handoff/ANALYSIS-THREEWAY-AND-CLOSED-LOOP-2026-11-29.md`）：
 我们反复把"机制能跑"当成"闭环成立"。本脚本只回答四个可机检的问题，
 每条都给出**证据路径**，不做主观点评。
-
-    python3 -I scripts/check_closed_loop.py [--records DIR] [--json]
-
-四查：
-  ① prompt 携带上一轮 record —— 下一轮 prompt 必须含 record 的字段
-  ② KEEP 后卡里有落点 —— 记录为 KEEP 的轮次，必须改到 `_common.py`/`variants.yaml`
-  ③ 交付可追溯 —— bench_std.json 必须能指到"谁生成的"或"怎么复跑"
-  ④ 自量 vs 引擎同变体差 ≤20% —— 只在**同一变体**上比；变体不同一律判"不可比"
-
-**公共口径（重要）**：③ 不能要求 `detail.generated_by` —— 那是我们引擎写的字段，
-A/D 臂没有引擎，按它判会把 8/9 单元误判成失败。可追溯 = `generated_by` **或**
-`(impl + command/复跑命令)`。
 """
+
 from __future__ import annotations
 
 import argparse
@@ -34,7 +22,6 @@ _OPB_ROOT = (os.environ.get("OPBENCH_ISOLATED_ROOT")
                                              "/workspace/claude-session"), "runs"))
 BENCH_GLOBS = (os.path.join(_OPB_ROOT, "arm-*/*/attempt-1/results/bench_std.json"),)
 
-
 def _load_jsonl(p: Path):
     out = []
     try:
@@ -48,7 +35,6 @@ def _load_jsonl(p: Path):
     except OSError:
         pass
     return out
-
 
 def check_prompt_carries_record() -> dict:
     """① 渲染一次 prompt，看上一轮 record 的字段是否真的被塞进去。"""
@@ -65,7 +51,6 @@ def check_prompt_carries_record() -> dict:
     need = ("KEEP", "cand_ms", "vs_base", "claim")
     missing = [k for k in need if k not in txt]
     return {"ok": not missing, "reason": ("缺字段 %s" % missing) if missing else "含 %s" % (need,)}
-
 
 def _registered(card_dir: Path, name: str) -> bool:
     """`name` 是否登记在卡的 VARIANTS / HIP_VARIANTS 里（AST 读，不执行）。"""
@@ -92,13 +77,8 @@ def _registered(card_dir: Path, name: str) -> bool:
                     return True
     return False
 
-
 def check_keep_lands(records: list[Path]) -> dict:
     """② 每条 KEEP 必须有落点：改到 `_common.py`/`variants.yaml`，或变体已登记。
-
-    **旧记录（没有 candidate 字段）判"不可判"而不是违规**：`iterate-..._real-mr4`
-    这类早期 KEEP 只 rebuild 了 `kernels/build.sh`，变体名在当时的另一条记录里，
-    按"必须改 _common"硬判会误伤。
     """
     rows, bad, undecidable = [], [], []
     for f in records:
@@ -126,7 +106,6 @@ def check_keep_lands(records: list[Path]) -> dict:
     return {"ok": not bad, "checked": len(rows), "violations": bad,
             "undecidable": undecidable, "rows": rows}
 
-
 def check_deliverable_traceable(globs=BENCH_GLOBS) -> dict:
     """③ 交付可追溯：`detail.generated_by` **或** `impl + command`。"""
     rows, bad = [], []
@@ -147,7 +126,6 @@ def check_deliverable_traceable(globs=BENCH_GLOBS) -> dict:
             if not ok:
                 bad.append(unit)
     return {"ok": not bad, "checked": len(rows), "violations": bad, "rows": rows}
-
 
 def check_self_vs_engine(globs=BENCH_GLOBS, tol=0.20) -> dict:
     """④ 自量 vs 引擎（同变体）差 ≤ tol；变体不同判"不可比"。"""
@@ -201,7 +179,6 @@ def check_self_vs_engine(globs=BENCH_GLOBS, tol=0.20) -> dict:
     return {"ok": ok, "reason": why, "checked": len(rows), "violations": bad,
             "skipped": skipped, "rows": rows}
 
-
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="闭环四查")
     ap.add_argument("--records", default=str(DEFAULT_RECORDS))
@@ -224,7 +201,6 @@ def main(argv=None) -> int:
                                   (v.get("checked"), len(v.get("violations") or [])))))
         print("\n闭环 4 查：%d/4 通过" % sum(1 for v in res.values() if v.get("ok")))
     return 0 if all(v.get("ok") for v in res.values()) else 1
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

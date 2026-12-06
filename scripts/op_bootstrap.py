@@ -1,56 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """op_bootstrap —— 从「一个算子题目」到「一张能跑的卡」。
-
 ## 解决什么问题（冷启动断链）
-
 现在的流程对**已有的卡**是通的：roofline.json → lang_select 判语言 → advance 列候选。
 但对**新来的算子**，第一环就断了：
-
-    roofline.json 需要 roofline 分析
-      → roofline 分析需要 model（models/*.py）
-        → model 需要有人先懂这个算子
-    ⇒ 新算子卡在循环的第一环
-
-实测（2026-11-25）：`derive.py` 只认 sparse-mla（参数硬编码）；
-`grep "op_card|new_card|建卡" scripts/*.py` = 空；卡片 schema 有 20+ 字段、
-`additionalProperties: false` —— 手写必然反复撞 E6。
-
-## 但计算能力其实是通用的
-
-`floor.py` 只要 `bytes_mb` + `pattern` + `t_actual_us` 就能算地板，
-不需要专门的 model（实测：`floor.py --card gemm-bf16` 对一张没 roofline 的卡也能算）。
-**缺的不是算，是「从题目到这四个数」的入口。**
-
-## 本脚本做四件事
-
-1. **按访问模式分类**，自动算 `bytes_mb` 与 `pattern`
-2. **生成最小可跑卡**：atlas 卡 / contract / shapes / candidates / _common / SKILL / variants / bench
-3. **把卡登记进仓库**：`data/ops/registry.json`、`Plugins/ops/SKILL.md` 索引表、
-   `op-atlas/INDEX.md`（调用 `sync_index.py`）
-4. **立刻算第一份 floor**，让语言路由有输入
-
-## 为什么第 3 步必须在建卡时就做（2026-11-27 实测）
-
-第一张 bootstrap 卡（`op-gated-add`）建出来之后，全仓测试从 13 failed 变成
-27 failed —— 多出来的 14 个红**全是仓库级一致性用例**：没注册、没
-`baseline_ref`、`semantics` 撞 E36、`last_verdict` 缺 `ratio: null`、
-`bench/ab.py` 没接 `bench_preflight`……「能进 `loop.py status`」和
-「仓库认这张卡」是两件事，只做到前者等于把 14 个红留给下一个人。
-
-**产物清单以「仓库级校验要求什么」为准**，不是以「跑得起来需要什么」为准。
-
-`gaps.md` 例外：它是全局生成物，重算会改写**所有**卡的「连续缺证据批数」
-（可能把别人的卡推到「连续 ≥2 批 → 降级 draft」），所以 bootstrap 不碰它，
-只在报告里提示。
-
-## 纪律
-
-- **不猜**。题目里给不出的（如参考实现的数学），生成占位符并标 `TODO`，
-  同时让 `check_means.py` / 正确性门去拦 —— 不写一个看起来能跑但算错的参考。
-- **访问模式决定一切**：它是 bytes 的来源，也是语言路由的依据。
-  写错模式会让分母错，而分母错 → 结论方向反（本仓已复现多次）。
 """
+
 import argparse
 import importlib.util
 import json
@@ -74,7 +29,6 @@ if str(_SCRIPTS) not in sys.path:
     sys.path.append(str(_SCRIPTS))
 
 from template_render import render as _render_text  # noqa: E402
-
 
 def _today():
     import datetime
@@ -121,13 +75,8 @@ FAMILY_PATTERN = {
     "memory": {"gather", "elementwise"},
 }
 
-
 def parse_shape(text):
     """'M=8192,H=4096' → {'M':8192,'H':4096}。
-
-    **支持派生维度**：`I=@H/2` 表示 I 是已解析维度的表达式。
-    为什么要它：三合一这类算子里 `I = H/2` 是定义的一部分，
-    让人再手填一个数既啰嗦又容易和 H 不一致。
     """
     out = {}
     for kv in str(text).split(","):
@@ -152,7 +101,6 @@ def parse_shape(text):
     if not out:
         raise ValueError("形状为空")
     return out
-
 
 def parse_io(text):
     """'x:bf16[M,H], y:bf16[M,H]' → [{'name','dtype','dims'}]。"""
@@ -185,12 +133,8 @@ def parse_io(text):
                     "dims": [d.strip() for d in dims.split(",") if d.strip()]})
     return out
 
-
 def compute_bytes(inputs, outputs, shape, pattern):
     """按访问模式算搬运量（MB）+ 每趟的字节数明细。
-
-    **这是整个卡的分母**。算错就是「分母错 → 结论方向反」。
-    所以每一步都记账：哪个张量、读还是写、多少字节。
     """
     p = PATTERNS[pattern]
     detail = []
@@ -223,15 +167,8 @@ def compute_bytes(inputs, outputs, shape, pattern):
     total = sum(reads) + total_w
     return round(total / 1e6, 3), detail
 
-
 def build_semantics(inputs, outputs, pattern, math):
     """atlas 卡的 semantics 块（validate.py 的 E36 只认这五个键）。
-
-    为什么不能沿用第一版的 `{inputs, outputs, mutates, traffic_passes, note}`：
-    E36 的白名单是 `{formula, inputs, outputs, traffic_passes, mutates_inputs}`，
-    多一个键就是 error —— 第一张 bootstrap 卡就是这么红的。
-    另外 E36 要求 `traffic_passes.writes == len(outputs)`：
-    「产出几个」与「写几份」不一致正是 201MB / 268MB 结论反转的来源。
     """
     p = PATTERNS[pattern]
     # gemm 的 PATTERNS 里 r/w 都是 0（不吃 bytes 分母），但 semantics 的
@@ -253,20 +190,8 @@ def build_semantics(inputs, outputs, pattern, math):
         "mutates_inputs": [],
     }
 
-
 def build_baseline_ref(inputs, outputs, pattern):
     """atlas 卡的 baseline_ref（validate.py E28b + test_baseline_ref 要它）。
-
-    **新建卡一律先写 no_baseline_reason，不写一个假基准。**
-    理由：bootstrap 建出来的卡只可能有一条 ref-heavy（本卡 _common.py 的 fp32
-    参考，role=correctness_only）。`baseline-policy.yaml` 既把 correctness_only
-    排除在性能基准之外，又把 `ref-heavy` 列进 `forbidden_impl_patterns` ——
-    把它写成基准，等于把「3.65×」那个假数再犯一次。
-
-    E28b 与 test_baseline_ref 都把 `no_baseline_reason` 当合法状态
-    （「确实没有基准时用 no_baseline_reason 显式声明，比编一个假基准好」），
-    所以这里同时给出按 semantics 推定的 traffic_passes：等真有基准时，
-    人只要填 impl + role，不用再算一遍读几遍写几份。
     """
     p = PATTERNS[pattern]
     reads = p["r"] or len(inputs)
@@ -290,17 +215,8 @@ def build_baseline_ref(inputs, outputs, pattern):
         "note": "在补上真基准之前，本卡不许写任何「快多少」",
     }
 
-
 def build_atlas_variants(name, inputs, outputs, pattern):
     """atlas 卡的 variants（E6 要求非空数组；E28a 要求每条都带 role）。
-
-    只放一条 in-house 的 ref-heavy，`role: correctness_only`。
-
-    **刻意不写 import_path**：`test_import_path_callable` 会 import 每一个
-    import_path 并要求它指向可调用对象，而 `_common.py:reference` 这种卡内路径
-    既 import 不了也不该冒充库函数。E13/E15（必须落到 库.函数、必须带
-    source_ref）只对 `tier: primary` 生效，这里是 reference，所以不适用；
-    仍然写 `l1_exempt_reason` 说明为什么没有库函数。
     """
     in_names = [t["name"] for t in inputs]
     return [{
@@ -328,14 +244,8 @@ def build_atlas_variants(name, inputs, outputs, pattern):
             % (name, ", ".join(in_names) or "...")),
     }]
 
-
 def build_card(name, title, family, math, shape, inputs, outputs, pattern):
     """返回卡片 dict（尚未写盘）。字段严格按 validate.py 的 ALLOWED_TOP。
-
-    **产物清单是「仓库级校验要求什么」，不是「loop.py 跑得起来需要什么」。**
-    第一版按后者写，于是：`semantics` 撞 E36、`variants` 空数组撞 E6、
-    `last_verdict` 缺 `ratio: null` 撞 test_atlas_content（status=none 却有
-    ratio 的口子）、没有 `baseline_ref` 撞 E28b。
     """
     p = PATTERNS[pattern]
     return {
@@ -369,17 +279,8 @@ def build_card(name, title, family, math, shape, inputs, outputs, pattern):
         "updated": _today(),
     }
 
-
 def render_contract(name, math, inputs, outputs, task_tol=None):
     """contract 文本走 scripts/templates/contract.md，本函数只拼动态块。
-
-    **不用 yaml.safe_dump**：它把 shapes 写成块列表（`- M`），而
-    `opverify.parse_yaml` 是极简解析器，会报「map/list 混用」。
-    实测踩过 —— bootstrap 生成的第一张卡就因为这个让 test_ops_gate 失败。
-    其他卡（如 op-fused-add-rmsnorm）用的是行内 `[M, H]`，照做。
-
-    动态块（shapes/dtypes/tolerance）每条自带换行；为空时为空串，
-    由模板里的单个换行保持原来的空行/无空行布局。
     """
     def inline(dims):
         return "[" + ", ".join(dims) + "]"
@@ -428,12 +329,8 @@ def render_contract(name, math, inputs, outputs, task_tol=None):
         tolerance_body="\n".join(tol_lines),
     )
 
-
 def build_common(name, inputs, reference_expr):
     """生成 _common.py 骨架。
-
-    `reference` 里的数学是**显式占位符**：不写一个看起来能跑但算错的参考。
-    `check_means.py` 会拦没有 means 的候选，正确性门会拦算错的实现。
     """
     in_names = ", ".join(t["name"] for t in inputs)
     # 生成的是**字符串元组**，必须带引号；原模板写成 INPUT_NAMES = (x, r)
@@ -467,7 +364,6 @@ VARIANTS = ("ref-heavy",)
 
 INPUT_NAMES = (%s,)
 
-
 def build_inputs(params, seed=0, device=None):
     """构造输入。TODO(必填)：按真实数值分布调整。"""
     g = torch.Generator(device="cpu").manual_seed(seed)
@@ -477,7 +373,6 @@ def build_inputs(params, seed=0, device=None):
         "bootstrap 生成的 build_inputs 是空的 —— 必须先按真实分布实现，"
         "否则测出来的数字没有意义")
 
-
 def reference(%s, params=None):
     """fp32 参考。TODO(必填)：补真实数学。
 
@@ -486,7 +381,6 @@ def reference(%s, params=None):
     raise NotImplementedError(
         "bootstrap 生成的 reference 是空的。**不要跳过这一步** —— "
         "参考实现是正确性的唯一锚，猜一个会让整个门禁失去意义。")
-
 
 def load_shape(arg=None):
     """读本卡 shapes.yaml。ab.py / loop.py 都靠它拿形状。
@@ -513,10 +407,8 @@ def load_shape(arg=None):
     node.setdefault("_name", key)
     return node
 
-
 def runner_kwargs(params):
     return dict(params)
-
 
 def get_runner(name, **kwargs):
     if name not in VARIANTS:
@@ -525,7 +417,6 @@ def get_runner(name, **kwargs):
         return lambda *a, **kw: reference(*a, params=kw)
     raise RuntimeError("变体 %%r 的 adapter 尚未实现" %% name)
 ''' % (name, in_names_lit, in_names, reference_expr)
-
 
 def build_skill_md(name, title, math, inputs, outputs, pattern, bytes_mb):
     """生成 SKILL.md（卡的自述）。**必须与卡上字段同源**，不另写一份知识。"""
@@ -573,12 +464,8 @@ bootstrap 生成，**尚未实测**。补齐顺序：
 """ % {"name": name, "title": title, "math": math, "in_desc": in_desc,
        "out_desc": out_desc, "sz": sz}
 
-
 def build_variants_yaml(name, inputs, outputs, pattern):
     """生成 variants.yaml。只有 ref-heavy —— 真实实现要人补。
-
-    **不自动填一个「看起来能用」的变体**：那会让 `get_runner` 返回一个
-    没人验证过的实现，而它可能算错。宁可是空的等人填。
     """
     p = PATTERNS[pattern]
     return {"variants": [{
@@ -596,7 +483,6 @@ def build_variants_yaml(name, inputs, outputs, pattern):
             "note": "fp32 参考，只用于正确性对照，不是性能候选"},
         "note": "**不得用于性能对比**：未优化的参考实现",
     }]}
-
 
 #: 每种访问模式对应的方法 id —— **全部来自 `references/method_registry.json`**（不编造）。
 #: 这是 `methods:` 骨架的来源：消融至少要能删两项，骨架必须真的给 ≥2 条，
@@ -622,7 +508,6 @@ _DIRECTIONS_BY_PATTERN = {
               ("fusion-boundary", "段间融合的边界"),
               ("prefetch-depth", "段间流水深度")),
 }
-
 
 _METHODS_BY_PATTERN = {
     "elementwise": (
@@ -651,30 +536,8 @@ _METHODS_BY_PATTERN = {
     ),
 }
 
-
 def build_methods_skeleton(pattern):
     """建卡时生成 `methods:` 骨架（消融用的「改动清单」，**必须 ≥2 条**）。
-
-    ## 为什么 bootstrap 必须生成它（孤儿契约）
-
-    16 张卡的 `candidates.yaml` 里 **0 张**有 `methods:`，bootstrap 也不生成；
-    而 `ablate.preflight_ablate()` 硬性要求「方法数 ≥ 2」才允许消融。
-    于是冠军一定下来，`plan_next` 就永远推 `ablate`，后面 isa/paired/claim/
-    promote/deliver/sediment 六类全部不可达（实测 16/16 张卡）。
-
-    ## 为什么不编造、也不给空表
-
-      · 骨架里的 id **全部来自 `references/method_registry.json`**（31 条方法，
-        带 trigger_metric / trigger_direction），不是随手编的名字；
-      · `status: todo` 明确标「只是候选改动，还没实测」，等 agent 实测后改。
-      · **不能给空 `methods: []`**：`len(methods) < 2` 与「没有这个键」在
-        `ablate` 眼里完全等价（都判方法数不足），空表 = 孤儿契约照旧。
-
-    ## 为什么按 pattern 选
-
-    `pattern` 是本函数里唯一**已经决定分母**的量（bytes 由它算出来），
-    方法清单跟着访问模式走才有依据 —— 选一个和 bottleneck 无关的方法，
-    消融结果必然 all_missing。
     """
     ids = _METHODS_BY_PATTERN.get(pattern) or _METHODS_BY_PATTERN["layer"]
     return [{
@@ -685,7 +548,6 @@ def build_methods_skeleton(pattern):
         #   tried  试过，等消融判归因
         "status": "todo",
     } for mid, desc in ids[:3]]
-
 
 #: 建卡阶段**不能**产出 `source=method_options` 候选的实测依据（2026-12-04 核对）。
 #:
@@ -709,21 +571,8 @@ BOOTSTRAP_NO_METHOD_OPTIONS_WHY = (
     "method_options --metrics 产出"
 )
 
-
 def build_candidates_yaml(name, pattern, bytes_mb, shape_names=None):
     """建卡时生成候选队列：**只有一条 calibration**，不产出优化候选。
-
-    唯一一条 `baseline-ref` 的作用是先把参考实现的实测值记下来
-    （`purpose: calibration`），不声称任何收益。它显式标三件事，便于统计时排除：
-      · `source: bootstrap-calibration` —— 它不是 method_options 的产物；
-      · `counts_as_optimization: false` —— 不计入「优化候选」统计；
-      · `trigger_metric: null` + `trigger_reading.status: uncollected` ——
-        建卡时没有 PMC 读数，不是「采了但为 0」。
-    为什么建卡阶段给不出 `source=method_options` 的候选：见
-    `BOOTSTRAP_NO_METHOD_OPTIONS_WHY`（三条实测事实，不是判断）。
-
-    为什么必须有这条 calibration：`loop.py run` 会检查 tag 是否登记在
-    candidates.yaml，空队列直接拒绝，建完卡连基线都跑不起来。
     """
     bound = {"elementwise": "memory", "elementwise-2in": "memory",
              "gather": "memory", "reduce": "memory",
@@ -853,14 +702,8 @@ def build_candidates_yaml(name, pattern, bytes_mb, shape_names=None):
                  "这张卡真实做了什么。"),
     }
 
-
 def _is_optimization_candidate(c):
     """这条候选是不是「声称要优化」（而不是校准/基线参照物）。
-
-    判据只用卡片里已有的字段，不猜：
-      · `purpose: calibration` → 不是
-      · `direction` / `action_class` 是 `baseline` → 不是（参照物，不是改动）
-    其余一律算优化候选 —— 宁可多查，不许漏查（漏查 = 编造的方向混进统计）。
     """
     if not isinstance(c, dict):
         return False
@@ -872,24 +715,8 @@ def _is_optimization_candidate(c):
         return False
     return True
 
-
 def optimization_candidate_problems(doc):
     """B1 的数据契约：优化候选必须能追溯到 method_options + PMC 读数。
-
-    返回问题清单（空 = 合规）。三类判据，全部机检：
-
-      ① **优化候选**必须 `source: method_options`；
-      ② 必须带 `trigger_metric`（方法登记表里的指标名）与
-         `trigger_reading.status: measured` + 数值 `value`（PMC 实测）；
-          `status: uncollected` 只允许出现在 calibration 上；
-      ③ **校准/基线**必须显式 `counts_as_optimization: false`，
-         否则统计无法把「只取基线」从「优化候选」分母里剔掉 ——
-         这就是 B1 说的「baseline 候选只允许作为 calibration」。
-
-    为什么判据里要区分 measured / uncollected（而不是只看 value 是否为空）：
-    `method_options._trigger_hit` 对「没采到指标」返回 False 并明说
-    「不是命中，只是不知道」。把 uncollected 当成 0 读会把「没测」写成
-    「测了且不命中」，正是硬约束 1 禁止的以推断代替记录。
     """
     problems = []
     cands = [c for c in (doc.get("candidates") or []) if isinstance(c, dict)]
@@ -927,12 +754,8 @@ def optimization_candidate_problems(doc):
                     % (cid, status or "缺"))
     return problems
 
-
 def check_candidate_file(card_dir):
     """CLI 入口（`--check-candidates`）：校验一张卡的队列是否合 B1 契约。
-
-    返回 rc：0 = 合规，1 = 不合规，2 = 文件不在 / 解析不了（与既有 CLI 约定一致）。
-    读 YAML 的口径走 `engine/card.py`（归一化只在那里发生），不另起一套。
     """
     import yaml
     p = Path(str(card_dir)) / "candidates.yaml"
@@ -958,11 +781,9 @@ def check_candidate_file(card_dir):
                       "problems": probs}, ensure_ascii=False, indent=2))
     return 0 if not probs else 1
 
-
 def _reindent(block, prefix):
     return "\n".join(prefix + ln if ln.strip() else ln
                      for ln in block.splitlines())
-
 
 def _preflight_arg(parser, ind):
     cont = " " * (len(ind) + len(parser) + len(".add_argument("))
@@ -970,16 +791,8 @@ def _preflight_arg(parser, ind):
             + cont + 'dest="skip_preflight",\n'
             + cont + 'help="跳过环境前置检查（**只在已手工验过环境时用**）")\n')
 
-
 def _inject_preflight(text):
     """往通用 A/B 适配器模板里注入 bench_preflight（默认执行）。
-
-    为什么是「注入」而不是改模板：`Plugins/ops/engine/templates/ab_generic.py`
-    属于 engine 层（另一拨人在改），建卡脚本不该依赖它的某个版本；
-    而「新建的 ab.py 必须默认跑前置检查」是 test_entry_contract 的硬要求
-    （连 `if not a.skip_preflight:` 这个字面量都要能匹配到），模板里没有就得在这里补。
-
-    模板结构变了就**大声失败**：静默跳过等于让下一个人的新卡再红一次。
     """
     if "bench_preflight" in text:
         return text
@@ -1001,7 +814,6 @@ def _inject_preflight(text):
     rest = rest.lstrip("\n")
     return (text[:m.start()] + arg_line + line + "\n\n" + block + "\n\n" + rest)
 
-
 def build_ab_py(template=None):
     """生成卡内 bench/ab.py：通用 A/B 适配器 + 默认执行的前置检查。"""
     tpl = Path(template) if template else (
@@ -1012,14 +824,8 @@ def build_ab_py(template=None):
             "模板缺失时无法生成 bench/ab.py" % tpl)
     return _inject_preflight(tpl.read_text(encoding="utf-8"))
 
-
 def build_acc_probe(template=None):
     """生成卡内 `bench/acc_probe.py`：通用精度适配器。
-
-    没有这个文件时 `loop.py` 会**静默跳过**精度检查（
-    `if not a.no_acc and (card / acc_adapter).exists():`），
-    于是新卡的 `acc_ok` 恒 False、永远给不出可 claim 的判定。
-    实测 2026-11-28：op-gated-add / op-silu-mul 两张新卡都卡在这。
     """
     tpl = Path(template) if template else (
         REPO / "Plugins/ops/engine/templates/acc_probe_generic.py")
@@ -1029,12 +835,10 @@ def build_acc_probe(template=None):
             "`acc_ok=False`，拿不出可 claim 的结论" % tpl)
     return tpl.read_text(encoding="utf-8")
 
-
 # ---------------------------------------------------------------- 登记（5 处一致）
 
 def _load_json(p):
     return json.loads(Path(p).read_text(encoding="utf-8"))
-
 
 def _save_json(p, d):
     """原样写回：**不加尾随换行**（data/ops/registry.json 本来就没有），
@@ -1042,15 +846,8 @@ def _save_json(p, d):
     diff 里再也看不出来「这一张卡加了什么」。"""
     Path(p).write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding="utf-8")
 
-
 def sync_registry(card, variants=None, registry=None, skills_dir=None):
     """① data/ops/registry.json：卡必须有一条，状态与卡一致。
-
-    `variants` 是**技能层** variants.yaml 里的变体名（ref-heavy / lightop …），
-    registry 的 variants 字段记的就是这个，不是 atlas 卡的 repo 名。
-
-    只补缺失、只在状态漂移时改状态。**不覆盖人写字段**
-    （best_variant / floor_status / open_questions / evidence）。
     """
     registry = Path(registry or REGISTRY)
     skills_dir = Path(skills_dir or SKILLS)
@@ -1089,12 +886,8 @@ def sync_registry(card, variants=None, registry=None, skills_dir=None):
     _save_json(registry, reg)
     return []
 
-
 def sync_ops_entry(card, entry=None):
     """② Plugins/ops/SKILL.md 的索引表：`op-<name>` 必须有一行，状态列与卡一致。
-
-    插入位置 = 最后一条 `| \\`op-...\\` |` 行之后（与 card_sync.py 一致），
-    保证表格连续、不动别人的行。
     """
     entry = Path(entry or OPS_ENTRY)
     if not entry.is_file():
@@ -1122,7 +915,6 @@ def sync_ops_entry(card, entry=None):
     entry.write_text(text, encoding="utf-8")
     return []
 
-
 def sync_index(atlas=None):
     """③ op-atlas/INDEX.md 是生成物（sync_index.py），不在这里重实现格式。"""
     atlas = Path(atlas or ATLAS)
@@ -1135,13 +927,8 @@ def sync_index(atlas=None):
         return ["sync_index.py 失败：%s" % (p.stderr or p.stdout)[-300:]]
     return []
 
-
 def register(card, skill_variants=None, registry=None, entry=None, atlas=None):
     """把新卡登记进仓库的三个索引位置，返回问题列表（空 = 一致）。
-
-    **这是「建出来就过仓库级校验」和「建出来只能进 loop.py status」的分界线。**
-    漏了它，新卡会让 test_card_sync / test_doc_links / test_entry_contract /
-    validate 的 E1/E4 一起变红（实测：+14 个红）。
     """
     names = [v.get("name") or v.get("repo")
              for v in (skill_variants or []) if isinstance(v, dict)]
@@ -1151,13 +938,8 @@ def register(card, skill_variants=None, registry=None, entry=None, atlas=None):
     probs += sync_index(atlas=atlas)
     return probs
 
-
 def write_card_index(card_dir):
     """给新建卡生成 `INDEX.md` —— 与 `scripts/gen_card_index.py` 同一实现。
-
-    薄不薄的关键一环：新卡若没有 INDEX.md，下一个 agent 只能通读 SKILL.md，
-    建卡时顺手生成才不会在冷启动处重新长出「知识层重」。
-    生成失败不阻塞建卡（卡片先落地），错误写进返回值由调用方报告。
     """
     path = Path(__file__).resolve().parent / "gen_card_index.py"
     key = "_op_gen_card_index"
@@ -1172,19 +954,8 @@ def write_card_index(card_dir):
     except Exception as exc:                 # 不因索引失败丢掉整张卡
         return {"path": None, "error": "%s: %s" % (type(exc).__name__, exc)}
 
-
 def read_task(task_dir):
     """从 opbench 题面推导建卡所需的一切（`--from-task` 的实现）。
-
-    ## 为什么必须读题面，而不是让人再填一遍
-
-    2026-12-01 三臂实测：C 臂建出来的卡里 shapes 叫 `s0/s1`，
-    而题面要的是 `pub-2048/pub-4096` —— 交付物 uuid 对不上，直接判无效。
-    四环里三环是通的，断的只有「bootstrap 不会读题面」这一环。
-    **uuid 必须逐字来自 workload.jsonl**，不许改名、不许加后缀。
-
-    返回：name / family / math / shape_text / inputs_text / outputs_text /
-          shapes（uuid → params）/ tolerance
     """
     import json as _json
 
@@ -1220,7 +991,6 @@ def read_task(task_dir):
         "tolerance": defn.get("tolerance"),
     }
 
-
 def parse_segments(text):
     """`gate:reduce,dispatch:gather,gemm_up:gemm,...` → [{name, pattern}]。"""
     out = []
@@ -1239,14 +1009,9 @@ def parse_segments(text):
         raise ValueError("--segments 为空")
     return out
 
-
 def layer_floor(segments, bytes_mb=None, launch_us=LAUNCH_COST_US,
                 bw_gb_s=1730.0):
     """层的下限 = Σ段字节/带宽 + 段数 × 单次 launch 成本。**两个分量分开报。**
-
-    为什么分开：A 臂赢我们就是用 CUDA graph 把 6 次发射收成 1 次。
-    如果只报一个合成数，agent 看不出「该先消除 launch，还是该调 tiling」。
-    分开报之后，结论是可直接执行的：launch 占大头 ⇒ 先融合/收发射。
     """
     n = len(segments)
     launch = n * launch_us
@@ -1263,14 +1028,10 @@ def layer_floor(segments, bytes_mb=None, launch_us=LAUNCH_COST_US,
             "n_segments": n, "launch_us_per_seg": launch_us,
             "note": note}
 
-
 def generate(name, title, family, math, shape_text, inputs_text,
              outputs_text, pattern, write=True, do_register=True,
              shapes=None, segments=None, task_tag=None, task_tol=None):
     """完整一步：算 bytes → 建卡 → 建 contract → 建 _common → 算 floor。
-
-    返回报告 dict。**不写一个看起来完整但算错的产物**：
-    任何一步算不出来就明说，不猜。
     """
     shape = parse_shape(shape_text)
     inputs = parse_io(inputs_text)
@@ -1446,27 +1207,8 @@ def generate(name, title, family, math, shape_text, inputs_text,
             "不碰它。需要时手动跑 python3 -I scripts/gen_gaps.py 并单独提交。")
     return out
 
-
 def adopt(src_dir, do_register=True):
     """把**已存在**的一张卡（通常是沙箱里 pyd 出来的）领养进仓库。
-
-    ## 为什么需要它（2026-12-02，卡了 10 小时）
-
-    `generate()` 只能注册**它自己刚建**的卡：三个 sync_* 全在 generate 内部调用，
-    没有外部入口。于是沙箱 `/tmp/e2e/.../op-moe-layer-l1` 跑出 24 条迭代记录后，
-    没有任何一条命令能把它搬进仓库 —— 手搬目录 + 手改 registry/SKILL 必然
-    漏一处，而 `Plugins/ops/tests/test_doc_links.py` 强制三方一致，漏一处就红。
-    代价：这张卡在 /tmp 里躺了 10 小时，24 条记录随时可能随容器重启消失。
-
-    ## 做什么
-
-    1. 读 `contract.yaml` 的 `op:` 得卡名（回退目录名）
-    2. 拷卡目录 → `Plugins/ops/skills/<name>`（排除 __pycache__）
-    3. 拷 atlas 卡 → `Plugins/ops/op-atlas/cards/<name>.yaml`（向上找源仓的 atlas）
-    4. 跑 `register()`：registry.json / ops/SKILL.md / op-atlas/INDEX.md 三处登记
-    5. 写卡内索引 `INDEX.md`
-
-    **不覆盖任何已存在的目标**：宁可报错，也不要把仓库里的东西冲掉。
     """
     import shutil
 
@@ -1556,7 +1298,6 @@ def adopt(src_dir, do_register=True):
     except Exception as e:                           # noqa: BLE001
         out["index_error"] = str(e)[:200]
     return out
-
 
 def selftest():
     """**反向优先**：先证明它拦得住那些会让分母出错的输入。"""
@@ -1670,7 +1411,6 @@ def selftest():
 
     print("selftest PASS")
     return 0
-
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__,
@@ -1807,7 +1547,6 @@ def main(argv=None):
                       "gaps_note": r.get("gaps_note")},
                      ensure_ascii=False, indent=2))
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

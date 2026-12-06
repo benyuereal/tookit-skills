@@ -1,22 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """端到端冒烟：一条命令从候选走到「计分器看得见」。
-
 ## 为什么需要它（DISPATCH-14 §3）
-
 2026-11-30 一天里同一类错犯了 4 次：**每一层各自正确，接起来断**。
-  · iterate 会写 ledger 了 —— 但写进 workspace 副本，计分器读主仓；
-  · 卡注册了 competitor —— 但 tolerance 从没生成，claim 仍 FAIL；
-  · 补了候选 —— 但 direction 没挂到 directions 段，run 直接 rc=2。
-每次都是「grep 到函数存在」就算过，从没人验过**一整条链**。
-
-本脚本只做一件事：把六步串起来跑一遍，任何一步断就 rc=1 并指名断在哪。
-
-    python3 -I scripts/smoke_e2e.py --card Plugins/ops/skills/op-moe-gating-curated \
-        --tag skillhub-baseline [--workspace <ws>] [--fake]
-
-`--fake`：用 `--agent-cmd true` 跑（不调模型，只验管道）。
+· iterate 会写 ledger 了 —— 但写进 workspace 副本，计分器读主仓；
 """
+
 from __future__ import annotations
 
 import argparse
@@ -29,10 +18,8 @@ REPO = Path(__file__).resolve().parents[1]
 ENG = REPO / "Plugins/ops/engine"
 PY = sys.executable
 
-
 def _run(args, **kw):
     return subprocess.run(args, capture_output=True, text=True, **kw)
-
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
@@ -178,7 +165,6 @@ def main(argv=None) -> int:
                              ("；断在：" + ", ".join(bad)) if bad else ""))
     return 1 if bad else 0
 
-
 def _run_smoke_once(args, mutate=""):
     """在本进程内跑一次 main（子进程更干净，但共享夹具会拖慢 CI）。"""
     argv = [x for x in args if not x.startswith("--selftest")]
@@ -186,14 +172,8 @@ def _run_smoke_once(args, mutate=""):
         argv += ["--mutate", mutate]
     return main(argv)
 
-
 def _selftest(a):
     """变异验证：每一道门都必须会红（PLAN-OPTIMIZE §P0-1）。
-
-    只做两件事：
-      ① 正常跑一遍 → rc=0；
-      ② 分别注入 `ledger` 与 `atlas` 两个变异 → rc=1，且断在**预期的那一步**。
-    没有这一步，守卫就是在黑暗里（ABBA 的 `[ "0.0" -ge 20 ]` 静默失效 8 小时）。
     """
     base = ["--card", a.card, "--tag", a.tag, "--fake", "--gpu", a.gpu]
     if a.workspace:
@@ -212,7 +192,6 @@ def _selftest(a):
           "atlas 变异 rc=%d（要 1）=> %s"
           % (rc0, rc1, rc2, "PASS" if ok else "FAIL"))
     return 0 if ok else 1
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

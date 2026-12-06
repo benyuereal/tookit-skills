@@ -1,47 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """rocprof_trace —— `rocprofv2` / `hipprof` 的**统一 trace 包装器**（三种模式，一个 JSON）。
-
 ## 三种模式（都是本机实测可跑的真工具，不是别名）
-
 | mode | 真命令 | 产出 | 用在 |
 |---|---|---|---|
-| `kernel-trace` | `rocprofv2 --kernel-trace -d <out> <cmd>` | 每次 launch 一行（grid/workgroup/耗时） | 单 kernel dispatch 归因 |
-| `att` | `rocprofv2 -i <cfg> --plugin att <ISA> --mode off <cmd>` | `*.att` 原始指令级 trace + `*_kernel.txt` | **SQTT 等价物**（AMD ATT） |
-| `kernel-stack` | `hipprof --kernel-stack --hip-trace -d <out> <cmd>` | `*.hipstack.csv`（调用栈） | 谁调它 / 调用链 |
-
-统一输出：`<out>/trace.json`（schema 见下），stdout 也打印摘要。**人读细节留在原件里**，
-本脚本只做「归一化 + 结论」，不改写工具数据。
-
-## 关于 ATT（重要，别再把「跑不通」说成「不存在」）
-
-* `--plugin att` **真存在**：`rocprofv2 --help` 列出 `att`，`libatt_plugin.so` 存在，
-  采集真的产出 `.att` 二进制（本机实测 85 KB / shader-engine）。
-* **后处理跑不通**：`libexec/rocprofiler/att/att.py` 第 8 行 `import matplotlib.pyplot`，
-  本机 DTK 的 python3 没装 matplotlib → 采集完成后的分析阶段 `ModuleNotFoundError`。
-  所以本脚本用 `--mode off`（只采集、不分析），把**采集成功/分析缺失**分开报：
-  `collect.ok=true` 而 `analyze.ok=false`，`known_issue` 写明缺什么。
-* ISA 文件用 `dccobjdump --inputs=<bin> --recompile` 生成（落 cwd 的 `<name>-gfxNNN-0.s`），
-  ATT 的第一个位置参数就是它。
-
-## 用法
-
-    # 1) kernel 级 dispatch trace（最常用）
-    python3 -I scripts/rocprof_trace.py --mode kernel-trace --out /tmp/kt \\
-        -- python3 -I scripts/pmc_kernel_driver.py --card <卡>
-
-    # 2) 指令级 trace = SQTT 等价物（--isa 不给就自动 dccobjdump 抽）
-    python3 -I scripts/rocprof_trace.py --mode att --out /tmp/att -- /tmp/hello
-
-    # 3) kernel 调用栈
-    python3 -I scripts/rocprof_trace.py --mode kernel-stack --out /tmp/ks -- /tmp/hello
-
-    # 只看工具在不在 / 参数长什么样（不烧卡）
-    python3 -I scripts/rocprof_trace.py --probe
-    python3 -I scripts/rocprof_trace.py --mode att --help-tool
-
-退出码：0 成功；1 工具跑了但没产出（含 ATT 分析缺失）；2 用法错误；3 工具不可用；4 参数校验失败。
 """
+
 import argparse
 import csv
 import glob
@@ -91,13 +55,11 @@ ABSENT_TOOLS_NOTE = (
     "SQTT 的等价能力是 `rocprofv2 --plugin att`（AMD ATT = Advanced Thread Trace）。"
 )
 
-
 # --------------------------------------------------------------------------- #
 # 基础
 # --------------------------------------------------------------------------- #
 def iso():
     return datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
-
 
 def which(candidates):
     for c in candidates:
@@ -110,10 +72,8 @@ def which(candidates):
                 return found
     return None
 
-
 def tool_path(name):
     return which(TOOLS[name])
-
 
 def run(cmd, timeout=1200, env=None, cwd=None):
     """跑命令，返回 `(rc, stdout+stderr)`；不抛（调用方看 rc）。"""
@@ -129,17 +89,14 @@ def run(cmd, timeout=1200, env=None, cwd=None):
     except OSError as exc:
         return -1, "%s: %s" % (type(exc).__name__, exc)
 
-
 def _tail(text, n=15):
     lines = [ln for ln in (text or "").splitlines() if ln.strip()]
     return "\n".join(lines[-n:])
-
 
 def _write_json(path, obj):
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w", encoding="utf-8") as f:
         json.dump(obj, f, ensure_ascii=False, indent=2)
-
 
 # --------------------------------------------------------------------------- #
 # 探测
@@ -205,7 +162,6 @@ def probe():
     out["ready"] = {m: bool(tool_path(MODE_TOOL[m])) for m in MODE_TOOL}
     return out
 
-
 def att_help_excerpt():
     """`rocprofv2 --plugin att --help` 的真实输出（证明 ATT 存在，即便它崩了）。"""
     p = tool_path("rocprofv2")
@@ -218,7 +174,6 @@ def att_help_excerpt():
                      "**不是 ATT 不存在**，是 ATT 的 python 后处理缺 matplotlib。"
                      "采集链路（libatt_plugin.so + .att 产物）可用。")}
 
-
 # --------------------------------------------------------------------------- #
 # 各 mode 的解析器（只做归一化，不改数据）
 # --------------------------------------------------------------------------- #
@@ -227,7 +182,6 @@ def _f(v, cast=float):
         return cast(v)
     except (TypeError, ValueError):
         return None
-
 
 def parse_kernel_trace(out_dir):
     """`results_*.csv` → 每次 dispatch 一条 + 按 kernel 聚合。"""
@@ -269,24 +223,8 @@ def parse_kernel_trace(out_dir):
             "n_dispatches": len(rows), "n_kernels": len(kernels),
             "total_kernel_ns": total}
 
-
 def parse_kernel_stack(out_dir):
     """`*.hipstack.csv` → 每个 kernel 的调用链。
-
-    ## CSV 的真实语义（2026-12-03 实测，别搞混两列）
-
-    列：`pid,index,str_name,stack_sq,addr,addrname`
-
-      · `index`    —— **dispatch 序号**（同一次 kernel 的不同 launch 各占一组）
-      · `stack_sq` —— **栈深**（1 = 最内层，越大越外层）
-
-    一个 kernel 有 N 次 launch 时，会有 N 组独立的 `stack_sq=1..D`：
-    本机实测 `_gate_route` 有 594 行 = 6 次 launch × 18 帧/次 之外的组合，
-    共 108 行（6 组 × 18 帧）。所以**不能按 kernel 名把所有行堆一条链**，
-    那会得到「depth=108、全是 depth=1」的错链（我第一版就踩了这个坑）。
-
-    正确做法：按 `(kernel, index)` 分组，每组是一条真实调用链；
-    `frames` 取**第一条链**做代表，`chains` 给出全部链的数量与去重后的形状。
     """
     groups, files = {}, []
     for path in sorted(glob.glob(os.path.join(out_dir, "*.hipstack.csv"))):
@@ -328,7 +266,6 @@ def parse_kernel_stack(out_dir):
     return {"source_files": files, "stacks": stacks,
             "kernels": sorted(kernels, key=lambda x: -(x["total_ns"] or 0)),
             "n_kernels": len(stacks)}
-
 
 def parse_att(out_dir, isa_path=None):
     """ATT 采集产物 → 每个 shader engine 的 `.att` 大小 + kernel 名 + 分析缺失原因。"""
@@ -383,7 +320,6 @@ def parse_att(out_dir, isa_path=None):
                      "而它卡在 %s。" % ("+".join(missing) or "未识别的依赖")),
     }
 
-
 # --------------------------------------------------------------------------- #
 # 采集
 # --------------------------------------------------------------------------- #
@@ -401,7 +337,6 @@ def extract_isa(binary, workdir, arch="gfx938"):
     if not cand:
         return None, "dccobjdump 没产出 .s（rc=%s）：%s" % (rc, _tail(txt, 5))
     return cand[0], "dccobjdump --recompile（rc=%s）" % rc
-
 
 def collect(mode, out_dir, target, isa=None, att_cfg=None, timeout=1200, env=None):
     """真跑一次采集。返回 `{ok, rc, cmd, log_tail, artifacts, ...}`。**不猜结果**。"""
@@ -460,7 +395,6 @@ def collect(mode, out_dir, target, isa=None, att_cfg=None, timeout=1200, env=Non
                 "rc": rc, "cmd": cmd, "log_tail": _tail(log), "artifacts": art,
                 "reason": why, "known_issue": ATT_KNOWN_ISSUE if not analyze_ok else None}
     raise ValueError("未知 mode：%r" % mode)
-
 
 # --------------------------------------------------------------------------- #
 # CLI
@@ -552,7 +486,6 @@ def main(argv=None):
                       % art["analyze_error"])
         print("  trace.json: %s" % res["trace_json"])
     return 0 if res.get("ok") else 1
-
 
 if __name__ == "__main__":
     sys.exit(main())

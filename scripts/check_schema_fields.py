@@ -1,36 +1,17 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """加字段前先问一句：这个字段 schema 认不认。
-
 ## 为什么有这个脚本
-
 2026-11-24/25 同一个错误犯了 **三次**：
-  ① rmsnorm-fused.yaml 加 `comparison_note` → E6 未知字段
-  ② 5 张降级卡加 `downgrade_reason`/`downgraded_on` → E6 未知字段
-  ③ 同一次里把 `last_verdict.status` 写成 `draft`（枚举里只有 none/predicted/
-     measured/refuted/at_floor）→ E6 非法值
-
-三次都是"我以为可以加"，而答案就在 `validate.py` 的常量里。
-30 行的检查器比第四次犯错便宜 —— 这是巡检给的规则，本文件实现它。
-
-## 判据从哪来
-
-不自己维护一份白名单（那会变成第三处记账），而是**从 validate.py 的常量读**：
-  STATUSES / VERDICT_STATUSES / REQUIRED_TOP / 各子结构允许的键。
-读不到就退化成"只检查已知的三个枚举"，并在输出里说明。
-
-用法：
-    python3 -I scripts/check_schema_fields.py <卡.yaml> --field <字段名>
-    python3 -I scripts/check_schema_fields.py <卡.yaml> --list      # 列出所有合法字段
-    python3 -I scripts/check_schema_fields.py --selftest
+① rmsnorm-fused.yaml 加 `comparison_note` → E6 未知字段
 """
+
 import argparse
 import sys
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 VALIDATE = REPO / "Plugins/ops/op-atlas/validate.py"
-
 
 def _load_validate():
     """按路径加载 validate.py，只取常量（不跑校验逻辑）。"""
@@ -45,13 +26,8 @@ def _load_validate():
         return None, "加载 validate.py 失败：%s" % e
     return m, None
 
-
 def _top_keys(mod):
     """卡片允许的顶层字段。从 validate.py 的 REQUIRED_TOP + E6 的 extra 规则反推。
-
-    E6 的实际判据是 `set(c) - ALLOWED_TOP`，所以真正的白名单是 ALLOWED_TOP
-    （若不存在则由 `_card_top_keys()` 之类函数给出）。这里做多路查找，
-    找不到就返回 None 表示"无法判定"，**不假装通过**。
     """
     for name in ("ALLOWED_TOP", "CARD_KEYS", "TOP_KEYS", "CARD_TOP"):
         v = getattr(mod, name, None)
@@ -63,14 +39,12 @@ def _top_keys(mod):
         return set(req), "REQUIRED_TOP（只有必填项，非全集）"
     return None, None
 
-
 def _verdict_keys(mod):
     for name in ("VERDICT_KEYS", "LAST_VERDICT_KEYS"):
         v = getattr(mod, name, None)
         if isinstance(v, (set, frozenset, list, tuple)) and v:
             return set(v), name
     return None, None
-
 
 def check(mod, card_path, field, parent=None):
     """返回问题列表。空 = 该字段可以加。"""
@@ -94,7 +68,6 @@ def check(mod, card_path, field, parent=None):
         return probs
     return ["--parent=%r 不支持（目前只支持 top / last_verdict）" % parent]
 
-
 def check_enum(mod, field, value):
     """枚举型字段的取值检查。"""
     name = None
@@ -106,7 +79,6 @@ def check_enum(mod, field, value):
         return None
     return (value in allowed,
             "%s=%r 不在 %s（可选 %s）" % (field, value, name, sorted(allowed)))
-
 
 def selftest():
     """**反向优先**：先证明它抓得住我犯过的那三次错。"""
@@ -138,7 +110,6 @@ def selftest():
     print("[ok] 正向：last_verdict.status='none' 通过")
     print("selftest PASS")
     return 0
-
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
@@ -177,7 +148,6 @@ def main(argv=None):
     if not probs:
         print("✓ %r 可以加（parent=%s）" % (a.field, a.parent))
     return 0 if not probs else 1
-
 
 if __name__ == "__main__":
     sys.exit(main())

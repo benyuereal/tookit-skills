@@ -1,29 +1,8 @@
 #!/usr/bin/env python3
 """opcheck — 算子卡的共用检查模板（一个文件三套流程，别再给每张卡抄一份测试）。
-
-    python3 opcheck.py correctness --contract <card>/contract.yaml --shape decode-s128 --variants tilelang,flash_mla
-    python3 opcheck.py invariants  --contract <card>/contract.yaml --variant tilelang --tilelang-root <tl>
-    python3 opcheck.py padding     --contract <card>/contract.yaml --shape decode-s128
-
-每个子命令对应 `contract.yaml:gates` 里一条 `template: <子命令>`。**判据全部来自卡片的 YAML**
-（`tolerance` / `invariants[].mode` / `variants.yaml` 的 `padding_support`+`mutates_inputs`），
-流程、报告字段、退出码在本文件里只有一份 —— 改口径只改这里。
-
-── adapter 契约（卡目录下的模块，默认 `_common.py`，用 `--adapter` 改名）──
-必需（缺一个即退出码 2）：
-  build_inputs(params, seed=, device=) -> (inp..., meta)   造输入；inp... 原样传给 run/run_isolated
-  reference(*inp, params, chunk=) -> out                   高精度 oracle（fp32 或更高，不得用另一个 GPU 实现）
-  runner_kwargs(params) -> dict                            传给 get_runner 的形状参数
-  get_runner(name, tilelang_root=None, **kwargs) -> fn    变体注册表；fn(*inp) -> out
-  run_isolated(fn, *inp) -> (out, [被原地改写的输入名])      可信调用：输入副本 + 输出毒化，必须可只给 inp 调用
-可选：
-  load_shape(arg) -> {params:…}                            缺省时本文件直接读 shapes.yaml
-  compare(a, b) -> {max_abs, mean_abs, cosine}              缺省时本文件用 torch 现算
-  split_runner(tilelang_root, params, num_split) -> fn      split_invariance 探针
-  permute_valid(indices, seed=) -> indices                  index_permutation 探针（要懂本项目哨兵语义）
-  head_layout(indices) -> indices                           把「无效槽位」从队尾挪到队首，供 padding 门
-
-退出码：0 通过；1 失败；2 adapter 契约不满足。
+python3 opcheck.py correctness --contract <card>/contract.yaml --shape decode-s128 --variants tilelang,flash_mla
+python3 opcheck.py invariants  --contract <card>/contract.yaml --variant tilelang --tilelang-root <tl>
+python3 opcheck.py padding     --contract <card>/contract.yaml --shape decode-s128
 """
 
 import argparse
@@ -39,16 +18,13 @@ from opverify import parse_yaml  # noqa: E402
 REQUIRED = ("build_inputs", "reference", "runner_kwargs", "get_runner", "run_isolated")
 OPTIONAL = ("load_shape", "compare", "split_runner", "permute_valid", "head_layout")
 
-
 class AdapterError(RuntimeError):
     pass
-
 
 # 「参考实现不支持这个形状 / 造不出输入」时 adapter 通常会抛这些。
 # 只吞这一组：真正的代码 bug（TypeError/AttributeError/NameError…）应当炸出来，
 # 而不是被记成 SKIP 掩盖掉 —— 那正是门禁静默通过的老路。
 ADAPTER_INPUT_ERRORS = (RuntimeError, ValueError, KeyError, OSError, ImportError)
-
 
 # ------------------------------------------------------------------ 卡片与 adapter
 
@@ -74,7 +50,6 @@ def load_card(contract_path, adapter_name=None):
         raise AdapterError("adapter %s 缺必需符号: %s（契约见本文件 docstring）" % (name, ", ".join(missing)))
     return card, contract, mod
 
-
 def resolve_shape(card, mod, arg):
     fn = getattr(mod, "load_shape", None)
     if callable(fn):
@@ -89,18 +64,8 @@ def resolve_shape(card, mod, arg):
     out.setdefault("name", arg)
     return out
 
-
 def _bf16_ulp(value):
     """bf16 在该量级上的一个 ULP。bf16 = 1 符号 + 8 指数 + **7 位尾数**。
-
-    ULP 随量级变，所以用**绝对 max_abs 当容差是错的**：
-      值域 [0.5,1)  ULP = 2^-8 = 0.00390625
-      值域 [1,2)    ULP = 2^-7 = 0.0078125
-      值域 [2,4)    ULP = 2^-6 = 0.015625
-    实测 rmsnorm 的 max_abs=1.5625e-2 = 2^-6 —— 在 [2,4) 区间**正好 1 ULP**，
-    是完美舍入。而旧的 max_abs=2.0e-3 只够 [2,4) 的 0.13 ULP，等于要求
-    「比 bf16 能表示的还准」—— 四个变体全 FAIL（**含厂商 lightop**）就是铁证：
-    判据错，不是实现错。
     """
     import math
     v = abs(float(value))
@@ -109,14 +74,8 @@ def _bf16_ulp(value):
     _, exp = math.frexp(v)                    # v = m * 2^exp, 0.5 <= m < 1
     return math.ldexp(1.0, exp - 1 - 7)       # 尾数 7 位 ⇒ 指数 e 处 ULP = 2^(e-7)
 
-
 def tolerance(contract):
     """读容差。支持两种模式：
-      mode: ulp_bound + max_ulp  → 按被测值的量级动态算绝对容差（推荐）
-      max_abs: <float>           → 旧的固定绝对容差（保留兼容）
-
-    返回 (max_abs, cosine, mode, max_ulp)。**ulp 模式下 max_abs 只是
-    「cosine 门用的名义值」，真正的判定按每个元素自己的量级做。**
     """
     ref = (contract.get("tolerance") or {}).get("vs_fp32_ref") or {}
     mode = str(ref.get("mode") or "max_abs")
@@ -124,13 +83,8 @@ def tolerance(contract):
     return (float(ref.get("max_abs", 2.0e-3)), float(ref.get("cosine", 0.9999)),
             mode, max_ulp)
 
-
 def _ulp_ok(mod, a, b, max_ulp):
     """逐元素判 ulp：|a-b| <= max_ulp × 该元素量级的 ULP。
-
-    比「整体 max_abs <= 常数」正确的地方：同一个算子输出里既有 0.1 量级的元素、
-    也有 3.0 量级的元素，它们的 bf16 精度本来就差 32 倍。
-    用统一容差必然要么放过粗的、要么卡死细的。
     """
     import torch
     # 输出可能是多份（本卡的 semantics.outputs 有 out + residual_out）。
@@ -160,14 +114,12 @@ def _ulp_ok(mod, a, b, max_ulp):
     worst = float((d / ulp.clamp_min(1e-30))[nz].max()) if bool(nz.any()) else 0.0
     return worst <= max_ulp, worst
 
-
 def invariant_modes(contract):
     out = {}
     for it in contract.get("invariants") or []:
         if isinstance(it, dict) and it.get("name"):
             out[it["name"]] = it.get("mode", "bit_exact")
     return out
-
 
 def declared_variants(card):
     """读 variants.yaml（op-contract 规定的字段名，跨算子同一套 schema）。"""
@@ -185,7 +137,6 @@ def declared_variants(card):
             }
     return out
 
-
 def _cmp(mod, a, b):
     fn = getattr(mod, "compare", None)
     if callable(fn):
@@ -195,12 +146,8 @@ def _cmp(mod, a, b):
     cos = torch.nn.functional.cosine_similarity(a.float().flatten(), b.float().flatten(), dim=0)
     return {"max_abs": float(d.max()), "mean_abs": float(d.mean()), "cosine": float(cos)}
 
-
 def _judge(mod, mode, a, b, max_abs, cosine, tol_mode="max_abs", max_ulp=2.0):
     """返回 (通过?, 说明)。无论哪种 mode 都给误差量级，便于分清数值问题与结构问题。
-
-    tol_mode="ulp_bound" 时按**每个元素自身量级的 ULP** 判定，
-    而不是拿一个固定绝对数去卡所有元素 —— 见 _bf16_ulp 的算术。
     """
     import torch
     m = _cmp(mod, a, b)
@@ -217,7 +164,6 @@ def _judge(mod, mode, a, b, max_abs, cosine, tol_mode="max_abs", max_ulp=2.0):
     return (m["max_abs"] <= max_abs and m["cosine"] >= cosine), \
         desc + " [容差 %.1e / %.4f]" % (max_abs, cosine)
 
-
 def _write_json(path, payload):
     if not path:
         return
@@ -225,10 +171,8 @@ def _write_json(path, payload):
         json.dump(payload, f, ensure_ascii=False, indent=2)
     print("# wrote %s" % path)
 
-
 def _split_arg(s):
     return [x.strip() for x in (s or "").split(",") if x.strip()]
-
 
 # ------------------------------------------------------------------ correctness
 
@@ -289,7 +233,6 @@ def cmd_correctness(a):
     _write_json(a.json, out)
     return 0 if all_pass else 1
 
-
 # ------------------------------------------------------------------ robustness
 
 # 未见过的 shape：与卡片 shapes.yaml 里声明的**全部形状都不同**。
@@ -305,7 +248,6 @@ UNSEEN_SHAPES = [
 
 # stress 数值：不是「更大」，是**更坏**。溢出/下溢/非有限值。
 STRESS_PATTERNS = ["huge", "tiny", "mixed_sign", "denormal", "zeros"]
-
 
 def _stress_fill(t, torch, pattern, seed):
     """按 pattern 往张量里灌 stress 数值。返回 (张量, 描述)。"""
@@ -336,9 +278,7 @@ def _stress_fill(t, torch, pattern, seed):
         return t, "全 0（压除零/归一化）"
     return t, "未知 pattern"
 
-
 FLAW_VARIANT = "__selftest_flaw__"
-
 
 def _first_runnable(mod, variants, a, params):
     """取第一个能正常构造的变体，作为注入缺陷的底座。"""
@@ -355,14 +295,8 @@ def _first_runnable(mod, variants, a, params):
             continue
     raise RuntimeError("没有可用的底座变体，无法注入缺陷")
 
-
 def _flawed_runner(real_run, kind):
     """构造一个**已知有缺陷**的 runner，用于证明鲁棒性门生效。
-
-    缺陷刻意做成「平时完全正确，只在极端处错」——这正是真实世界里漏检的那类：
-      kind=stress：输出首元素注入 inf（模拟溢出）
-      kind=unseen：输出整体加 1（模拟「边界形状下索引算错」）
-    如果这套检查连它都抓不到，说明检查没生效（业主的验收要求）。
     """
     def _poison(out, kind):
         import torch
@@ -383,7 +317,6 @@ def _flawed_runner(real_run, kind):
         return _poison(real_run(*inp), kind)
     return _run
 
-
 def _all_finite(torch, x):
     """参考/被测输出可能是 tensor / tuple / dict。全部为有限才返回 True；
     拿不到任何 tensor 返回 None（判不了，调用方应 SKIP 而不是判错）。
@@ -402,7 +335,6 @@ def _all_finite(torch, x):
             return False
     return True
 
-
 def _known_params(card, mod, shape_arg):
     """取一个已知形状的 params 作为「键名原型」。"""
     try:
@@ -414,13 +346,8 @@ def _known_params(card, mod, shape_arg):
         # adapter 的 load_shape 用 SystemExit 报「找不到形状文件」。
         return {}
 
-
 def _derive_unseen(proto, sp):
     """把通用极端值映射到本卡实际的参数键名上。
-
-    规则：按键名做语义匹配（大小写不敏感），匹配不到就保持原型值不动。
-    匹配不到时返回 None —— 说明这张卡的形状参数与 attention 风格差太远，
-    硬造一个「没见过的形状」没有意义，跳过比瞎造好。
     """
     if not proto:
         return None
@@ -438,15 +365,8 @@ def _derive_unseen(proto, sp):
             matched = True
     return out if matched else None
 
-
 def cmd_robustness(a):
     """未见过的 shape + stress 数值：检查能不能拦住东西。
-
-    两类检查，任一构造出「参考实现正常但被测变体错/崩」就算抓到。
-    退出码：0 = 两类都过；1 = 至少一例不通过（**这是正常且想要的结果**）；2 = adapter 契约问题。
-
-    注意语义：本命令报 FAIL **不是坏事**——它证明检查有效。
-    真正的坏结果是一例都没抓到（见 --require-catch）。
     """
     card, contract, mod = load_card(a.contract, a.adapter)
     max_abs, cosine, tol_mode, max_ulp = tolerance(contract)
@@ -608,7 +528,6 @@ def cmd_robustness(a):
     _write_json(a.json, out)
     return 0
 
-
 # ------------------------------------------------------------------ invariants
 
 def cmd_invariants(a):
@@ -697,7 +616,6 @@ def cmd_invariants(a):
     _write_json(a.json, {"op": contract.get("op"), "shape": shape.get("shape"), "variant": a.variant,
                          "params": meta, "invariants": res, "detail": detail, "verdict": verdict})
     return 0 if verdict == "pass" else 1
-
 
 # ------------------------------------------------------------------ padding
 
@@ -794,7 +712,6 @@ def cmd_padding(a):
                          "verdict": "pass" if all_ok else "fail"})
     return 0 if all_ok else 1
 
-
 # ------------------------------------------------------------------ CLI
 
 def build_parser():
@@ -840,7 +757,6 @@ def build_parser():
     d.add_argument("--tolerance", type=float, default=2.0e-3, help="与基准比较的 max_abs")
     return p
 
-
 def main(argv=None):
     a = build_parser().parse_args(argv)
     fn = {"correctness": cmd_correctness, "invariants": cmd_invariants,
@@ -850,7 +766,6 @@ def main(argv=None):
     except AdapterError as e:
         print("ERROR: %s" % e, file=sys.stderr)
         return 2
-
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """ops 门禁的检查函数（从 hooks/ops_gate.py 拆出来）。
-
 hook 自己只负责「什么时候问、问到了怎么拦」；这里放「问什么」——A/B/C/D 契约与
 身份、E 编译产物、F verified 提案。判定本身仍然只调用 opverify / opmanifest /
 loop.py 里已有的函数，本模块不重新实现一遍判定逻辑。
-
-`Checks` 以 root 为构造参数，测试可以指向临时仓库树。
 """
 
 import collections
@@ -56,7 +53,6 @@ _PYTHON_RE = re.compile(r"^python(?:[0-9]+(?:\.[0-9]+)*)?$")
 # shell 包装器的可执行名；只有它们后面的字符串才当成「内层命令」再解析。
 _SHELL_NAMES = ("bash", "sh", "zsh", "dash", "ksh", "fish", "env")
 
-
 def tokens_of(text):
     """shlex 分词；引号不配对等坏输入退化成空白切分（不能因解析失败放行）。"""
     try:
@@ -64,17 +60,10 @@ def tokens_of(text):
     except ValueError:
         return (text or "").split()
 
-
 _SEPARATOR_TOKENS = {"&&", "||", ";", "|", "\n"}
-
 
 def _segments(cmd):
     """把命令切成「小段」（每段一个 token 列表）。
-
-    **必须 quote-aware**：`bash -lc 'cd /tmp && python3 bench/ab.py'` 里的 `&&`
-    属于内层命令，不能把外层切成两半（否则第二段只剩半截引号，分词失败就漏拦）。
-    做法：先用 shlex 分词（引号自然聚成一个 token），再按分隔符 token 切段。
-    shlex 解析失败时退化成按正则切字符串。
     """
     text = cmd or ""
     toks = tokens_of(text)
@@ -92,10 +81,8 @@ def _segments(cmd):
         segs = [[part] for part in _SEGMENT_RE.split(text) if part.strip()]
     return segs
 
-
 def _is_python_token(tok):
     return bool(_PYTHON_RE.match(os.path.basename(tok or "").lower()))
-
 
 def _measure_hits_in_segment(toks):
     """这一小段里被 python 直接执行的测量脚本名（递归一层 shell 包装）。"""
@@ -119,7 +106,6 @@ def _measure_hits_in_segment(toks):
                 hits.append(os.path.basename(tok))
     return hits
 
-
 def _segment_runs_engine(toks):
     """这一段是不是 `loop.py … run|probe …`（引擎自己的测量入口，合法）。"""
     for i, tok in enumerate(toks):
@@ -135,7 +121,6 @@ def _segment_runs_engine(toks):
             j += 1
     return False
 
-
 def direct_measure_scripts(cmd):
     """命令是否**绕过 loop.py** 直接跑测量脚本；返回命中的脚本名列表。"""
     hits = []
@@ -145,7 +130,6 @@ def direct_measure_scripts(cmd):
         hits += _measure_hits_in_segment(seg)
     return hits
 
-
 # shell 元字符：候选 tag 是卡内 candidate id / variant 名，不会含这些字符。
 # run 的 tag 必须在任何管道/重定向/命令分隔符之前；碰到它们即参数列表结束
 # （之后的 token 是文件名/管道目标，不是 tag —— attempt-66 就栽在 `2>&1` 上）。
@@ -153,19 +137,8 @@ _SHELL_META_CHARS = frozenset("<>|&;")
 # 只打印帮助、不会真正执行任何 tag 的选项（argparse 的 -h/--help）。
 _HELP_FLAGS = ("--help", "-h")
 
-
 def _loop_run_tag(cmd):
     """从 `loop.py … run <tag>` 里抠出 tag；不是 run / 只是帮助 / 没 tag 返回 None。
-
-    只取 `run` 后的**第一个非选项 token**，且它必须出现在任何 shell 分隔符
-    （`|`/`&&`/`;`…）或重定向（`2>&1`/`>log`/`<in`…）之前：
-
-    - 分隔符/重定向 token 里含 `<>|&;` ⇒ 参数列表在此结束（后面不是 tag）；
-    - `--help` / `-h` ⇒ 只打印帮助、不执行任何 tag，整条命令返回 None；
-    - `-C/--card <卡>` 先跳过选项和它的值（卡路径不是 tag）。
-
-    attempt-66 实测（ATTEMPT-66-DIAGNOSIS §5.4/§9-1）：`loop.py run --help 2>&1`
-    曾被解析成 tag=`2>&1` → `gate.run_target` 误拦，agent 因此不再敢试 `run`。
     """
     toks = tokens_of(cmd)
     for i, tok in enumerate(toks):
@@ -196,7 +169,6 @@ def _loop_run_tag(cmd):
             j += 1
     return None
 
-
 def _card_flag_value(cmd):
     """命令里的 -C / --card / -C= / --card= 值（原样，未解析相对路径）。"""
     toks = tokens_of(cmd)
@@ -208,7 +180,6 @@ def _card_flag_value(cmd):
         if tok.startswith("-C="):
             return tok.split("=", 1)[1]
     return None
-
 
 def _resolve_card(cmd, cwd):
     """命令/当前目录指向的卡目录；找不到返回 None（交给 loop.py 自己报错）。"""
@@ -225,7 +196,6 @@ def _resolve_card(cmd, cwd):
         if (q / "candidates.yaml").is_file():
             return q
     return None
-
 
 def _candidate_segment(card, tag):
     """按 `- id: <tag>` / `variant: <tag>` 取候选段文本（无 yaml 依赖，hook 毫秒级）。"""
@@ -252,7 +222,6 @@ def _candidate_segment(card, tag):
         seg.append(ln)
     return "\n".join(seg)
 
-
 def _has_e2e_flag(cmd):
     """命令是否带 `--e2e`（端到端转正/校验入口；见 `loop.py run --e2e`）。"""
     for tok in tokens_of(cmd):
@@ -260,21 +229,8 @@ def _has_e2e_flag(cmd):
             return True
     return False
 
-
 def run_target_problems(cmd, cwd):
     """PreToolUse 预检 `loop.py … run <tag>`：**跑之前**拦掉注定被拒/无意义的动作。
-
-    真臂 attempt-41/42 实测：引擎的语言门/champion 守卫生效了，但 agent
-    反复构造 `run impl-kpack`/`run impl-wide` → 被拒 9 次、0 记录、20 分钟空转。
-    把判定前移到 PreToolUse：直接告诉它「只允许 run impl-hip-native」。
-
-    ★ FIX7（2026-12-06）：**冠军 e2e 转正豁免**。`loop.py next` 给
-    `ACCEPTED_NUMERICS_PENDING_E2E` 冠军的唯一合法动作是
-    `run <champion> … --e2e '<卡声明的端到端门>'`（rc=0 才转正为 ACCEPTED）。
-    它只做端到端精度/交付校验，**不产生新的性能 claim**。原实现把它当普通
-    `run <tag>` 拦掉（强制 HIP / 重测冠军），造成「引擎指令被门自己拒」的死锁
-    （attempt-66 实测 run_target×2、0 记录）。豁免只给「当前冠军 + 带 --e2e」
-    这一种形态；其余判定不变。
     """
     tag = _loop_run_tag(cmd)
     if not tag:
@@ -334,12 +290,8 @@ def run_target_problems(cmd, cwd):
             + _next_steps)
     return probs
 
-
 def _candidate_direction(card, tag):
     """读 candidates.yaml，返回该 tag 的 direction（找不到返回 None）。
-
-    不依赖 PyYAML：按 `- id: <tag>` 分段，只取该段里的 direction 行。
-    hook 是毫秒级路径，不能在这里 import 重型依赖。
     """
     p = pathlib.Path(card) / "candidates.yaml"
     if not p.is_file():
@@ -357,7 +309,6 @@ def _candidate_direction(card, tag):
         m = re.search(r"^\s*direction:\s*(\S+)", block, re.M)
         return m.group(1).strip("\"'").rstrip(",") if m else None
     return None
-
 
 def roofline_state(card):
     """返回 (roofline.json 是否存在, layer, 阻塞原因)。原因空 = 分析已归类。"""
@@ -377,7 +328,6 @@ def roofline_state(card):
         return True, layer, "roofline.json 的 layer=%r 不在已知枚举里" % layer
     return True, layer, ""
 
-
 def _manifest_age_days(man):
     """manifest 记录距今多少天；读不出时间就当无限旧（不阻塞无关动作）。"""
     import datetime as _dt
@@ -391,12 +341,10 @@ def _manifest_age_days(man):
         return max(0, (now - then).days)
     return 10 ** 6
 
-
 def card_op(card):
     """卡片目录名 → 契约里的算子名。`op-sparse-mla` → `sparse-mla`。"""
     name = pathlib.Path(card).name
     return name[3:] if name.startswith("op-") else name
-
 
 class Checks:
     """一棵仓库树上的全部检查。root 是构造参数，只为测试能指向临时目录。"""
@@ -471,14 +419,6 @@ class Checks:
 
     def check_identity(self, card_list):
         """身份闸：只核验**本次动作相关**的卡，且陈旧 manifest 不阻塞无关动作。
-
-        为什么要这条：manifest 记的是某次 run 的产物指纹，它随机器/缓存目录变动而失效
-        （换一台机器，`~/.tilelang/cache/...` 必然不存在）。让一条 2026-10 的记录永久挡住
-        所有 `git commit`，就把「身份闸」变成了「仓库锁」——这正是要避免的重约束。
-
-        规则：只核验 card_list 里的卡；每张卡只看最新一份 manifest；**记录早于
-        STALE_DAYS 天**的只报为提示（进 note，不拦），因为它的结论已经过期，
-        该做的是重新量而不是继续引用。`OPS_GATE_STRICT=1` 可恢复全量拦截。
         """
         om, probs, seen, notes = self._mod("opmanifest"), [], [], []
         strict = os.environ.get("OPS_GATE_STRICT") == "1"
@@ -652,10 +592,6 @@ class Checks:
     # ------------------------------------------- 流程规矩 H：优化前的 roofline
     def check_roofline(self, command, cwd=None):
         """优化类实验前必须有已归类的 roofline.json；baseline 首轮豁免。
-
-        返回 (问题清单, 提示清单)：问题非空 ⇒ 拦；提示只说明 hull 已通过。
-        `direction=baseline` / 未知 tag / 找不到卡 一律放行 —— hook 不越权，
-        让 loop.py 自己报它更具体的错。
         """
         tag = _loop_run_tag(command)
         if not tag:

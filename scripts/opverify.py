@@ -1,25 +1,8 @@
 #!/usr/bin/env python3
 """opverify — 按算子契约（contract.yaml）判定一次 run 是否通过。
-
 三闸：正确性 / 不变量 / 性能；四档结论：ACCEPTED / REJECTED / INCONCLUSIVE / DIAGNOSTIC-ONLY。
 纪律（硬性）：任何 required 项缺数据一律判 REJECTED，不许默认放行。
-
 用法：
-    python3 scripts/opverify.py --contract <card>/contract.yaml --check-contract
-    python3 scripts/opverify.py --contract <card>/contract.yaml --run runs/auto-iteration/<id> [--json] [--allow-missing perf]
-    python3 -I scripts/opverify.py --selftest
-
-退出码：0=ACCEPTED，2=INCONCLUSIVE，1=REJECTED/契约错误。
-
-run 目录里的 result.json 期望字段：
-{
-  "op": "sparse-mla", "shape": "decode-s128", "variant": "tilelang",
-  "env": {"gfx": "gfx938", "dtk": "...", "torch": "..."},
-  "correctness": {"max_abs": 6.8e-4, "cosine": 0.999998, "n_compared": 1024},
-  "invariants": {"determinism": true, "padding_invariance": true},
-  "metrics":  {"median_ms": 1.00, "mad_ms": 0.01},
-  "baseline": {"median_ms": 1.10, "mad_ms": 0.02}
-}
 """
 
 import argparse
@@ -31,7 +14,6 @@ DEFAULT_K = 3.0
 
 # scripts/opcheck.py 提供的共享检查模板：gate 可用 `template: <name>` 代替 `script: <卡内路径>`
 GATE_TEMPLATES = ("correctness", "invariants", "padding")
-
 
 # ---------------------------------------------------------------- 迷你 YAML
 # 只支持契约用到的最小子集：缩进 map、`- key: value` 列表项 + 续行、inline 列表、标量。
@@ -53,10 +35,8 @@ def _strip_comment(line):
             out.append(ch)
     return "".join(out)
 
-
 def _indent(line):
     return len(line) - len(line.lstrip())
-
 
 def _val(s):
     s = s.strip()
@@ -84,7 +64,6 @@ def _val(s):
         pass
     return s
 
-
 def _split_kv(s):
     """按第一个 ASCII 冒号拆 key/value；引号开头视为纯标量。"""
     if s[:1] in ("\"", "'"):
@@ -93,7 +72,6 @@ def _split_kv(s):
     if not sep:
         return None, s
     return k.strip(), v.strip()
-
 
 def parse_yaml(text):
     lines = []
@@ -105,7 +83,6 @@ def parse_yaml(text):
         return {}
     obj, _ = _parse_block(lines, 0, _indent(lines[0]))
     return obj
-
 
 def _parse_block(lines, i, indent):
     container = None
@@ -159,11 +136,9 @@ def _parse_block(lines, i, indent):
                 i += 1
     return container, i
 
-
 # ---------------------------------------------------------------- 契约校验
 
 REQUIRED_TOP = ["op", "shapes", "dtypes", "tolerance", "invariants", "gates", "floor"]
-
 
 def check_contract(c, base_dir=None):
     """返回问题列表（空 = 契约可用）。"""
@@ -249,7 +224,6 @@ def check_contract(c, base_dir=None):
                 problems.append("manifest.env_keys 为空：环境指纹缺失时结论不可回溯")
     return problems
 
-
 # ---------------------------------------------------------------- 判定
 
 def _num(d, *path):
@@ -259,7 +233,6 @@ def _num(d, *path):
             return None
         cur = cur[p]
     return cur if isinstance(cur, (int, float)) else None
-
 
 def evaluate(c, run, k=DEFAULT_K, allow_missing=None, env_check=True, identity_problems=None):
     allow_missing = set(allow_missing or [])
@@ -403,7 +376,6 @@ def evaluate(c, run, k=DEFAULT_K, allow_missing=None, env_check=True, identity_p
     return {"verdict": verdict, "gates": gates, "reasons": reasons, "missing": missing,
             "op": c.get("op"), "shape": run.get("shape"), "variant": run.get("variant")}
 
-
 # ---------------------------------------------------------------- 入口
 
 def _load_run(path):
@@ -412,14 +384,8 @@ def _load_run(path):
     with open(path, "r", encoding="utf-8") as f:
         return json.load(f), path
 
-
 def _resolve_identity(c, run_path, explicit):
     """按契约的 manifest 段解析并复核执行身份。
-
-    返回 (identity_problems, manifest_path)：
-      (None, None)     契约没要求，不做校验
-      (None, path)     要求了但找不到 manifest —— evaluate 会判「未冻结」
-      ([...], path)    复核结果（空列表 = 一致）
     """
     mf = c.get("manifest") or {}
     req = (mf.get("required_roles") or []) if isinstance(mf, dict) else []
@@ -442,7 +408,6 @@ def _resolve_identity(c, run_path, explicit):
     except Exception as e:   # 门禁自己坏了也必须失败关闭
         return ["加载/校验 manifest 失败（按不一致处理，不 fail-open）：%s: %s"
                 % (type(e).__name__, e)], mpath
-
 
 def _selftest():
     here = os.path.dirname(os.path.abspath(__file__))
@@ -502,7 +467,6 @@ def _selftest():
     print("[ok] 源码/产物不一致 -> REJECTED")
     return 0
 
-
 def main(argv=None):
     p = argparse.ArgumentParser(description="opverify — 按契约判定算子改动")
     p.add_argument("--contract", help="contract.yaml 路径")
@@ -558,7 +522,6 @@ def main(argv=None):
         for r in v["reasons"]:
             print("  - " + r)
     return {"ACCEPTED": 0, "INCONCLUSIVE": 2, "DIAGNOSTIC-ONLY": 2}.get(v["verdict"], 1)
-
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -1,46 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """evalrate —— 「可靠评估/小时」作为一等指标（不只是跑得快，是能信地跑得快）。
-
 为什么需要它
 ------------
 CompoundingKernel（arXiv:2611.19230）的结论一句话：
-**"extra computation tends to win, but it pays off only when each new try
-builds on a reliable measurement of the last one."**
-它一次 warm restart 修复就把评估速率提了 3.6×，并明确说
-「限制规模的是可靠测量的速率，不是 agent 数量」。
-
-对照我们自己：46 张卡里 23 张还在 draft，不是因为没方向，是因为**测一次太贵太不稳**：
-  - L2 命中虚高（25 MB buffer 测出 4571 GB/s，实际峰值 1724）
-  - 重叠度窗口被噪声淹没两次
-  - 时钟没锁：同形状两次测量能差 13%（310 vs 279 TF 就是这么来的）
-
-所以这个模块做两件事：
-  1. **每次测量记 clock_mhz + timestamp**（不记时钟的测量不可比，等于没测）
-  2. **统计 eval_rate = 可靠评估数 / 小时**，并区分「有效」与「不可信」
-
-「可靠」的判据（三条都要过）
-----------------------------
-  - 显著性：|Δ| > k × MAD（沿用 opbench.significant 的口径）
-  - 时钟一致：两侧测量的 sclk 差 <= CLOCK_TOL_PCT
-  - 未超峰值：达成率 <= 1 + 2%（超了是记账错，见 opbench.floor_status 的 impossible）
-
-只统计「三条都过」的评估。跑得再多但不可信，eval_rate 不涨——
-这正是要把「可靠」和「快」绑在一个数上的原因。
-
-用法
-----
-    from evalrate import EvalLedger, read_clock_mhz
-    led = EvalLedger("Plugins/ops/skills/op-x/runs/evals.jsonl")
-    led.record(op="swiglu", variant="fused", ms=0.412, mad_ms=0.003,
-               base_ms=0.931, base_mad_ms=0.004, peak=0.35)
-    led.record_miss(op="swiglu", variant="split", reason="noise")   # 不可信也记，但不计速率
-    print(led.report())
-
-命令行：
-    python3 -I scripts/evalrate.py <ledger.jsonl>            # 汇总
-    python3 -I scripts/evalrate.py --selftest                # 无需 DCU 自检
 """
+
 import argparse
 import json
 import os
@@ -52,14 +17,10 @@ CLOCK_TOL_PCT = 5.0     # 两侧时钟差超过 5% 就不算同口径（跨卡/�
 OVER_PEAK_TOL = 0.02    # 超峰值 2% 以上判 impossible（与 opbench.floor_status 一致）
 DEFAULT_K = 3.0
 
-
 # ---------------------------------------------------------------- 时钟
 
 def read_clock_mhz(device=None):
     """读当前计算时钟（sclk）。读不到返回 None——**不猜**。
-
-    为什么必须记：同形状在 1200 MHz 与 1350 MHz 下测出的 TFLOPS 差 12.5%。
-    不记时钟的两个数放一起比，就是在拿时钟差冒充性能差。
     """
     try:
         out = subprocess.run(["hy-smi", "--showclocks"], capture_output=True,
@@ -74,7 +35,6 @@ def read_clock_mhz(device=None):
         return vals[device]
     return max(vals)
 
-
 def clock_consistent(a, b, tol_pct=CLOCK_TOL_PCT):
     """两侧时钟是否同口径。任一侧缺失 → False（宁可判不可比，不默认相等）。"""
     if a is None or b is None:
@@ -82,7 +42,6 @@ def clock_consistent(a, b, tol_pct=CLOCK_TOL_PCT):
     if not a:
         return False
     return abs(float(b) - float(a)) / float(a) * 100.0 <= tol_pct
-
 
 # ---------------------------------------------------------------- 判定
 
@@ -110,15 +69,10 @@ def verdict(cand_ms, cand_mad, base_ms, base_mad, peak_ratio=None,
 
     return (not reasons), reasons, ratio
 
-
 # ---------------------------------------------------------------- 账本
 
 class EvalLedger:
     """把每次评估写进 jsonl，并提供 eval_rate 汇总。
-
-    一行一条记录，字段：
-      ts / op / variant / ms / mad_ms / base_ms / base_mad_ms
-      clock_mhz / clock_base_mhz / ratio / peak_ratio / reliable / reasons
     """
 
     def __init__(self, path):
@@ -157,9 +111,6 @@ class EvalLedger:
 
     def record_miss(self, op, variant, reason, ts=None):
         """不可信的一次也记账——但**不计入** eval_rate 分子。
-
-        记它的理由：不可信率本身就是「评估速率」的一部分。
-        如果一半的测量都因噪声作废，加再多 agent 也没用。
         """
         return self._append({
             "ts": ts or time.strftime("%Y-%m-%dT%H:%M:%S"),
@@ -211,7 +162,6 @@ class EvalLedger:
             "clock_missing": sum(1 for r in rows if r.get("clock_mhz") is None),
         }
 
-
 def _hours_between(a, b):
     try:
         ta = time.mktime(time.strptime(a, "%Y-%m-%dT%H:%M:%S"))
@@ -220,14 +170,12 @@ def _hours_between(a, b):
         return None
     return max(0.0, (tb - ta) / 3600.0)
 
-
 def _hist(items):
     h = {}
     for s in items:
         key = str(s).split("(")[0]
         h[key] = h.get(key, 0) + 1
     return dict(sorted(h.items(), key=lambda kv: -kv[1]))
-
 
 # ---------------------------------------------------------------- 自检
 
@@ -273,7 +221,6 @@ def selftest():
     print("\nselftest PASS" if ok else "\nselftest FAIL")
     return 0 if ok else 1
 
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description="eval_rate：可靠评估/小时")
     ap.add_argument("ledger", nargs="?", help="jsonl 账本路径")
@@ -299,7 +246,6 @@ def main(argv=None):
         if rep["clock_missing"]:
             print("caveat %d 条记录缺 clock_mhz —— 缺时钟的测量不可跨次比较" % rep["clock_missing"])
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

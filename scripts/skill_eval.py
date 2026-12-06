@@ -1,39 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """skill 评测执行器：把 `<skill>/evals/evals.json` 里的用例真的跑一遍。
-
 和 `run_evals.py` 的分工（一个管静态、一个管动态，别混）：
-  - `run_evals.py`  —— 静态门：结构、id 唯一性、true/false 约定。零成本，进每次 CI。
-  - 本脚本         —— 动态门：起真模型，看**这条 prompt 会不会把该 skill 拉起来**，
-                       并（可选）判答得对不对。烧 token，需要 Claude Code 登录态，
-                       默认不进 CI，按需手动跑。
-
-判法（默认只判「路由」，最客观、最便宜）：
-  - true  用例：本次会话第一个 `Skill` 调用必须是被评的这个 skill（除此以外都是没命中）；
-  - false 用例：本次会话**不得**调用被评的 skill（形似问题应路由到别处，别抢活）。
-  `--judge` 再加上一层内容判定：把回答与 `expect` 一起交给模型打分（1~5，≥4 算过）。
-  `forbid` 是**零成本**的那层：路由对之后，在回答文本里找禁用说法（写「错话」本身，
-  不是关键词；命中位置前有否定词则跳过）——拉起对了但把 `sshpass -p` 教出去，照样判错。
-
-抖动：单次判分是概率事件。`--repeat N` 同一用例跑 N 次，报「k/N」——全过 PASS、
-部分过 FLAKY、全败 FAIL；失败再归类成 **未拉起**（模型没加载任何 skill）/ **拉错**
-（邻居抢走）/ **误拉**（false 用例被误触发），三类的修法不同（见 docs/judgment/EVALS.md §四）。
-
-隔离：每个用例在独立临时目录里跑；`claude -p` 挂**仓内全部**插件（路由本来就发生在
-全库之间，只挂被测域测不出「被邻居抢走」），并给本次会话一个空的 `CLAUDE_CONFIG_DIR`，
-使 `~/.claude/skills` 里的已安装旧副本不可见——否则改工作区的 SKILL.md 对结果没有影响。
-禁用 Bash/Write/Edit 等，避免评测过程真的去改东西。插件挂载的 skill 带命名空间
-（`ops:op-bench`），判分前统一去掉前缀。
-
-用法：
-    python3 scripts/skill_eval.py --list                     # 列出有哪些 skill 带 evals
-    python3 scripts/skill_eval.py --skill dcu-ssh            # 跑一个（4 例）
-    python3 scripts/skill_eval.py --domain dcu-core          # 跑一个域
-    python3 scripts/skill_eval.py --skill op-bench --judge   # 连内容一起判
-    python3 scripts/skill_eval.py --domain ops --json /tmp/eval.json
-退出码：0 全过；1 有失败；2 参数/环境问题（找不到 claude、没登录）。
-完整工作流（用例怎么写、失败怎么修、CI 策略）见 docs/judgment/EVALS.md。
+- `run_evals.py`  —— 静态门：结构、id 唯一性、true/false 约定。零成本，进每次 CI。
+- 本脚本         —— 动态门：起真模型，看**这条 prompt 会不会把该 skill 拉起来**，
 """
+
 import argparse
 import json
 import os
@@ -55,7 +27,6 @@ DENY_TOOLS = ("Bash Write Edit NotebookEdit WebFetch WebSearch Task "
 
 SKIP_DIRS = {".git", "__pycache__", "node_modules", ".venv", "runs"}
 
-
 # ---------------------------------------------------------------- discovery
 
 def iter_skill_dirs(root):
@@ -65,14 +36,12 @@ def iter_skill_dirs(root):
         if "SKILL.md" in filenames and os.path.basename(os.path.dirname(dirpath)) == "skills":
             yield dirpath
 
-
 def load_case_file(skill_dir):
     path = os.path.join(skill_dir, "evals", "evals.json")
     if not os.path.isfile(path):
         return None
     with open(path, "r", encoding="utf-8-sig") as f:
         return json.load(f)
-
 
 def plugin_dir_of(skill_dir):
     """skill 目录向上找带 .claude-plugin/plugin.json 的插件根。"""
@@ -85,7 +54,6 @@ def plugin_dir_of(skill_dir):
             return None
         cur = parent
 
-
 def all_plugin_dirs(root):
     """仓内所有插件根。评测一次挂全量，才是真实的跨域抢活现场。"""
     out = []
@@ -94,7 +62,6 @@ def all_plugin_dirs(root):
         if os.path.basename(dirpath) == ".claude-plugin" and "plugin.json" in filenames:
             out.append(os.path.dirname(dirpath))
     return sorted(out)
-
 
 def collect(root, skill_filter, domain_filter):
     out = []
@@ -112,7 +79,6 @@ def collect(root, skill_filter, domain_filter):
             continue
         out.append((name, d, plugin, data))
     return out
-
 
 # ------------------------------------------------------------------- runner
 
@@ -141,14 +107,8 @@ def parse_skill_calls(stdout):
             tokens = total or None
     return picked, tokens
 
-
 def run_claude(prompt, plugins, timeout, model, isolate=True):
     """一次独立会话。返回 (stdout, stderr, rc, 秒数)。
-
-    isolate=True 时给本次会话一个空 `CLAUDE_CONFIG_DIR`：用户已安装在
-    `~/.claude/skills` 的旧副本不会被看到——否则测的是上次安装的那份描述，
-    改工作区里的 SKILL.md 对结果毫无影响（这个坑真的踩过）。
-    鉴权走 `ANTHROPIC_AUTH_TOKEN` 等环境变量，不依赖配置文件。
     """
     cwd = tempfile.mkdtemp(prefix="skill-eval-")
     cfg = tempfile.mkdtemp(prefix="skill-eval-cfg-") if isolate else None
@@ -178,7 +138,6 @@ def run_claude(prompt, plugins, timeout, model, isolate=True):
             shutil.rmtree(cfg, ignore_errors=True)
     return stdout, stderr, rc, time.time() - t0
 
-
 def judge_answer(prompt, answer, expect, model, timeout):
     """可选：让模型给回答打分。返回 (score, reason)。"""
     rubric = (
@@ -199,19 +158,12 @@ def judge_answer(prompt, answer, expect, model, timeout):
     except (ValueError, KeyError, TypeError):
         return None, "judge 输出无法解析：%s" % text.strip()[:120]
 
-
 def normalize_skill(name):
     """插件挂载的 skill 会带命名空间（`ops:op-bench`），判分只认 skill 名。"""
     return name.split(":", 1)[1] if name and ":" in name else name
 
-
 def score_routing(skill, case, picked):
     """判一条用例的路由是否达标，返回 (ok, detail)。纯函数，不碰模型（便于单测）。
-
-    true  用例：第一个 Skill 调用必须是被评 skill —— 第一个就错了，说明描述没把
-                别的 skill 挡在外面；
-    false 用例：本次会话不得调用被评 skill —— 形似问题应路由到别处，别抢活。
-    picked 可以是原始名（`ops:op-bench`），判分前统一去掉插件前缀。
     """
     names = [normalize_skill(p) for p in picked]
     if case.get("expect"):
@@ -221,14 +173,8 @@ def score_routing(skill, case, picked):
     ok = skill not in names
     return ok, "未拉起" if ok else "不应拉起 %s，实际 %s" % (skill, names)
 
-
 def failure_reason(skill, case, picked):
     """把一次失败归类，返回 `未拉起` / `拉错` / `误拉`；通过返回空串。
-
-    三种失败的表态完全不同：
-      - 未拉起：本次会话一个 skill 都没加载 → 模型觉得通用知识够用，是**内容**问题；
-      - 拉错：  加载了别的 skill 且第一个不是目标 → 邻居抢活，是**描述**问题；
-      - 误拉：  false 用例里被评 skill 出现在调用列表 → 描述过宽。
     """
     names = [normalize_skill(p) for p in picked]
     if case.get("expect"):
@@ -237,15 +183,8 @@ def failure_reason(skill, case, picked):
         return "拉错" if names else "未拉起"
     return "误拉" if skill in names else ""
 
-
 def forbidden_hit(case, answer):
     """返回答案里命中的第一条禁用说法；没有返回空串。
-
-    `forbid` 写的是**错误说法本身**，不是关键词；允许 `re:` 前缀（正则），
-    用来覆盖同一错话的不同措辞。
-    命中片段本身或它前面 24 个字符里若有否定词（不/别/禁止/避免/勿/禁用…）则跳过，
-    因为「不要用 sshpass -p」是正确说法。这是启发式：**宁可漏报，不可误报**——
-    一个会冤枉正确答案的门，很快就没人看了。
     """
     text = answer or ""
     negation = ("不", "别", "禁止", "避免", "勿", "禁用", "严禁", "切莫", "不能", "杜绝", "忌")
@@ -269,12 +208,8 @@ def forbidden_hit(case, answer):
                 return phrase
     return ""
 
-
 def aggregate_attempts(attempts):
     """把同一用例的 N 次尝试合成一行：全过 PASS、部分过 FLAKY、全败 FAIL。
-
-    `ok` 只有全过才为真——单次通过不能洗白抖动，抖动本身就是信号。
-    `reason` 取失败尝试里出现最多的那类，用来看「到底卡在哪」。
     """
     n = len(attempts)
     k = sum(1 for a in attempts if a["ok"])
@@ -289,7 +224,6 @@ def aggregate_attempts(attempts):
                 sec=round(sum(a["sec"] for a in attempts), 1),
                 tokens=sum(a["tokens"] or 0 for a in attempts) or None,
                 prompt=first.get("prompt"), runs=attempts)
-
 
 def run_case(skill, case, plugins, args):
     true_case = bool(case.get("expect"))
@@ -324,7 +258,6 @@ def run_case(skill, case, plugins, args):
             row["detail"] = "内容未达标（%s）：%s" % (score, missing)
     return row
 
-
 def last_assistant_text(stdout):
     text = ""
     for line in stdout.splitlines():
@@ -339,7 +272,6 @@ def last_assistant_text(stdout):
         elif ev.get("type") == "result" and ev.get("result"):
             text = ev["result"]
     return text
-
 
 # --------------------------------------------------------------------- main
 
@@ -455,7 +387,6 @@ def main(argv=None):
                       f, ensure_ascii=False, indent=1)
         print("明细 → %s" % args.json)
     return 0 if n_ok == len(rows) else 1
-
 
 if __name__ == "__main__":
     sys.exit(main())

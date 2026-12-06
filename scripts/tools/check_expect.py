@@ -1,33 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """check_expect —— 候选的 expect 必须是数值。
-
 为什么需要它（2026-11-24 实测发现）
 ----------------------------------
 `calibrate.py` 要算「预测 vs 实际」的比值，前提是 `expect` 能解析成数。
-但真实数据里 op-rmsnorm-fused 的三条 expect 全是散文：
-
-    "triton 融合 vs lightop 融合（同语义 2读2写）"
-    "inplace=True 时省一份残差写回"
-    "hidden 非 2 的幂时向量化宽度受限造成的损失"
-
-结果 **7 条记录 0 条可校准** —— EV 的事前校准根本用不了。
-
-散文 expect 还有一个更深的毛病：**它无法被证伪**。
-"能省一次写回" 涨了 3% 算不算兑现？没人说得清。写 `-11%` 就能。
-
-判据
-----
-`expect` 必须是 `-?\d+(\.\d+)?%` 或 `\d+(\.\d+)?x`。
-没有数值的必须在 `expect_basis` 里写明为什么（通常是"未实测"），
-且 `expect_confidence` 标 low。
-
-用法
-----
-    python3 -I scripts/check_expect.py --all
-    python3 -I scripts/check_expect.py --skill Plugins/ops/skills/op-rmsnorm-fused
-    python3 -I scripts/check_expect.py --selftest
 """
+
 import argparse
 import re
 import sys
@@ -37,13 +15,8 @@ REPO = Path(__file__).resolve().parents[2]
 SKILLS = REPO / "Plugins/ops/skills"
 ENGINE_DIR = REPO / "Plugins/ops/engine"
 
-
 def _engine(name):
     """按路径加载 engine/<name>.py（本脚本用 -I 跑，脚本目录不在 sys.path 上）。
-
-    为什么不 `from engine import card`：`Plugins/ops` 不是包，仓库也没有
-    install 步骤；而 `python3 -I` 连脚本目录都不放进 sys.path。仓库里已有
-    若干处这样按路径加载的先例，原因与写法见 engine/loop.py::_engine。
     """
     key = "_ops_engine_" + name
     if key in sys.modules:
@@ -55,14 +28,12 @@ def _engine(name):
     spec.loader.exec_module(mod)
     return mod
 
-
 # 读卡的唯一入口。**这里曾经自己 yaml.safe_load**：于是 candidates.yaml 的
 # 裸 list 格式（新工坊 4 张卡）在这里 AttributeError:'list' object has no
 # attribute 'get'，而且按字母序扫到第 5 张就崩，后面所有卡根本没被检查。
 card = _engine("card")
 
 NUMERIC = re.compile(r"^\s*-?\d+(?:\.\d+)?\s*[%x]\s*$")
-
 
 def check_skill(skill_dir):
     """返回 (problems, stats)。"""
@@ -101,7 +72,6 @@ def check_skill(skill_dir):
                 ok += 1
     return probs, {"skill": Path(skill_dir).name, "candidates": len(cands),
                    "numeric": ok}
-
 
 def selftest():
     import tempfile
@@ -157,7 +127,6 @@ def selftest():
     print("\nselftest PASS（7 项）")
     return 0
 
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description="expect 必须是数值")
     ap.add_argument("--skill", action="append")
@@ -182,7 +151,6 @@ def main(argv=None):
             print("✓ %-24s %d 个候选，%d 条可校准"
                   % (st["skill"], st["candidates"], st["numeric"]))
     return 0 if not bad else 1
-
 
 if __name__ == "__main__":
     sys.exit(main())

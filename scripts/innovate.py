@@ -1,51 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """innovate —— 算法级重写候选：传统优化（P0–P3）全部失效后的最后手段。
-
 ## 为什么需要它
-
 `roofline.json` 说卡在哪个轴，`method_options.py` 从 31 个方法里挑「怎么把同一份
 计算组织得更快」。但有一类情况两个工具都覆盖不到：**P0–P3 全被证据否掉之后**，
-剩下的唯一杠杆是「换算法」——online softmax、IO-aware 重写、dropless MoE、
-块稀疏跳过……这些改的不是 tile / stage / occupancy，是「计算本身写出什么、读写多少」。
-
-没有这一步，agent 只能：
-- 把已经判死的 tile 参数再扫一遍（本仓实测全平）；
-- 或者凭印象写一个「快了但结果变了」的实现（创新算法最大的风险）。
-
-## 它做什么
-
-    输入：一张算子卡（skill 卡目录，或 atlas 卡 id）+ 可选 roofline / binding 覆盖
-    输出：按适用性排序的算法级重写候选，每条带：
-          · gate 状态（P0–P3 是否逐级有证据否掉）
-          · 逐条 precondition 的三态判定（✓ 满足 / ✗ 不满足 / ? 证据不足）
-          · math_equivalence（严格等价 / 容差内）与 verification
-          · 本卡已实测否掉的关联方法（blocked_by 风格）
-
-**只做排序，不做判定** —— 它不会说「换个算法一定快」，只说「按本卡证据，
-这些重写的适用前提是否成立」。收益与正确性结论仍归 `loop.py run`。
-
-## 纪律（写在输出里，不是注释）
-
-1. **gate first**：P0–P3 没有逐级否证 ⇒ 只输出候选清单，`禁止进入实现`。
-   仍会排序（帮人准备），但首屏必须打警告；`--strict-gate` 时退出码 2。
-2. **等价性优先**：每条候选都带 `math_equivalence` 与 `verification`；
-   没有这些字段的条目直接判 `malformed`（配置错误要显式，不许静默跳过）。
-3. **unknown ≠ pass**：证据不足标 `?`，硬前提（`on_missing: reject`）的 unknown
-   按「不适用」处理——这是防止「不知道就上」的关键。
-4. **不跑基准**：本工具只读卡与静态配置，不启动任何 GPU 工作。
-
-## 用法
-
-    python3 -I scripts/innovate.py --card Plugins/ops/skills/op-moe-layer-l1
-    python3 -I scripts/innovate.py --card flash-attention-fwd --binding memory
-    python3 -I scripts/innovate.py --card op-moe-layer-l1 --roofline /tmp/fake.json
-    python3 -I scripts/innovate.py --card op-moe-layer-l1 --gate-evidence /tmp/gate.json
-    python3 -I scripts/innovate.py --card op-moe-layer-l1 --json
-
-退出码：0 = 有候选（gate 是否通过不影响退出码，除非 --strict-gate）；
-        1 = 没有候选 / 输入错误；2 = --strict-gate 且 gate 未通过。
 """
+
 from __future__ import annotations
 
 import argparse
@@ -69,7 +29,6 @@ GATE_TERMINAL = {"done", "refuted", "ineffective", "failed"}
 #: P0–P3 里每一档对应的 method_registry id（gate 推断用；YAML 里也写了一份）。
 P2_MIN_REFUTED = 3
 
-
 # ────────────────────────────── 读文件（容错） ──────────────────────────────
 
 def _read_yaml(path: Path, default=None):
@@ -88,7 +47,6 @@ def _read_yaml(path: Path, default=None):
         return {} if default is None else default
     return d
 
-
 def _read_json(path: Path, default=None):
     try:
         d = json.loads(path.read_text(encoding="utf-8"))
@@ -96,30 +54,19 @@ def _read_json(path: Path, default=None):
         return {} if default is None else default
     return d if isinstance(d, (dict, list)) else ({} if default is None else default)
 
-
 # ────────────────────────────── 卡解析 ──────────────────────────────
 
 def _atlas_id(skill_dir_name: str) -> str:
     """skill 目录名 → atlas 卡 id（`op-moe-layer-l1` → `moe-layer-l1`）。
-
-    与 engine/card.py::atlas_id 同一约定；本脚本不 import engine（-I 下不可靠），
-    但约定只有一处，改的时候两边一起改。
     """
     return skill_dir_name[3:] if skill_dir_name.startswith("op-") else skill_dir_name
-
 
 def _looks_like_card_dir(p: Path) -> bool:
     return p.is_dir() and any((p / f).is_file()
                               for f in ("contract.yaml", "shapes.yaml", "roofline.json"))
 
-
 def resolve_card(spec: str) -> Dict[str, Any]:
     """把 `--card` 的几种写法归一成 {kind, skill_dir, atlas_path}。
-
-    支持：
-      · skill 卡目录路径（绝对 / 相对 repo 根 / 相对 cwd）
-      · atlas 卡 yaml 路径
-      · 卡名：`moe-layer-l1` / `op-moe-layer-l1` / `flash-attention-fwd`
     """
     raw = str(spec).strip()
     if not raw:
@@ -157,14 +104,8 @@ def resolve_card(spec: str) -> Dict[str, Any]:
         "--card 解析失败：%r\n  试过：\n    %s\n  可选写法：skill 卡目录 / atlas 卡 id"
         "（如 flash-attention-fwd）/ op-<name>" % (raw, "\n    ".join(tried)))
 
-
 def _load_knowledge(card_dir: Optional[Path]) -> Tuple[Dict[str, str], List[dict], bool, str]:
     """读卡内负知识 / 策略记忆 / route-eval 证据。
-
-    返回 (refuted: {method_id: reason}, entries: [...], route_eval_done, source)。
-    数据源（后者覆盖前者）：
-      ① knowledge/refuted_methods.json ② knowledge/strategy_memory.json
-      ③ candidates.yaml 里出现 route_eval / 换库结论
     """
     refuted: Dict[str, str] = {}
     entries: List[dict] = []
@@ -221,7 +162,6 @@ def _load_knowledge(card_dir: Optional[Path]) -> Tuple[Dict[str, str], List[dict
             sources.append("candidates.yaml:route_eval")
     return refuted, entries, route_done, " + ".join(sources)
 
-
 # ────────────────────────────── 事实抽取 ──────────────────────────────
 
 def _deep_get(d, *path, default=None):
@@ -234,7 +174,6 @@ def _deep_get(d, *path, default=None):
             return default
     return cur
 
-
 def _flatten_text(*chunks) -> str:
     out = []
     for c in chunks:
@@ -245,7 +184,6 @@ def _flatten_text(*chunks) -> str:
         elif isinstance(c, dict):
             out.extend(str(v) for v in c.values() if isinstance(v, (str, int, float)))
     return " ".join(out).lower()
-
 
 def _guess_family(math: str, name: str) -> Optional[str]:
     blob = ("%s %s" % (math, name)).lower()
@@ -262,7 +200,6 @@ def _guess_family(math: str, name: str) -> Optional[str]:
         if any(k in blob for k in kws):
             return fam
     return None
-
 
 def load_card(spec: str) -> Dict[str, Any]:
     """读卡 → 统一的事实 dict（只做 I/O 与归一化，不做判定）。"""
@@ -383,19 +320,13 @@ def load_card(spec: str) -> Dict[str, Any]:
         "blueprint": len(str(shapes)),
     }
 
-
 # ────────────────────────────── 信号推断（三态） ──────────────────────────────
 
 def _sig(value, source: str) -> Dict[str, Any]:
     return {"value": value, "source": source}
 
-
 def _shapes_reduction(contract: Dict[str, Any]) -> Tuple[Optional[bool], str]:
     """从 contract.shapes 推断「降维归约」：输出形状是某个输入形状的严格子集。
-
-    例：rmsnorm 的 `y: [M, H]` 与 `x: [M, H]` 同维（行内归约看不出来）；
-    softmax / sum 类若写 `y: [M]` 对 `x: [M, N]` 就能直接判出归约。
-    形状没写清时返回 unknown，不猜。
     """
     cs = contract.get("shapes") if isinstance(contract.get("shapes"), dict) else {}
     outs = [(k, v) for k, v in cs.items()
@@ -409,12 +340,8 @@ def _shapes_reduction(contract: Dict[str, Any]) -> Tuple[Optional[bool], str]:
                     ok_, o, ik, i)
     return None, ""
 
-
 def build_signals(f: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
     """把卡事实推断成信号三态。
-
-    设计原则：**宁可 unknown，不许猜成 true**。unknown 在硬前提上等于「不适用」，
-    这正是本模块防「不知道就上」的机制。每条 source 写清「从哪个字段推的」。
     """
     math = f["math"].lower()
     formula = f["formula"].lower()
@@ -591,7 +518,6 @@ def build_signals(f: Dict[str, Any]) -> Dict[str, Dict[str, Any]]:
         "max-shift 在浮点上更稳" if has_softmax else "需逐条检查是否引入舍入灾难")
     return s
 
-
 # ────────────────────────────── gate ──────────────────────────────
 
 def load_gate_evidence(path: Optional[str]) -> Dict[str, Any]:
@@ -604,7 +530,6 @@ def load_gate_evidence(path: Optional[str]) -> Dict[str, Any]:
     if not isinstance(d, dict):
         raise SystemExit("--gate-evidence 不是 JSON 对象：%s" % p)
     return d
-
 
 def check_gate(f: Dict[str, Any], catalog: Dict[str, Any],
                explicit: Dict[str, Any]) -> Dict[str, Any]:
@@ -678,11 +603,9 @@ def check_gate(f: Dict[str, Any], catalog: Dict[str, Any],
         "evidence_source": ("--gate-evidence" if explicit else "卡内 knowledge + roofline"),
     }
 
-
 # ────────────────────────────── 候选评估 ──────────────────────────────
 
 VERDICT_LABEL = {"applicable": "✓", "conditional": "?", "blocked": "✗"}
-
 
 def evaluate(innov: Dict[str, Any], signals: Dict[str, Dict[str, Any]],
              refuted: Dict[str, str]) -> Dict[str, Any]:
@@ -760,13 +683,8 @@ def evaluate(innov: Dict[str, Any], signals: Dict[str, Dict[str, Any]],
         "warnings": warnings,
     }
 
-
 def rank(rows: List[dict], binding: Optional[str], family: Optional[str]) -> List[dict]:
     """排序：不适用沉底 → binding 命中优先 → 前提全过优先 → 族命中 → priority → id。
-
-    **binding 命中放在「前提是否全过」之前**是刻意的：roofline 已经给出 binding 时，
-    先看「这类创新治不治这个 binding」，再看次要前提（sram_fits / cost_account 这类
-    需要额外算账的 unknown 不该把整类挤到后面）。
     """
     def key(r):
         blocked = 0 if r["verdict"] != "blocked" else 1
@@ -776,13 +694,11 @@ def rank(rows: List[dict], binding: Optional[str], family: Optional[str]) -> Lis
         return (blocked, bmatch, app, fmatch, r["priority"], r["innovation_id"])
     return sorted(rows, key=key)
 
-
 # ────────────────────────────── 渲染 ──────────────────────────────
 
 def _short(text, n=160) -> str:
     t = re.sub(r"\s+", " ", str(text or "")).strip()
     return t if len(t) <= n else t[:n - 1] + "…"
-
 
 def render_text(card: Dict[str, Any], catalog: Dict[str, Any], gate: dict,
                 signals: Dict[str, Dict[str, Any]], rows: List[dict],
@@ -865,7 +781,6 @@ def render_text(card: Dict[str, Any], catalog: Dict[str, Any], gate: dict,
     if not rows:
         out.append("（没有候选；检查 catalog 是否为空）")
     return "\n".join(out)
-
 
 # ────────────────────────────── CLI ──────────────────────────────
 
@@ -963,7 +878,6 @@ def main(argv=None) -> int:
     if a.strict_gate and not gate["ok"]:
         return 2
     return 0 if rows else 1
-
 
 if __name__ == "__main__":
     sys.exit(main())

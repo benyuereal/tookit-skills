@@ -1,26 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """gen_tool_registry —— 由 tool_probe 的**实跑结果**生成工具注册表。
-
 为什么是生成而不是手写
 ----------------------
 业主的硬要求：**没有 probe 证据不许写「实测可用」**。
-手写注册表一定会漂：今天写了 available，明天换了 DTK 就失效，而没人会回头改。
-
-所以这里的 pipeline 是：
-    tool_probe.py --json  →  gen_tool_registry.py  →  data/ops/tool-registry.yaml
-
-用户只要跑 `tool_probe.py --write-registry`，两者一次完成。
-
-同时校验两条硬规则：
-  1. 每条 status=available 必须有非空 probe 文本（证据）；
-  2. playbooks 里引用的每个 id 必须在 tools 里存在。
-
-用法
-----
-    python3 -I scripts/gen_tool_registry.py            # 生成
-    python3 -I scripts/gen_tool_registry.py --check    # 与现有文件比对，不一致非 0
 """
+
 import os
 import argparse
 import json
@@ -139,7 +124,6 @@ PLAYBOOKS = [
     },
 ]
 
-
 def Y(s):
     """最小的 YAML 字符串输出：需要就加引号。"""
     if s is None:
@@ -155,14 +139,12 @@ def Y(s):
         return json.dumps(s, ensure_ascii=False)
     return s
 
-
 def collect():
     p = subprocess.run([sys.executable, "-I", str(TOOL_PROBE), "--json"],
                        capture_output=True, text=True)
     if p.returncode != 0:
         raise SystemExit("tool_probe 失败：%s" % (p.stderr or p.stdout)[:400])
     return json.loads(p.stdout)
-
 
 def render(rows):
     """注册表文本走 scripts/templates/tool_registry.md，本函数只拼动态块。"""
@@ -200,7 +182,6 @@ def render(rows):
         playbooks_body=("\n" + "\n".join(playbooks)) if playbooks else "",
     )
 
-
 def check_playbooks(doc_text, ids):
     """playbook 引用的工具必须存在。返回问题列表。"""
     import yaml
@@ -215,7 +196,6 @@ def check_playbooks(doc_text, ids):
         if t.get("status") == "available" and not str(t.get("probe") or "").strip():
             probs.append("工具 %s 标 available 却没有 probe 证据" % t.get("id"))
     return probs
-
 
 def main(argv=None):
     ap = argparse.ArgumentParser()
@@ -250,7 +230,6 @@ def main(argv=None):
              sum(1 for r in rows if r["status"] == "missing")))
     print("playbooks %d 条，引用工具全部存在" % len(PLAYBOOKS))
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

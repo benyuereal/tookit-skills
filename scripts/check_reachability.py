@@ -1,21 +1,9 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """覆盖率可达性检查（WB, 2026-12-04）
-
 为什么不用「真臂碰不碰得到」当判据：
-  14 类 action 里混着三种性质——
-    · 主路径（analyze/implement/ab_test/claim/deliver）：每轮都该走
-    · 异常路径（card/fix）：只在特定坏状态下才该走
-    · 收尾路径（sediment/stop/promote）：没活干时才走
-  用「每轮都出现」要求它们，等于要求每轮建卡+修 bug+收工。
-
-本脚本构造**最小状态**，直接问 plan_next「这个状态你该返回什么」：
-  HIT  = 条件满足时能走到（可达）
-  MISS = 条件满足却走不到（结构 bug，必须修）
-
-用法：
-  python3 -I scripts/check_reachability.py            # 全部用例
-  python3 -I scripts/check_reachability.py fix stop   # 只跑指定
+14 类 action 里混着三种性质——
+· 主路径（analyze/implement/ab_test/claim/deliver）：每轮都该走
 """
 
 from __future__ import annotations
@@ -32,7 +20,6 @@ sys.path.insert(0, str(_REPO / "Plugins" / "ops" / "engine"))
 import nextstep as ns  # noqa: E402
 
 SRC = _REPO / "Plugins" / "ops" / "skills" / "op-moe-layer-l1"
-
 
 def _clone(tmp: Path, name: str) -> Path:
     d = tmp / name
@@ -59,7 +46,6 @@ def _clone(tmp: Path, name: str) -> Path:
             pass
     return d
 
-
 def _plan(card: Path, env=None):
     """env: {NAME: value} —— 只在本次 plan_next 期间生效（预算行要用）。"""
     import os
@@ -82,27 +68,20 @@ def _plan(card: Path, env=None):
             else:
                 os.environ[k] = v
 
-
 def _yaml_write(p: Path, data) -> None:
     import yaml
     p.write_text(yaml.safe_dump(data, allow_unicode=True, sort_keys=False),
                  encoding="utf-8")
-
 
 def _write_json(p: Path, data) -> None:
     import json
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
 
-
 def _mini(tmp: Path, name: str, *, cands=(), recs=(), knowledge=None,
           deliv=False, ablate=None, methods=None, base=None,
           roof=None, floor_rem=None, skeleton=True) -> Path:
     """判定表的**最小构造**：只放这一行判定需要读的产物。
-
-    与 `_clone`（克隆真卡）分开：真卡带 200 条记录、8 条候选、knowledge、
-    floor —— 想命中「队列空」「无冠军」这类行必须先拆掉一半状态，拆的过程
-    本身就成了被测对象。最小构造只放行号要求的那几样，差异可读。
     """
     c = tmp / name
     c.mkdir(parents=True, exist_ok=True)
@@ -148,11 +127,9 @@ def _mini(tmp: Path, name: str, *, cands=(), recs=(), knowledge=None,
             encoding="utf-8")
     return c
 
-
 def _json_dumps(d) -> str:
     import json
     return json.dumps(d, ensure_ascii=False)
-
 
 def _rec(tag="v1", dec="ACCEPTED_BITEXACT", ms=0.5, base_ms=1.0, mad=0.0005,
          sig=True, acc=True, claim="PASS", **kw):
@@ -172,14 +149,12 @@ def _rec(tag="v1", dec="ACCEPTED_BITEXACT", ms=0.5, base_ms=1.0, mad=0.0005,
     r.update(kw)
     return r
 
-
 def _cand(cid, variant=None, **kw):
     d = {"id": cid, "status": "pending", "priority": 1, "direction": "occupancy"}
     if variant:
         d["variant"] = variant
     d.update(kw)
     return d
-
 
 def build_cases(tmp: Path):
     """返回 [(期望 action, 卡目录, 说明)]"""
@@ -380,7 +355,6 @@ def build_cases(tmp: Path):
 
     return cases
 
-
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("only", nargs="*", help="只跑这些 action")
@@ -409,7 +383,6 @@ def main(argv=None) -> int:
     print(f"可达 {hit}/{len(cases)}")
     shutil.rmtree(tmp, ignore_errors=True)
     return 0 if hit == len(cases) else 1
-
 
 if __name__ == "__main__":
     raise SystemExit(main())

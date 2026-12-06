@@ -1,32 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """aggregate —— 按家族聚合，让「哪张卡优化得最好」变成一个可排序的问题。
-
 为什么需要它
 ------------
 卡片里 `ratio.value` 曾经混着四种量纲：加速比 7 / 达成率 5 / 绝对吞吐 10 / 非收益比值 2。
-`2.39`（倍）与 `887`（GB/s）放在同一列，任何跨卡聚合都会错——
-算不出全仓几何平均加速比，也就排不出「哪张卡优化得最好」。
-
-E24 给每条 ratio 加了 `kind` 与 `unit` 之后，聚合才有意义：
-  * **几何平均只在 `kind=speedup` 上算**。混入 utilization/throughput 会得出
-    「平均 300 倍」这种荒谬数字（因为 887 也在里面）。
-  * utilization 单独看中位数与分布（它是诊断量）。
-  * throughput 按 unit（GB/s / TFLOPS）分组，不同单位不可合并。
-  * ratio_other 不进任何聚合——它回答的不是「快了多少」。
-
-为什么用几何平均而不是算术平均
-------------------------------
-几何平均防「一个好看的值拉高整体」。一个 10x 加两个 1x：
-算术平均 4.00x，几何平均 2.15x。后者才是「典型情况有多好」。
-
-用法
-----
-    python3 -I scripts/aggregate.py                     # 全家族
-    python3 -I scripts/aggregate.py --family gemm       # 单个家族
-    python3 -I scripts/aggregate.py --json
-    python3 -I scripts/aggregate.py --selftest
 """
+
 import argparse
 import json
 import math
@@ -42,7 +21,6 @@ _SCRIPTS = Path(__file__).resolve().parent
 if str(_SCRIPTS) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS))
 
-
 def _missing_evidence_cards(cards_dir=CARDS):
     """缺 evidence 的 measured/tuned 卡（它们不进聚合，但必须在输出里交代清楚）。"""
     import yaml
@@ -56,13 +34,8 @@ def _missing_evidence_cards(cards_dir=CARDS):
             out.append(d.get("id") or p.stem)
     return out
 
-
 def _load_cards(cards_dir=CARDS, include_missing_evidence=False):
     """读卡。**缺 evidence 的卡默认不进聚合**（业主 2026-11-23 裁决）。
-
-    理由：聚合的产出是「哪张卡优化得最好」这种结论性排序。
-    一张追不到证据的数字混进来，排序就是不可信的。
-    要用全部数据看趋势时显式传 include_missing_evidence=True。
     """
     import yaml
     out = []
@@ -85,13 +58,11 @@ def _load_cards(cards_dir=CARDS, include_missing_evidence=False):
         })
     return out
 
-
 def geomean(xs):
     xs = [float(x) for x in xs if x is not None and float(x) > 0]
     if not xs:
         return None
     return math.exp(sum(math.log(x) for x in xs) / len(xs))
-
 
 def median(xs):
     xs = sorted(float(x) for x in xs if x is not None)
@@ -99,7 +70,6 @@ def median(xs):
         return None
     n = len(xs)
     return xs[n // 2] if n % 2 else (xs[n // 2 - 1] + xs[n // 2]) / 2.0
-
 
 def aggregate(cards):
     """返回 {family: {...}}。每族给出四类统计，互不混算。"""
@@ -156,7 +126,6 @@ def aggregate(cards):
         }
     return out
 
-
 def render(agg, only_family=None):
     from template_render import render as render_template
 
@@ -209,10 +178,8 @@ def render(agg, only_family=None):
         layer_lines=layer_lines,
     )
 
-
 _ALL = []
 _MISSING = []
-
 
 def selftest():
     cards = [
@@ -252,7 +219,6 @@ def selftest():
     print("\nselftest PASS")
     return 0
 
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description="按家族聚合实测结果（几何平均只在 speedup 上算）")
     ap.add_argument("--family", help="只看一个家族")
@@ -280,7 +246,6 @@ def main(argv=None):
     else:
         print(render(agg, a.family))
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -1,44 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """bw_calibrate —— 标定「访存模式 → 可达带宽」的阶梯，产出 bw-ladder.yaml。
-
 为什么需要它
 ------------
 `1724 GB/s` 被当分母用了很久，而它**只有断言、没有测量记录**。
-2026-11-23 一天之内，分母类错误犯了五次（1100 标称 / 185 反推 / 540 无来源 /
-310 单轮采样 / 1724 无标定），每次都导致结论方向反转。
-
-根因不是算错，是**跳层**：直接断言一个「本卡地板」的数，却没经过
-「硬件标称 → 通用可达 → 算子类上限 → 本卡地板」这四层。
-
-所以这个脚本只做一件事：**把前三层标出来，让第四层可以推**。
-
-四层阶梯
---------
-  ① 硬件标称     1100 GB/s   BW1100 产品名。**只作参考，永不当分母。**
-        ↓ 实测
-  ② 通用可达     ~1498 GB/s  elementwise y=x+r（本脚本测）
-        ↓ 按访存模式打折（实测标定，不许猜）
-  ③ 算子类上限   ~1123 GB/s  行内归约 = ② × 0.75（本脚本测）
-        ↓ × 语义流量 (inputs + outputs)
-  ④ 本卡地板     T = 流量 / ③   ← 由 scripts/floor.py 算
-
-四类访存模式
-------------
-  streaming       y=x / y=x*2 / y=x+r          已标（本机最高 1498）
-  row_reduction   每行一次归约（rmsnorm/layernorm/softmax）  已标
-  cross_row       跨行归约（softmax over vocab / topk）      未标定
-  scatter_gather  gather / permute / paged write             未标定
-
-**样本数 <3 的标 confidence: low。** 现在 row_reduction 只有 1 个样本
-（就是我们自己那个 triton kernel），不能当定律——所以它写成 low。
-
-用法
-----
-    python3 -I scripts/bw_calibrate.py                  # 标定并写 bw-ladder.yaml
-    python3 -I scripts/bw_calibrate.py --dry-run        # 只打印，不写文件
-    python3 -I scripts/bw_calibrate.py --check          # 只校验与仓库内 yaml 是否一致
 """
+
 import argparse
 import hashlib
 import json
@@ -61,7 +28,6 @@ LADDER = REPO / "Plugins/ops/op-atlas/bw-ladder.yaml"
 NOMINAL = 1100          # ① 硬件标称，只作参考
 PEAK_UNVERIFIED = 1724  # 旧常数：无测量记录，已降级
 
-
 def _bench(fn, torch, rounds=30, warmup=5):
     for _ in range(warmup):
         fn()
@@ -78,7 +44,6 @@ def _bench(fn, torch, rounds=30, warmup=5):
     med = ts[len(ts) // 2]
     return med, statistics.median([abs(t - med) for t in ts])
 
-
 def _sclk():
     try:
         import re
@@ -90,17 +55,12 @@ def _sclk():
     except Exception:                                            # noqa: BLE001
         return None
 
-
 # ---------------------------------------------------------------- 四类模式
 
 TRITON_SRC = render("bwcal_triton_kernels.py")
 
-
 def _build_kernels():
     """triton 的 @jit 要求源码在**真实文件**里（exec/stdin 都不行）。
-
-    所以把这个模块里写好的 kernel 源码落到临时文件再 import——
-    保证「一条命令复跑」成立，同时不把 kernel 拆到第二个文件里维护。
     """
     import importlib.util
     import tempfile
@@ -112,7 +72,6 @@ def _build_kernels():
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
     return {k: getattr(m, k) for k in ("k_read", "k_write", "k_copy", "k_add2")}
-
 
 def _sweep(kern, mult, grid_bytes, args, torch, blocks=(1024, 2048, 4096, 8192),
            warps=(1, 2, 4, 8), n_iters=30):
@@ -131,12 +90,8 @@ def _sweep(kern, mult, grid_bytes, args, torch, blocks=(1024, 2048, 4096, 8192),
                         "block": blk, "median_ms": round(ms, 4)}
     return best
 
-
 def calibrate_modes(torch, tensor_gb=2):
     """四档分开测，扫参取最高值。
-
-    **禁用 torch 的 elementwise 当标尺**：实测 torch copy 1214 vs triton copy 1746，
-    用 torch 会把上限压掉 30%。confidence 的判定条件就包括「是否 triton、是否 >=1GB」。
     """
     ns = _build_kernels()
     GB = 1 << 30
@@ -169,17 +124,12 @@ def calibrate_modes(torch, tensor_gb=2):
     torch.cuda.empty_cache()
     return rec
 
-
 def cal_uncalibrated(name, why):
     return {"achievable": None, "status": "uncalibrated", "reason": why,
             "confidence": "none"}
 
-
 def _sclk_series(seconds=3.0):
     """测量期间轮询 sclk，返回 (min, max)。
-
-    只读一次是不够的：GEMM/带宽负载会把 DPM 推档，标定开始前 1200、跑起来可能 1350。
-    分母必须记「测量期间的档位」，不能记开始前那一次。
     """
     import time as _t
     vals = []
@@ -192,7 +142,6 @@ def _sclk_series(seconds=3.0):
     if not vals:
         return None, None
     return min(vals), max(vals)
-
 
 def build(torch):
     import yaml
@@ -249,19 +198,14 @@ def build(torch):
             pass
     return ladder
 
-
 def render_yaml(ladder):
     """写成真 YAML（供 floor.py 读），注释用 # 不用 markdown 的 >。
-
-    第一版误写成 markdown，floor.py 用 yaml.safe_load 读会炸
-    （'>' 被当折叠标量起始符）。机器读的文件就用机器格式。
     """
     import yaml
     # 缩进/键序/折行全部由 yaml.dump 决定，模板只放静态头注释。
     return render(
         "bw_ladder_yaml",
         body=yaml.dump(ladder, allow_unicode=True, sort_keys=False, width=100))
-
 
 def render_md(ladder):
     lay = ladder["layers"]
@@ -281,7 +225,6 @@ def render_md(ladder):
                        v.get("confidence", "-")))
     return render("bw_ladder", date=ladder["date"],
                   nominal_row=nominal_row, mode_rows="\n".join(rows))
-
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="标定访存模式 → 可达带宽的阶梯")
@@ -339,7 +282,6 @@ def main(argv=None):
                      v.get("confidence")))
     print("  ③ 跨行 / gather 未标定（confidence: none）")
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

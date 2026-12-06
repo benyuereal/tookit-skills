@@ -1,27 +1,8 @@
 #!/usr/bin/env python3
 """HYGON-AI GitHub 开源上游同步工具（dcu skills 用）。
-
 用途：刷新本地 dcu skills 引用的 HYGON-AI 开源仓库快照（仓库清单 / 版本锚点 /
 inference-cookbook 模型验证矩阵），并与上次快照做 diff。供以下 skill 的
 "上游新鲜度" 更新机制共用：
-  - inference/dcu-model-deploy-catalog（cookbook 模型矩阵）
-  - training/dcu-train-cookbook（训练域配方与框架版本）
-  - inference/dcu-vllm-source、dcu-sglang-source、dcu-mooncake-source
-  - operators/dcu-aiter-source、inference/dcu-training-frameworks-source
-  - env/dcu-opensource-platform（K8s/监控组件版本）
-
-用法：
-  python3 hygon-upstream-sync.py --check   # 快检：仓库列表 + 关键仓库 tag（约 2-10 个 API 请求）
-  python3 hygon-upstream-sync.py --full    # 全量：另抓 README（raw 通道，不占 API 配额）+ 解析 cookbook 矩阵
-
-数据落盘：
-  - 快照（小、入 git）：references/hygon-upstream/upstream-snapshot.json
-  - README 原文缓存（大、不入 git）：<agent-home>/cache/hygon-upstream/<repo>.md
-
-注意：
-  - GitHub API 未认证配额 60 次/小时/IP；raw.githubusercontent.com 不占配额。
-  - 本机 curl 直连可能被审批门拦截，脚本一律走 python urllib。
-  - 快照只存元数据与锚点，不搬运 README 正文（避免 git 仓库膨胀与许可证问题）。
 """
 
 import argparse
@@ -72,7 +53,6 @@ VENDORS = {"qwen", "deepseek", "meta llama", "llama", "z.ai", "tencent",
            "moonshot ai", "minimax", "stepfun", "inclusionai", "xiaomi mimo",
            "mimo", "wan", "baai", "glm", "others", "other"}
 
-
 def http_get(url: str, raw: bool = False, timeout: int = 30) -> str:
     headers = {"User-Agent": "dcu-skills-upstream-sync"}
     tok = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
@@ -83,7 +63,6 @@ def http_get(url: str, raw: bool = False, timeout: int = 30) -> str:
     req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as r:
         return r.read().decode("utf-8", errors="replace")
-
 
 def fetch_repo_list(old_repos=None) -> list:
     try:
@@ -105,14 +84,12 @@ def fetch_repo_list(old_repos=None) -> list:
         print(f"  [warn] 拉取仓库列表失败 HTTP {e.code}（配额/网络）；回退用旧快照数据", file=sys.stderr)
         return old_repos or []
 
-
 def fetch_tags(repo: str, n: int = 5) -> list:
     try:
         tags = json.loads(http_get(f"{API_BASE}/repos/{ORG}/{repo}/tags?per_page={n}"))
         return [t["name"] for t in tags]
     except Exception:
         return []
-
 
 def fetch_readme(repo: str) -> str:
     """README 走 raw 通道（不占 API 配额），main→master 依次回退，最后才用 API。"""
@@ -137,7 +114,6 @@ def fetch_readme(repo: str) -> str:
         print(f"  [warn] {repo} README 抓取失败: {e}", file=sys.stderr)
         return cache.read_text() if cache.exists() else ""
 
-
 def extract_anchor(readme: str) -> dict:
     out = {}
     for pat in ANCHOR_PATTERNS:
@@ -147,26 +123,17 @@ def extract_anchor(readme: str) -> dict:
             break
     return out
 
-
 STATUS_SYMBOLS = {"passed", "wip", "-"}
-
 
 def _strip_tags(s: str) -> str:
     s = re.sub(r"<[^>]+>", "", s)
     return s.replace("&nbsp;", " ").strip()
 
-
 def norm_fw(s: str) -> str:
     return re.sub(r"[\s_]+", "-", s.strip().lower())
 
-
 def parse_cookbook_matrix(readme: str) -> dict:
     """解析 inference-cookbook-das README 的 模型×框架×卡型 验证矩阵。
-
-    README 表格为 HTML（<td rowspan=N> 厂商/模型 + 框架 + 3 个状态列）。
-    返回 {"<model>|<framework>": {"K100_AI": "ok|wip|...", ...}, ...}
-    行判定：含 <img> 的格=厂商列（剔除）；状态格=passed/wip/-；其余非统计格中，
-    命中 FRAMEWORK_TOKENS 的为框架，否则为模型名（跨行沿用，rowspan 由 tds 连续给出）。
     """
     matrix, cur_model, cur_fw = {}, None, None
     for tr in re.findall(r"<tr>(.*?)</tr>", readme, re.S):
@@ -205,14 +172,12 @@ def parse_cookbook_matrix(readme: str) -> dict:
             matrix[key] = merged
     return matrix
 
-
 def _status(s: str) -> str:
     if "passed" in s:
         return "ok"
     if "wip" in s:
         return "wip"
     return "-"
-
 
 def diff_matrix(old: dict, new: dict) -> list:
     diffs = []
@@ -229,7 +194,6 @@ def diff_matrix(old: dict, new: dict) -> list:
         if key not in new:
             diffs.append(f"  - 矩阵移除: {key}")
     return diffs
-
 
 def main():
     ap = argparse.ArgumentParser(
@@ -289,7 +253,6 @@ def main():
     validate_against_schema()
     print(f"[done] 快照已写入 {SNAPSHOT_PATH} (fetched_at={snap['fetched_at']})")
 
-
 def validate_against_schema() -> None:
     """落盘后按同级 schema 自校验（缺文件则跳过）。"""
     schema = SNAPSHOT_PATH.with_name('upstream-snapshot.schema.json')
@@ -301,7 +264,6 @@ def validate_against_schema() -> None:
         return
     if subprocess.call([sys.executable, str(mini), str(schema), str(SNAPSHOT_PATH)]) != 0:
         sys.exit('ERR: 快照未通过 schema 校验，API 结构可能已变')
-
 
 if __name__ == "__main__":
     main()

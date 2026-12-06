@@ -1,52 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """kernel_scaffold —— 从访问模式模板生成**可编译的** kernel 骨架。
-
 为什么需要它
 ------------
 在此之前，我们的 agent 只有「诊断」能力：`isa_probe` 能看出厂商 kernel 用了什么，
-`lang_select` 能说该用哪个语言。**但它写不出新 kernel** —— 全仓 4 个 `.hip`
-都是历史上手工写的，没有任何生成工具。
-
-所以「写出比 lightop 更好的实现」这件事从来发生过。
-本文件补的就是这一环：**给定访问模式 + 语言，生成一个能编译、能跑、能测的骨架**。
-
-生成什么（不是万能代码，是**可改的起点**）
-----------------------------------------
-    骨架保证：能编译 / 能过正确性 / 有一个笨但正确的实现
-    骨架不保证：快。**快是 agent 要在这上面改出来的事。**
-
-这不是「自动优化器」。它把「从零写一个 HIP kernel」的固定成本降下来，
-让 agent 的注意力放在**设备细节**上（LDS 布局、向量宽度、归约方式）。
-
-支持的模板（与 op-roofline/templates.py 对齐）
-----------------------------------------------
-    reduce-lastdim       rmsnorm / layernorm 类
-    elementwise-binary   silu×mul / add 类
-    matmul               GEMM 类（只给 naive + 提示，不试图替代 hipBLASLt）
-
-参数化（--params）
-------------------
-reduce-lastdim 的 HIP 骨架接受 3 个 tile 参数，缺省即默认值：
-
-    BLOCK_ROWS  1   1~8    每 CTA 处理几行（真改 grid 与 LDS）
-    WARPS       4   1~16   warp 数；threads = WARPS*64
-    THREADS     256 64~1024 线程数；**必须等于 WARPS*64**
-
-宏会真的进编译：`BLOCK_ROWS` 改 grid 与每行 LDS 槽位，`WARPS` 改 warp 归约表，
-`THREADS` 经 `__launch_bounds__(THREADS)` 进 kernel metadata（这是编译产物里
-可回读的硬证据；只改 host 侧 `const int threads` 不会改 metadata）。
-
-用法
-----
-    python3 -I scripts/kernel_scaffold.py --template reduce-lastdim --lang hip --out /tmp/k.hip
-    python3 -I scripts/kernel_scaffold.py --template reduce-lastdim --lang triton --out /tmp/k.py
-    python3 -I scripts/kernel_scaffold.py --template reduce-lastdim --lang hip --out /tmp/k.hip --build
-    python3 -I scripts/kernel_scaffold.py --template reduce-lastdim --lang hip \
-        --params BLOCK_ROWS=1,WARPS=4,THREADS=256 --out /tmp/k.hip --build --json
-    python3 -I scripts/kernel_scaffold.py --list
-    python3 -I scripts/kernel_scaffold.py --selftest
 """
+
 import argparse
 import json
 import subprocess
@@ -123,37 +82,22 @@ TEMPLATES = {
 
 LANGS = ("hip", "triton")
 
-
 def template_source(name):
     """模板文件名 → 源码文本。**对外契约**：`variant_forge.load_template` 用它。
-
-    `TEMPLATES` 从 2026-11-28 起存文件名（源码搬到了 `scripts/templates/`），
-    而 variant_forge 之前直接把 `TEMPLATES[...]["triton"]` 当源码解析 ——
-    搬家的同时必须把这个读取点一起改，否则锚点全部消失（实测 25 个用例 error）。
     """
     return (TEMPLATE_DIR / name).read_text(encoding="utf-8")
-
 
 class ParamError(ValueError):
     """参数解析/校验失败。带上可读的中文原因，供 CLI 与测试断言。"""
 
-
 # ---------------------------------------------------------------- 参数解析
-
 
 def defaults(template):
     spec = PARAM_SPECS.get(str(template), {})
     return {k: v["default"] for k, v in spec.items()}
 
-
 def parse_params(template, text):
     """把 `A=1,B=2` 解析成完整参数 dict（缺省用默认值）。
-
-    反向要求（都抛 ParamError，不静默吞）：
-      - 未知参数名 → 报错并列出支持集合
-      - 非整数 / 越界 → 报错
-      - THREADS != WARPS*64 → 报错
-    空串 / None 表示「全默认」，返回默认值，不报错。
     """
     spec = PARAM_SPECS.get(str(template))
     if spec is None:
@@ -190,15 +134,10 @@ def parse_params(template, text):
                              % (vals["THREADS"], want, vals["WARPS"]))
     return vals
 
-
 # ---------------------------------------------------------------- 生成
-
 
 def generate(template, lang, params=None):
     """生成骨架源码。
-
-    params: dict 或 `A=1,B=2` 字符串。None = 全默认（与 v6 之前的行为一致）。
-    返回 (src, err)；err 为 None 表示成功。
     """
     t = TEMPLATES.get(str(template))
     if not t:
@@ -215,7 +154,6 @@ def generate(template, lang, params=None):
     except ParamError as e:
         return None, str(e)
     return render(tpl_name, **vals), None
-
 
 def resolve_params(template, params):
     """dict / 字符串 / None → 完整参数 dict。dict 里缺的键补默认值。"""
@@ -237,7 +175,6 @@ def resolve_params(template, params):
                          % (params,))
     return vals
 
-
 # ---------------------------------------------------------------- 编译
 
 def build(path, arch="gfx938"):
@@ -248,15 +185,8 @@ def build(path, arch="gfx938"):
                         "-o", str(out)], capture_output=True, text=True, timeout=300)
     return p.returncode == 0, ((p.stdout or "") + (p.stderr or ""))[:1500], out
 
-
 def inspect_binary(binary, threads=None, lds=None):
     """用 inspect_so.py 读编译产物的资源画像；失败返回 (None, 原因)。
-
-    口径（重要）：
-      - `threads` 来自 kernel metadata 的 max_flat_workgroup_size，
-        由 `__launch_bounds__(THREADS)` 决定 —— 改 host 侧变量不会改它。
-      - `lds` 默认取 metadata 里的 group_segment_fixed_size（**静态** LDS）。
-        动态 `extern __shared__` 不进 metadata，要用 lds= 显式传。
     """
     if not INSPECT_SO.is_file():
         return None, "找不到 %s" % INSPECT_SO
@@ -283,7 +213,6 @@ def inspect_binary(binary, threads=None, lds=None):
             "sgpr": k.get("sgpr", 0),
             "kernel": k.get("name", "")}, None
 
-
 def build_and_inspect(path, arch="gfx938"):
     """编译 + 回读资源。返回结果 dict（含 compiled / vgpr / lds / threads 或 error）。"""
     ok, msg, exe = build(path, arch=arch)
@@ -293,7 +222,6 @@ def build_and_inspect(path, arch="gfx938"):
     if err:
         return {"compiled": True, "error": err}
     return prof
-
 
 # ---------------------------------------------------------------- 自检
 
@@ -362,7 +290,6 @@ def selftest():
     print("\nselftest PASS（7 项，含真编译 + 真跑 + 参数进产物验证）")
     return 0
 
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description="生成可编译的 kernel 骨架")
     ap.add_argument("--template", default="reduce-lastdim")
@@ -415,7 +342,6 @@ def main(argv=None):
                           "error": "--json 需要配合 --build"}, ensure_ascii=False))
         return 2
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

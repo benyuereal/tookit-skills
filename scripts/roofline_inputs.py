@@ -1,44 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """roofline_inputs —— 给「逐卡参数」型 derive 模型补 `<卡>/roofline_inputs.json`。
-
 ## 为什么需要（2026-12-04 业主指令）
-
 业主：「不要强依赖卡里面的测试的性能数据。没有性能数据我们可以测试一下，
 千万不要让我们流程走不动。比如说 pmc、isa 等数据，可以被测量出来的，
-都不要被强依赖，没有就测量。」
-
-现状：`grouped_gemm` 模型的 `MODEL_SPEC['args']` 里大多数字段（E/H/I/M/TOPK/
-tile/cu_count）在卡里**本来就写着**（shapes.yaml / roofline_inputs.json 的
-同类卡 / baselines 的 config），只有 `achievable_tf` / `measured_us` /
-`route_counts` 是「实测类」。原来 `nextstep.analyze_cmd` 见缺
-`roofline_inputs.json` 就给**空命令** + need，于是 op-moe-topk-gating /
-op-moe-w8a8 这类卡在 analyze 一步**走不动**（实测）。
-
-本脚本把「能推导的字段」从卡里读出来，把「能测量的字段」标成**测法命令**：
-
-  · 能从卡里抄的：E/H/I/M/TOPK（shapes.yaml params / definition.json axes）、
-    tile（baselines 的 config 或同族卡已登记值）、cu_count（constants.yaml）、
-    pattern（contract.yaml 的 shapes 推访存模式）、bytes_mb（op_bootstrap 的
-    access-pattern 算法）
-  · 需要实测的：measured_us（→ 跑一次基线，runs/loop 里已有就取最好）、
-    achievable_tf（→ calibrate_bf16_peak.py，同形状 dense 实测）、
-    route_counts（→ 跑一遍 build_inputs + gate 读 bincount）
-
-## 两种模式
-
-    python3 -I scripts/roofline_inputs.py --card <卡>              # 只打印推导结果 + 缺什么
-    python3 -I scripts/roofline_inputs.py --card <卡> --write      # 写 <卡>/roofline_inputs.json
-    python3 -I scripts/roofline_inputs.py --card <卡> --write --from-ledger  # measured_us 取账本最好
-
-`--write` 写出来的 `measured_us` / `achievable_tf` / `route_counts` 为 **null**
-（= 未知，不是 0）—— 这是 derive 明确要求的「没测就写 null」。这样命令能跑、
-产物能出，只是 binding 会判 unknown、layer 判 measured，**如实反映「还没测」**，
-而不是让整条链停住。
-
-**不编数**：本脚本只填「从卡里读得到的」与「从其它登记处抄得到的」，
-任何需要测的量一律写 null 并打印测法。想填实测值就走 `--from-ledger` / 手填。
 """
+
 import argparse
 import json
 import sys
@@ -52,7 +19,6 @@ CONSTANTS = SKILLS / "op-roofline" / "constants.yaml"
 if str(ENGINE) not in sys.path:
     sys.path.insert(0, str(ENGINE))
 
-
 def _engine(name):
     """按路径加载 engine/<name>.py（与 scripts/tools/explore.py 同一方式）。"""
     key = "_ops_engine_" + name
@@ -65,20 +31,16 @@ def _engine(name):
     spec.loader.exec_module(mod)
     return mod
 
-
 card_io = _engine("card")
-
 
 def _num(v):
     return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
-
 
 def _cu_count():
     """constants.yaml:compute.cu_count.value；读不到返回 None（不猜）。"""
     d = card_io.read_yaml(CONSTANTS, {})
     node = (d.get("compute") or {}).get("cu_count") or {}
     return _num(node.get("value"))
-
 
 def _best_measured_us(card_dir, shape):
     """runs/loop 里该档位可 claim 的最小耗时（µs），没有返回 None。
@@ -91,13 +53,11 @@ def _best_measured_us(card_dir, shape):
     except Exception:                                    # noqa: BLE001
         return None
 
-
 #: 卡内**已经登记过**的 derive 逐卡参数，按算子族找一张「同族已填好」的卡抄。
 #: 只抄**结构性**字段（E/H/I/TOPK/tile/cu_count），实测类一律不抄。
 _SUFFIX_SOURCES = {
     "grouped-gemm": ("op-moe-layer-l1",),
 }
-
 
 def _sibling_inputs(model):
     """同族卡的 roofline_inputs.json（只取结构性字段）。"""
@@ -108,13 +68,8 @@ def _sibling_inputs(model):
             return d
     return {}
 
-
 def _tile_from_baselines(card_dir):
     """从卡的 baselines/*.py 里找 gemm1 的 tile（BM/BN/BK/num_warps/num_stages）。
-
-    只认 `g1=dict(BM=…, BN=…, BK=…, num_warps=…, num_stages=…)` 这种显式 cfg。
-    找不到返回 None（不猜一个「差不多」的 tile —— tile 决定 LDS 与驻留，
-    猜错的 tile 会让 binding 判反）。
     """
     import re
     base = Path(card_dir) / "baselines"
@@ -134,12 +89,8 @@ def _tile_from_baselines(card_dir):
             return {"BM": bm, "BN": bn, "BK": bk, "warps": w, "stages": s}
     return None
 
-
 def build(card_dir, shape=None, from_ledger=False):
     """推导 `roofline_inputs.json` 的内容。返回 (doc, notes)。
-
-    doc 里**实测类字段一律 None**，除非 `from_ledger` 且账本里真有该档位的实测。
-    notes 是逐字段的「从哪来 / 缺什么 / 怎么测」，给人和 agent 看。
     """
     card_dir = Path(card_dir)
     notes = []
@@ -256,13 +207,11 @@ def build(card_dir, shape=None, from_ledger=False):
     }
     return doc, notes
 
-
 def missing_required(doc):
     """模型**必填**且当前为 null 的字段（derive 会 TypeError/SystemExit 的那些）。"""
     kw = (doc or {}).get("kwargs") or {}
     req = ("E", "H", "I", "M", "TOPK", "tile", "cu_count")
     return [k for k in req if kw.get(k) in (None, "", {})]
-
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
@@ -307,7 +256,6 @@ def main(argv=None):
               % (SKILLS / "op-roofline" / "derive.py", a.card,
                  (doc.get("shapes") and next(iter(doc["shapes"]))) or "<shape>"))
     return 0 if not miss else 1
-
 
 if __name__ == "__main__":
     sys.exit(main())

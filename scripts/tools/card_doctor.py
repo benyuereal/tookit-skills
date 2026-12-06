@@ -1,28 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """card_doctor —— 一张卡「能不能产出可信数字」的机械体检。
-
 为什么需要它
 ------------
 2026-12-01 一天里，三张卡（gemm-fp8 / fusion-rmsnorm-rope / flash-mla）在
-**同一个位置**各摔了一次：
-
-    gemm-fp8    ab.py 声明 measure_mode=back_to_back（不可 claim）
-    rope        没有 variants.yaml ⇒ evidence_kind 恒为 self-consistent-only
-    flash-mla   candidates 缺 defaults.bench_args ⇒ 引擎退回别人的参数
-
-这些都不是算子问题，是**每张卡都必须有、但没人强制**的胶水。
-它们的共同点是：**不在建卡时报错，而是在跑完几小时后以「claim FAIL」的形式出现。**
-
-本脚本把它们收成一张清单，离线可跑（不占 GPU），任何一条 FAIL 都意味着
-「这张卡现在产出的数不可复核」。
-
-用法
-----
-    python3 -I scripts/card_doctor.py                 # 全仓
-    python3 -I scripts/card_doctor.py --card op-xxx   # 单卡
-    python3 -I scripts/card_doctor.py --json
 """
+
 import argparse
 import json
 import re
@@ -39,7 +22,6 @@ VENDOR_ROLES = {"competitor", "primary", "fallback"}
 #: 可 claim 的测量模式（scripts/measure_mode.py 的镜像）
 CLAIMABLE_MODES = {"event_isolated", "event_batched", "end_to_end"}
 
-
 def _parse_yaml(path):
     """优先 PyYAML（能处理嵌套 list）；没有就退回仓库的极简解析器。"""
     txt = path.read_text(encoding="utf-8")
@@ -51,7 +33,6 @@ def _parse_yaml(path):
         from opverify import parse_yaml
         return parse_yaml(txt) or {}
 
-
 def _common_variants(card):
     """_common.py 里 VARIANTS 的字面量（不 import —— 那会拖起 torch）。"""
     p = card / "_common.py"
@@ -62,7 +43,6 @@ def _common_variants(card):
     if not m:
         return None
     return tuple(s.strip().strip("'\"") for s in m.group(1).split(",") if s.strip())
-
 
 def check_card(card):
     """返回 [(检查项, ok|None(不适用), 说明)]。"""
@@ -218,7 +198,6 @@ def check_card(card):
                 % len(exps))
     return out
 
-
 def _candidate_expects(card):
     """candidates.yaml 里所有候选的 `expect` 字段；不可解析返回 None，没有返回 []。
 
@@ -245,7 +224,6 @@ def _candidate_expects(card):
             out.append(str(e))
     return out
 
-
 def _bench_shapes_literal(card):
     """candidates.yaml 的 `--shapes` 后面那串字面量；没有就 None。"""
     cand = card / "candidates.yaml"
@@ -266,7 +244,6 @@ def _bench_shapes_literal(card):
         if str(tok) == "--shapes" and i + 1 < len(args):
             return str(args[i + 1])
     return None
-
 
 def report(cards, as_json=False):
     rows = {}
@@ -292,7 +269,6 @@ def report(cards, as_json=False):
         bad_cards += bool(fails)
     print("\n%d 张卡，%d 张有 FAIL" % (len(rows), bad_cards))
     return rows
-
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="卡片可复核性体检（不占 GPU）")
@@ -321,7 +297,6 @@ def main(argv=None):
         return 0
     # 退出码：有 FAIL 就非零（便于 CI / cron 直接判）
     return 1 if any(x[1] is False for v in rows.values() for x in v) else 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

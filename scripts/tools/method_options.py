@@ -1,34 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """method_options —— 从方法目录里挑「当前瓶颈该试哪些方法」。
-
 ## 为什么需要它
-
 `roofline.json` 只告诉你卡在 compute / memory / latency 哪一轴，
 `references/method_registry.json` 里 31 个方法各带 `trigger_metric`。
-**中间缺一步**：把「我的瓶颈轴 + 我采到的指标」映射成「按优先级排序的候选方法」。
-
-没有这一步，agent 只能：
-- 读一遍 257 行的方法目录，自己挑（漏、或者挑到已知死路）
-- 或者继续扫 tile 参数（实测全平）
-
-## 它做什么
-
-    输入：axis（可选）+ 已采指标（可选）+ 本机可用特性（可选）
-    输出：按 (priority, trigger 命中) 排序的候选方法，每条带 reason / blocked_by
-
-**只做排序，不做判定** —— 它不会说「这个方法一定有效」，只说「按注册表它排第几」。
-这和 `selfdev.diagnose` 的分工一致：诊断给方向，方法目录给候选，`loop.py run` 给结论。
-
-## 用法
-
-    python3 -I scripts/method_options.py --axis memory
-    python3 -I scripts/method_options.py --roofline <卡>/roofline.json
-    python3 -I scripts/method_options.py --axis compute --metrics '{"SQ_INSTS_VALU_F32": 0.9}'
-    python3 -I scripts/method_options.py --list-all
-
-退出码：0 有候选；1 无候选（全部被 skip 条件排掉）。
 """
+
 from __future__ import annotations
 
 import argparse
@@ -57,14 +34,12 @@ BINDING_TO_AXES = {
     "mixed":         ["compute", "memory", "latency"],
 }
 
-
 def load_registry(path: Path | None = None) -> dict:
     p = Path(path) if path else REGISTRY
     d = json.loads(p.read_text(encoding="utf-8"))
     if "methods" not in d:
         raise SystemExit("method_registry.json 缺 methods 字段：%s" % p)
     return d
-
 
 def resolve_axes(axis: str | None, binding: str | None) -> list:
     """返回要考虑的轴列表（空 = 全部）。"""
@@ -75,7 +50,6 @@ def resolve_axes(axis: str | None, binding: str | None) -> list:
     if binding:
         return BINDING_TO_AXES.get(binding, list(AXES))
     return list(AXES)
-
 
 def _trigger_hit(direction: str, value) -> tuple:
     """返回 (是否命中, 说明)。value=None 表示没采到该指标。"""
@@ -91,14 +65,9 @@ def _trigger_hit(direction: str, value) -> tuple:
         return (v > 0.5), ("偏高（%.2f）" % v if v > 0.5 else "不高（%.2f）" % v)
     return False, "manual：需人判断，不自动命中"
 
-
 def options(axis=None, binding=None, metrics=None, features=None,
             registry=None, known_refuted=None) -> list:
     """按优先级返回候选方法。纯函数，便于单测。
-
-    metrics: {metric_name: normalized_value 0..1}，没有就传 None
-    features: 本机可用特性集合（如 {"hcu_mmac"}），None = 不检查
-    known_refuted: 已实测否掉的方法（id 集合，或 {method_id: 理由}），会标 blocked_by
     """
     reg = registry or load_registry()
     methods = reg["methods"]
@@ -164,10 +133,8 @@ def options(axis=None, binding=None, metrics=None, features=None,
                             x["priority"], x["method_id"]))
     return out
 
-
 #: 卡内「已实测否掉」的负知识文件（老路径在前；新数据层会覆盖它的理由）。
 REFUTED_FILES = ("knowledge/refuted_methods.json", "refuted_methods.json")
-
 
 def _refuted_reason(entry: dict) -> str:
     """一条负知识记忆 → blocked_by 里的人话理由（带 verdict + evidence）。"""
@@ -175,13 +142,8 @@ def _refuted_reason(entry: dict) -> str:
     ev = str(entry.get("evidence") or "").strip()
     return "本卡已实测否掉（verdict=%s）%s" % (verdict, "：" + ev if ev else "")
 
-
 def _read_refuted_file(path: Path) -> dict:
     """读一份负知识文件 → `{method_id: reason}`。
-
-    兼容两种格式（老格式只有 id 列表；本卡写的是带证据的新格式）：
-      · `{"methods": ["compute.x", ...]}`
-      · `{"entries": [{"method_id": ..., "verdict": ..., "evidence": ...}, ...]}`
     """
     try:
         d = json.loads(path.read_text(encoding="utf-8"))
@@ -198,12 +160,8 @@ def _read_refuted_file(path: Path) -> dict:
             out.setdefault(mid, "本卡已实测否掉")
     return out
 
-
 def _strategy_memory():
     """按路径加载 `engine/strategy_memory.py`（`_loader` 是唯一实现）。
-
-    `python3 -I` 下 engine/ 不在 sys.path，测试也按路径加载本模块 ——
-    所以不能裸 `import engine.strategy_memory`（Plugins/ops 不是包）。
     """
     engine = ROOT / "Plugins" / "ops" / "engine"
     if not (engine / "strategy_memory.py").is_file():
@@ -216,17 +174,8 @@ def _strategy_memory():
     except Exception:                     # noqa: BLE001 — 记忆读挂了不该让选方法整个失败
         return None
 
-
 def known_refuted_from_card(card: Path) -> dict:
     """从卡的 knowledge 里读「已实测否掉」的方法 → `{method_id: reason}`。
-
-    数据源（后者覆盖前者，因为更新）：
-      ① 老路径：`knowledge/refuted_methods.json`（或卡根同名文件）；
-      ② 新数据层：`engine/strategy_memory.py::as_refuted(card)`
-         （读 `<卡>/knowledge/strategy_memory.json`）。
-
-    返回 dict 而不是 set：`options()` 只用成员资格（`set(dict)` 就是 id 集合），
-    但合并时新记忆（含 verdict/evidence 理由）要能覆盖老文件里的旧理由。
     """
     card = Path(card)
     got = {}
@@ -241,7 +190,6 @@ def known_refuted_from_card(card: Path) -> dict:
         except Exception:                 # noqa: BLE001 — 坏记忆不拖垮 CLI（load 会显式抛）
             pass
     return got
-
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
@@ -307,7 +255,6 @@ def main(argv=None) -> int:
                 print("        ⚡ 需与 %s 一起改：%s"
                       % (",".join(c["with"]), c["note"]))
     return 0 if rows else 1
-
 
 if __name__ == "__main__":
     sys.exit(main())

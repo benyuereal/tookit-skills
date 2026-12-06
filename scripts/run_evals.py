@@ -1,21 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """evals 静态检查器：校验各 skill 的 evals/evals.json 结构与全库 id 唯一性。
-
 不跑模型、不做语义评测——只做静态质量门（供 CI 与发布前自检）：
-  1. 每个 evals/evals.json 可解析（容忍 UTF-8 BOM）、skill 字段与所在目录名一致；
-  2. cases 非空，且 true 案例数 >= 3、false 案例数 >= 2（对齐 4.11.0 起的既有约定）；
-  3. id 形如 <skill>-t1/-f1 且编号从 1 连续；true 案例必须带非空 expect（可选 forbid：
-     路由对之后判回答里的禁用说法，`re:` 前缀按正则校验），false 案例不得带 expect/forbid；
-  4. id 全库唯一（防止跨文件撞车导致评测报告无法定位）；
-  5. description 合规（docs/judgment/STANDARDS.md：触发条件 + 不适用反例）。有 evals 的 skill
-     必须合规（这些描述正是被动态评测判分的那段话）；没有 evals 的只统计不阻塞，
-     `--strict-description` 可把全库都变成阻塞（用于逐步收敛）。
-
-用法：
-    python scripts/run_evals.py [--root <包根>] [--show N] [--strict-description]
-PASS 退 0、FAIL 退 1。全库扫描，无需参数即可在仓库根运行。
+1. 每个 evals/evals.json 可解析（容忍 UTF-8 BOM）、skill 字段与所在目录名一致；
+2. cases 非空，且 true 案例数 >= 3、false 案例数 >= 2（对齐 4.11.0 起的既有约定）；
 """
+
 import argparse
 import io
 import json
@@ -30,7 +20,6 @@ ID_RE = re.compile(r"^(?P<skill>.+)-(?P<kind>[tf])(?P<num>\d+)$")
 # 标的是**语义标记**，不是措辞：agent 靠这两句决定「该不该拉起本 skill」。
 TRIGGER_MARKERS = ("触发", "何时用", "适用场景", "加载时机", "when to use", "use when")
 BOUNDARY_MARKERS = ("不适用", "不要用", "别用", "不属于", "not for", "don't use")
-
 
 def read_description(skill_md):
     """取 SKILL.md frontmatter 的 description；没有 frontmatter/字段返回 None。"""
@@ -52,7 +41,6 @@ def read_description(skill_md):
         value = value[1:-1]
     return value or None
 
-
 def description_gaps(desc):
     """返回缺的语义面（"触发条件" / "不适用反例"）；空列表 = 合规。"""
     text = (desc or "").lower()
@@ -63,14 +51,12 @@ def description_gaps(desc):
         gaps.append("不适用反例")
     return gaps
 
-
 def iter_skill_dirs(root):
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d not in SKIP_DIR_NAMES]
         # 只认 <...>/skills/<skill>/SKILL.md：包根与插件根的 SKILL.md 是入口文档，不是 skill
         if "SKILL.md" in filenames and os.path.basename(os.path.dirname(dirpath)) == "skills":
             yield dirpath
-
 
 def check_one(path, skill_dir_name):
     """返回 (problems, n_true, n_false)。problems 为 (标签, 消息) 列表。"""
@@ -144,7 +130,6 @@ def check_one(path, skill_dir_name):
             problems.append(("coverage", "%s 案例编号不连续（应为 1..%d，实为 %s）" % (label, len(nums), nums)))
     return problems, n_true, n_false
 
-
 def main():
     ap = argparse.ArgumentParser(description="dcu-toolkit-skills evals 静态检查器")
     ap.add_argument("--root", default=os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -199,7 +184,6 @@ def main():
         print("  ... 其余 %d 条用 --show 调大" % (len(problems) - args.show))
     print("EVALS: %s" % ("FAIL" if problems else "PASS"))
     return 1 if problems else 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

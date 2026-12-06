@@ -1,30 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """check_curriculum —— 校验 surfaces.yaml 与 curriculum.yaml 的一致性。
-
 ## 它守什么
-
 `surfaces.yaml` 是平铺的 17 条攻击面，`curriculum.yaml` 把它们分成 M0..M3
 四层（先定架构、后调参数）。两者的关系是**一一对应**：
-每条 surface 有且只有一个层。
-
-这个一致性**不会自动保持**：加一条新 surface 忘了分层、或者把一条
-surface 挪层时改了一处漏了另一处，都不会让任何测试变红 ——
-只会在 agent 真正按课程跑的时候发现「这条没层，不知道什么时候做」。
-
-## 四条判据（每条都有反向测试）
-
-1. surfaces.yaml 的每条 surface 在 curriculum 里**有且只有一个**层
-2. curriculum 里的每条 surface 在 surfaces.yaml 里**真实存在**
-3. M0 层必须声明 `gate`（验收判据）—— 没有 gate 的架构层等于没有冻结
-4. 不许有空层
-
-## 用法
-
-    python3 -I scripts/check_curriculum.py            # 检查
-    python3 -I scripts/check_curriculum.py --selftest # 自检
-    python3 -I scripts/check_curriculum.py --json     # 机器可读
 """
+
 import argparse
 import json
 import sys
@@ -36,11 +17,9 @@ CURRICULUM = REPO / "Plugins/ops/skills/auto-iteration/references/curriculum.yam
 
 LAYER_ORDER = ["M0", "M1", "M2", "M3"]
 
-
 def _load_yaml(p):
     import yaml
     return yaml.safe_load(Path(p).read_text(encoding="utf-8"))
-
 
 def surface_ids(surfaces):
     """surfaces.yaml 是一个 list，每条有 id。"""
@@ -49,7 +28,6 @@ def surface_ids(surfaces):
         if isinstance(s, dict) and s.get("id"):
             out.append(s["id"])
     return out
-
 
 def curriculum_map(cur):
     """返回 {surface_id: [层名...]}，顺便检查层名合法。"""
@@ -61,7 +39,6 @@ def curriculum_map(cur):
         for sid in (spec or {}).get("surfaces") or []:
             m.setdefault(sid, []).append(layer)
     return m, bad_layers
-
 
 def check(surfaces, cur):
     """返回问题列表（空 = 一致）。**不抛异常** —— 编排器不该因为数据问题崩。"""
@@ -104,7 +81,6 @@ def check(surfaces, cur):
 
     return probs
 
-
 def summary(surfaces, cur):
     cmap, _ = curriculum_map(cur)
     layers = (cur or {}).get("layers") or {}
@@ -112,7 +88,6 @@ def summary(surfaces, cur):
            "layers": {k: len((v or {}).get("surfaces") or [])
                       for k, v in layers.items()}}
     return out
-
 
 def selftest():
     """**反向优先**：先证明它拦得住不一致。"""
@@ -189,7 +164,6 @@ def selftest():
     print("\nselftest PASS（7 项）")
     return 0
 
-
 def main(argv=None):
     ap = argparse.ArgumentParser(
         description=__doc__,
@@ -220,7 +194,6 @@ def main(argv=None):
         s["total_surfaces"],
         " / ".join("%s=%d" % (k, v) for k, v in s["layers"].items())))
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

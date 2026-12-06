@@ -1,41 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """advance —— 多轮编排的**唯一入口**（v5.1 §6.2）。
-
 它只做一件事：把「计划 → 前提门 → 跑实验 → 判 → 记 → 重规划 → 停」串起来，
 **不重实现任何判定**。
-
 铁律（违反即为安全性倒退）
---------------------------
-`loop.py run` 已有六道门：
-  ① candidates 登记  ② bottleneck 归因  ③ done_when 外部裁决
-  ④ 方向预算  ⑤ refuted 拒跑  ⑥ allowed_actions 天花板约束
-本模块自己跑实验，这六道门全绕过。所以：
-
-  * run 只通过子进程调 `python3 -I <engine>/loop.py -C <card> run <tag>`
-  * judge 只读 loop.py 写进 `runs/loop/*.jsonl` 的 `decision`，不自己算显著性
-  * 任何要执行的命令里出现 `ab.py` / `bench/` 一律拒绝（`_guard_no_bench`）
-
-唯一验收
---------
-`advance.py --card X --max-rounds 1` 跑完一轮，中间没人敲命令，
-`runs/loop/*.jsonl` 多一条记录，且 advance 自己的 `progress.stage` 前进。
-
-    每轮：plan → gate(precondition) → run(调 loop.py) → judge → record
-          → replan → stop
-
-结构：本文件只剩「编排」这一件事
---------------------------------
-纯逻辑已经搬进 `Plugins/ops/engine/`：
-  · `ledger.py`   —— Cand/Top、parse_gain、replan、ledger_cites、overlay、progress
-  · `card.py`     —— 读卡（含 overlay 合并、candidates.yaml 两种顶层格式）
-  · `floor.py`    —— 地板（at_floor 前置门用的 remaining 也来自它）
-本文件保留的是**只剩这里能做的事**：一轮一轮地推进、通过子进程调 loop.py、
-以及 `SURFACES_PATH` 这个模块级常量 —— 测试用 monkeypatch 把它指向临时
-surfaces.yaml（`test_advance.py::surfaces_file`），把它或读它的函数搬走，
-补丁会静默失效：测试仍然"通过"，但测的已经不是真实路径了。
-这类耦合比"文件行数"重要得多 —— 宁可这个文件长，也不许测试变成假绿。
 """
+
 import argparse
 import json
 import subprocess
@@ -52,10 +22,6 @@ SURFACES_PATH = REPO_ROOT / "Plugins/ops/skills/auto-iteration/references/surfac
 
 def _engine(name):
     """按路径加载 engine/<name>.py（见 engine/loop.py::_engine 的说明）。
-
-    必须在常量之前定义：下面的 ADVANCE_DIR / Cand 等都是对 engine 模块的转发，
-    它们在**模块导入时**就要能取到值。这类顺序问题在脚本里最容易埋雷 ——
-    `python3 -m py_compile` 过得去，只有真的 import 时才炸。
     """
     key = "_ops_engine_" + name
     if key in sys.modules:
@@ -66,7 +32,6 @@ def _engine(name):
     sys.modules[key] = mod
     spec.loader.exec_module(mod)
     return mod
-
 
 # 读卡的唯一入口。**这里曾经 importlib 加载 loop.py 只为了借它的
 # load_candidates** —— 为了「别自己再写一份 overlay 合并」而把整个 2200 行
@@ -90,7 +55,6 @@ AT_FLOOR = 0.10
 # 连续 refuted 多少次就停（「连续」只看本轮 decision，不看噪声）
 MAX_CONSECUTIVE_REFUTED = 2
 
-
 # ---------------------------------------------------------------- 数据结构
 
 # Cand / RejectedList / Top 定义在 engine/ledger.py。这里 re-export 是**契约**：
@@ -99,48 +63,35 @@ Cand = _ledger.Cand
 RejectedList = _ledger.RejectedList
 Top = _ledger.Top
 
-
 # ---------------------------------------------------------------- 知识读取
 
 def load_surfaces():
     d = card_io.read_yaml(SURFACES_PATH, {}) if Path(SURFACES_PATH).is_file() else {}
     return [s for s in d if isinstance(s, dict) and s.get("id")] if isinstance(d, list) else []
 
-
 def parse_gain(text):
     """surfaces.yaml 的 expected_gain 文本 → 0..1 代理值（实现在 engine/ledger.py）。
-
-    口径写死在那个函数的 docstring 里；这里保留名字是因为 plan/selftest 与测试
-    都直接点名它。
     """
     return _ledger.parse_gain(text)
 
-
 def read_roofline(card):
     """读 `<卡>/roofline.json`（derive 的离线产物）。读不到返回 {}。
-
-    这个函数保留的原因是**返回值**：`lang_select.route_scenario()` 要的是整份
-    roofline（含场景签名），不只是地板。谁要地板谁去 `floor_io.resolve()`。
     """
     return card_io.load_roofline(card)
-
 
 def card_id(card, roof=None):
     roof = roof if roof is not None else read_roofline(card)
     return str(roof.get("card") or Path(card).name)
 
-
 # read_records / judge / confirm_record 都在 engine/ledger.py：它们只读 loop.py
 # 的产出，不产生判定，编排层不该自己再写一遍「怎么读 runs/loop」。
 read_records = _ledger.read_records
-
 
 def _rel(p):
     try:
         return str(Path(p).resolve().relative_to(REPO_ROOT))
     except (ValueError, OSError):
         return str(Path(p).resolve())
-
 
 def pick_results_json(card):
     """给 `<results.json>` 占位符挑一个真实存在的 results 文件；没有返回 None。"""
@@ -153,44 +104,25 @@ def pick_results_json(card):
             return _rel(p)
     return None
 
-
 # ---------------------------------------------------------------- plan（简化版）
 
 def _load_candidates_via_loop(card):
     """读候选队列（含 overlay 合并），返回 (candidates, 来源)。
-
-    函数名保留 `_via_loop` 是为了不动调用点与日志里的来源串，但**实现已经
-    不经过 loop.py**：合并 runs/advance/overlay.yaml 的逻辑收在
-    engine/card.py::load_candidates 里，与 loop.py 用的是同一个函数。
-    原先为了借这一步而 importlib 整个 loop.py，等于让编排层依赖引擎的
-    全部导入副作用（它还会去找 measure_mode、注册常量、读 references/），
-    而真正需要的只有「读卡 + 合并」这十行。
-
-    读卡失败时退回 {}（plan 会得到「没有 pending 候选」）：
-    plan 是只读的规划步骤，它不该因为卡片写坏了而崩掉整轮编排 ——
-    真坏了由 loop.py 的门去拒，那里才是该报错的地方。
     """
     try:
         return card_io.load_candidates(Path(card)), "card.load_candidates"
     except Exception:                           # noqa: BLE001
         return {}, "card-unreadable"
 
-
 def _sweep_key(cid):
     """同一批 sweep 的变体共享前缀（实现在 engine/ledger.py::sweep_key）。"""
     return _ledger.sweep_key(cid)
 
-
 def build_plan(card, ledger=None):
     """读候选队列（含 overlay）+ surfaces.yaml，给出 top3。
-
-    **只在这里读 SURFACES_PATH**：测试用 monkeypatch 把它指到临时文件，
-    所以"从哪读 surfaces"这个知识必须留在本模块（这也是 build_plan 没搬进
-    engine 的唯一原因，见 advance 的说明）。纯排序逻辑在 ledger.build_plan。
     """
     cands, _src = _load_candidates_via_loop(card)
     return _ledger.build_plan(cands, load_surfaces(), ledger=ledger)
-
 
 # ---------------------------------------------------------------- gate（前提门）
 
@@ -198,7 +130,6 @@ def build_plan(card, ledger=None):
 # 否则它会被 shell 当成重定向（`pmc_probe.py <csv>` → `/bin/sh: Syntax error`），
 # 而报错看起来像「命令写错了」，真因是占位符没人填。
 PLACEHOLDERS = ("<card>", "<results.json>", "<csv>", "<X>")
-
 
 def _find_pmc_csv(card):
     """在卡的 runs/ 与 /tmp 里找最近一份 PMC CSV。找不到返回 None（不猜）。"""
@@ -212,7 +143,6 @@ def _find_pmc_csv(card):
     if not cands:
         return None
     return max(cands, key=lambda c: Path(c).stat().st_mtime)
-
 
 def _find_co(card):
     """找一份已编好的设备目标文件（.co / .hsaco / .so）给 ISA 类前提检查用。"""
@@ -229,7 +159,6 @@ def _find_co(card):
         cands += glob.glob(pat, recursive=True)
     cands = [c for c in cands if Path(c).is_file()]
     return max(cands, key=lambda c: Path(c).stat().st_mtime) if cands else None
-
 
 def _subst_check(cmd, card, cid, results_rel):
     s = str(cmd).replace("<card>", cid)
@@ -257,12 +186,8 @@ def _subst_check(cmd, card, cid, results_rel):
         s = s.replace("<X>", real)
     return s
 
-
 def gate(cands, card, runner):
     """跑候选的 precondition_check。返回 (通过的候选列表, 逐条日志)。
-
-    **不跑实验**：precondition_check 是 roofline/PMC/ISA 的读数命令，不是 bench。
-    任一命令含 ab.py / bench/ 直接拒绝（见 _guard_no_bench）。
     """
     cid = card_id(card)
     results_rel = pick_results_json(card)
@@ -285,7 +210,6 @@ def gate(cands, card, runner):
             passed.append(c)
     return passed, log
 
-
 # ---------------------------------------------------------------- run（只调 loop.py）
 
 def _guard_no_bench(cmd):
@@ -298,16 +222,11 @@ def _guard_no_bench(cmd):
     if "ab.py" in low or "/bench/" in low or "bench/ab" in low:
         raise SystemExit("advance 拒绝直接跑 bench（%s）：实验只能经 loop.py run" % s)
 
-
 def loop_run_cmd(card, tag):
     """tag 可以是单个 id，也可以是 id 列表（一次 bench 多变体，共用基线测量）。
-
-    **批量是刻意的**：loop.py 的多 tag 路径只测一次 base，各变体同口径可比。
-    逐个调用会让每个变体各自重测 base，base 漂移就被算进了变体差异里。
     """
     tags = [str(tag)] if isinstance(tag, str) else [str(t) for t in tag]
     return [sys.executable, "-I", str(ENGINE_LOOP), "-C", str(card), "run", *tags]
-
 
 class Runner:
     """默认执行器。测试可替换这些方法，而无需真 GPU。"""
@@ -335,13 +254,11 @@ class Runner:
                             timeout=self.timeout)
         return cp.returncode, (cp.stdout or "") + (cp.stderr or "")
 
-
 # ---------------------------------------------------------------- judge / record
 
 # 只读 loop.py 的 decision，不重判 —— 实现在 engine/ledger.py（read_records 的同处）。
 judge = _ledger.judge
 confirm_record = _ledger.confirm_record
-
 
 # ---------------------------------------------------------------- frontier（断链2）
 
@@ -359,20 +276,12 @@ confirm_record = _ledger.confirm_record
 #   ③ append-only：重跑只追加不覆盖；`--dry-run` 不写。
 FRONTIER_REL = ("runs", "frontier.jsonl")
 
-
 def frontier_path(card) -> Path:
     """`<卡>/runs/frontier.jsonl` —— 非冠军 ACCEPTED 变体的 append-only 索引。"""
     return Path(card) / str(FRONTIER_REL[0]) / str(FRONTIER_REL[1])
 
-
 def write_frontier(card, records, tags, *, round_no=None, tag_to_candidate=None) -> dict:
     """把本批「非冠军但 ACCEPTED」的变体追加进 `<卡>/runs/frontier.jsonl`。
-
-    入参：`records` = 本批新增的 `runs/loop` 记录；`tags` = 本批的**记录 tag**
-    （变体名 —— loop.py 记录里的 tag 是变体名，不是候选 id）；
-    `tag_to_candidate` = 变体名 → 候选 id（给读的人对回队列）。
-
-    返回 `{written, path, entries, champion, status}`；无条目时不建文件。
     """
     sd = _engine("selfdev")
     st = sd.batch_standings(records, tags)
@@ -436,7 +345,6 @@ def write_frontier(card, records, tags, *, round_no=None, tag_to_candidate=None)
     out.update(written=len(entries), entries=entries)
     return out
 
-
 # ---------------------------------------------------------------- forge（写新实现）
 
 # 「诊断 → 造变体 → 编译 → 测量」里的第二环。第一环是诊断（roofline / PMC / ISA，
@@ -450,7 +358,6 @@ def write_frontier(card, records, tags, *, round_no=None, tag_to_candidate=None)
 #      （loop.py 只读合并它），**绝不改 candidates.yaml**。
 #   ③ 体检不过就不登记 —— 一个算错的变体进了队列，会把这轮方向判死。
 FORGE_OVERLAY = _ledger.FORGE_OVERLAY
-
 
 def _load_forge():
     """按路径加载 scripts/forge_step.py（不 import、不靠 sys.path）。"""
@@ -466,21 +373,13 @@ def _load_forge():
         return None, "加载 forge_step 失败：%s: %s" % (type(e).__name__, e)
     return mod, None
 
-
 # overlay 的读写实现在 engine/ledger.py：`explore --apply` 与 `advance --forge`
 # 写的是同一份文件、同一个格式，两处各写一份 sync 检查迟早会不一致。
 write_overlay = _ledger.write_overlay
 _overlay_ids = _ledger.overlay_ids
 
-
 def _route_language(card, emit=print, selector=None):
     """按 roofline 的场景签名决定「先试哪个语言」。**不猜，读不到就说读不到。**
-
-    为什么必须有这一步：`lang_select.py` 里写着「rmsnorm: HIP 197µs vs
-    triton 242µs，triton 慢 23%」，判据和数据都齐 —— 但没有任何调用方。
-    结果是路线选择这个影响最大的决定，反而交给了 agent 的习惯。
-
-    返回 {"rule":..., "langs":[...], "action":...} 或 None（无 roofline 时不猜）。
     """
     import importlib.util
     p = REPO_ROOT / "scripts" / "lang_select.py"
@@ -508,19 +407,8 @@ def _route_language(card, emit=print, selector=None):
         emit("  语言优先：%s" % " > ".join(r["langs"]))
     return r
 
-
 def _shape_of(card):
     """读**真正会被 bench 的那个形状**的 params。读不到返回 {}（不猜）。
-
-    **不能取 shapes.yaml 的第一个**。实测踩过：第一版就是这么写的，取到 `tiny`
-    （H=512），而 bench 实际跑的是 `prefill-8k`（H=4096）。生成的变体按 H=512
-    编译，跑到 bench 里直接 ValueError —— 但报错在 ab.py 里，advance 只看到
-    rc=1，看起来像「六道门拒绝了」，完全指不到真因。
-
-    正确的源有两个，按优先级：
-      1. candidates.yaml 的 defaults.bench_args 里的 `--shape <name>`
-      2. shapes.yaml 里 note 不含「不用于 bench」的第一个
-    都找不到就返回 {}，由调用方报错 —— **不猜**。
     """
     d = card_io.load_shapes(card)
     if not d:
@@ -547,7 +435,6 @@ def _shape_of(card):
         return dict(v["params"])
     return {}
 
-
 # forge 的模板都是 `scripts/templates/hip_fused.hip` 这一族「融合残差行内归约」的
 # 库形态实现（y = w*(x+r)*rsqrt(mean((x+r)^2)+eps)）。只有半精度行内归约类算子
 # 能用它；给 MoE / GEMM 卡套这个模板会生成一个**语义完全不同的 kernel**，
@@ -558,15 +445,8 @@ def _shape_of(card):
 # 只认「行内归约 + 逐元素乘」这一族；匹配不上就**拒绝造**（不猜、不硬塞）。
 _FORGE_MATH_HINTS = ("mean(", "sqrt(", "rsqrt(", "rmsnorm", "layernorm")
 
-
 def _forger_template_applicable(card):
     """判断卡的算术语义是否能被 forge 的模板表达。返回 (ok, reason)。
-
-    读 `contract.yaml::math`。**分三种情况**：
-      · 契约文件读不到（合成卡/最小夹具）→ 无法判定 ⇒ 放行（保留旧行为，
-        不因为缺一份文件就把整个 forge 判死；真卡都带 contract.yaml）；
-      · math 存在但是占位（空 / `moe` / `TODO…`）→ 无法确认能表达 ⇒ 拒绝；
-      · math 是具体公式但与「行内归约/逐元素」无关 ⇒ 拒绝（套模板会算错）。
     """
     try:
         contract = card_io.load_contract(card)
@@ -587,14 +467,8 @@ def _forger_template_applicable(card):
                        % math[:80])
     return True, ""
 
-
 def _forge_direction(card, surfaces):
     """给生成变体挑方向。**只从 surfaces 里挑**，不发明、不默认第一项。
-
-    曾经默认取「卡上第一个 open 方向」—— 而 MoE 卡第一个 open 是 `baseline`，
-    它不在 surfaces.yaml 里（baseline 是校准不是攻击面），于是 forge 100% 直接
-    失败。反过来，若 first-open 恰好是 `precision-drop`，它也不是「这个变体实际
-    改了什么」的正确描述。
     """
     valid = [str(s["id"]) for s in surfaces]
     # 生成变体的实际改动就是「同一结构 + 换 tile 超参」⇒ 最贴 attack surface 的
@@ -617,19 +491,9 @@ def _forge_direction(card, surfaces):
                   "候选方向=%s，surfaces 可选=%s"
                   % (opens, sorted(valid)[:8]))
 
-
 def forge_next(card, shape, direction=None, emit=print, sweep=3,
                template="fused-add-reduce", forge_fn=None):
     """当队列里没有更好的变体时，造一个新的。
-
-    返回 {"forged": bool, "id":..., "reason":..., "evidence":...}。
-    **不抛异常**（造不出来是正常结果，不该让整轮编排崩），但必须带原因。
-
-    **只给「模板真能表达」的算子造。** forge 的模板是融合残差行内归约的库形态；
-    MoE / GEMM / attention 这类算子套上去会产出语义不同的 kernel，而它**能编译、
-    能过体检、能登记** —— 那类错误只会在 `loop.py run` 的 correctness 门才暴露，
-    等于先污染一轮方向预算再被拒。所以这里先按 `contract.yaml::math` 判可套性，
-    匹配不上就明确说「forge 不合适，请用 branch.py / 手写」。
     """
     if forge_fn is None:
         mod, err = _load_forge()
@@ -714,13 +578,11 @@ def forge_next(card, shape, direction=None, emit=print, sweep=3,
     return {"forged": True, "sweep": sweep, "made": made, "skipped": skipped,
             "overlay": str(f), "id": made[0]["id"]}
 
-
 # ---------------------------------------------------------------- replan（v5.1 §6.3）
 
 # §6.3 的防塌缩判据与「新 top1 必须引用上一轮 verdict」都在 engine/ledger.py。
 ledger_cites = _ledger.ledger_cites
 replan = _ledger.replan
-
 
 # ---------------------------------------------------------------- progress 状态
 
@@ -729,7 +591,6 @@ progress_path = _ledger.progress_path
 load_progress = _ledger.load_progress
 save_progress = _ledger.save_progress
 _advance_stage = _ledger.advance_stage
-
 
 # ---------------------------------------------------------------- 编排
 
@@ -1019,7 +880,6 @@ def advance(card, max_rounds, runner=None, dry_run=False, emit=print,
         save_progress(card, state)
     return report
 
-
 # ---------------------------------------------------------------- selftest
 
 def selftest():
@@ -1058,7 +918,6 @@ def selftest():
         n += 1 if ok else 0
     print("\nselftest %s（%d/%d）" % ("PASS" if n == len(cases) else "FAIL", n, len(cases)))
     return 0 if n == len(cases) else 1
-
 
 # ---------------------------------------------------------------- CLI
 
@@ -1106,7 +965,6 @@ def main(argv=None):
                   % (_fr.get("written", 0), _fr.get("path") or "-",
                      "" if _fr.get("written") else " —— 本批没有非冠军 ACCEPTED"))
     return 0 if report["status"] in ("done", "noop", "stopped") else 2
-
 
 if __name__ == "__main__":
     sys.exit(main())

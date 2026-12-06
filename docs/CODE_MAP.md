@@ -42,10 +42,9 @@
 | 判一个实现对不对 | `scripts/opcheck.py` | 正确性 / padding / 边界 |
 | 判一次 run 算不算数 | `scripts/opverify.py` | 按 contract.yaml 裁决 |
 | 看硬件还能榨多少 | `scripts/pmc.py` / `probe_pattern.py` / `isa_probe.py` | PMC / 访存上限 / 汇编 |
-| 查「这个操作以前谁做过」 | `scripts/atlas_query.py` / `scripts/recall.py` | 图谱查询 / 跨卡检索 |
-| 算分：深度/覆盖/质量 | `scripts/scorecard.py` / `scripts/depth.py` | 三维可机检 |
+| 查「这个操作以前谁做过」 | `scripts/recall.py` | 跨卡检索 |
 
-## 四、全量清单（按角色分组，共 163 个文件）
+## 四、全量清单（按角色分组，共 130 个文件）
 
 ### ① 驱动一次优化（入口）
 
@@ -58,9 +57,7 @@
 | `Plugins/ops/engine/deliverable.py` | 交付物校验（bench_std/口径/引擎指纹） |
 | `Plugins/ops/engine/paths.py` | 仓库/卡/产物路径解析 |
 | `Plugins/ops/engine/yaml_edit.py` | YAML 文本级编辑（保注释） |
-| `scripts/analyze_transcript.py` | attempt transcript 缺陷分析器（A–J 规则，定时巡检用） |
 | `scripts/advance.py` | 多轮编排：plan → gate → run → judge → record → replan，一轮没人值守也能走完 |
-| `scripts/acceptance_gate.py` | 开 C 臂前的「模块化真卡验收闸」：M1 PMC / M2 流水线文档 / M3 ISA / M4 判定链，每模块 1 正 1 反，FAIL 或 SKIP 都不许开 C |
 | `scripts/tools/explore.py` | 没有候选时从通用信号出题（**拟做**，不是待做）。CLI，实现在 engine/propose.py |
 | `scripts/floor.py` | 「还能优化多少」出一个数。CLI，实现在 engine/floor.py |
 
@@ -87,7 +84,6 @@
 | `Plugins/ops/engine/contract.py` | 迭代契约：IterationRecord / Backend 接缝 / 判定与噪声策略 |
 | `Plugins/ops/engine/prompt.py` | 给 agent 的结构化 prompt（反馈块 + 落卡硬约束） |
 | `Plugins/ops/engine/purpose_policy.py` | purpose 豁免策略的唯一实现：白名单/加载期校验/自动登记/补登提示队列（ablation/calibration 不参与 claim） |
-| `scripts/coordinate.py` | 进程级协调者：在不依赖模型自觉性时验证引擎能否闭环（非产品主路） |
 
 ### ③ 判「对不对 / 算不算数」
 
@@ -102,11 +98,8 @@
 | `scripts/tools/check_expect.py` | 候选的 expect 必须是数值（散文要显式带 expect_confidence: low） |
 | `scripts/check_card_semantics.py` | 卡片与源文件语义一致性检查（D8 的机器判据） |
 | `scripts/check_schema_fields.py` | 加字段前先问一句：这个字段 schema 认不认 |
-| `scripts/check_transform.py` | C1 验收：每条 surface 必须能落到「具体改法」 |
 | `scripts/tools/check_diagnosis.py` | 诊断记录必须带「假设 → 判定」四字段 |
 | `scripts/check_curriculum.py` | surfaces.yaml 与 curriculum.yaml 的一致性 |
-| `scripts/check_s_direction.py` | 找出「S 项满分但整体没变快」的卡（方向门） |
-| `scripts/anticheat.py` | 盲测前的最后一道闸：实现里不许夹带题目特定信息 |
 
 ### ④ 量得准（测量原语）
 
@@ -116,7 +109,6 @@
 | `scripts/tools/measure_mode.py` | 测量模式的单一真源。**它决定一个结论能不能被 claim** |
 | `scripts/bench_preflight.py` | 跑任何 bench 之前的前置检查。**默认开，不是可选项** |
 | `scripts/efficiency.py` | MFU / MBU 利用率计算器（分母带来源，放置条件必填） |
-| `scripts/results_schema.py` | 给 perf 实测结果强制加上「运行放置条件」 |
 | `scripts/geomean.py` | 跨 shape 的几何平均加速比，作为主指标 |
 
 ### ⑤ 看硬件（PMC / 带宽 / ISA / 环境）
@@ -141,10 +133,8 @@
 | 文件 | 职责 |
 |---|---|
 | `scripts/kernel_scaffold.py` | 从访问模式模板生成**可编译的** kernel 骨架 |
-| `scripts/variant_forge.py` | 从现有 Triton 模板生成**参数化变体** |
 | `scripts/forge_step.py` | 「诊断 → 造变体 → 编译 → 测量」里造+编译的那一环 |
 | `scripts/tools/design_space.py` | 枚举 tile 配置并预测哪个好 |
-| `scripts/branch.py` | K-Branch 生成骨架：空间 → 生成变体 → 体检（**不实现计时**，选优复用 loop.py run 同口径） |
 | `scripts/tools/method_options.py` | 从方法目录里挑「当前瓶颈轴该试哪些方法」：只排序、不判定 |
 | `scripts/innovate.py` | P0–P3 全失效后的算法级重写候选：gate（P0–P3 否证）+ precondition 三态判定，只排序、不判定 |
 | `scripts/fmla_patch.py` | 给 FlashMLA-das 打 d=512 支持补丁 |
@@ -156,18 +146,10 @@
 
 | 文件 | 职责 |
 |---|---|
-| `scripts/scorecard.py` | 三维（深度/覆盖/质量）可机检评分卡 |
-| `scripts/depth.py` | 把「优化有多深」变成一个可以算出来的数（DS） |
-| `scripts/self_iteration.py` | 「自我迭代能力」评分器（六步链路是否接通） |
-| `scripts/self_evolve.py` | 把这一轮的赢家封存成下一代的基线，再打一轮 |
-| `scripts/calibrate.py` | EV 事前校准：expected_effect 到底兑不兑现 |
 | `scripts/aggregate.py` | 按家族聚合，让「哪张卡优化得最好」变成一个可排序的问题 |
-| `scripts/rank_impls.py` | 跨实现排序的唯一口径 |
 | `scripts/skill_eval.py` | 把 `<skill>/evals/evals.json` 里的用例真的跑一遍 |
 | `scripts/run_evals.py` | evals 静态检查器：结构 + 全库 id 唯一性 |
-| `scripts/evalrate.py` | 「可靠评估/小时」作为一等指标 |
 | `scripts/design_metrics.py` | v2 设计验收指标（attempt 级 telemetry，只读）：engine 读占比 / 首次 run 耗时 / 工具分布 |
-| `scripts/review_apply.py` | 把人的审阅结果落到卡片 progress —— **人只有降级权，没有提权** |
 
 ### ⑧ 登记 / 检索 / 索引
 
@@ -177,12 +159,10 @@
 | `scripts/gen_card_index.py` | 每张卡根目录的 `INDEX.md`（agent 只读这一页） |
 | `scripts/gen_gaps.py` | 生成 op-atlas/gaps.md：已知未覆盖 + 证据缺口 |
 | `scripts/gen_tool_registry.py` | 由 tool_probe 的**实跑结果**生成工具注册表 |
-| `scripts/atlas_query.py` | 图谱的两个交付物：在哪（where）与用哪个（select） |
 | `scripts/recall.py` | 跨卡检索 memory/ledger.jsonl：按 (bound,signal)/card 过滤 |
 | `scripts/state.py` | 状态看板：扫 progress.stage，输出阶段分布 |
 | `scripts/ingest.py` | 按 ingest/schema.yaml 从外部语料抽吸纳记录 |
 | `scripts/ingest_check.py` | 吸纳记录的守卫 |
-| `scripts/inbox.py` | 把一次 agent 产出追加成一条**待审记录**（append-only） |
 | `scripts/opmanifest.py` | 执行身份冻结（T10 / P0-1，原 T2，缺陷 D9） |
 
 ### ⑨ 基建 / 工具链
@@ -192,25 +172,17 @@
 | `scripts/tool_probe.py` | 逐个真跑一遍，把工具可用性变成机器判据 |
 | `scripts/opgate_checks.py` | ops 门禁的检查函数（从 hooks/ops_gate.py 拆出来） |
 | `scripts/json_schema_mini.py` | 零依赖 JSON Schema 子集校验器 |
-| `scripts/roofline_golden.py` | 模板的**绝对正确性**校验 |
 | `scripts/hygon-upstream-sync.py` | HYGON-AI GitHub 开源上游同步工具（dcu skills 用） |
 | `scripts/gen_code_map.py` | 生成 docs/CODE_MAP.md 本身（按角色分组；由测试守护，不许腐烂） |
 | `scripts/template_render.py` | scripts 侧的模板渲染器（{{key}} 占位；与 Plugins/ops/instrument 同语义） |
-| `scripts/backfill_atlas_comparison.py` | 一次性回填：已有 event_isolated 实测 → atlas last_verdict.comparison（D3） |
 | `scripts/tools/check_closed_loop.py` | 闭环四查：prompt 携带记录 / KEEP 落点 / 交付可追溯 / 自量 vs 引擎同变体差 |
-| `scripts/card_spec_check.py` | 卡 vs 题面：逐条比对输入/形状/dtype/常量/归一化，防止在错题上跑出假赢 |
 | `scripts/smoke_e2e.py` | 端到端冒烟：候选→出数→主仓 ledger→证据→claim→计分器，六步串跑 |
 | `scripts/tools/card_doctor.py` | 卡片可复核性体检：口径/证据源/候选参数/精度门，离线可跑，有 FAIL 即非零退出 |
 | `scripts/baseline_history.py` | 基线晋升历史（跨卡索引）：面对新题先查同族上谁赢过，只读 |
 | `scripts/tools/distill_knowledge.py` | 从卡的 runs/loop 账本蒸馏 knowledge/best_known.json（知识/证据分离；幂等，--check 可校验） |
-| `scripts/opbench_progress.py` | 三臂进度一览：status/wall/bench_std/每档 ms+TF，并标 uuid 不合题面与缺 impl |
 | `scripts/tools/compare_bench.py` | 只用五元组判断两份 bench_std 是否可比；缺字段/口径/代码/同频/窗口/分母任一不符即拒收 |
-| `scripts/caliber_stamp.py` | 给旧 bench_std 标 comparable=false（不改数字）；缺字段就是不可比，不编造 sclk |
 | `scripts/doc_cmd_check.py` | 文档里的 `python3 -I <path>` 是否存在：把「文档写了但跑不到」变成可执行门禁（--baseline 只报新增） |
-| `scripts/segment_profile.py` | 不改被测实现，按 kernel 拆段 + 量段间空档：回答「固定开销占比」和「该不该换段」 |
 | `Plugins/ops/engine/ctx.py` | runs/ctx.json 与从产物推导当前阶段（phase 真源 = plan_next） |
-| `scripts/ctx_status.py` | ctx.py 的 CLI 入口（engine 层不放 CLI） |
-| `scripts/verify_cmd_l4.py` | L4（业务）验证：真跑 plan_next 给的 cmd 并检查产物 |
 | `scripts/brief.py` | 从工作沉淀 brief.md：分区 + 幂等 + 人工区保护 |
 | `scripts/tools/pmc_counters.py` | 本卡可用 PMC 计数器清单（从 XML 定义解析 + 真机核对） |
 | `scripts/tools/rocprof_trace.py` | rocprofv2 / hipprof 的统一 trace 包装器（三种模式一个 JSON） |
@@ -223,13 +195,7 @@
 | `Plugins/ops/prompts/stages/blocked.md` | stage 模板：卡住 |
 | `Plugins/ops/prompts/stages/stop.md` | stage 模板：停止 |
 | `scripts/check_reachability.py` | 可达性检查：构造最小状态问 plan_next，替代「真臂碰不碰得到」 |
-| `scripts/gen_p0_candidates.py` | 从 registry 生成 P0 换库候选（三级覆盖判据） |
-| `scripts/layered_report.py` | 分层报表 + 跳级检测（P0-P4 五层） |
-| `scripts/surface_levels.py` | surfaces.yaml 的 level 分布统计（判据脚本） |
-| `scripts/check_data_contract.py` | 数据契约验收：docs/judgment/DATA-CONTRACT-AUDIT.md §五 10 条判据的可执行版 |
 | `scripts/scaffold_p0_variant.py` | P0 换库脚手架：给换库候选生成可填的实现文件 + 两处注册说明 |
-| `scripts/gen_level_candidates.py` | 按 P1/P2/P3/P4 层级从 surfaces.yaml 生成候选 |
-| `scripts/send_report_email.py` | 定时进展邮件发送器：把巡检结论发到配置的收件人；缺授权码时落盘到 claude-session/reports/ |
 | `Plugins/ops/engine/escalation.py` | P 层与实现语言的强制晋升规则（硬标准 E1-E7 + 强制门） |
 | `Plugins/ops/skills/op-hip-compile/references/build-recipes.md` | HIP/CUDA 编译配方（含 hbird-gemm 高端 flag） |
 | `Plugins/ops/engine/opt_matrix.py` | 传统优化手段阶梯 P0-P3 的可执行决策矩阵（打满即停 + 海光 P2 跳过） |

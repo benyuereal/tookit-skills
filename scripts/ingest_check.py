@@ -1,25 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """ingest_check —— 吸纳记录的守卫。
-
 吸纳（ingest）**不是 loop 的一部分**。loop 是「优化一个算子直到极限」的迭代；
 吸纳是「把一个已经做完的外部优化，拆开吸收进我们知识体」的一次性动作。
-
 判据只有三样（业主原话）：
-  ① 性能对比结果是否属实  ② 是否有加速效果  ③ 我们能否拆解吸收
-
-本文件守这三条**在记录层面**成立，不跑 GPU、不改卡片、不重算数字。
-它校验两种格式：
-  - verification.json（旧，手写散文，check_verification 原样保留 —— 不破坏历史）
-  - records.jsonl（新，schema 见 Plugins/ops/ingest/schema.yaml；一行一条）
-
-新格式比旧格式多守一条最关键的：**provenance.quote 必须能在 provenance.file 的
-provenance.line 上 grep 到**。这是防编造的唯一硬判据 —— 没有它，手写的
-「文档说 1.89x」和真跑出来的 1.89x 在文件里长得一模一样。
-
-另一条：extract:human 的字段缺席**不算错**，但必须列进 human_pending。
-缺了又不说，才会报错 —— 那等于把「没判」伪装成「判了」。
 """
+
 import argparse
 import json
 import sys
@@ -60,7 +46,6 @@ KIND_REQUIRED = {
 ENVELOPE = ("schema", "id", "kind", "stage", "provenance")
 PROV_REQUIRED = ("file", "line", "quote")
 
-
 def check_record(r, i):
     """旧格式：单条记录。保留原逻辑与报错文案。"""
     probs = []
@@ -79,7 +64,6 @@ def check_record(r, i):
         if not has_num:
             probs.append("records[%d] claim_verdict=%s 但没有任何实测字段" % (i, v))
     return probs
-
 
 def check_verification(doc):
     """旧格式：整份 verification.json。"""
@@ -136,10 +120,8 @@ def check_verification(doc):
                              "不吸收的理由必须留痕" % (j, item))
     return probs
 
-
 # 兼容旧调用名
 check = check_verification
-
 
 def _check_provenance(p, rec_id):
     """防编造核心：file 可读、line 在范围内、quote 就在那一行。"""
@@ -183,7 +165,6 @@ def _check_provenance(p, rec_id):
             probs.append("%s provenance.quote 在文件里但不在第 %d 行（行号漂移）"
                          % (rec_id, ln))
     return probs
-
 
 def check_new_record(r, i, root):
     """新格式：单条。返回 (问题列表, human_pending 列表)。"""
@@ -281,9 +262,7 @@ def check_new_record(r, i, root):
     probs += _check_provenance(r.get("provenance") or {}, rec_id)
     return probs
 
-
 LAST_STALE: list = []
-
 
 def check_records(records, root="."):
     """新格式：整份 records.jsonl（含 manifest）。返回 (问题, human_pending 汇总)。"""
@@ -327,7 +306,6 @@ def check_records(records, root="."):
     global LAST_STALE
     LAST_STALE = stale
     return probs, pend
-
 
 def selftest():
     """**反向优先**：每条判据都要证明它该报错时真会报错。"""
@@ -460,10 +438,8 @@ def selftest():
     print("selftest PASS")
     return 0
 
-
 def _load_jsonl(p):
     return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
-
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__)
@@ -519,7 +495,6 @@ def main(argv=None):
             print("  待办（人不判不算错，但必须看见）：%d 处 human_pending"
                   % len(pend))
     return 0 if not probs else 1
-
 
 if __name__ == "__main__":
     sys.exit(main())

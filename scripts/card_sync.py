@@ -1,38 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """card_sync —— 一张卡要登记的 5 个位置，一个入口全管。
-
 ## 解决什么问题
-
 新建或修改一张卡，要在 **5 个地方**保持一致：
-
 | # | 位置 | 漏了会怎样 |
-|---|---|---|
-| 1 | `op-atlas/cards/<卡>.yaml` | 卡本身（唯一真源） |
-| 2 | `data/ops/registry.json` | `test_every_card_is_registered` 红 |
-| 3 | `op-atlas/INDEX.md` | validate E19 红 |
-| 4 | `ops/SKILL.md` 索引表 | `test_entry_index_lists_every_skill` 红 |
-| 5 | `op-atlas/gaps.md` | `test_gaps_is_generated_and_in_sync` 红 |
-
-**这是「同一事实多处副本」的第 7 次复现** —— 实测：2026-11-25 新建
-`norm-act-swiglu` 卡，就是分 3 次才把 5 处补齐，每次都是测试报错才想起来。
-
-## 设计原则
-
-- **卡片是唯一真源**。registry / INDEX / SKILL.md / gaps 全部从卡派生。
-- **不覆盖手工字段**。registry 里有 `best_variant` / `floor_status` /
-  `open_questions` 这类需要人写的内容 —— 只补缺失的，不乱改已有的。
-- **幂等**。跑两次结果一样；已经一致的位置不重写（保留文件 mtime，
-  避免无意义的 diff 噪音）。
-- **能只检查不修**。`--check` 只报问题，适合放进 CI。
-
-## 用法
-
-    python3 -I scripts/card_sync.py                 # 修全部卡（幂等）
-    python3 -I scripts/card_sync.py --check         # 只检查，不写
-    python3 -I scripts/card_sync.py --card <名>     # 只处理一张
-    python3 -I scripts/card_sync.py --selftest
 """
+
 import argparse
 import json
 import re
@@ -51,24 +24,15 @@ GEN_GAPS = REPO / "scripts/gen_gaps.py"
 # registry 里这些字段**由人写**，同步时只补空位，不覆盖已有内容。
 HUMAN_FIELDS = ("best_variant", "floor_status", "open_questions", "evidence")
 
-
 def _load_json(p):
     return json.loads(Path(p).read_text(encoding="utf-8"))
-
 
 def _save_json(p, d):
     Path(p).write_text(json.dumps(d, ensure_ascii=False, indent=1) + "\n",
                        encoding="utf-8")
 
-
 def _card_files(only=None):
     """只返回**有 skill 目录**的卡。
-
-    **这是关键约束，第一版搞错了**：registry 登记的是「有可运行壳的算子」
-    （7 个），不是全部 54 张卡片。测试 `test_every_card_is_registered`
-    比对的是 `Plugins/ops/skills/op-*` 目录，不是 cards/*.yaml。
-
-    第一版遍历全部 54 张卡 → 给每张都往 registry 塞一条 → 914 行误伤。
     """
     out = []
     for f in sorted(CARDS.glob("*.yaml")):
@@ -79,19 +43,14 @@ def _card_files(only=None):
         out.append(f)
     return out
 
-
 def _read_card(f):
     import yaml
     return yaml.safe_load(Path(f).read_text(encoding="utf-8")) or {}
-
 
 # ---------------------------------------------------------------- 各位置
 
 def sync_registry(card, cards_dir=SKILLS, check=False):
     """① registry.json：确保卡在 `ops` 里有一条。
-
-    **只补缺失，不改已有的人写字段**。实测踩过：直接整条覆盖会丢掉
-    `best_variant` / `open_questions` 这些只有人知道的内容。
     """
     name = card["id"]
     reg = _load_json(REGISTRY)
@@ -137,13 +96,8 @@ def sync_registry(card, cards_dir=SKILLS, check=False):
         _save_json(REGISTRY, reg)
     return []
 
-
 def sync_ops_entry(card, check=False, entry=None):
     """② ops/SKILL.md 索引表：确保 `op-<name>` 有一行，且状态与卡一致。
-
-    索引表的两条判据（来自 test_doc_links）：
-      · 每个 skill 都要有一行（少一行 → 测试红）
-      · 每行的状态列必须等于 registry 的 status（不一致 → 测试红）
     """
     entry = entry or OPS_ENTRY
     if not Path(entry).is_file():
@@ -175,7 +129,6 @@ def sync_ops_entry(card, check=False, entry=None):
         Path(entry).write_text(text, encoding="utf-8")
     return []
 
-
 def run_script(script, check=False):
     """③④ 跑生成器（INDEX.md / gaps.md）。它们是自己维护格式的生成物，
     不在这里重实现 —— 那会变成第二处记账。"""
@@ -189,7 +142,6 @@ def run_script(script, check=False):
         return ["%s 失败：%s" % (Path(script).name,
                                  (p.stderr or p.stdout)[-300:])]
     return []
-
 
 # ---------------------------------------------------------------- 编排
 
@@ -211,7 +163,6 @@ def sync(only=None, check=False, emit=print):
         probs += run_script(SYNC_INDEX)
         probs += run_script(GEN_GAPS)
     return probs
-
 
 def selftest():
     """**反向优先**：证明它真能发现并修好「漏登记」。"""
@@ -275,7 +226,6 @@ def selftest():
     print("selftest PASS")
     return 0
 
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -292,7 +242,6 @@ def main(argv=None):
         return 1
     print("✓ 5 个位置一致" + ("（只检查，未写）" if a.check else ""))
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

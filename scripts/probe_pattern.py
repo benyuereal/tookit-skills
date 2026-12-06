@@ -1,23 +1,8 @@
 #!/usr/bin/env python3
 """probe_pattern — 访存 run-length 扫描：拿到「这个访问模式自己的带宽上限」。
-
 同一个 kernel 在「每行连续 256 B、行间跨 32 KB」下只能达到流式峰值的 ~60%，**那是该访问模式的
 物理上限，不是实现问题**；没这个数就会一直以为「还有 40% 可优化」。纪律：任何「行内连续 X 字节」
 的 kernel（tensor tile 列读取、strided gather、转置读）先跑本探针拿 pattern ceiling，再用它当
-分母算达成率——用线性峰值当分母，分母就错了。
-
-测法：固定行跨度 --stride，只改每行连续读多少字节（--runs）；每种 run 读相同总字节数
-（--total-mib），GB/s 才可比；`linear` 是参照组（同 buffer 完全线性访问，同一内核测）。
-输出 `run_bytes | achieved_gbs | pct_of_linear`；`--json` 机器可读。
-为什么自带内核：要在「CTA 持一组行、外层按 run 推进」的顺序下测 DRAM 行激活效率；torch 单次
-strided reduce 控制不了 CTA 迭代顺序，L2 会把同一行不同 run 的 16 B 读取合并，测出来就不再是
-该模式的上限。故内核用 hipcc 编到缓存目录（约 2 s，复用）后 ctypes 驱动。
-注意 `pct_of_linear` 的分母是 k_linear（真流式）；pattern 内核即使 run==stride 也带 tile 顺序开销，
-所以 ceiling 偏保守——宁可低估上限，也不要拿一个虚高的分母说「还有空间」。
-
-用法：python3 -I scripts/probe_pattern.py [--runs 128 256 linear] [--stride 8192]
-      [--total-mib 512] [--json | --selftest]；依赖标准库 + torch + hipcc。
-缺任一时**明确说无法探测**，不静默给数。退出码：0 正常；2 环境不具备或探测失败。
 """
 
 import argparse
@@ -42,7 +27,6 @@ DEFAULT_TILE_ROWS, DEFAULT_THREADS = 64, 512
 
 KERNEL_SRC = render("probe_pattern_kernels.cu")
 
-
 def _torch():
     """惰性导入 torch；不可用时返回 (None, 原因)。"""
     try:
@@ -52,7 +36,6 @@ def _torch():
     if not torch.cuda.is_available():
         return None, "torch 在，但 torch.cuda.is_available() = False（无可见 DCU）"
     return torch, None
-
 
 def build_lib(build_dir=None, timeout=180):
     """编译探针内核到缓存目录；返回 (so 路径, 错误)。同一份源码只编译一次。"""
@@ -75,7 +58,6 @@ def build_lib(build_dir=None, timeout=180):
     except (OSError, subprocess.SubprocessError) as exc:
         return None, "编译探针内核失败：%s" % exc
 
-
 def load_lib(torch, so_path):
     """加载内核并绑定签名；返回 (lib, out 张量)。"""
     lib = ctypes.CDLL(so_path)
@@ -84,7 +66,6 @@ def load_lib(torch, so_path):
                               ctypes.c_int, ctypes.c_int]
     lib.pp_pattern.argtypes = [ctypes.c_void_p, ctypes.c_void_p] + [ctypes.c_int] * 5
     return lib, torch.zeros(4096, device="cuda", dtype=torch.float32)
-
 
 def _report(result):
     """人读表：run_bytes | achieved_gbs | pct_of_linear + ceiling 一行。"""
@@ -103,7 +84,6 @@ def _report(result):
               % best["run_bytes"])
     print("  注：这是该访问模式的物理上限（DRAM 行激活/扇区粒度决定），不是实现质量。")
 
-
 def measure(torch, fn, reps=7, warmup=3):
     """event 计时，中位数 + MAD；hot 态，不含量测之外的分配。"""
     for _ in range(warmup + 1):            # warmup 轮 + 一次同步，清除首轮虚高
@@ -118,7 +98,6 @@ def measure(torch, fn, reps=7, warmup=3):
     med = statistics.median(xs)
     return {"median_ms": med, "mad_ms": statistics.median([abs(x - med) for x in xs])}
 
-
 def parse_runs(items):
     """'16 256 linear' → [16, 256, 'linear']；run_bytes 必须是 16 B 的正整数倍。"""
     out = []
@@ -131,7 +110,6 @@ def parse_runs(items):
             raise SystemExit("run_bytes 必须是 16 的正整数倍：%s" % it)
         out.append(v)
     return out
-
 
 def sweep(torch, lib, out, runs, stride, total_mib, tile_rows, threads, reps):
     """逐 run 测；每种 run 的总访问量都等于 buffer 大小（行数 × stride）。"""
@@ -173,12 +151,10 @@ def sweep(torch, lib, out, runs, stride, total_mib, tile_rows, threads, reps):
         del buf
         torch.cuda.empty_cache()
 
-
 def ceiling(result):
     """最佳的非 linear 项——这就是该配置的 pattern ceiling。"""
     recs = [r for r in result["records"] if r["run_bytes"] != "linear"]
     return max(recs, key=lambda r: r["achieved_gbs"]) if recs else None
-
 
 def selftest():
     assert parse_runs(["16", "linear"]) == [16, "linear"]
@@ -200,7 +176,6 @@ def selftest():
           ("可用" if t else err, "可用" if so else (berr or "未试（无 torch）")))
     print("\nselftest PASS")
     return 0
-
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="访存 run-length 扫描：拿到访问模式自己的带宽上限")
@@ -253,7 +228,6 @@ def main(argv=None):
         if so is None:      # 环境缺失才提示装什么；参数/显存问题不要误导
             print("  需要：torch + 可见 DCU + hipcc（DTK 自带）。")
     return code
-
 
 if __name__ == "__main__":
     sys.exit(main())

@@ -1,21 +1,8 @@
 #!/usr/bin/env python3
 """opbench — 算子微基准的通用计时与统计工具（标准库优先，torch 可选）。
-
 设计原则（见 Plugins/ops/skills/op-bench/SKILL.md）：
-  1. GPU 侧计时用 CUDA/HIP event，不用 time.time()（异步 queue 只量到 launch）
-  2. 一律多轮取中位数 + MAD，禁止「跑两次看着差不多」
-  3. 显著性用 |Δ| > k × MAD，k 默认 3
-  4. 地板判定按「达成率 ≥ 阈值」判 at_floor，阈值默认 85%
-
-用法（库）：
-    from opbench import bench_fn, timeit, significant, floor_status, emit_metric
-    s = bench_fn(lambda: kernel(...), warmup_ms=25, rep_ms=100, repeats=3)
-    t = timeit(lambda: kernel(...))          # 官方计时入口：计时 + 自动发收据
-    ok, ratio, why = significant(base, s)
-    print(floor_status(1020, 1200))
-
-用法（自检，不需要 DCU）：
-    python3 -I scripts/opbench.py --selftest
+1. GPU 侧计时用 CUDA/HIP event，不用 time.time()（异步 queue 只量到 launch）
+2. 一律多轮取中位数 + MAD，禁止「跑两次看着差不多」
 """
 
 import argparse
@@ -26,7 +13,6 @@ import time
 
 DEFAULT_K = 3.0
 DEFAULT_FLOOR_THRESHOLD = 0.85
-
 
 # ---------------------------------------------------------------- 统计
 
@@ -46,7 +32,6 @@ def summarize(samples, unit="ms"):
         "mean_" + unit: statistics.fmean(xs),
     }
 
-
 def _as_median_mad(v, key="median_ms"):
     """接受 float 或 bench_fn 的返回 dict，统一取出 (median, mad)。"""
     if isinstance(v, dict):
@@ -55,13 +40,8 @@ def _as_median_mad(v, key="median_ms"):
         return med, mad
     return float(v), 0.0
 
-
 def significant(base, cand, k=DEFAULT_K, lower_is_better=True):
     """判定 cand 相对 base 的变化是否超出噪声。
-
-    返回 (过门?, ratio, 说明)。ratio = cand/base 的耗时比：
-      ratio < 1 表示 cand 更快（lower_is_better=True）。
-    噪声门：|cand - base| <= k * max(mad_base, mad_cand) 视为无差异。
     """
     b, bmad = _as_median_mad(base)
     c, cmad = _as_median_mad(cand)
@@ -75,17 +55,8 @@ def significant(base, cand, k=DEFAULT_K, lower_is_better=True):
     better = (ratio < 1.0) if lower_is_better else (ratio > 1.0)
     return better, ratio, "显著：ratio=%.4f，|Δ|=%.6g > %.1f*MAD=%.6g" % (ratio, delta, k, noise)
 
-
 def floor_status(achieved, peak, threshold=DEFAULT_FLOOR_THRESHOLD, over_tol=0.02):
     """达成率判定。achieved/peak 同单位（GB/s、TFLOPS 等）。
-
-    **超过峰值一定是记账错，不是机器变异。** 这条以前只是「返回一个大比值」，
-    于是 1.8× 峰值这种不可能的读数也能一路走进报告。三次踩中：
-      - case 004：varlen 张量没有 batch 维，多乘了 B=4 → 1.8× bf16 峰值
-      - case 006：轮2 循环变量 B 残留成 32，字节数按 B=32 算 → 1666 > 1584 GB/s
-      - constants.yaml：185 是分母反推错（那次的错在分母侧）
-    所以把 over_tol 做成显式判据：超过 peak*(1+over_tol) 返回 "impossible"，
-    调用方必须当错误处理，不许当「达成率很高」继续走。
     """
     if not peak:
         return "unknown", 0.0
@@ -93,7 +64,6 @@ def floor_status(achieved, peak, threshold=DEFAULT_FLOOR_THRESHOLD, over_tol=0.0
     if r > 1.0 + over_tol:
         return "impossible", r
     return ("at_floor" if r >= threshold else "headroom"), r
-
 
 # ---------------------------------------------------------------- 计时
 
@@ -103,7 +73,6 @@ def _cuda_available():
         return torch.cuda.is_available()
     except Exception:
         return False
-
 
 def _time_batch(fn, iters):
     """执行 iters 次 fn 并返回每次的平均毫秒数（event_batched：一轮一个 event 对）。"""
@@ -122,7 +91,6 @@ def _time_batch(fn, iters):
     for _ in range(iters):
         fn()
     return (time.perf_counter() - t0) * 1000.0 / iters
-
 
 def bench_fn(fn, warmup_ms=25.0, rep_ms=100.0, repeats=3, min_iters=3, max_iters=100000):
     """对可调用对象做多轮计时，返回 summarize() 结构（median_ms / mad_ms / ...）。
@@ -146,7 +114,6 @@ def bench_fn(fn, warmup_ms=25.0, rep_ms=100.0, repeats=3, min_iters=3, max_iters
     out["ts"] = time.strftime("%Y-%m-%dT%H:%M:%S")
     return out
 
-
 def _read_clock_mhz(device=None):
     """读 sclk。读不到返回 None——**不猜**，由调用方决定是否判不可比。"""
     try:
@@ -163,7 +130,6 @@ def _read_clock_mhz(device=None):
         return vals[device]
     return max(vals)
 
-
 # ---------------------------------------------------------------- 收据（L2a）
 
 #: receipts.py 相对仓库根的位置（scripts/ 不是包，engine/ 也不在 sys.path 上）
@@ -174,7 +140,6 @@ _CARD_MARKER = "candidates.yaml"
 TIMEIT_MODES = ("event_batched", "event_isolated", "wall_clock")
 
 _receipts_mod = None
-
 
 def _receipts():
     """懒加载 `Plugins/ops/engine/receipts.py`（唯一真源，本文件不重复实现）。"""
@@ -193,7 +158,6 @@ def _receipts():
     _receipts_mod = mod
     return mod
 
-
 def find_card(start=None):
     """从 start（默认 cwd）往上找最近一张卡：含 `candidates.yaml` 的目录。找不到 → None。"""
     import os
@@ -209,7 +173,6 @@ def find_card(start=None):
             return d
     return None
 
-
 def _resolve_card(card, cwd=None):
     """收据写到哪张卡。显式 card 优先；否则 cwd 往上找；找不到 → None（**不编假 card**）。"""
     import os
@@ -223,7 +186,6 @@ def _resolve_card(card, cwd=None):
             return p
         return None                       # 给了卡但找不到 → 不写，绝不凭空建卡
     return find_card(cwd)
-
 
 def _time_batch_mode(fn, iters, mode):
     """按声明口径跑一轮；口径必须是本函数真的实现了的。"""
@@ -251,31 +213,11 @@ def _time_batch_mode(fn, iters, mode):
         return total / max(iters, 1)
     raise ValueError("未实现的测量口径：%r" % mode)
 
-
 def timeit(fn, *, name=None, warmup=5, iters=30, repeats=3, card=None,
            cwd=None, measure_mode=None, shape=None, base_ms=None,
            base_variant=None, cand_variant=None, run_stdout=None,
            env=None, extra=None):
     """**官方计时入口**：多轮中位 + 自动发收据（调用者写不了收据，只有这里能发）。
-
-    参数：
-      fn            无参可调用对象
-      warmup        预热次数（不计入样本）
-      iters         每轮迭代次数
-      repeats       轮数；取各轮中位数（median across rounds）
-      card          卡名或路径。None → 从 cwd 往上找 `candidates.yaml`；
-                    找不到就**不写收据**，返回 `receipt_skipped: "no card"`（不编假卡）
-      measure_mode  计时口径。None → GPU 上 event_batched，CPU 上 wall_clock；
-                    只接受本文件真的实现了的口径（不实现的不许标）
-      run_stdout    绑定到收据的 stdout 文本；None → 自动捕获本次计时期间的 stdout
-      env/shape/base_variant/cand_variant/base_ms/extra  原样写进收据
-
-    返回 dict：median_ms / mad_ms / min_ms / max_ms / n / iters / warmup /
-    measure_mode / stdout / caliber / ts，以及
-      - `receipt_path`（写成功）或 `receipt_skipped`（没卡，数字只能 diagnostic）
-    收据落在 `<卡>/runs/receipts/<receipt_id>.json`，含 `run_stdout_sha256`
-    —— 把这张收据钉到**这一次**测量的 stdout 上（借旧收据证新数会对不上）。
-    写收据失败会抛异常（fail-closed：没有收据就没有 claimable 数）。
     """
     import contextlib
     import io
@@ -353,7 +295,6 @@ def timeit(fn, *, name=None, warmup=5, iters=30, repeats=3, card=None,
     result["card"] = str(card_dir)
     return result
 
-
 # ---------------------------------------------------------------- 输出
 
 def emit_metric(**kv):
@@ -370,12 +311,10 @@ def emit_metric(**kv):
     print(line)
     return line
 
-
 def dump_json(path, payload):
     with open(path, "w", encoding="utf-8") as f:
         json.dump(payload, f, ensure_ascii=False, indent=2, sort_keys=False)
     return path
-
 
 # ---------------------------------------------------------------- 自检
 
@@ -430,7 +369,6 @@ def selftest():
     print("\nselftest %s" % ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 
-
 def main(argv=None):
     p = argparse.ArgumentParser(description="opbench — 算子微基准计时与统计")
     p.add_argument("--selftest", action="store_true", help="不需要 DCU 的自检")
@@ -439,7 +377,6 @@ def main(argv=None):
         return selftest()
     p.print_help()
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

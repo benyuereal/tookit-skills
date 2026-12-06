@@ -1,99 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """brief —— 一张卡的 `knowledge/brief.md`：**沉淀，不是每次生成。**
-
 ## 为什么要有它（2026-12-03 真臂实测）
-
 wave3（budget 900s）的时间线：`04:59 起步 → 09:53 第一次 run（10 分钟）→ 13:55 预算耗尽`。
 **67% 的时间在读文件**，必读合计 1410 行（CLAUDE.md 167 / task.md 98 / auto-iteration 235 /
-impl.py 195 / kernels.py 215 / _common.py 315 / bench/ab.py 236 / candidates.yaml 124 /
-roofline.json 178 / contract+best_known 100）。
-
-读的量不降，就永远只够跑一轮。但**不能靠每轮现生成一份摘要** —— 那又是一次生成，
-会漂、会漏、会把上一轮的结论丢掉。业主的裁定是：
-
-> 「可以先写好一个 brief.md。另外**怎么从我们的工作中沉淀**一下 brief.md，**不能每次都生成吧**」
-
-所以 `brief.md` 是**长期积累、逐轮精炼**的资产，与 `knowledge/best_known.json` 同类：
-
-* **人工区**（这张卡是什么 / 怎么改）—— 人写，脚本一个字都不动；
-* **auto 区**（summary / tried / rounds）—— 脚本从**已有数据**机械汇总，同状态两次逐字节相同。
-
-`knowledge/best_known.json` 已验证这条路可行（`scripts/tools/distill_knowledge.py` 从账本
-**可复现地**蒸馏，人工核定字段原样保留）。本脚本是同一思路的第二份：蒸馏的是
-「这张卡该怎么看」，不是「最好多少 ms」。
-
-## 分区约定（唯一契约）
-
-```markdown
-<!-- auto:begin summary -->   ... 机器可改 ...
-<!-- auto:end summary -->
-## 这张卡是什么（**人工维护**）   ... 人写，机器不碰 ...
-<!-- auto:begin reusable -->   ... 机器可改（上一轮成果 + 怎么用 + must_beat）...
-<!-- auto:end reusable -->
-<!-- auto:begin tried -->     ... 机器可改 ...
-<!-- auto:end tried -->
-<!-- auto:begin rounds -->    ... 机器可改 ...
-<!-- auto:end rounds -->
-## 怎么改（**人工维护**）     ... 人写，机器不碰 ...
-```
-
-**区间外一个字都不许动**：本脚本只替换 `begin`/`end` 之间那几行；渲染前后对人工区
-取 sha256，不一致就**拒绝写入**（那是 bug，不是数据问题）。四对标记必须各出现一次
-且成对 —— 缺了直接报错退出，**不猜、不重建**（重建等于把人的修改冲掉）。
-
-**向后兼容**：老 brief.md 只有三对标记（没有 `reusable`）时，`--update` 会自动
-**插入**一段空的 reusable（`insert_missing_sections`），其余一个字不动；这样
-「加一个 auto 区」不需要人工改所有历史简报。
-
-## 数据源（全部只读，不跑 bench、不连 GPU）
-
-| 数据源 | 用来填 |
-|---|---|
-| `knowledge/best_known.json` | summary 的「已知最强」 |
-| `runs/loop/*.jsonl` | summary 的「账本/轮次/最近一次/本账本最速」、rounds |
-| `knowledge/strategy_memory.json` | tried（ineffective / failed） |
-| `roofline.json` | summary 的瓶颈与地板 |
-| `candidates.yaml` | summary 的候选数 / 默认 base / 口径；reusable 的「候选 id ↔ 变体」映射 |
-| `_common.py::VARIANTS` | summary 的变体清单；reusable 的「实现是否存在」判定 |
-| `variants/*.json` | reusable 的「上一轮成果」表（tag / ms / impl_path / entry）|
-| `tasks/<task>/definition.json::must_beat` | reusable 的「起点不是终点」阈值（需 `--tasks-root` 指向题面根；见「用法」）|
-
-每条结论都带**证据指针**（`文件:行号` 或 `runs/loop/xxx.jsonl:N`），否则就是无据的话。
-
-## 幂等
-
-同状态跑两次 → 输出逐字节相同：不取 `now()`、所有集合排序、轮次去重规则与
-`engine/loop.py::round_stats` **完全一致**（`(card, shape, direction, tag)` 首次出现算一轮）。
-不一致的话 brief 说「9 轮」而 `status` 说「10 轮」—— 两个数打架比没有数更糟。
-
-## 用法
-
-    python3 -I scripts/brief.py --card op-moe-layer-l1            # 没有就建（人工区写骨架），有就只刷 auto
-    python3 -I scripts/brief.py --card op-moe-layer-l1 --update   # 只刷 auto；文件不存在则报错（不新建）
-    python3 -I scripts/brief.py --card <卡> --dry-run             # 只打印，不落盘
-    python3 -I scripts/brief.py --card <卡> --json                # 机器可读摘要
-
-    # `must_beat`（harness 硬阈值）在**另一个仓库**的题面里，自动搜索链到不了：
-    python3 -I scripts/brief.py --card <卡> --update \
-        --tasks-root /workspace/toolkit-opbench/tasks
-
-`--tasks-root` 可重复（多个题面根），也可给 `<仓库>` 或 `<仓库>/tasks`（自动补一级），
-还可直接指到某一道题（`.../tasks/<task>`）。**显式给的优先于自动搜索链**；
-多道题都写 `must_beat` 时按「卡名互含 → 卡自己的证据 → mtime」排序取第一，
-并把选中哪道、依据是什么打到 stderr（阈值是硬判据，选错比不选糟）。
-与卡**无关**的题一律不采纳（`runs/persist` 里的 attempt 路径不能证明卡属于那道题）。
-读不到时保持原行为：从 best_known 推算并显式标注「非任务硬阈值」，同时列出
-扫过的搜索链（便于排查）。
-
-`engine/persist.py` 每轮写回后调的就是 `--update`：**只刷 auto，永不新建**。
-新建只发生在人第一次为这张卡立简报时 —— 这是「沉淀 > 生成」的字面含义。
-
-## 退出码
-
-0 = 已是最新（或已写入）；2 = 参数/数据/标记错误；3 = 渲染结果超过 80 行
-（拒绝写入，先删重复表述 —— 超过 80 行就没人读，也就失去了意义）。
 """
+
 from __future__ import annotations
 
 import argparse
@@ -114,7 +26,6 @@ SKILLS_REL = Path("Plugins") / "ops" / "skills"
 #: 简报里的「工具读数行」不再手写工具名 —— 读数→工具的映射只在这份 registry 里。
 _REGISTRY = None
 
-
 def _tool_registry():
     """按路径加载工具注册表（缺了返回 None：简报宁可不露工具名，也不编）。"""
     global _REGISTRY
@@ -134,13 +45,8 @@ def _tool_registry():
     except (OSError, ImportError, SyntaxError, AttributeError):
         return None
 
-
 def _registry_reading_line() -> str:
     """「读数 → 工具 id」一行（数据来自 registry.brief_readings，单一来源）。
-
-    为什么需要：简报把 PMC / ISA / trace / 推导的**原始读数**摆出来，但 agent 看到
-    「PMC 读数」不知道对应哪个 MCP 工具。工具名以前只散在各段注释里；registry 化后
-    在读数块末尾统一露出，且与 MCP 注册/`toolbox --show` 同源，不会三处对不上。
     """
     reg = _tool_registry()
     readings = getattr(reg, "brief_readings", lambda: ())() if reg is not None else ()
@@ -183,12 +89,8 @@ PMC_SOURCE_GLOBS = ("kernels/*.hip", "kernels/*.cpp", "kernels/*.cu", "kernels/*
 
 _PERF_EV = None
 
-
 def _perf_ev():
     """加载 `Plugins/ops/engine/perf_evidence.py`（证据新鲜度 + ISA 直方图）。
-
-    简报和门禁**必须共用同一套判据**，否则会出现「简报说新鲜、门禁说过期」这种
-    两个数打架的情况 —— 那比没有数更糟。
     """
     global _PERF_EV
     if _PERF_EV is not None:
@@ -206,15 +108,10 @@ def _perf_ev():
     except Exception:                       # noqa: BLE001
         return None
 
-
 _PERF_TARGETS = None
-
 
 def _perf_targets():
     """加载 `Plugins/ops/engine/perf_targets.py`（roofline 口径唯一入口）。
-
-    简报**不许自己再除** achieved/achievable：那正是 89.67→102.49→54.73
-    三个数打架的来源（ADR-001）。读数统一从 `roofline_view()` 拿。
     """
     global _PERF_TARGETS
     if _PERF_TARGETS is not None:
@@ -232,7 +129,6 @@ def _perf_targets():
     except Exception:                       # noqa: BLE001
         return None
 
-
 def _roofline_view(card: Path):
     """`perf_targets.roofline_view(card)` 的只读包装（缺模块/异常 → None，不编）。"""
     pt = _perf_targets()
@@ -242,7 +138,6 @@ def _roofline_view(card: Path):
         return pt.roofline_view(card)
     except Exception:                       # noqa: BLE001
         return None
-
 
 def _view_json(v) -> dict:
     """`--json` 用的紧凑口径快照（机器可核；不含 rejected/warnings 全文）。"""
@@ -269,7 +164,6 @@ def _view_json(v) -> dict:
         "warnings": list(v.get("warnings") or []),
     }
 
-
 def _latest_isa(card: Path):
     d = card / "runs" / "isa"
     if not d.is_dir():
@@ -281,7 +175,6 @@ def _latest_isa(card: Path):
         return max(fs, key=lambda p: p.stat().st_mtime)
     except OSError:
         return None
-
 
 SECTIONS = ("summary", "reusable", "tried", "rounds")
 BEGIN = "<!-- auto:begin %s -->"
@@ -314,13 +207,10 @@ TEMPLATE = """# {card} 工作简报
 （每条都带证据指针；没证据的写「待测」，别写成结论。）
 """
 
-
 # ════════════════════════════════════════════════════════ 读（全部只读）
-
 
 def _read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="replace")
-
 
 def _load_json(path: Path):
     if not path.is_file():
@@ -329,9 +219,6 @@ def _load_json(path: Path):
         return json.loads(_read_text(path))
     except ValueError:
         return None
-
-
-
 
 def _load_yaml(path):
     """读 YAML（没有 PyYAML 时退回极简解析）。失败返回 None。"""
@@ -363,10 +250,8 @@ def _load_yaml(path):
     except OSError:
         return None
 
-
 def _lines(path: Path):
     return _read_text(path).splitlines() if path.is_file() else []
-
 
 def _line_of(lines, needle: str):
     """第一个包含 needle 的 1-based 行号（找不到 None）—— 证据指针用。"""
@@ -374,7 +259,6 @@ def _line_of(lines, needle: str):
         if needle in s:
             return i
     return None
-
 
 def _read_records(card: Path):
     """读 `runs/loop/*.jsonl` → [(rec, 文件名, 行号)]，坏行跳过不炸。"""
@@ -395,21 +279,8 @@ def _read_records(card: Path):
                 out.append((rec, p.name, i))
     return out
 
-
 def _rounds(records):
     """与 `engine/loop.py::round_stats` **同一规则**：同 key 首次出现算一轮。
-
-    TODO（2026-12-04，已知问题，**故意不改**）：去重键里的 `shape` 是**原始值**
-    `json.dumps(rec.get("shape") or {})`，不是归一后的档位名。所以**混合格式**
-    的卡（旧记录 dict + 新记录 str，实测 `op-moe-layer-l1-opt-nofeed`
-    10 dict + 43 str）里同一档位会产生两个键 → 轮次多算 1（26 → 27）。
-
-    **为什么不能单边修**：`engine/loop.py::round_stats`（2289-2309）用的是
-    同款原始键，brief 与 `status` 目前**两边一致**（都多算）；只改 brief
-    就会出现「简报 26 轮 / status 27 轮」，违反本文件开头「与 round_stats
-    完全一致」的契约。要修必须两处同时改成 `_rec_shape_name` 归一——
-    `loop.py` 现在被另一个 agent 占用（A2/A3 promote 硬门），故这里**只记录、
-    不半修**（半修比不修更糟，见 §「失败必须显式」）。
     """
     seen, rounds, reruns = {}, [], []
     for item in records:
@@ -422,7 +293,6 @@ def _rounds(records):
             seen[key] = item
             rounds.append(item)
     return rounds, reruns
-
 
 def _variants(card: Path):
     """`_common.py::VARIANTS` 的字面量（AST 读，不 import —— 那会拖起 torch）。"""
@@ -445,7 +315,6 @@ def _variants(card: Path):
                     return [str(x) for x in val]
     return []
 
-
 def _parse_yaml(path: Path):
     """优先 PyYAML；没有就返回 None（由调用方退回行扫描）。"""
     if not path.is_file():
@@ -455,7 +324,6 @@ def _parse_yaml(path: Path):
         return yaml.safe_load(_read_text(path)) or {}
     except Exception:                                   # noqa: BLE001
         return None
-
 
 def _candidates(card: Path):
     """候选队列三元组：(候选数, 默认 base, 口径)。YAML 不可用时退回行扫描。"""
@@ -476,7 +344,6 @@ def _candidates(card: Path):
     m = re.search(r"(?m)^\s{2}base:\s*(\S+)", text)
     m2 = re.search(r"--measure-mode\s*\n\s*-\s*([\w]+)", text)
     return n, (m.group(1) if m else None), (m2.group(1) if m2 else None)
-
 
 def _strategy_entries(card: Path):
     """strategy_memory 的 ineffective/failed 条目 + 各自行号（证据指针）。"""
@@ -500,13 +367,8 @@ def _strategy_entries(card: Path):
         })
     return out
 
-
 def _fastest_accepted(records, only=None):
     """本账本最快的一条**真接受**记录 → (rec, 文件名, 行号) 或 None。
-
-    `ACCEPTED_VS_TASK_BASELINE` 必须排除：它只赢了题目基线、没赢当前最强
-    （`engine/decisions.py` 是这条判断的唯一实现，这里按同一字符串判，
-    因为 brief 不 import engine —— 那会拖起整套引擎依赖）。
     """
     best = None
     for item in records or []:
@@ -523,27 +385,8 @@ def _fastest_accepted(records, only=None):
             best = item
     return best
 
-
 def _candidate_ids_by_variant(card: Path):
     """`candidates.yaml` → `{变体名: 候选 id}`（以及 `{id: id}` 兜底映射）。
-
-    **为什么需要**：`loop.py run <X>` 里的 `X` 是**候选 id**，不是变体名。
-    核实位置 `engine/loop.py:4716`：
-
-        declared = {c.get("id"): c for c in cands["candidates"] ...}
-        ...
-        elif tag not in declared:
-            print("拒绝跑 %s：不在 candidates.yaml 的队列里 …")
-
-    `tag`（即命令行参数）只拿 `id` 去比对。而 `variants/*.json` 里的 `tag` 是
-    **变体名**（`impl-d`、`ref-heavy`）—— 两者不是一回事：本卡就有 5 条
-    lightop 候选的 `id != variant`（如 `baseline-ref` vs `ref-heavy`），
-    直接拿变体名去 run 会被拒（真臂实测的 4 连败）。
-
-    反查规则与 `loop.py::_cid_of` 同向：先按 `variant == 变体名`，再按
-    `id == 变体名`（有些卡两者同名）。同一个变体被多个候选指向时取**文件顺序
-    第一个**（与 `loop.py` 的 vmap 后写覆盖不同，但这里只影响"推荐哪一条"，
-    两条都能跑；顺序稳定才能保证 brief 幂等）。
     """
     by_variant, by_id = {}, {}
     try:
@@ -562,26 +405,8 @@ def _candidate_ids_by_variant(card: Path):
             by_variant.setdefault(v, cid)
     return by_variant, by_id
 
-
 def read_persisted_variants(card: Path) -> list:
     """`variants/*.json` → 已持久化的冠军变体（persist 写的，不是人手抄的）。
-
-    每条：`{tag, ms, impl_path, entry, candidate_id, state, registered, ts}`。
-
-    `state` **三态**（决定 brief 里给不给可复制命令）：
-
-    * `"runnable"`     —— `tag` 在 `_common.py::VARIANTS` **且** `candidates.yaml`
-                          里有 `variant == tag`（或 `id == tag`）的候选。
-                          两个条件缺一不可：`loop.py run` 只看候选 id
-                          （`engine/loop.py:4716`），变体注册了但队列没登记照样被拒。
-    * `"no_candidate"` —— 实现能跑（在 VARIANTS），但队列里没有对应候选
-                          → `run` 必被拒，**不能给命令**，要提示先补候选。
-    * `"no_variant"`   —— `tag` 根本不在 VARIANTS → `run` 前先要写实现并注册。
-
-    `registered` **保留**（早先的调用方/读者依赖它），由 `state` 推出：
-    `registered = (state == "runnable")`。注意它比旧语义（`tag in VARIANTS`）
-    **更严** —— 旧值把「注册了但不在队列」也算 registered，那正是命令必败的
-    来源（2026-12-03 A4 的半修）。
     """
     d = card / "variants"
     if not d.is_dir():
@@ -618,13 +443,8 @@ def read_persisted_variants(card: Path) -> list:
                             e["tag"]))
     return out
 
-
 def _norm_tasks_roots(extra_roots) -> list:
     """`--tasks-root` 归一：接受 `<仓库>/tasks` 也接受 `<仓库>`（自动补一层 `tasks`）。
-
-    为什么容错：用户/文档里两种写法都会出现（`--tasks-root /workspace/toolkit-opbench`
-    与 `.../toolkit-opbench/tasks`）。少写一级就静默读不到 —— 那是最难查的一类失败，
-    所以这里主动补；**补出来的目录不存在就原样保留**（由调用方报"没找到"）。
     """
     out = []
     for raw in (extra_roots or []):
@@ -645,12 +465,8 @@ def _norm_tasks_roots(extra_roots) -> list:
             out.append(p)
     return out
 
-
 def _task_dirs_auto(card: Path) -> list:
     """**自动**搜索链（原 `_task_dirs`，一字未改）：卡根 → cwd → tasks/* → 祖先 tasks/*。
-
-    与 `engine/nextstep.py::task_definition_dir` 同一优先级（brief 是给人看的，
-    但不能和引擎指向**不同的题面** —— 那又是一处「说的和跑的不是同一份」）。
     """
     seen, dirs = set(), []
 
@@ -684,16 +500,8 @@ def _task_dirs_auto(card: Path) -> list:
                 continue
     return dirs
 
-
 def _task_dirs(card: Path, extra_roots=None) -> list:
     """候选题面目录：**`--tasks-root` 显式给的优先**，再退自动搜索链。
-
-    ## 为什么要 extra_roots 排最前
-
-    `must_beat` 在 `toolkit-opbench/tasks/<task>/definition.json` —— 那是**另一个
-    仓库**，完全不在自动搜索链上（`<卡>/tasks/*`、`<cwd>/tasks/*`、卡祖先 `tasks/*`）。
-    自动链读不到时只能从 best_known 推算，而推算值≠ harness 硬判据。
-    显式传 `--tasks-root` 时它比任何自动猜测都可信，所以**顺序反转**：先 extra。
     """
     extra = _norm_tasks_roots(extra_roots)
     if not extra:
@@ -722,34 +530,23 @@ def _task_dirs(card: Path, extra_roots=None) -> list:
         _add(d)
     return dirs
 
-
 #: 卡自己账本/写回证据里的「这次真跑的是哪道题」：
 #: `/tmp/opbench-run/arm-C/moe-layer-l1-opt-nofeed/attempt-1`。
 _ATTEMPT_TASK_RE = re.compile(r"[\\/]arm-[A-Za-z0-9]+[\\/]([A-Za-z0-9._-]+)"
                               r"[\\/]attempt-\d+")
-
 
 def _norm_task_name(name) -> str:
     """题名归一：小写、`_`→`-`、去掉 `op-` 前缀（与 nextstep 同一口径）。"""
     s = str(name or "").strip().lower().replace("_", "-")
     return s[3:] if s.startswith("op-") else s
 
-
 def _name_hits(name_a, name_b) -> bool:
     """两个题名是否**互含**（容忍 `op-` 前缀 / 档位后缀差异）。"""
     a, b = _norm_task_name(name_a), _norm_task_name(name_b)
     return bool(a and b and (a in b or b in a))
 
-
 def _task_hint_from_card(card: Path):
     """从卡**自己的证据**读「最近真跑的是哪道题」→ (task, 依据) 或 (None, None)。
-
-    只读，不跑任何东西。优先级：
-      ① `runs/persist/*.json::attempt`（最新 mtime）—— persist 只在「一轮真跑
-         写回」时产生，比账本更接近"当前这道题"；
-      ② `runs/loop/*.jsonl` 里**最后一条**含 `/arm-X/<task>/attempt-N` 的记录。
-
-    为什么不用"出现次数最多的题"：那会把历史调试轮当成当前题。
     """
     best = None
     pdir = card / "runs" / "persist"
@@ -783,7 +580,6 @@ def _task_hint_from_card(card: Path):
                     last = (m.group(1), "runs/loop/%s" % f.name)
     return (last[0], last[1]) if last else (None, None)
 
-
 def _mtime_of(d: Path) -> float:
     ts = []
     for f in ("definition.json", "workload.jsonl"):
@@ -793,12 +589,8 @@ def _mtime_of(d: Path) -> float:
             pass
     return max(ts) if ts else 0.0
 
-
 def _task_names(d: Path) -> list:
     """一道题的**所有**可比较名字：目录名 + `definition.json::id`。
-
-    两者不总相同（`tasks/l5-asm-fmoe-a8` 的 id 是 `moe-asm-fmoe-l5`），
-    只比目录名会漏判相关/不相关。
     """
     names = [d.name]
     doc = _load_json(d / "definition.json")
@@ -806,35 +598,13 @@ def _task_names(d: Path) -> list:
         names.append(str(doc["id"]))
     return names
 
-
 def _is_relevant(d: Path, card: Path) -> bool:
     """这道题是否**与这张卡相关**（不相关就不许采纳它的 must_beat）。
-
-    ## 判据只有名字（**hint 不算**，2026-12-03 实测）
-
-    `runs/persist/readback_*.json` 的 `attempt` 只能证明「某个臂在某道题里
-    跑过这张卡的副本」，**不证明这张卡属于那道题**：仓库里 `op-gemm-fp8` /
-    `op-fused-add-rmsnorm` 的 readback 都指向 `moe-layer-l1-opt-*`（历史测试
-    残留）。若拿它当相关性判据，这两张无关卡会采纳 moe 的 0.1824 阈值 ——
-    错误阈值比没有阈值更糟。
-
-    所以：只有**题名与卡名互含**才算相关；hint 只在「已经相关的多道题」里
-    做排序（`_pick_task_dir_with_extra`）。
     """
     return any(_name_hits(n, card.name) for n in _task_names(d))
 
-
 def _pick_task_dir_with_extra(dirs, card: Path, allow_single=False):
     """多道候选题面里选一道 → (有序列表, 选择信息 dict)。排序即选择。
-
-    第一项就是 `read_must_beat` 会取的那个，所以顺序就是判据。
-
-    ## 相关性门（2026-12-03 实测的错阈值风险）
-
-    `--tasks-root` 可能指向一个**大盘子**（40 道题），其中与这张卡无关的题
-    也写着 `must_beat`。若不判相关就按 mtime 挑，会把别人的阈值当成自己的
-    硬判据 —— 错误阈值比没有阈值更糟（agent 会以错误目标收工/继续）。
-    所以：不相关的题一律**不进候选池**；一池空 = 等价「读不到」。
     """
     cand = list(dirs)
     if not cand:
@@ -890,12 +660,8 @@ def _pick_task_dir_with_extra(dirs, card: Path, allow_single=False):
         sorted(d for d in relevant if d not in pool)
     return ordered, dict(info_common, picked=str(picked), why=why)
 
-
 def _extra_task_dirs(card: Path, extra_roots):
     """`--tasks-root` 的题面目录（已排好序）+ 选择信息 → (dirs, info)。
-
-    `allow_single=True`：用户直接指到**某一道题**（`--tasks-root .../tasks/<task>`）
-    时信任它 —— 那是显式指名，不必再要求名字与卡名互含。
     """
     cand, explicit_one = [], False
     for root in _norm_tasks_roots(extra_roots):
@@ -915,16 +681,8 @@ def _extra_task_dirs(card: Path, extra_roots):
                 continue
     return _pick_task_dir_with_extra(cand, card, allow_single=explicit_one)
 
-
 def read_must_beat(card: Path, extra_roots=None):
     """`tasks/<task>/definition.json` 的 `must_beat` → (dict, 来源路径) 或 (None, None)。
-
-    这是 harness 的**硬判据**（`toolkit-opbench/harness/launch.py::enforce_progress`：
-    交付每个 shape 的 median_ms 必须严格小于阈值，否则 `status=no_progress`）。
-    所以它必须来自题面，不能由 brief 编 —— 编的阈值会与判分不一致。
-
-    `--tasks-root` 下可能有多道题都写 `must_beat`：选择规则见
-    `_pick_task_dir_with_extra`（先卡自己的证据，再名字/mtime；排序即选择）。
     """
     for d in _task_dirs(card, extra_roots):
         p = d / "definition.json"
@@ -936,12 +694,8 @@ def read_must_beat(card: Path, extra_roots=None):
             return ({str(k): v for k, v in mb.items() if v is not None}, p)
     return None, None
 
-
 def must_beat_miss(card: Path, extra_roots=None) -> dict:
     """读不到 `must_beat` 时的**排查信息**：扫了哪几条链、各自为什么没命中。
-
-    为什么单独一个函数：`read_must_beat` 的返回签名 `(dict|None, Path|None)` 被
-    persist/测试依赖，不能改；排查信息另走一路，由 `main` 打到 stderr。
     """
     dirs = _task_dirs(card, extra_roots)
     rows = []
@@ -971,12 +725,8 @@ def must_beat_miss(card: Path, extra_roots=None) -> dict:
             "tried": rows,
             "extra_roots": [str(p) for p in _norm_tasks_roots(extra_roots)]}
 
-
 def _src_label(src) -> str:
     """`must_beat` 来源的**可核对路径**：`tasks/<task>/definition.json`。
-
-    为什么不能只写 `definition.json`：40 道题里 5 道都有这个文件，
-    只写文件名等于没说来源。从 `tasks` 那一段开始截，人能直接 cd 过去核对。
     """
     if src is None:
         return "definition.json"
@@ -985,7 +735,6 @@ def _src_label(src) -> str:
         i = len(parts) - 1 - parts[::-1].index("tasks")
         return "/".join(parts[i:])
     return "%s/definition.json" % Path(src).parent.name
-
 
 def read_pmc_crosscheck(card: Path):
     """`roofline.json::pmc_crosscheck` → 真实 limiter（PMC 实测，优先于叙述）。"""
@@ -997,7 +746,6 @@ def read_pmc_crosscheck(card: Path):
         return None
     return pc
 
-
 def _latest_json(d: Path):
     """目录下 mtime 最新的 .json（没有就 None）。"""
     if not d.is_dir():
@@ -1008,7 +756,6 @@ def _latest_json(d: Path):
     except OSError:
         return None
 
-
 #: kernel-trace 里候选的耗时字段名（不同版本叫法不一，按顺序试）。
 #: 真卡实测（2026-12-05）：`trace.json` 的 dispatches 用的是 **`dur_ns`**（纳秒），
 #: 只认 `duration_us` 会让 kernel_trace 这一行永远渲染不出来 —— 而「没渲染出来」
@@ -1016,13 +763,8 @@ def _latest_json(d: Path):
 _TRACE_US_KEYS = ("duration_us", "dur_us", "gpu_us", "duration")
 _TRACE_NS_KEYS = ("dur_ns", "duration_ns", "gpu_ns")
 
-
 def _num(v):
     """转成 float；转不了就 None。
-
-    真卡实测（2026-12-05）：PMC 记录的 `geometry.lds` 是**字符串** `"32768"`
-    （CSV 里读出来就是字符串），按数值用会炸 `TypeError: str / float`，
-    而简报渲染是在 persist 里被捕获静默降级的 —— 一炸就等于简报再也不更新。
     """
     try:
         if isinstance(v, bool) or v in (None, ""):
@@ -1031,20 +773,8 @@ def _num(v):
     except (TypeError, ValueError):
         return None
 
-
 def artifact_digest(card: Path):
     """把「agent 需要却不会去调工具拿」的三份产物预先摘出来。
-
-    ## 为什么放在简报里
-    实测 49-58 十轮：MCP 工具调用率长期 1-3%（57 是 1/75，58 是 2/121），
-    agent 全靠 Bash 自己 cat/grep 摸。加门没用 —— 57 加了推导门仍是 0 次执行，
-    58 把流程门全关之后反而自己调了 2 次。**缺的是供给，不是惩罚**：
-    数就在 `runs/` 里，只要摆到 agent 必经的摘要里，它不需要调工具也能用上。
-
-    所以这里把 `pmc_counters` / `kernel_trace` / `derive_hip_plan` 的产物各摘一行。
-    只摘**原始读数**，不给判定 —— 「哪条是瓶颈」仍归 agent 自己推（业主纪律）。
-
-    返回 `{"pmc": {...}|None, "trace": {...}|None, "plan": {...}|None}`。
     """
     out = {"pmc": None, "trace": None, "plan": None}
 
@@ -1146,15 +876,8 @@ def artifact_digest(card: Path):
 
     return out
 
-
 def pmc_snapshot_status(card: Path):
     """最新一份 `runs/pmc/*.json` 相对当前源码是否已过期。
-
-    没有 PMC 记录 ⇒ None（此时简报里的人话 PMC 结论无从谈起，不必标）。
-    否则 `{"record", "ts", "checked", "changed": [...], "stale": bool}`。
-
-    判据是 mtime：被测源码在记录落盘之后又改过，就说明记录里的驻留/LDS 描述的是**上一版**
-    实现。1 秒容差用于放过同一批写盘的文件（记录与源码同秒落盘不算改过）。
     """
     d = card / PMC_SNAPSHOT_DIR
     if not d.is_dir():
@@ -1195,42 +918,19 @@ def pmc_snapshot_status(card: Path):
             "changed": sorted(changed),
             "stale": bool(changed)}
 
-
-
 def _fmt_ms(v):
     return "%.4f" % v if isinstance(v, (int, float)) else "-"
 
-
 def _rec_shape_name(rec):
     """账本记录的 `shape` → 形状档位名（与 `engine/nextstep.py::rec_shape_name` 同语义）。
-
-    账本里 `shape` 有**两种历史形态**：
-
-    * 旧 dict：`{"_name": "pub-2048", "shape": "pub-2048"}`（ab.py 原始输出）；
-    * 2026-12-03 之后的字符串：`"pub-2048"`（`loop.py` 写侧已改成 `_run_shape`，
-      见 `engine/loop.py:5213`）。
-
-    只认 dict 就会 `AttributeError: 'str' object has no attribute 'get'` —— 而
-    `persist._step_brief` 捕 `Exception` 静默降级 ⇒ 简报永远不再更新、还不报错
-    （真卡实测 2026-12-04）。brief 不 import nextstep（那会拖起 torch），
-    所以这份实现必须与 `nextstep.rec_shape_name` 同步维护，改一处必须改两处。
     """
     s = (rec or {}).get("shape")
     if isinstance(s, dict):
         return str(s.get("_name") or s.get("shape") or "")
     return str(s or "")
 
-
 def _run_cmd_hint(card: Path, candidate_id) -> str:
     """「怎么用」的完整命令（真臂里 agent 就是不知道这个才花 14 分钟）。
-
-    **参数是候选 id，不是变体名** —— `loop.py run` 用 `declared = {c["id"]: ...}`
-    判队列（`engine/loop.py:4716`），传变体名会被拒「不在 candidates.yaml 的队列里」。
-    函数名/参数名原先叫 `tag`，把「候选 id ≠ 变体名」这个错配藏了起来
-    （真臂 C 臂连续 4 轮照抄必败命令的直接原因）。
-
-    `candidate_id` 为空（None/""）时**返回空串**：没有合法 id 就绝不给命令 ——
-    给一条必败的命令比不给更糟（agent 会照抄，然后卡在拒绝信息上）。
     """
     if not candidate_id:
         return ""
@@ -1238,7 +938,6 @@ def _run_cmd_hint(card: Path, candidate_id) -> str:
             % str(candidate_id))
 
 # ════════════════════════════════════════════════════════ 渲染（四个 auto 区）
-
 
 def render_summary(ctx: dict) -> list:
     out = []
@@ -1422,7 +1121,6 @@ def render_summary(ctx: dict) -> list:
         out.append("- **工具读数来源**（`Plugins/ops/tools/registry.py`）：%s"
                    % _reading_line)
 
-
     # ③f 可及率/差距：**唯一口径 = perf_targets.roofline_view**（ADR-001）。
     #     以前 brief 里没有这行，agent 只能从 roofline.json 自己挑 achieved_tf /
     #     achievable_tf 相除，于是同一张卡在 brief/status/roofline 出现三个数
@@ -1469,7 +1167,6 @@ def render_summary(ctx: dict) -> list:
                       _line_of(ctx["common_lines"], "VARIANTS = (") or "?"))
     return out
 
-
 def render_tried(ctx: dict) -> list:
     entries = ctx["strategy_entries"]
     if not entries:
@@ -1490,7 +1187,6 @@ def render_tried(ctx: dict) -> list:
                    % (len(entries) - MAX_TRIED))
     return out
 
-
 def render_rounds(ctx: dict) -> list:
     rounds = ctx["rounds"]
     if not rounds:
@@ -1508,37 +1204,8 @@ def render_rounds(ctx: dict) -> list:
                       rec.get("measure_mode") or "口径未记", f, i))
     return out
 
-
 def render_reusable(ctx: dict) -> list:
     """上一轮成果：**可直接用、不用自己查**（这一段的唯一目的）。
-
-    ## 为什么必须有（2026-12-03 真臂实测，这是本轮最贵的一课）
-
-    budget **900s 的臂拿了 0.1772**（自己写的 `scripts/moe_impl.py`），
-    budget **1800s 的臂反而交了 0.1946**（比基线还慢）。因果链：
-
-        staged 里多了 impl-d（上轮冠军 0.1772）
-            ↓
-        agent 花 14 分钟搞清楚「impl-d 是谁、能不能用、怎么注册」
-        （transcript 里 impl-d 被提及 33 次，读了 _common.py 315 行 + impl-d.py 23KB）
-            ↓
-        +848s 才第一次 run，最后 2 分钟才开始改 ⇒ 交默认 impl-a
-
-    **结论：把文件丢进 staged 但不说清它是什么，反而拖慢 agent。**
-    所以这一段必须回答四个问题，一个都不能少：
-
-      1. 上一轮成果是哪个变体、多少 ms、相对基线快多少；
-      2. **怎么用**（完整可复制命令 —— 只说"已注册"等于没说）；
-      3. 有没有注册（不用去改 `_common.py`，真臂里它就在这一步卡了 14 分钟）；
-      4. **起点不是终点**：must_beat 阈值是多少（否则 agent 交这个数就收工）。
-
-    ## 硬约束
-
-    * **≤12 行**：太长又变成"要读的文件"；
-    * 阈值取 `tasks/<task>/definition.json::must_beat`（**harness 硬判据**），
-      读不到才退回 best_known 推算，且**必须标注**是推算的 ——
-      编一个和判分不一致的阈值比不给更糟；
-    * 没有持久化变体时输出「（无，本轮从基线开始）」，**不留空**。
     """
     pv = ctx["persisted_variants"]
     if not pv:
@@ -1640,28 +1307,13 @@ def render_reusable(ctx: dict) -> list:
         out.pop(0)
     return out
 
-
 RENDERERS = {"summary": render_summary, "reusable": render_reusable,
              "tried": render_tried, "rounds": render_rounds}
 
-
 _RUN_CMD_RE = re.compile(r"loop\.py\s+run\s+([^\s`|]+)")
-
 
 def validate_reusable(ctx: dict) -> list:
     """reusable auto 区里每条 `loop.py run X` 的 `X` 必须是**合法候选 id**。
-
-    返回违规列表（空 = 合规），每条一句中文 + 证据位置。**不解析磁盘上的
-    brief.md**，而是重新渲染本 ctx 的 reusable 区再扫 —— 这样它验证的是
-    「渲染器会写出什么」，与真正落盘的规则同源（同一个 `render_reusable`）。
-
-    判据（与 `engine/loop.py::cmd_run` 一致，核实于 `loop.py:4716`）：
-    `X` 命中 `candidates.yaml` 的候选 `id` 才可能被 `run` 接受；变体名、
-    不存在的名字都会被拒「不在 candidates.yaml 的队列里」。
-
-    另外守一条：`X` 不能是变体名（哪怕该变体名恰好等于某个候选 id 也不行？
-    —— 那种情况是合法 id，放行）。三态里只有 `runnable` 行会带命令，所以
-    `no_candidate` / `no_variant` 的卡自然返回 `[]`（零命令零违规）。
     """
     card = ctx["card"]
     by_variant, by_id = _candidate_ids_by_variant(card)
@@ -1676,9 +1328,7 @@ def validate_reusable(ctx: dict) -> list:
                     "的候选 id（合法：%s）" % (x, x, ", ".join(sorted(legal)) or "无"))
     return probs
 
-
 # ════════════════════════════════════════════════════════ 拼接（只动 auto 区）
-
 
 def build_ctx(card: Path, extra_roots=None) -> dict:
     """把一张卡现有的所有数据读成一次性的 ctx（只读，不跑 bench）。"""
@@ -1714,7 +1364,6 @@ def build_ctx(card: Path, extra_roots=None) -> dict:
         "perf": _roofline_view(card),
     }
 
-
 def _section_span(lines, name: str):
     """返回 (begin_idx, end_idx)（0-based，标记行本身）；缺失或不成对返回 None。"""
     b, e = BEGIN % name, END % name
@@ -1724,15 +1373,8 @@ def _section_span(lines, name: str):
         return None
     return bi[0], ei[0]
 
-
 def insert_missing_sections(text: str) -> str:
     """老 brief 缺 `reusable` 段时**插入**一段空的（其余内容一字不动）。
-
-    为什么需要：`brief2` 立的历史 brief 只有三对标记。加第四个 auto 区若不兼容，
-    所有历史简报的 `--update` 都会报"缺标记"直接失败 —— 那就等于逼着人去手改
-    每一张卡的简报，「沉淀」变成负担。
-
-    插入位置：`summary` 的 end 之后（紧跟最强成绩，agent 读完数就看怎么用）。
     """
     lines = text.splitlines()
     if _section_span(lines, "reusable") is not None:
@@ -1744,7 +1386,6 @@ def insert_missing_sections(text: str) -> str:
     ins = ["", BEGIN % "reusable", END % "reusable"]
     out = lines[:ei + 1] + ins + lines[ei + 1:]
     return "\n".join(out) + ("\n" if text.endswith("\n") else "")
-
 
 def render(text: str, ctx: dict) -> str:
     """把 text 的四个 auto 区替换成新渲染结果。**人工区一个字节都不动。**"""
@@ -1767,14 +1408,8 @@ def render(text: str, ctx: dict) -> str:
     out = "\n".join(lines)
     return out + "\n" if text.endswith("\n") else out
 
-
 def auto_line_count(text: str) -> int:
     """**auto 区**的行数（四对标记之间，含标记行）。
-
-    行数上限只管这一段。人工区是人写的，机器不该因为人写得多就拒绝刷新自己那段 ——
-    真卡实测（2026-12-05）：`op-moe-layer-l1` 的 brief 168 行里 150+ 行是人工区，
-    `--update` 一直判 `over_limit` 拒写，简报**冻结在最后一次成功渲染的状态**。
-    冻结之后往里加什么都不会到达 agent，所谓「工具产物没人用」就永远治不好。
     """
     lines = text.splitlines()
     n = 0
@@ -1784,7 +1419,6 @@ def auto_line_count(text: str) -> int:
             continue
         n += span[1] - span[0] + 1
     return n
-
 
 def manual_sha(text: str) -> str:
     """人工区（四对 auto 标记之外）的 sha256 —— 「人工区一字不动」的机器判据。"""
@@ -1797,7 +1431,6 @@ def manual_sha(text: str) -> str:
         skip.update(range(span[0], span[1] + 1))
     keep = "\n".join(s for i, s in enumerate(lines) if i not in skip)
     return hashlib.sha256(keep.encode("utf-8")).hexdigest()
-
 
 def _write_atomic(path: Path, data: str) -> None:
     """原子写：同目录临时文件 + fsync + os.replace（与 persist.py 同风格）。"""
@@ -1817,9 +1450,7 @@ def _write_atomic(path: Path, data: str) -> None:
             pass
         raise
 
-
 # ════════════════════════════════════════════════════════ 入口
-
 
 def resolve_card(arg: str, repo: Path) -> Path:
     raw = str(arg or "").strip()
@@ -1836,13 +1467,8 @@ def resolve_card(arg: str, repo: Path) -> Path:
         raise ValueError("卡目录不存在：%s" % cand)
     return cand
 
-
 def update_card(card_dir, repo_root=None, extra_roots=None) -> dict:
     """给 `engine/persist.py` 用的库入口：**只刷已有 brief.md 的 auto 区**。
-
-    返回 `{"ok", "status", "path", "lines", "errors"}`，**不抛异常** —— 写回
-    通道不该因为一份简报把整轮判 invalid（简报是辅助材料，不是证据）。
-    `status` ∈ {"written", "no-op"}；文件不存在时 `ok=False` + `status="absent"`。
     """
     out = {"ok": True, "status": "no-op", "path": None, "lines": None, "errors": []}
     try:
@@ -1894,7 +1520,6 @@ def update_card(card_dir, repo_root=None, extra_roots=None) -> dict:
         out["status"] = "error"
         out["errors"].append({"what": "brief", "reason": "%s: %s" % (type(e).__name__, e)})
     return out
-
 
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(
@@ -2029,7 +1654,6 @@ def main(argv=None) -> int:
     if changed or not existed:
         _write_atomic(target, after)
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

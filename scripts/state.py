@@ -1,23 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """状态看板生成器：扫描 op-atlas 卡片的 progress.stage，输出阶段分布。
-
 用法:
-    python3 -I scripts/state.py            # 打印看板
-    python3 -I scripts/state.py --write    # 写入 docs/STATE.md
-    python3 -I scripts/state.py --check    # 与 docs/STATE.md 比对，不一致非 0
-    python3 -I scripts/state.py --json     # 机器可读
-
-**唯一权威定义在 Plugins/ops/op-atlas/validate.py 的 STAGES / STAGE_NEEDS /
-BLOCKED_BY。** 本文件不复制阶段表，而是 importlib 加载 validate.py 后直接
-引用那三个对象。看板里出现的阶段名与前置产出全部由它们派生；validate.py
-增减阶段时，这里自动跟随。
-
-分桶规则（刻意把三件事分开，避免「没做」和「做了没记」混在一起）:
-  - 有 progress.stage 且合法          → 对应阶段
-  - 没有 progress（或没有 stage）      → 未接入
-  - progress.stage 不在 STAGES 里      → 非法
+python3 -I scripts/state.py            # 打印看板
+python3 -I scripts/state.py --write    # 写入 docs/STATE.md
 """
+
 import argparse
 import importlib.util
 import json
@@ -62,7 +50,6 @@ STAGE_LABELS = {
     "S7": "收敛",
 }
 
-
 def _load_yaml(path):
     import yaml
     try:
@@ -73,18 +60,8 @@ def _load_yaml(path):
         return None, "顶层不是 mapping"
     return data, None
 
-
 def scan(cards_dir):
     """扫描卡片目录，返回分桶结果。
-
-    返回 dict:
-      stages      {stage: [card, ...]}          （按 STAGES 全量建键）
-      needs       {stage: tuple}                （来自 STAGE_NEEDS）
-      blocked     {reason: [card, ...]}         （仅合法 blocked_by）
-      unadmitted  [card, ...]                   无 progress 或无 stage
-      illegal     [(card, reason), ...]         stage 非法 / progress 非 mapping
-      bad_blocked [(card, reason), ...]         blocked_by 不在 BLOCKED_BY
-      errors      [(card, reason), ...]         读不出来 / 解析失败
     """
     cards_dir = Path(cards_dir)
     stages = {st: [] for st in STAGES}
@@ -136,24 +113,19 @@ def scan(cards_dir):
         "errors": errors,
     }
 
-
 def _needs_text(needs):
     return ", ".join(needs) if needs else "—"
-
 
 def _stage_line(st, width):
     label = STAGE_LABELS.get(st, "")
     return "%s %-*s" % (st, width, label)
 
-
 def _bullets(items):
     return "\n".join("- %s" % x for x in items) if items else "- （无）"
-
 
 def _pair_bullets(pairs):
     return ("\n".join("- %s：%s" % (n, r) for n, r in pairs)
             if pairs else "- （无）")
-
 
 def _stage_section(st, names, needs):
     title = STAGE_LABELS.get(st)
@@ -165,7 +137,6 @@ def _stage_section(st, names, needs):
     if not names:
         lines.append("- （无）")
     return "\n".join(lines)
-
 
 def render(board):
     """把 scan() 的结果渲染成 Markdown（纯函数，--check 依赖其确定性）。"""
@@ -217,7 +188,6 @@ def render(board):
         extra_sections=extra_sections,
     )
 
-
 def to_json(board):
     stages = board["stages"]
     return {
@@ -244,7 +214,6 @@ def to_json(board):
         "errors": {"count": len(board["errors"]),
                    "cards": [{"card": n, "reason": r} for n, r in board["errors"]]},
     }
-
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="op-atlas 状态看板生成器")
@@ -284,7 +253,6 @@ def main(argv=None):
     else:
         sys.stdout.write(text)
     return 0
-
 
 if __name__ == "__main__":
     sys.exit(main())

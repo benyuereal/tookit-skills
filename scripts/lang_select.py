@@ -1,38 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """lang_select —— 这个算子、这个场景，该用什么语言实现。
-
 为什么需要它
 ------------
 `loop.py enumerate` 只给「攻击面」（fusion-boundary / layout-pack 等），
-**没有任何东西告诉 agent「用什么语言实现」**。而这个选择影响巨大：
-
-    rmsnorm prefill-8k：lightop(HIP) 197.0µs / tilelang 221.0 / triton 242.0
-
-triton 比厂商慢 23%，但**它在别处又是最优**——`bw_calibrate` 的带宽标定
-必须用 Triton 手写 kernel（torch elementwise 只有 1051 GB/s，Triton 能到 1965）。
-
-所以不存在「哪个语言更好」，只存在「哪个算子+哪个场景该用哪个」。
-
-排序规则（三级）
-----------------
-  1. 有实测的，**按实测时间排**（不许写死顺序）
-  2. 无实测但 use_when 命中场景 → 标 unmeasured，排在有实测之后
-  3. avoid_when 命中 → 标 excluded，说明为什么排除
-
-纪律
-----
-语言与攻击面**正交**：语言回答「用什么写」，攻击面回答「改哪里」。
-不许把语言塞进 EV —— EV 的四个因子（remaining / 利用率 / 已证伪 / 前提）
-全都针对攻击面，「Triton 的 remaining」不存在。
-正确用法是两阶段：plan.py 出 surface → lang_select 出 language → (surface, language)。
-
-用法
-----
-    python3 -I scripts/lang_select.py --card rmsnorm-fused --shape prefill-8k
-    python3 -I scripts/lang_select.py --card gemm-fp8 --json
-    python3 -I scripts/lang_select.py --selftest
 """
+
 import argparse
 import json
 import sys
@@ -57,17 +30,14 @@ SCENARIO_PRIOR = {
     "launch": ["hip", "triton", "tilelang", "cu"],
 }
 
-
 def load_langs():
     import yaml
     if not LANGS.is_file():
         raise SystemExit("找不到 %s" % LANGS)
     return (yaml.safe_load(LANGS.read_text(encoding="utf-8")) or {}).get("languages") or []
 
-
 def card_dir(card):
     return SKILLS / (card if card.startswith("op-") else "op-" + card)
-
 
 def measured(card, shape):
     """从该卡的 results/ 里读实测：{lang: median_ms}。
@@ -90,7 +60,6 @@ def measured(card, shape):
             pass
     return {k: min(v) for k, v in out.items()}
 
-
 def bound_of(card, shape):
     d = card_dir(card) / "roofline.json"
     if not d.is_file():
@@ -103,7 +72,6 @@ def bound_of(card, shape):
         node = (j["by_shape"] or {}).get(shape) or {}
         return node.get("bound"), j
     return j.get("bound"), j
-
 
 def rank(langs, meas, bound, shape):
     """返回排序后的候选。**有实测的按时间排，不许写死顺序。**"""
@@ -137,7 +105,6 @@ def rank(langs, meas, bound, shape):
     ))
     return rows
 
-
 def baseline_note(rows):
     """给出「别自己写」的判断：若厂商实现已排第一，值得明说。"""
     if not rows:
@@ -147,7 +114,6 @@ def baseline_note(rows):
         return ("hip 已有实测且最快（%.1f µs）——**先用它当基线，不要自己重写**。"
                 % (top["measured_ms"] * 1000))
     return None
-
 
 def show(rows, card, shape, bound, note, as_json=False):
     if as_json:
@@ -173,7 +139,6 @@ def show(rows, card, shape, bound, note, as_json=False):
         print()
         print("  注：标 low_confidence 的条目没有本卡实测，只按场景先验排序。")
         print("      要用它之前先跑一次 bench 拿到实测。")
-
 
 def selftest():
     langs = [{"id": x} for x in ("hip", "tilelang", "triton", "cu")]
@@ -212,7 +177,6 @@ def selftest():
     print("\nselftest PASS（5 项）")
     return 0
 
-
 def main(argv=None):
     ap = argparse.ArgumentParser(description="语言候选排序")
     ap.add_argument("--card")
@@ -250,7 +214,6 @@ def main(argv=None):
     show(rows, a.card, a.shape, bound, baseline_note(rows), a.json)
     return 0
 
-
 def _roofline(card_id):
     """读卡的 roofline.json（诊断产物）。没有就返回 None —— 不猜。"""
     for d in (SKILLS if "SKILLS" in globals() else Path("Plugins/ops/skills")).glob(
@@ -263,13 +226,8 @@ def _roofline(card_id):
                 return None
     return None
 
-
 def route_scenario(roof, bound):
     """按 routing.rules 判场景。返回 {"signature":..., "action":..., "langs":[...]}。
-
-    优先级：launch-bound > compute-near-ceiling > memory-large-gap >
-            memory-near-ceiling > reduce-dense > calibration。
-    规则按 yaml 里的顺序**第一条命中即停** —— 顺序即优先级，不靠权重打分。
     """
     if not roof:
         return None
@@ -293,7 +251,6 @@ def route_scenario(roof, bound):
                           for k, v in sig.items() if v is not None},
             "rule": None, "action": "无规则命中 —— 先补齐 roofline 再选语言", "langs": []}
 
-
 def _rule_hit(rule_id, sig):
     """每条规则的判据。**与 yaml 里的 when 文案一一对应**，改一处必须改两处。"""
     u, rem, b = sig.get("utilization"), sig.get("remaining"), sig.get("bound")
@@ -312,7 +269,6 @@ def _rule_hit(rule_id, sig):
             and u is not None and u < 0.85
     return False
 
-
 def _routing_rules():
     import yaml
     p = REPO / "data/ops/lang-candidates.yaml"
@@ -320,7 +276,6 @@ def _routing_rules():
         return []
     d = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
     return (d.get("routing") or {}).get("rules") or []
-
 
 if __name__ == "__main__":
     sys.exit(main())

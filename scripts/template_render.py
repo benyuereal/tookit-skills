@@ -15,13 +15,9 @@ from pathlib import Path
 _DIR = Path(__file__).resolve().parent / "templates"
 _PLACEHOLDER = re.compile(r"\{\{(\w+)\}\}")
 
-
 def render(name: str, /, **ctx) -> str:
     """`{{key}}` 占位替换。`name` 带后缀（如 `adapter.py`）就按原名读，
-    否则补 `.md` —— 生成物源码（HIP/Python/shell）也要能放进 templates/。
-
-    `name` 是**仅位置**参数：生成物模板自身也可能有 `{{name}}` 占位
-    （如 adapter.py），调用方要能同时传 `name="demo"` 进上下文。"""
+    """
     fname = name if Path(name).suffix else "%s.md" % name
     tpl = (_DIR / fname).read_text(encoding="utf-8")
     return _PLACEHOLDER.sub(lambda m: str(ctx.get(m.group(1), "")), tpl)

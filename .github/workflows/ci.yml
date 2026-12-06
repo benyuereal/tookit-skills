@@ -43,7 +43,6 @@ jobs:
 
       - name: eval_rate / geomean / aggregate 自检
         run: |
-          python3 -I scripts/evalrate.py --selftest
           python3 -I scripts/geomean.py --selftest
           python3 -I scripts/aggregate.py --selftest
 

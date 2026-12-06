@@ -1,40 +1,11 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """gpu_guard —— 这块卡现在能不能用来做测量。
-
 ## 为什么需要它（D12 的直接产物）
-
 2026-11-25 实测：同一份代码，卡空闲时 `decode-s128 = 0.3416 ms (MAD 0.19%)`，
 卡被别的容器占满时 `0.5904 ms (MAD 24%)`。**同一个变体，两次测量差 73%。**
-
-如果不检查就测，会得到：
-  · 假的「变快了」（被测的是别人的负载波动）
-  · 假的「变慢了」（同上）
-  · 最糟：把一个真实有效的改动判成无效（因为噪声盖过了效果）
-
-CLAUDE.md 的硬约束是「每卡 used 需 < 30 GB」，本脚本把它变成机检。
-
-## 判据（三条全过才算干净）
-
-1. 显存占用 < 30 GB（别人的大任务会挤掉带宽）
-2. 使用率 < 10%（说明没有活跃计算）
-3. 连续两次采样间隔 2 秒都满足（防止正好在两次 kernel 之间采到 0）
-
-## **本脚本判「干净」，不判「能用」**
-
-2026-11-26 的血教训：`gpu_guard` 报 HCU[4] 空闲（0%、可分配 2GB），
-但用 `cuda:4` 跑自定义 kernel 会 dump core。**「干净」和「能用」是两件事。**
-
-环境层面是否可用（设备绑定方式、arch 匹配、构建产物可信度）
-由 `scripts/env_probe.py` 负责。**跑 bench 前两个都要过。**
-
-## 用法
-
-    python3 -I scripts/gpu_guard.py            # 查所有卡，返回第一个干净的
-    python3 -I scripts/gpu_guard.py --card 3   # 查指定卡
-    python3 -I scripts/gpu_guard.py --json     # 机器可读
-    python3 -I scripts/gpu_guard.py --selftest
 """
+
 import argparse
 import json
 import re
@@ -53,14 +24,12 @@ MAX_UTIL = 10.0              # 使用率上限（%）
 PROBE_MB = 2048
 SETTLE_SECONDS = 2.0
 
-
 def _run(cmd):
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
         return p.stdout if p.returncode == 0 else ""
     except (OSError, subprocess.TimeoutExpired):
         return ""
-
 
 def read_state():
     """返回 {卡号: {"used_mb":..., "util":...}}。读不到就返回空 dict —— 不猜。"""
@@ -77,7 +46,6 @@ def read_state():
             out.setdefault(int(m.group(1)), {})["util"] = float(m.group(2))
     return out
 
-
 def is_clean(st):
     """单次采样是否干净。**缺字段按不干净处理** —— 不知道就不能说没事。
 
@@ -90,18 +58,8 @@ def is_clean(st):
         return False, "使用率 %.1f%% > %.0f%%" % (util, MAX_UTIL)
     return True, "空闲（%.1f%%）" % util
 
-
 def _physical_to_local(phys):
     """物理卡号 -> 进程内逻辑卡号。
-
-    **两套编号必须显式换算。** 2026-11-26 实测的 bug：
-    `read_state()` 解析 hy-smi 拿到的是物理号（全机 0-7），
-    而 `torch.empty(device="cuda:N")` 的 N 是**逻辑号**（受
-    HIP_VISIBLE_DEVICES 约束）。设了 HIP_VISIBLE_DEVICES=7 时，
-    物理 7 = 逻辑 0，直接传 7 会报 "invalid device ordinal"，
-    于是**卡明明空着却被判成不可用**。
-
-    返回 None 表示这张物理卡在本进程里看不见。
     """
     import os
     hv = os.environ.get("HIP_VISIBLE_DEVICES")
@@ -112,7 +70,6 @@ def _physical_to_local(phys):
         return order.index(str(phys))
     except ValueError:
         return None
-
 
 def can_alloc(device):
     """真正分配一块显存验证。**这才是「能不能跑」的判据。**
@@ -130,7 +87,6 @@ def can_alloc(device):
         return True, "可分配 %dMB" % PROBE_MB
     except Exception as e:                                   # noqa: BLE001
         return False, "分配失败：%s" % str(e)[:60]
-
 
 def check(card=None, settle=SETTLE_SECONDS):
     """返回 (卡号, 是否干净, 原因)。卡号 -1 表示没有干净卡。"""
@@ -166,7 +122,6 @@ def check(card=None, settle=SETTLE_SECONDS):
     c = ok_first[0]
     return c, True, is_clean(first[c])[1]
 
-
 def selftest():
     """不依赖真实 GPU —— 用构造的状态验判据。"""
     ok, why = is_clean({"used_mb": 5 * 1024, "util": 0.0})
@@ -191,7 +146,6 @@ def selftest():
 
     print("\nselftest PASS（5 项，不依赖 GPU）")
     return 0
-
 
 def main(argv=None):
     ap = argparse.ArgumentParser(
@@ -226,7 +180,6 @@ def main(argv=None):
     else:
         print(("✓ HCU[%d] %s" % (c, why)) if ok else ("✗ " + why))
     return 0 if ok else 1
-
 
 if __name__ == "__main__":
     sys.exit(main())
