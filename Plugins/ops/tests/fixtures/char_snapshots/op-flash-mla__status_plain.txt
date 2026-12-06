@@ -1,16 +1,12 @@
 # rc: 0
 # command: loop.py -C <TMP>/repo/Plugins/ops/skills/op-flash-mla status
-第 0 轮 · GENERATING(implement) · 已试 0 方向（0 失败）
+第 0 轮 · EVALUATING(ab_test) · 已试 0 方向（0 失败）
 
 卡片      <TMP>/repo/Plugins/ops/skills/op-flash-mla
-下一步    实现变体 —— **强制换语言**（硬标准命中，不是建议）：P2 层 0 条候选**从没跑过**（池内 2 条 / 已终结 1 条）—— 跑不动就用 `loop.py impl-broken <tag> --reas
-命令      
+下一步    跑实验 —— 按瓶颈路由先做 **P2**（memory bound（roofline.bound=memory；compute_util=31.9%（目标 75%）；achieved/achievable=0.3
+命令      python3 -I <REPO>/Plugins/ops/engine/loop.py -C <TMP>/repo/Plugins/ops/skills/op-flash-mla run hip-glm-as-ablation
 
 阻塞（机器读 `loop.py status --json | jq .blocked`；报告 rule_id，不要读 engine/ 源码、不要绕门）：
-  - [gate.language] 把候选实现成 required_language 的产物并在 candidates.yaml 声明 `language: <lang>`；变量表里要有可运行实体（HIP 需 kernels/<so> 存在）
-    阈值：卡内 force_language（如 hip）要求新候选声明并实现对应语言
-    当前：要求实现语言 hip；队列里需声明 language: hip 的可实现候选
-    重试：补完重跑 `loop.py next`；**purpose: ablation/calibration 只许做诊断，不能当交付**
   - [gate.purpose_exempt] 诊断件照常跑，但结论必须走 normal purpose 的新候选 + 完整六道门；交付物只认 normal 的 ACCEPTED*
     阈值：purpose=ablation/calibration 只豁免层/语言门，**不产生 claimable/冠军**
     当前：队列里 1 条诊断件（hip-glm-as-ablation）—— 只出诊断数，不进 claim/交付
@@ -29,7 +25,7 @@
 
 <context>
 候选：待做 1 / 已判死 43
-已知最好：hip-glm-maxn32 0.2253 ms（decode-glm53 档）｜ gap 3.1387359034880666 ｜ 可及率 0.31859959893048134
+已知最好：hip-glm-as-ablation 0.2253 ms（decode-glm53 档）｜ gap 3.1387359034880666 ｜ 可及率 0.31859959893048134
 瓶颈：mixed（limiter=—）（判据 refuted:cross_head_kv_reuse_g64 的实测：S=128/320k 时 DRAM 348 MB）
 死路（已封，别再试）：bm64_vgpr_squeeze、gemm_is_bottleneck、l2_table_wrong_scale 等 43 条
 预算剩 —s ｜ 账本 — 条
@@ -37,7 +33,7 @@
 
 <next>
 工具：kernel_trace   参数：{"card": "<TMP>/repo/Plugins/ops/skills/op-flash-mla", "kernel_filter": "", "iters": 1}
-命令：—
+命令：python3 -I <REPO>/Plugins/ops/engine/loop.py -C <TMP>/repo/Plugins/ops/skills/op-flash-mla run hip-glm-as-ablation
 做完判据：见 status 的「下一步」
 注：先调工具拿时间分布，再按分布挑候选；不许跳过工具直接 run。
 </next>

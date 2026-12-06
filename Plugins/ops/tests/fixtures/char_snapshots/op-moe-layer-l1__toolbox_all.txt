@@ -59,7 +59,7 @@ measure_mode  测量模式真源：结论可否 claim
 ablate  消融归因：收益来自哪一步
   什么时候用：我已经有冠军，但还没弄清收益到底是哪一步带来的
   适用状态  ：has_champion
-  文件      ：scripts/tools/ablate.py + Plugins/ops/engine/ablate.py
+  文件      ：scripts/tools/ablate.py
   命令      ：python3 -I scripts/tools/ablate.py --card {card} --spec ...
 
 check_diagnosis  诊断必须带「假设→判定」四字段
