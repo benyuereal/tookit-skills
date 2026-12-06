@@ -13,6 +13,7 @@
 | `Plugins/ops/engine/` | **库** | 少数自带 CLI（`loop.py`/`iterate.py`/`orchestrator.py`/`task_split.py`，都是可运行工具）；其余只做实现，不做 IO 之外的副作用 |
 | `scripts/` | **CLI / 一次性工具** | 薄，负责 argparse + 打印 + 退出码；实现尽量沉到 engine/ |
 | `Plugins/ops/skills/op-*/` | **卡**（数据 + 该卡的 bench 适配器） | 卡里只放这一张卡独有的东西：contract / shapes / candidates / bench/ |
+| `Plugins/ops/pipeline/` | **契约 / 决策 / 影子层** | 形状、渲染、门谓词、决策表；不 import engine、不接运行时 |
 | `Plugins/ops/tests/` | **契约测试** | 每条测试对应一条纪律，不是覆盖率 |
 
 **同名不是笔误，是分层**：`scripts/floor.py` 是 CLI，`engine/floor.py` 是实现；
@@ -44,7 +45,7 @@
 | 查「这个操作以前谁做过」 | `scripts/atlas_query.py` / `scripts/recall.py` | 图谱查询 / 跨卡检索 |
 | 算分：深度/覆盖/质量 | `scripts/scorecard.py` / `scripts/depth.py` | 三维可机检 |
 
-## 四、全量清单（按角色分组，共 182 个文件）
+## 四、全量清单（按角色分组，共 163 个文件）
 
 ### ① 驱动一次优化（入口）
 
@@ -52,19 +53,7 @@
 |---|---|
 | `scripts/op_bootstrap.py` | 从「一个算子题目」到「一张能跑的卡」：算分母、建 9 个文件、登记进仓库 |
 | `scripts/roofline_inputs.py` | 推导/补齐 roofline_inputs.json —— 结构性字段从卡内登记算，实测类写 null 并给测法；--from-ledger 取账本可 claim 的最小实测 |
-| `Plugins/ops/engine/loop.py` | 队列 → 单实验 → 机器判定 → 落盘记账。CLI 门面 + `cmd_run` 阶段编排（实现在 engine/loop_*.py），也是唯一会跑 bench 的地方 |
-| `Plugins/ops/engine/loop_output.py` | loop 的输出契约 + 公共设施：`--json` 单行契约、给 agent 的命令串格式化、路径/卡读取、measure_mode/caliber/floor/nextstep 加载（P3.3 的 L1 层） |
-| `Plugins/ops/engine/loop_ledger.py` | loop 的账本/atlas 层：记录读取、测量子进程、噪声隔离、可 claim 口径、atlas 实测/对比写回、追加账本（P3.3 的 L2 层） |
-| `Plugins/ops/engine/loop_gates.py` | loop 的六道门与主张判定：方向预算/瓶颈归因/done_when/停滞父代/容差/claim_gate/decide/judge/_significant（P3.3 的 L3 层） |
-| `Plugins/ops/engine/loop_base.py` | loop 的 base 可信性层：best_known 读取、base 来源身份、降级判定、方向证伪回写、promote_base（P3.3 的 L4 层） |
-| `Plugins/ops/engine/loop_impl.py` | loop 的 impl 契约/报告渲染：报告片段、MCP 证据、证据门、base 健康检查、write_report（P3.3 附加层，计划 §3.2） |
-| `Plugins/ops/engine/loop_promote.py` | loop 的基线晋升：baseline_history、五元组核对、can_promote、cmd_promote、selfdev 预检（P3.3 附加层，计划 §3.2） |
-| `Plugins/ops/engine/loop_views.py` | loop 的视图/只读子命令：enumerate/resume/next/status/queue/do 的渲染与提示（P3.3 的 L5 层） |
-| `Plugins/ops/engine/loop_actions.py` | loop 的一次性动作子命令：probe/record/claim/report/impl-broken/direction-refuted/stalled/refute/verify/adopt/toolbox + e2e 门（P3.3 附加层，计划 §3.2） |
-| `Plugins/ops/engine/loop_run_gates.py` | loop run 的门阶段（P3.3b）：run_precheck（状态/候选队列/预算/天花板门）+ run_resolve_base（base 角色/自比/冠军/自研预检 + 测量计划） |
-| `Plugins/ops/engine/loop_run_measure.py` | loop run 的测量/交付阶段（P3.3b）：run_measure（HCU 采样 + repeat_measure）+ run_deliver（收据/bench_std/精度探针） |
-| `Plugins/ops/engine/loop_run_eval.py` | loop run 的判定/记账阶段（P3.3b）：run_evaluate + 单变体 _decide_variant/_record_variant |
-| `Plugins/ops/engine/loop_run_final.py` | loop run 的交付/归因阶段（P3.3b）：run_finalize（bench_std 判定对账/方向证伪回写/晋升/报告/JSON）+ run_record_state |
+| `Plugins/ops/engine/loop.py` | 队列 → 单实验 → 机器判定 → 落盘记账。CLI + cmd_run 阶段编排 + 六道门/base/账本/视图/动作为单文件（COMP-ENGINE：loop_*.py 已合并回本文件），也是唯一会跑 bench 的地方 |
 | `Plugins/ops/engine/strategy.py` | 优化策略分情况：baseline 后端（triton/cuda/hip/vendor）+ 性能等级（util）→ hip-rewrite / port-then-optimize / native-tune / vendor-tune |
 | `Plugins/ops/engine/deliverable.py` | 交付物校验（bench_std/口径/引擎指纹） |
 | `Plugins/ops/engine/paths.py` | 仓库/卡/产物路径解析 |
@@ -88,9 +77,6 @@
 | `Plugins/ops/engine/receipts.py` | 测量收据的唯一实现：写/读/校验；没收据的数字不能 claim（diagnostic vs claimable 的界） |
 | `Plugins/ops/engine/decisions.py` | 判定字符串的唯一解释处：is_accepted() 排除 ACCEPTED_VS_TASK_BASELINE（只赢题目基线不算接受，防假胜利从冠军层漏回） |
 | `Plugins/ops/engine/cli.py` | explore / floor 的薄 CLI 层：只解析参数、打印、定退出码 |
-| `Plugins/ops/engine/judge.py` | 从 description+shapes 生成 judge、GPU 校准并**冻结容差**（fail-closed） |
-| `Plugins/ops/engine/ablate.py` | 消融流水线：champion 逐项删方法 → 引擎测 → 自动生成 ablate spec（归因仍由 scripts/tools/ablate.py 算） |
-| `Plugins/ops/engine/attribution.py` | 按运行阶段消融归因：六族 × 分段 × 消融轴表 + Attribution 账本（加总对账 / 显著性 / 轴筛选） |
 | `Plugins/ops/engine/_loader.py` | 按路径加载模块的唯一实现（sys.modules 缓存；失败清理缓存） |
 | `Plugins/ops/engine/guard.py` | 命令级守卫：测量只能走 loop.py run；只读查看放行（D1 的代码级强制） |
 | `Plugins/ops/engine/nextstep.py` | 唯一的策略实现：算出「下一步做什么」（run/implement/explore/fix/stop） |
@@ -98,14 +84,8 @@
 | `Plugins/ops/engine/toolbox.py` | 引擎工具清单的唯一真源：TOOLS 表（id/what/when/cmd）+ 按 stage 渲染（status 用它把已有工具暴露给 agent） |
 | `Plugins/ops/engine/persist.py` | 写回通道（P0 有状态）：attempt 收尾把账本/receipts/knowledge/base/overlay 幂等回写仓库卡 + 读回验证；失败显式、防泄漏 |
 | `Plugins/ops/engine/strategy_memory.py` | 策略记忆数据层：knowledge/strategy_memory.json 的唯一读写入口（load/append/query/as_refuted）；method_options 的死路过滤读它 |
-| `Plugins/ops/engine/paired.py` | 四轮 AB/BA 配对测量：奇数轮控→候选、偶数轮候选→控；四轮全过才 improved；每 case 独立 max_regression_pct |
-| `Plugins/ops/engine/orchestrator.py` | **循环拥有者**：iterate 控制流 + CLI（可 fake 单测） |
-| `Plugins/ops/engine/driver.py` | 兼容 shim：转发到 orchestrator（旧命令/测试仍可用） |
 | `Plugins/ops/engine/contract.py` | 迭代契约：IterationRecord / Backend 接缝 / 判定与噪声策略 |
 | `Plugins/ops/engine/prompt.py` | 给 agent 的结构化 prompt（反馈块 + 落卡硬约束） |
-| `Plugins/ops/engine/task_split.py` | 任务拆小：下一个候选 → 一件 20 分钟能做完的事（register/implement/tune/ablate），文本在 instrument/prompts/task.md |
-| `Plugins/ops/engine/backends.py` | 三类 backend：Fake / WorkspaceGit / ClaudeAgent / EngineEvaluator 的组合门面 |
-| `Plugins/ops/engine/iterate.py` | 工作流反转的 CLI：agent 只交实现，测量/判定/记账由引擎做 |
 | `Plugins/ops/engine/purpose_policy.py` | purpose 豁免策略的唯一实现：白名单/加载期校验/自动登记/补登提示队列（ablation/calibration 不参与 claim） |
 | `scripts/coordinate.py` | 进程级协调者：在不依赖模型自觉性时验证引擎能否闭环（非产品主路） |
 
@@ -113,6 +93,7 @@
 
 | 文件 | 职责 |
 |---|---|
+| `scripts/coverage_check.py` | 覆盖率守门（T2）：读 coverage json，按阈值表检查关键模块，红则 rc≠0 |
 | `scripts/opcheck.py` | 算子卡的共用检查模板：正确性 / padding / 边界，别再给每张卡抄一份测试 |
 | `scripts/opverify.py` | 按 contract.yaml 判定一次 run 是否通过（done_when 的外部裁决点） |
 | `scripts/check_semantics.py` | 比较两个实现前，先断言它们干的活是一样的 |
@@ -252,7 +233,6 @@
 | `Plugins/ops/engine/escalation.py` | P 层与实现语言的强制晋升规则（硬标准 E1-E7 + 强制门） |
 | `Plugins/ops/skills/op-hip-compile/references/build-recipes.md` | HIP/CUDA 编译配方（含 hbird-gemm 高端 flag） |
 | `Plugins/ops/engine/opt_matrix.py` | 传统优化手段阶梯 P0-P3 的可执行决策矩阵（打满即停 + 海光 P2 跳过） |
-| `Plugins/ops/engine/attribution.py` | 消融与归因的结构化账本：6 个算子族的分段/消融轴 + 「加总对得上 / 显著才算结论 / 缺数据显式记」三条机器判据 |
 | `Plugins/ops/engine/constants.py` | 口径常量单源：CU/WAVE、VGPR/LDS 预算、带宽四档（引用 constants.yaml/bw-ladder） |
 | `Plugins/ops/engine/gpu_window.py` | GPU 测量窗口前置检查（FIX10）：被占则快速拒测，给 rule_id/retry_hint/retry_after_s |
 | `Plugins/ops/engine/perf_evidence.py` | 性能证据门：按 direction 要求 PMC/ISA/trace 产物 + isa_expect 对账（有证据≠证据支持做法） |
@@ -264,10 +244,11 @@
 | 文件 | 职责 |
 |---|---|
 | `Plugins/ops/pipeline/blackboard.py` | Blackboard 单一状态 + brief/status/stage 三种渲染视图（P0-D 骨架，**不接运行时**） |
+| `Plugins/ops/pipeline/blackboard_build.py` | 从卡产物（roofline/账本/base/knowledge/candidates）构建只读 Blackboard（原 shadow.py 构建器，COMP-SURFACE 迁出） |
 | `Plugins/ops/pipeline/contracts.py` | Stage/Tool/Artifact/Action 契约的唯一形状与枚举单源（P0-D/P2-A） |
-| `Plugins/ops/pipeline/scheduler.py` | Blackboard → 下一步 stage 决策（P2-B **影子**；fallback 契约 S4→S2、S1→S0） |
-| `Plugins/ops/pipeline/shadow.py` | Blackboard 只读影子：构建 / 三种视图渲染 / 与旧渲染对账 diff（P1-B/P2-A） |
-| `Plugins/ops/pipeline/stage_registry.py` | 7 个 StageSpec 的唯一注册表：requires/tools/produces/gate/fallback（P2-B 影子） |
+| `Plugins/ops/pipeline/shadow.py` | **兼容 shim（DEPRECATED）**：re-export blackboard_build（W1/W2 旧 import 路径）；P1-B 对账已删 |
+| `Plugins/ops/pipeline/gates.py` | 7 个 gate 纯谓词 + GATES + HOOK_GATE_HINTS + evaluate_gate（P2-B 迁出；stage 机删除后由 task_registry 复用） |
+| `Plugins/ops/pipeline/stage_registry.py` | **兼容 shim（DEPRECATED）**：只 re-export pipeline/gates 的门；stage 机已删除，见 docs/design/DELSTAGE.md |
 | `Plugins/ops/pipeline/stop_policy.py` | 停止判定的唯一策略：四来源阈值 + 影子对账（P1-A，**影子模式**） |
 | `Plugins/ops/pipeline/task_registry.py` | P5-A：12 条 TaskSpec 的 **loader**（纯新增，不接运行时） |
 | `Plugins/ops/pipeline/command.py` | 命令模板渲染（FIX4 P1-1）：12 个 task 的 command **唯一**渲染口径 |
