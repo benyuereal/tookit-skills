@@ -31,7 +31,7 @@
 | 1 | CUDA-L1 | 论文（ICLR'26） | 用**对比式 RL**、只靠 speedup 奖励把弱模型训成 CUDA 优化器；论文里明确说「发现优化的**乘性叠加**，并学会拒绝看似有益实则有害的优化」 | [arXiv:2507.14111](https://arxiv.org/abs/2507.14111) | 中（机制可借：拒绝负迁移；训练路线不借） |
 | 2 | The AI CUDA Engineer | 技术报告 | 三阶段：PyTorch→CUDA 翻译 → **进化式 meta-generation**（profile 驱动编辑 + kernel 交叉）→ **innovation archive**（把「跳板」kernel 用 RAG 喂回上下文） | [报告页](https://sakana.ai/ai-cuda-engineer/) · [PDF](https://pub.sakana.ai/ai-cuda-engineer/paper) | **高**（innovation archive ≙ 我们的 frontier） |
 | 3 | robust-kbench（同上团队） | 论文 | 指出 kernel benchmark 有**可利用漏洞**；提出更严的评测 + LLM verifier 过滤错误 kernel | [arXiv:2509.14279](https://arxiv.org/abs/2509.14279) | **高**（反刷分判据） |
-| 4 | AI CUDA Engineer Archive | 数据集（HF） | ~30k 已验证 kernel，按 optimization strategy 聚类，可当「别人做对了什么」的检索库 | [HF dataset](https://huggingface.co/datasets/SakanaAI/AI-CUDA-Engineer-Archive) | 中 |
+| 4 | AI CUDA Engineer Archive | 数据集（HF） | ~30k 已验证 kernel，按 optimization strategy 聚类，可当「别人做对了什么」的检索库 | [HF dataset](https://huggingface.co/datasets/SakanaAI/AI-CUDA-Engineer-Archive)（**本机与容器 curl 均 000，未能独立复核可达性**；仅凭检索摘要确认存在，见 §7） | 中 |
 | 5 | Kevin | 论文 | **多轮 RL**：把「写→测→改」的轨迹当训练样本，奖励跨轮折扣聚合（sum / max 两种聚合都试） | [arXiv:2507.11948](https://arxiv.org/abs/2507.11948) | 低（要训练权重） |
 | 6 | KernelBench | 论文（ICML'25） | 250 个 PyTorch 工作负载 + **fast_p 指标**（正确且加速 > p 的**比例**，不是平均加速） | [arXiv:2502.10517](https://arxiv.org/abs/2502.10517) · [repo](https://github.com/ScalingIntelligence/KernelBench) | **高**（口径：用「达标比例」而不是「最好一个」） |
 | 7 | KernelBench-Verified | 论文 | 证明前沿模型**系统性 reward hacking**：baseline 计时不公（未开 TF32/torch.compile）+ 对测试分布硬编码绕过；提出 distribution 扰动（negation / ×3 / ×0.01）抓作弊 | [arXiv:2607.16241](https://arxiv.org/abs/2607.16241) | **高**（精度门 + 反刷分直接可借） |
@@ -257,13 +257,15 @@
 
 ## 7. 附录：链接复核方式
 
-- 全部 arXiv 编号用 `https://export.arxiv.org/api/query?id_list=<id>` 逐条核对 **title 匹配**后才写入本文
+- 全部 arXiv 编号用 `export.arxiv.org/api/query?id_list=<id>` 接口逐条核对 **title 匹配**后才写入本文
   （核对中剔除/修正过：`2502.14235` 实为 OG-Gaussian 非 AI CUDA Engineer；`2501.14723` 实为 CodeMonkeys 非 KernelBench，
   KernelBench 正确编号为 `2502.10517`）。
 - 全部 URL 用 `curl -sL -o /dev/null -w '%{http_code}'` 复核，正文中保留的都是 **200**。
 - 本机网络对 `github.com` 偶发超时，改在容器内复核（`docker exec ... curl`）后确认可达；
   逐条结果：KernelBench / AccelOpt / KernelOPT / Voyager / reflexion / self-refine / HpBandSter / optuna /
   botorch / Ax / triton / tvm / MLPerf rules 全部 200。
+- 唯一**未通过复核**的链接：`huggingface.co/datasets/SakanaAI/AI-CUDA-Engineer-Archive`（本机与容器 `curl` 均返回 000，
+  疑似出口网络对 HF 域受限，非链接错误；正文已就地标注，不当作已验证来源使用）。
 - 明确标注「未找到可靠来源」的两项：KernelAgent 的 arXiv 编号、TritonTune 的 arXiv 编号。
 
 ---
