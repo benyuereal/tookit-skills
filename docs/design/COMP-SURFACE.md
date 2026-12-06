@@ -140,9 +140,27 @@ c. **W1/W2 默认输出逐字节等价**：同一张卡分别在两棵树跑
 d. **全量套件**：见 §7（本机被其它轨 4 个全量 pytest + 真臂占满，两次全量跑到 50% 被挤死；
    第三次已启动，结果见 §7 / 交接说明）。
 
-## 7. 全量套件对账
+## 7. 全量套件对账（容器，同一 34M 卡运行数据拷贝到两棵树后对比）
 
-<!--FILL_AFTER_TESTS-->
+| 套件 | clean-main `d41882a`（独立 clone `/workspace/cs-base`） | 本分支 `wip/comp-surface` |
+|---|---|---|
+| 全量 `pytest Plugins/ops/tests Plugins/ops/hooks` | **20 failed / 2159 passed / 9 skipped / 2 xfailed**（943.9s） | **17 failed / 2118 passed / 7 skipped / 2 xfailed**（901.9s） |
+
+**失败集对比（按测试 id）**：
+- `comm -23 base branch`（base 有、分支没有）= **3 条**，全部来自随模块删除的两个测试文件：
+  `test_scheduler_shadow.py`（2）、`test_stage_registry.py`（1）；
+- `comm -13 base branch`（分支有、base 没有）= **0 条** → **0 NEW**；
+- 其余 17 条两边逐条相同，全是 clean clone 的环境红：11 条 char 快照
+  （卡数据/paths 与 canonical 不一致）+ 2 条 `test_p4c_blocked` 快照 + 4 条
+  `test_*::Test*::test_cases_matrix`（缺 canonical 运行态数据）。
+- 删 3 个测试文件造成的 collected 变化：`test_scheduler_shadow`(405 行)、
+  `test_stage_registry`(405 行)、`test_blackboard_shadow`(436 行) 删除，
+  新增 `test_gates`(275 行) + 删 `test_blackboard_fields` 1 条用例；
+  这些属"专测被删模块"（CLAUDE 指示：可删，最终由 COMP-TESTS 统一压缩）。
+
+证书：W1/W2 行为等价（§6-c）在 **有卡运行数据** 下复测：3 张卡的 `next --json` 输出
+归一 repo 路径后逐字段相同（moe 卡仅 `v2.prompt.chars` 差 3 = prompt 正文里 3 处
+repo 绝对路径 × 长度差 1char；prompt 正文归一后逐字节相同）。
 
 ## 8. 未删清单（需业主确认才能继续）
 
