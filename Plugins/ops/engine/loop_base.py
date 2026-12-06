@@ -632,7 +632,7 @@ def _autosynth_known_variants(card, cands, declared, tags, refuted=()) -> list:
 
 
 
-def _champion_remeasure_problem(tags, declared, champion, force=False) -> str:
+def _champion_remeasure_problem(tags, declared, champion, force=False, e2e=None) -> str:
     """重测 **champion**（即使换弱 base）不产生新结论 —— 返回问题文案；空 = 放行。
 
     ## 为什么（定时巡检 attempt-41 实测，2026-12-05）
@@ -643,6 +643,11 @@ def _champion_remeasure_problem(tags, declared, champion, force=False) -> str:
     `--base-impl` 显式指定，于是被用来绕开「自己跟自己比」。
     现在：tag == champion 且候选 purpose != calibration → 拒绝；
     确需认证（复测冠军）时把候选 purpose 设 calibration，或 `--force`。
+
+    ★ FIX7（2026-12-06）：`e2e` 非空 = 本次是 `run <champion> --e2e <端到端门>`
+    的**转正**动作（PENDING_E2E → ACCEPTED，rc=0 才算过），只做端到端精度/交付
+    校验，不是「重测冠军声称新收益」。原实现先按重测冠军拒，导致 next 给的唯一
+    转正命令被引擎自己拒 → 冠军永久无法转正（attempt-66 实测）。
     """
     if not champion:
         return ""
@@ -651,7 +656,7 @@ def _champion_remeasure_problem(tags, declared, champion, force=False) -> str:
         return ""
     purposes = {str((declared.get(t) or {}).get("purpose") or "")
                 for t in same}
-    if "calibration" in purposes or force:
+    if "calibration" in purposes or force or e2e:
         return ""
     return ("候选 %s 是当前**冠军**（champion=%s）—— 重测冠军（即使换弱 base）"
             "不产生新结论，只会把「相对弱基线」误当收益。要做就实现新候选/HIP；"
