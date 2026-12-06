@@ -122,17 +122,17 @@ from plan.context import (_PlanCtx,
     _prepare_closing)
 from plan.decisions import (_PLAN_STEPS,
     _plan_next_impl)
-from plan.plans.authoring import (plan_ab_test,
+from plan.plans import (plan_ab_test,
     plan_fix,
     plan_implement)
-from plan.plans.champion import (plan_ablate,
+from plan.plans import (plan_ablate,
     plan_claim,
     plan_deliver,
     plan_isa,
     plan_paired,
     plan_promote,
     plan_sediment)
-from plan.plans.lifecycle import (plan_analyze,
+from plan.plans import (plan_analyze,
     plan_card,
     plan_direction,
     plan_stop)
@@ -235,7 +235,7 @@ from plan.tasks import (FIVE_KEYS,
     perf_targets_state,
     promotion_state,
     task_definition_dir)
-from plan.text import (_knowledge_note)
+from plan.plans import (_knowledge_note)
 
 
 

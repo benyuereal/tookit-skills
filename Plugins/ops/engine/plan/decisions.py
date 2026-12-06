@@ -13,17 +13,17 @@ from plan.context import (_PlanCtx,
     _prepare_candidates,
     _prepare_champion,
     _prepare_closing)
-from plan.plans.authoring import (plan_ab_test,
+from plan.plans import (plan_ab_test,
     plan_fix,
     plan_implement)
-from plan.plans.champion import (plan_ablate,
+from plan.plans import (plan_ablate,
     plan_claim,
     plan_deliver,
     plan_isa,
     plan_paired,
     plan_promote,
     plan_sediment)
-from plan.plans.lifecycle import (plan_analyze,
+from plan.plans import (plan_analyze,
     plan_card,
     plan_direction,
     plan_stop)
