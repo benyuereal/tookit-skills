@@ -1,34 +1,5 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Blackboard —— 单一运行时状态 + 三种渲染视图（P0-D 骨架，纯新增）。
-
-为什么要有它
-------------
-现在跨轮状态散在 7 个来源：`brief` 手写区、`summary`、`stage_prompt` 模板、
-`loop.py status`、`knowledge/best_known.json`、`baselines/base.json`、
-`roofline.json`。它们各自渲染、各自读数，已经出现过同一个 `achieved_tf`
-在 89.67 / 102.49 / 54.73 之间跳变（见 `docs/design/2026-12-06-pipeline-blackboard-design.md`
-§1.3 P1）。P0-D 先定义**单一状态对象**，P1 再让 brief/status/stage_prompt 只做
-「Blackboard → 文本」的渲染器。
-
-本模块只做三件事
-----------------
-1. **定义状态**：``Blackboard`` 及子结构（spec / roofline / evidence / candidates /
-   history / best / stop / next_action / warnings）全部是 dataclass，可 JSON 往返。
-2. **校验**：``Blackboard.validate()`` 返回问题清单（**不抛异常**，便于一次报全）；
-   ``raise_if_invalid()`` 才抛 ``ContractError``。
-3. **纯渲染**：``render(view)`` / ``Blackboard.render(view)`` 只消费传入对象，
-   **不读磁盘、不 print、不改入参**；``view ∈ {brief, status, stage}``。
-
-明确不做（属于别的轨，硬边界）
-------------------------------
-- **不 import engine / 不重算指标**：``achieved/achievable/binding/denominator`` 的
-  口径与一致性断言归 P0-A（ADR-001 `perf_targets.py`）。本模块只承载字段，
-  不做 fallback、不在此处判 ``achieved ≤ ceiling ≤ achievable``。
-- **不读注册表**：stage 视图里的「入口/出口 artifact + 工具 + 出口门」由调用方
-  显式传入 ``StageSpec``（P1 后由 `tools/registry.py` + scheduler 提供）。
-- **不接 CLI**：P0-D 不修改 loop/nextstep/persist/hooks/brief，也不写任何文件。
-"""
 from __future__ import annotations
 
 import re
@@ -90,78 +61,44 @@ __all__ = [
     "render",
 ]
 
-#: Blackboard JSON schema 版本（与 contracts.SCHEMA_VERSION 独立演进）。
-#:
-#: P2-A 2：新增 ledger / budget / freshness / stage_spec / stage_spec_source
-#: 字段与 CandidateState.refutes / BestKnown.runnable / StopState.directive(s)。
-#: **只加字段**，旧 JSON（schema=1）继续可读，所以 SCHEMA_VERSION 仍是 1；
-#: 读到 schema>1 的 JSON 仍按「不支持」拒绝（前向不兼容显式炸）。
 SCHEMA_VERSION = 1
 
-#: 每种视图的行数硬上限。**stage 必须 ≤60**（设计文档 §3.7「上下文切片 ≤60 行」）。
 VIEW_LINE_LIMITS: dict[str, int] = {"brief": 60, "status": 40, "stage": 60}
 
-#: stage 上下文行数上限（业主设计原则第 7 条：每 stage 注入 ≤60 行）。
 MAX_STAGE_CONTEXT_LINES = 60
 
-#: ``BINDINGS`` / ``DENOMINATOR_POLICIES`` 的唯一真源在 :mod:`pipeline.contracts`
-#: （P1-B 缺口 ①⑤ 的修法：两套 binding 枚举取并集后单源化；contracts 不 import engine，
-#: 与 perf_targets 的一致性由 CI 用 AST 读源码锁）。这里 re-export 只是兼容旧 import。
-
-#: 候选级别（沿用 escalation 的 P0–P4 词表，不新造词）。
 CANDIDATE_LEVELS = ("P0", "P1", "P2", "P3", "P4")
 
-#: 级别缺失时的显式值。P1-B 实测 moe 9/22、flash 9/13 条候选没有 ``level``：
-#: 以前一律跳过（候选数比旧 brief 少），P2-A 改成**承载为 unknown**（不编级别）
-#: —— 候选不能因为缺一个升级预算键就从黑板消失。
 LEVEL_UNKNOWN = "unknown"
 
-#: ``CandidateState.level`` 的合法值（P0–P4 + 显式 unknown）。
 CANDIDATE_LEVEL_VALUES = CANDIDATE_LEVELS + (LEVEL_UNKNOWN,)
 
-#: 候选状态。
 CANDIDATE_STATUSES = ("todo", "doing", "accepted", "refuted", "stalled", "dead")
 
-#: trial 判定（与 loop.py 的账本 decisions 对齐）。
 TRIAL_DECISIONS = ("ACCEPTED", "REJECTED", "INCONCLUSIVE")
 
-#: 最好成绩来源。``card-knowledge`` 不是本轮证据（见 knowledge/evidence 分离）。
 BEST_SOURCES = ("loop", "card-knowledge", "receipt")
 
-#: 停止原因（由 P1 的 stop_policy 计算；v0 只承载）。
 STOP_REASONS = ("none", "achieved", "budget", "stagnation", "all_directions_dead", "blocked")
 
-#: 停止动作。
 STOP_ACTIONS = ("continue", "finish", "goto_route", "blocked")
 
-#: 名称类字段（卡名/形状名）允许小写字母数字与 ``._-``（如 ``op-moe-layer-l1``）。
 _NAME_PATTERN = r"^[a-z0-9][a-z0-9._-]*$"
 
-#: isa_expect 的写法：``mfma>=1`` / ``v_fmfa==0`` / ``ds_read``。
 _ISA_EXPECT_PATTERN = r"^[a-z][a-z0-9_]*(?:[<>=]+[0-9]+)?$"
-
-
-
-# ---------------------------------------------------------------------------
-# 小工具
-# ---------------------------------------------------------------------------
-
 
 def _as_name(value: Any, where: str) -> str:
     if not isinstance(value, str) or not re.match(_NAME_PATTERN, value):
         raise contract_fail(where, "名称只能是小写字母/数字/._-：%r" % (value,))
     return value
 
-
 def _as_list(raw: Any, where: str) -> list[Any]:
     if not isinstance(raw, (list, tuple)):
         raise contract_fail(where, "期望 JSON array，实际 %s" % type(raw).__name__)
     return list(raw)
 
-
 def _problems(prefix: str, items: Iterable[str]) -> list[str]:
     return ["%s.%s" % (prefix, item) for item in items]
-
 
 def _dash(value: Any) -> str:
     if value is None:
@@ -169,41 +106,27 @@ def _dash(value: Any) -> str:
     text = str(value)
     return text if text.strip() else "—"
 
-
 def _fmt_ms(ms: Any) -> str:
     if ms is None:
         return "—"
     text = ("%.5f" % float(ms)).rstrip("0").rstrip(".")
     return (text or "0") + " ms"
 
-
 def _fmt_us(ms: Any) -> str:
     if ms is None:
         return "—"
     return "%.1f µs" % (float(ms) * 1000.0)
-
 
 def _fmt_pct(ratio: Any) -> str:
     if ratio is None:
         return "—"
     return "%.1f%%" % (float(ratio) * 100.0)
 
-
 def _short_sha(sha: str) -> str:
     return sha[:8] if sha else "—"
 
-
-# ---------------------------------------------------------------------------
-# 子结构
-# ---------------------------------------------------------------------------
-
-
 @dataclass(frozen=True)
 class CardSpec:
-    """卡面数据（contract / shapes / bench / baselines）的指纹与路径。
-
-    只存「题面是什么」，不存运行态；重算/落盘都是 P1 之后的事。
-    """
 
     card: str
     shapes: tuple[str, ...]
@@ -253,21 +176,11 @@ class CardSpec:
             path=as_str(data.get("path", ""), where + ".path"),
         )
 
-
 def _is_sha256(value: str) -> bool:
     return isinstance(value, str) and bool(re.match(r"^[0-9a-f]{64}$", value))
 
-
 @dataclass(frozen=True)
 class RooflineSnapshot:
-    """瓶颈画像快照。**只承载 P0-A 算好的字段，本模块不重算、不 fallback。**
-
-    - ``binding``：bindings 枚举之一；``unknown`` 表示证据不足。
-    - ``denominator_policy``：``achievable_tf`` 的来源；``unknown`` 时
-      ``achievable_tf`` 必须为 ``None``（不许拿一个不一致的数充数）。
-    - 三轴相对关系（``achieved ≤ ceiling ≤ achievable``）由 P0-A 的
-      ``tests/test_roofline_consistency.py`` 断言，不在此重复判。
-    """
 
     binding: str
     denominator_policy: str
@@ -358,23 +271,8 @@ class RooflineSnapshot:
             artifact=None if artifact_raw is None else ArtifactRef.from_dict(artifact_raw),
         )
 
-
 @dataclass(frozen=True)
 class CandidateState:
-    """候选池里的一条（candidates.yaml 的运行时投影）。
-
-    P1-B 缺口：
-    - ``refutes``：方向/候选被机制性证伪的次数（旧 brief 的「已封方向」带计数，
-      以前只保留方向名）；
-    - ``level``：缺 level 的候选以前被整条跳过（moe 9/22、flash 9/13），现在
-      承载为 :data:`LEVEL_UNKNOWN`（不编级别，但也不丢候选）。
-
-    FIX4 P1-2（P4-B 承接）：``purpose``。P4-B（``wip/p4-purpose @8ed83ec``）封的是
-    「把想做的实现挂到 ablation/calibration 上绕过门禁」这条后门；它的 next 守卫
-    要求「豁免用途候选不得被推荐成 implement/claim/promote」。Blackboard 以前
-    没有 purpose 字段 ⇒ 接线后守卫必丢（R1 P0-7）。现在候选自带 purpose，
-    ``decision.next_task`` 用它做后置守卫（``purpose.exempt_candidates``）。
-    """
 
     id: str
     level: str = LEVEL_UNKNOWN
@@ -384,8 +282,6 @@ class CandidateState:
     cost: str = "mid"
     isa_expect: tuple[str, ...] = ()
     refutes: int = 0
-    #: 候选用途（P4-B）：``performance``（缺省）/ ``ablation`` / ``calibration``。
-    #: 空串 = 卡里没写（按 normal=performance 处理，不猜成豁免）。
     purpose: str = "performance"
 
     def __post_init__(self) -> None:
@@ -440,7 +336,6 @@ class CandidateState:
 
     @property
     def level_known(self) -> bool:
-        """级别是否已知（``unknown`` 是显式缺失，不是 P0–P4 之一）。"""
         return self.level != LEVEL_UNKNOWN
 
     def to_dict(self) -> dict[str, Any]:
@@ -479,10 +374,8 @@ class CandidateState:
             purpose=as_str(data.get("purpose", "performance"), where + ".purpose"),
         )
 
-
 @dataclass(frozen=True)
 class TrialRef:
-    """账本里一次 trial 的摘要（最近 N 次进黑板的压缩形态，不是账本本体）。"""
 
     tag: str
     decision: str
@@ -565,15 +458,8 @@ class TrialRef:
             candidate_id=as_str(data.get("candidate_id", ""), where + ".candidate_id"),
         )
 
-
 @dataclass(frozen=True)
 class BestKnown:
-    """当前冠军（必须**比本轮账本更权威或同等权威**；是不是本轮证据由消费方判）。
-
-    ``runnable``（P1-B 缺口 ``variant_runnability``）：冠军实现是否在当前源码里
-    可运行（``_common.py::VARIANTS`` 注册且候选队列有对应项）。``None`` = 没有
-    判据（卡里没有 ``_common.py`` / 数据不足），不是「不可运行」。
-    """
 
     tag: str
     shape: str
@@ -645,17 +531,8 @@ class BestKnown:
             runnable=runnable_raw,
         )
 
-
 @dataclass(frozen=True)
 class StopState:
-    """停止判定的**结果**（谁算的：P1 的 stop_policy；本模块只承载与校验一致性）。
-
-    P2-A 补 P1-B 缺口 ``stop_policy``：P1-A ``stop_policy.decide()`` 的细粒度动作
-    （``change_route`` / ``change_language`` / ``change_algorithm`` / ``next_candidate``
-    / ``run_engine_first`` / ``wrap_up`` / ``deliver`` / ``sediment`` …）不能塞进
-    ``action``（P0-D 校验器要求「不停 ⇒ action=continue」），所以单独承载在
-    ``directive`` / ``directives``：``action`` 是枚举，``directive`` 是建议。
-    """
 
     should_stop: bool = False
     reason: str = "none"
@@ -747,22 +624,8 @@ class StopState:
             ),
         )
 
-
 @dataclass(frozen=True)
 class LedgerSummary:
-    """账本摘要（P1-B 缺口 ``ledger_total`` + ``round_best``）。
-
-    旧 brief / loop status 都渲染「账本 N 条 / M 轮 / 本轮最好」，但
-    ``Blackboard.history`` 只承载最近 ``MAX_HISTORY`` 条 —— 冠军若在窗口外，
-    「本轮最好」会显示 ``—``（moe 实测）。本结构把**全量**统计单独承载：
-
-    - ``total``：有 tag 的测量记录条数（与 ``loop.py::_status_records`` 同契约）；
-    - ``rounds``：与 ``loop.py::round_stats`` 同规则（同 key 首次出现算一轮）；
-    - ``round_best_ms``：全账本 ``ACCEPTED*`` 的最小 ``cand_ms``（排除
-      ``ACCEPTED_VS_TASK_BASELINE``，与 brief 的「本轮最好」同规则）——
-      **和 ``best`` 口径不同**：best 取 knowledge/base/账本三源最小者，round_best
-      只认账本，是「本轮证据」的冠军。
-    """
 
     total: int = 0
     rounds: int = 0
@@ -855,15 +718,8 @@ class LedgerSummary:
             path=as_str(data.get("path", ""), where + ".path"),
         )
 
-
 @dataclass(frozen=True)
 class BudgetState:
-    """预算余量（P1-B 缺口 ``budget``）。
-
-    来源与 ``loop.py::_budget_line`` / ``_budget_from_records`` 同口径：
-    ``OPBENCH_DEADLINE_TS``（绝对 unix 秒）优先；否则 ``OPBENCH_BUDGET_S`` +
-    账本最近 ts 推算。**拿不到就 remain=None，不编**。
-    """
 
     budget_s: int | None = None
     remain_s: int | None = None
@@ -938,15 +794,8 @@ class BudgetState:
             deadline_ts=as_str(data.get("deadline_ts", ""), where + ".deadline_ts"),
         )
 
-
 @dataclass(frozen=True)
 class FreshnessState:
-    """证据新鲜度（P1-B 缺口 ``evidence_freshness``）。
-
-    判据**不在这里算**：``engine/perf_evidence.py`` 的 ``pmc_status/isa_status/
-    trace_status`` 才是单一真源（它做源码指纹/mtime 对账）。本结构只承载结果：
-    ``stale=True`` 表示产物早于被测源码（ISA/PMC 描述的是上一版实现）。
-    """
 
     kind: ArtifactKind
     stale: bool = False
@@ -1003,28 +852,11 @@ class FreshnessState:
             n_records=as_int(data.get("n_records", 0), where + ".n_records"),
         )
 
-
 def _is_name(value: str) -> bool:
     return isinstance(value, str) and bool(re.match(_NAME_PATTERN, value))
 
-
-# ---------------------------------------------------------------------------
-# Blackboard
-# ---------------------------------------------------------------------------
-
-
 @dataclass
 class Blackboard:
-    """单一运行时状态。**可变**（引擎每步 commit 一次），但不允许绕过 validate 写盘。
-
-    字段与设计文档 §5.1 一一对应；缺数据的字段用 ``None`` / 空列表，**不许编造**。
-
-    P2-A 新增字段（全部带默认值，旧 JSON 兼容）：
-    - ``ledger``：全量账本摘要（total/rounds/round_best），替代「history 只载最近 N 条」；
-    - ``budget``：预算余量（``None`` = 没注入，不编）；
-    - ``freshness``：PMC/ISA/TRACE 的新鲜度判定（判据来自 perf_evidence）；
-    - ``stage_spec`` / ``stage_spec_source``：当前 stage 的契约（P2-B 注册表按 stage 注入）。
-    """
 
     spec: CardSpec
     stage: StageId
@@ -1090,10 +922,7 @@ class Blackboard:
             self.stage_spec = StageSpec.from_dict(self.stage_spec)
         self.stage_spec_source = str(self.stage_spec_source or "")
 
-    # -- 校验 ---------------------------------------------------------------
-
     def validate(self) -> list[str]:
-        """返回问题清单；**空列表=合法**。不抛异常，一次报全。"""
         problems: list[str] = []
         if not isinstance(self.spec, CardSpec):
             problems.append("spec 必须是 CardSpec")
@@ -1131,7 +960,6 @@ class Blackboard:
                         % (label, key.value, getattr(ref.kind, "value", ref.kind))
                     )
                 problems.extend(_problems(label, ref.validate()))
-                # 证据必须能追溯到源码/产物：没有 sha 的"证据"不算证据。
                 if not ref.sha256:
                     problems.append("%s.sha256 为空（证据必须带指纹）" % label)
                 if not ref.producer:
@@ -1272,8 +1100,6 @@ class Blackboard:
         if problems:
             raise ContractError("Blackboard 校验失败（%d 项）：\n- %s" % (len(problems), "\n- ".join(problems)))
 
-    # -- 序列化 -------------------------------------------------------------
-
     def to_dict(self) -> dict[str, Any]:
         return {
             "schema": SCHEMA_VERSION,
@@ -1380,23 +1206,10 @@ class Blackboard:
             ),
         )
 
-    # -- 渲染（纯函数） -----------------------------------------------------
-
     def render(self, view: Any, *, stage_spec: StageSpec | None = None) -> str:
-        """渲染一种视图；见模块级 ``render``。"""
         return render(self, view, stage_spec=stage_spec)
 
-
-# ---------------------------------------------------------------------------
-# 行数控制
-# ---------------------------------------------------------------------------
-
-
 def clip_lines(lines: Iterable[str], limit: int, *, marker: str = "…（已截断）") -> list[str]:
-    """行数硬截断：保留前 ``limit-1`` 行 + 一行截断标记（保证 ≤limit）。
-
-    渲染器**必须**用它收口，否则「≤60 行」只是口号。
-    """
     if isinstance(limit, bool) or not isinstance(limit, int) or limit <= 0:
         raise ValueError("limit 必须是正整数：%r" % (limit,))
     out = list(lines)
@@ -1405,19 +1218,11 @@ def clip_lines(lines: Iterable[str], limit: int, *, marker: str = "…（已截�
     dropped = len(out) - (limit - 1)
     return out[: limit - 1] + ["%s（%d 行）" % (marker, dropped)]
 
-
 def _finish(view: str, lines: list[str]) -> str:
     return "\n".join(clip_lines(lines, VIEW_LINE_LIMITS[view]))
 
-
-# ---------------------------------------------------------------------------
-# 渲染公共片段
-# ---------------------------------------------------------------------------
-
-
 def _shapes(bb: Blackboard) -> str:
     return "、".join(bb.spec.shapes) if bb.spec.shapes else "—"
-
 
 def _best_line(bb: Blackboard) -> str:
     best = bb.best
@@ -1434,13 +1239,11 @@ def _best_line(bb: Blackboard) -> str:
         text += " · ⚠️ 当前不可运行（不在 _common.py::VARIANTS）"
     return text
 
-
 def _best_short(bb: Blackboard) -> str:
     best = bb.best
     if best is None:
         return "—"
     return "%s %s" % (best.tag, _fmt_ms(best.ms))
-
 
 def _ratio(bb: Blackboard) -> str:
     roof = bb.roofline
@@ -1449,7 +1252,6 @@ def _ratio(bb: Blackboard) -> str:
     if roof.achievable_tf <= 0:
         return "—"
     return _fmt_pct(roof.achieved_tf / roof.achievable_tf)
-
 
 def _roofline_line(bb: Blackboard) -> str:
     roof = bb.roofline
@@ -1469,10 +1271,8 @@ def _roofline_line(bb: Blackboard) -> str:
         parts.append("实测=%s（%s）" % (_fmt_ms(roof.measured_ms), _fmt_us(roof.measured_ms)))
     return " · ".join(parts)
 
-
 def _fmt_tf(value: float) -> str:
     return ("%.2f" % float(value)).rstrip("0").rstrip(".")
-
 
 def _evidence_tokens(bb: Blackboard, kinds: Iterable[ArtifactKind] | None = None) -> str:
     evidence = bb.evidence
@@ -1481,7 +1281,6 @@ def _evidence_tokens(bb: Blackboard, kinds: Iterable[ArtifactKind] | None = None
     for kind in selected:
         tokens.append("%s%s" % (kind.value, "✓" if kind in evidence else "—"))
     return " ".join(tokens)
-
 
 def _evidence_detail(bb: Blackboard) -> list[str]:
     if not bb.evidence:
@@ -1502,7 +1301,6 @@ def _evidence_detail(bb: Blackboard) -> list[str]:
         lines.append("- %-8s  %s · %s" % (kind.value, _short_sha(ref.sha256), ref.path))
     return lines
 
-
 def _candidate_counts(bb: Blackboard) -> str:
     if not bb.candidates:
         return "0 条"
@@ -1521,10 +1319,8 @@ def _candidate_counts(bb: Blackboard) -> str:
         _refutes_note(bb),
     )
 
-
 def _refuted_directions(bb: Blackboard) -> str:
     dead = [item for item in bb.candidates if item.status in ("refuted", "dead")]
-    # 去重保序（同一方向可能有多条候选）
     seen: set[str] = set()
     unique = []
     for item in dead:
@@ -1542,7 +1338,6 @@ def _refuted_directions(bb: Blackboard) -> str:
             rendered.append(item.direction)
     return "、".join(rendered)
 
-
 def _history_lines(bb: Blackboard, limit: int = 3) -> list[str]:
     if not bb.history:
         return ["- 最近 trial  —（本轮还没有记录）"]
@@ -1559,7 +1354,6 @@ def _history_lines(bb: Blackboard, limit: int = 3) -> list[str]:
         lines.append("- " + " · ".join(bits))
     return lines
 
-
 def _accepted_best_ms(bb: Blackboard) -> float | None:
     values = [
         item.cand_ms
@@ -1568,21 +1362,12 @@ def _accepted_best_ms(bb: Blackboard) -> float | None:
     ]
     return min(values) if values else None
 
-
 def _round_best_ms(bb: Blackboard) -> float | None:
-    """「本轮最好」= 全账本 ACCEPTED 最小值（``ledger.round_best_ms``）优先。
-
-    P1-B 缺口 ``round_best``：``history`` 只载最近 N 条，冠军在窗口外时旧渲染
-    只剩 ``—``；``ledger.round_best_ms`` 由全量账本算出（与 best 同源不同口径）。
-    没有 ledger 摘要（v0 黑板/旧 JSON）时退回 history 窗口内最小值。
-    """
     if isinstance(bb.ledger, LedgerSummary) and bb.ledger.round_best_ms is not None:
         return bb.ledger.round_best_ms
     return _accepted_best_ms(bb)
 
-
 def _fmt_budget(budget: "BudgetState") -> str:
-    """预算一行的值部分（**只在 budget 不是 None 时调用**，保持旧快照不变）。"""
     if budget.remain_s is None:
         source = budget.source or "未注入"
         return "—（无 deadline；来源=%s）" % source
@@ -1596,9 +1381,7 @@ def _fmt_budget(budget: "BudgetState") -> str:
         text += "  ← 先写 report.md / 落交付物，别再开新一轮"
     return text
 
-
 def _ledger_line(bb: Blackboard, *, bullet: str = "- ") -> list[str]:
-    """账本摘要行（P1-B 缺口 ``ledger_total``）。空账本不渲染（保持旧快照）。"""
     ledger = bb.ledger
     if not isinstance(ledger, LedgerSummary) or ledger.total <= 0:
         return []
@@ -1617,9 +1400,7 @@ def _ledger_line(bb: Blackboard, *, bullet: str = "- ") -> list[str]:
         bits.append("本轮最好 %s" % _fmt_ms(ledger.round_best_ms))
     return ["%s账本      %s" % (bullet, " · ".join(bits))]
 
-
 def _freshness_line(bb: Blackboard, *, bullet: str = "- ") -> list[str]:
-    """证据新鲜度行（P1-B 缺口 ``evidence_freshness``）。没有判据就不渲染。"""
     if not bb.freshness:
         return []
     tokens = []
@@ -1636,20 +1417,15 @@ def _freshness_line(bb: Blackboard, *, bullet: str = "- ") -> list[str]:
         return []
     return ["%s新鲜度    %s" % (bullet, " ".join(tokens))]
 
-
 def _candidate_level_note(bb: Blackboard) -> str:
-    """候选里 level=unknown 的计数（P1-B 缺口「候选 level 兼容」的可见提示）。"""
     unknown = [item.id for item in bb.candidates if not item.level_known]
     if not unknown:
         return ""
     return " · level=unknown×%d" % len(unknown)
 
-
 def _refutes_note(bb: Blackboard) -> str:
-    """候选 refutes 合计（P1-B 缺口 ``refutes`` 的可见提示）。"""
     total = sum(item.refutes for item in bb.candidates)
     return " · refutes=%d" % total if total else ""
-
 
 def _available_artifacts(bb: Blackboard) -> set[ArtifactKind]:
     available = set(bb.evidence.keys())
@@ -1658,7 +1434,6 @@ def _available_artifacts(bb: Blackboard) -> set[ArtifactKind]:
     if bb.roofline is not None:
         available.add(ArtifactKind.ROOFLINE_SNAPSHOT)
     return available
-
 
 def _requires_line(bb: Blackboard, spec: StageSpec | None) -> list[str]:
     if spec is None:
@@ -1670,7 +1445,6 @@ def _requires_line(bb: Blackboard, spec: StageSpec | None) -> list[str]:
     text = "、".join(kind.value for kind in requires) if requires else "—"
     suffix = "（已备 %d/%d；缺 %s）" % (ready, len(requires), "、".join(missing)) if missing else "（齐）"
     return ["- 入口 artifact  %s%s" % (text, suffix)]
-
 
 def _stage_contract_lines(bb: Blackboard, spec: StageSpec | None) -> list[str]:
     if spec is None:
@@ -1696,9 +1470,7 @@ def _stage_contract_lines(bb: Blackboard, spec: StageSpec | None) -> list[str]:
     )
     return lines
 
-
 def _action_lines(bb: Blackboard, *, bullet: str = "- ") -> list[str]:
-    """next_action 的几行。status 视图用 ``bullet=""`` 保持单屏标签对齐。"""
     action = bb.next_action
     if action is None:
         return ["%s下一步    —（引擎还没给 next_action）" % bullet]
@@ -1713,7 +1485,6 @@ def _action_lines(bb: Blackboard, *, bullet: str = "- ") -> list[str]:
         )
         lines.append("%s参数      %s" % (bullet, compact))
     return lines
-
 
 def _stop_lines(bb: Blackboard) -> list[str]:
     stop = bb.stop
@@ -1732,19 +1503,11 @@ def _stop_lines(bb: Blackboard) -> list[str]:
             target.append("目标语言=%s" % stop.target_language)
         suffix = "（%s）" % " · ".join(target) if target else ""
         lines.append("- 判据动作  %s%s" % (directives, suffix))
-    # 预算行：``budget=None`` 时保持 P0-D 的旧文案（快照测试锁的就是这条），
-    # 有 BudgetState 才渲染真实余量（P1-B 缺口 ``budget``）。
     if bb.budget is None:
         lines.append("- 预算      —（v0 不在 blackboard；由 harness 环境提供）")
     else:
         lines.append("- 预算      %s" % _fmt_budget(bb.budget))
     return lines
-
-
-# ---------------------------------------------------------------------------
-# 三种视图
-# ---------------------------------------------------------------------------
-
 
 def _render_brief(bb: Blackboard) -> list[str]:
     lines: list[str] = []
@@ -1792,7 +1555,6 @@ def _render_brief(bb: Blackboard) -> list[str]:
         lines.append("- 无")
     return lines
 
-
 def _render_status(bb: Blackboard) -> list[str]:
     lines: list[str] = []
     lines.append("卡片      %s" % bb.spec.card)
@@ -1824,9 +1586,7 @@ def _render_status(bb: Blackboard) -> list[str]:
         lines.append("警告      无")
     return lines
 
-
 def _render_stage(bb: Blackboard, stage_spec: StageSpec | None) -> list[str]:
-    # P2-B：调用方没显式传 StageSpec 时用 Blackboard 自带的（registry 注入）。
     if stage_spec is None:
         stage_spec = bb.stage_spec
     lines: list[str] = []
@@ -1887,16 +1647,7 @@ def _render_stage(bb: Blackboard, stage_spec: StageSpec | None) -> list[str]:
             lines.append("- …（另有 %d 条，见 brief）" % (len(bb.warnings) - 3))
     return lines
 
-
 def render(bb: Blackboard, view: Any, *, stage_spec: StageSpec | None = None) -> str:
-    """把 Blackboard 渲染成文本（**纯函数**：不读磁盘、不 print、不改入参）。
-
-    :param bb: 唯一状态来源。
-    :param view: ``brief`` / ``status`` / ``stage``（大小写与枚举都可）。
-    :param stage_spec: 仅 ``stage`` 视图使用；缺省时该块渲染 ``—``（不读 registry）。
-    :return: 文本，行数 ≤ ``VIEW_LINE_LIMITS[view]``（stage 恒 ≤60）。
-    :raises ValueError: view 非法。
-    """
     if not isinstance(bb, Blackboard):
         raise TypeError("render 需要 Blackboard，实际 %s" % type(bb).__name__)
     parsed = BlackboardView.parse(view, where="render(view)")

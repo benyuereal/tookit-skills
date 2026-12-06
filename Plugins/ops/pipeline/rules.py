@@ -1,30 +1,5 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""阻塞规则目录（FIX4 P0-2）：decision / executor / compose / render 的**唯一** blocked 来源。
-
-## 为什么要这个模块（R1 P1-1 / P1-9）
-
-R1 实测同一处缺口在接线后会以三套 rule_id / 三套字段出现：
-
-  · ``decision``：``state.records_without_impl``（7 字段，无 retry_hint）
-  · ``executor``：``executor.upstream.missing.route_decision``（8 字段）
-  · ``compose`` ：原样拼接上面两套（字段再叠一层 source）
-
-对 agent 的后果是「同一件事三个名字、三份补齐指引」，且 blocked JSON 字段不稳定。
-本模块把 **rule_id → 判据/补齐动作/重试提示** 钉成一张表：
-
-- 所有层只许用 :func:`make` 构造 :class:`contracts.GateProblem`；
-- ``GateProblem.to_dict()`` 只输出对外五字段（``contracts.GATE_PROBLEM_FIELDS``）；
-- 未登记 rule_id 直接 ``ContractError``（fail-closed，不许自造）；
-- 表里的 ``how_to_satisfy`` / ``retry_hint`` 必须是**可执行动作**（attempt-64 实测：
-  agent 55 次读引擎源码反推规则，空话阻塞等于没写）。
-
-与 P4-C（``engine/plan/blocked.py``）的关系：P4-C 是运行期引擎侧的同一契约
-（五字段 + RULES）。本表是 pipeline 侧（尚未接运行时）的投影；两边 rule_id
-命名空间约定一致（``gate.* / task.* / perf.* / env.* / budget.*`` 归 P4-C，
-``upstream.* / state.* / stop.* / purpose.* / executor.* / compose.* / command.*``
-归本表）。合入运行时后应做「并集」而不是再抄一份。
-"""
 from __future__ import annotations
 
 from typing import Any
@@ -40,7 +15,6 @@ __all__ = [
     "validate_problem",
 ]
 
-#: rule_id 前缀 → 归属层（测试按这个查「谁产的阻塞」；新增前缀必须登记）。
 RULE_PREFIXES: dict[str, str] = {
     "upstream": "decision/executor：入口产物缺口",
     "state": "decision：状态自相矛盾",
@@ -51,11 +25,7 @@ RULE_PREFIXES: dict[str, str] = {
     "compose": "compose：组合层问题",
 }
 
-#: 规则目录。每条只放**与代码同源**的判据与满足方式（真臂里出现过的门）。
-#: ``threshold`` 写「满足条件」，``how_to_satisfy`` 写「怎么补」，``retry_hint``
-#: 写「补完怎么验证」。三条都不许空（R1：空话阻塞等于没写）。
 RULES: dict[str, dict[str, str]] = {
-    # ── upstream.<签名谓词>：入口产物缺口（decision/executor 共用） ──────────
     "upstream.has_spec": {
         "threshold": "卡面契约完整（contract/shapes/bench/baselines 齐 + 指纹）",
         "how_to_satisfy": "跑 task=card：编辑/补齐卡面契约，或按题面 op_bootstrap 建卡",
@@ -101,7 +71,6 @@ RULES: dict[str, dict[str, str]] = {
         "how_to_satisfy": "跑 task=claim：过闭环检查与五项审计，确定可晋升冠军",
         "retry_hint": "冠军出现后重跑 `loop.py next`；别拿弱基线当冠军",
     },
-    # ── state.*：状态自相矛盾（decision 内部；每条的 how 都指向先补哪一步） ──
     "state.blocked": {
         "threshold": "stop.action != blocked（没有显式判死）",
         "how_to_satisfy": "先解决 blocked 里其它 rule_id；GPU/环境类阻塞等窗口后重跑",
@@ -137,13 +106,11 @@ RULES: dict[str, dict[str, str]] = {
         "how_to_satisfy": "先跑 task=card 补齐卡面契约，再重跑基线",
         "retry_hint": "卡面补齐后重跑 `loop.py next`",
     },
-    # ── stop.* ────────────────────────────────────────────────────────────
     "stop.blocked": {
         "threshold": "stop_policy 未判 blocked",
         "how_to_satisfy": "按 stop_policy 的 detail 补齐（预算/GPU/方向）；补齐后重判",
         "retry_hint": "修正后重跑 `loop.py next`；不要无视停判继续跑",
     },
-    # ── purpose.*：P4-B 豁免候选越权（ablation/calibration 不得被推荐去实现/主张） ──
     "purpose.exempt_candidates": {
         "threshold": "implement/claim/promote 只面向 purpose=performance 的候选",
         "how_to_satisfy": (
@@ -152,7 +119,6 @@ RULES: dict[str, dict[str, str]] = {
         ),
         "retry_hint": "登记正常候选后重跑 `loop.py next`；**不要用 purpose 字段绕门**",
     },
-    # ── executor.*：派发契约问题 ──────────────────────────────────────────
     "executor.agent.no_prompt": {
         "threshold": "executor=agent 时 prompt 非空（renderer 或 instrument/command）",
         "how_to_satisfy": "给该 task 写 Plugins/ops/prompts/tasks/<task>.md，或注入 renderer",
@@ -168,7 +134,6 @@ RULES: dict[str, dict[str, str]] = {
         "how_to_satisfy": "在 task 契约里写 command（python3 -I ... -C {card} <sub>）",
         "retry_hint": "补 command 后重新 plan_execution；auto 模式必须给命令",
     },
-    # ── compose.*：组合层问题 ────────────────────────────────────────────
     "compose.prompt.missing": {
         "threshold": "agent 类 task 的整轮 prompt 非空",
         "how_to_satisfy": "补 prompts/{global.md,states/<key>.md,tasks/<task>.md}，或注入 renderer",
@@ -176,14 +141,10 @@ RULES: dict[str, dict[str, str]] = {
     },
 }
 
-
 def known(rule_id: str) -> bool:
-    """rule_id 是否已登记（含 ``command.*`` 这类前缀族由调用方显式登记）。"""
     return rule_id in RULES
 
-
 def defaults(rule_id: str) -> dict[str, str]:
-    """取规则目录里的三字段默认值；未知 rule_id 抛 ContractError（不许自造）。"""
     try:
         return dict(RULES[rule_id])
     except KeyError:
@@ -193,19 +154,12 @@ def defaults(rule_id: str) -> dict[str, str]:
             "否则 agent 只能读源码反推）" % (rule_id,),
         ) from None
 
-
 def make(rule_id: str, **overrides: Any) -> GateProblem:
-    """按规则目录造一条 :class:`GateProblem`（三字段缺省从目录取，overrides 覆盖）。
-
-    允许覆盖：``threshold/current/how_to_satisfy/retry_hint/severity/message/retryable``。
-    """
     data = defaults(rule_id)
     problem = GateProblem(rule_id=rule_id, **{**data, **overrides})
     return problem
 
-
 def validate_problem(problem: Any) -> list[str]:
-    """校验一条 blocked 条目：五字段可序列化、rule_id 已登记、三条文案非空。"""
     problems: list[str] = []
     if not isinstance(problem, GateProblem):
         return ["blocked 条目必须是 contracts.GateProblem，实际 %s"

@@ -229,8 +229,9 @@ GROUPS = [
     ]),
     ("⑩ pipeline/（Blackboard/契约/调度/影子，P0-D/P1/P2/P5/FIX4 新增）", [
         ("Plugins/ops/pipeline/blackboard.py", "Blackboard 单一状态 + brief/status/stage 三种渲染视图（P0-D 骨架，**不接运行时**）"),
+        ("Plugins/ops/pipeline/blackboard_build.py", "从卡产物（roofline/账本/base/knowledge/candidates）构建只读 Blackboard（原 shadow.py 构建器，COMP-SURFACE 迁出）"),
         ("Plugins/ops/pipeline/contracts.py", "Stage/Tool/Artifact/Action 契约的唯一形状与枚举单源（P0-D/P2-A）"),
-        ("Plugins/ops/pipeline/shadow.py", "Blackboard 只读影子：构建 / 三种视图渲染 / 与旧渲染对账 diff（P1-B/P2-A）"),
+        ("Plugins/ops/pipeline/shadow.py", "**兼容 shim（DEPRECATED）**：re-export blackboard_build（W1/W2 旧 import 路径）；P1-B 对账已删"),
         ("Plugins/ops/pipeline/gates.py", "7 个 gate 纯谓词 + GATES + HOOK_GATE_HINTS + evaluate_gate（P2-B 迁出；stage 机删除后由 task_registry 复用）"),
         ("Plugins/ops/pipeline/stage_registry.py", "**兼容 shim（DEPRECATED）**：只 re-export pipeline/gates 的门；stage 机已删除，见 docs/design/DELSTAGE.md"),
         ("Plugins/ops/pipeline/stop_policy.py", "停止判定的唯一策略：四来源阈值 + 影子对账（P1-A，**影子模式**）"),

@@ -1,54 +1,5 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""executor —— 统一执行器契约（P5-E，**纯新增、不接运行时**）。
-
-职责只有一件：把 ``TaskSpec`` 的「动作契约」翻译成**一份可审计的 ExecutionPlan**，
-再在产物回来后判定 downstream 是否齐全。它**不执行**任何东西：
-
-- 不读文件、不读卡、不写盘、不 print（纯函数；黑板书/契约由调用方传入）；
-- 不调用 MCP、不起子进程、不 import engine（pipeline 层只依赖 ``contracts``）；
-- 不调用真实 gate（upstream 存在性由本模块校验，谓词/新鲜度仍归 gate）。
-
-## 四步流水（设计 v2 §0.2 / P5-TASK-MODEL）
-
-1. **validate**：``task_spec.upstream`` 是否都在 ``bb.evidence``；缺一项 →
-   ``ExecutionPlan.blocked`` 非空（每条带 ``rule_id / how_to_satisfy / retry_hint``）；
-2. **render**：``executor=agent`` 时生成 agent 要执行的 prompt —— 注入的
-   ``renderer(bb, task_spec)``（P5-C ``pipeline.render.render_task_card``）优先，
-   否则退回 ``instrument + command`` 文本（**不读** ``prompts/tasks/*.md``）；
-3. **dispatch**：按 ``task_spec.executor`` 生成三种 plan（``agent/mcp/auto``），
-   只填字段，不落地；
-4. **record**：``record_result(plan, artifacts)`` 校验 downstream 齐全，返回
-   ``ExecutionResult``（ok/missing/produced/unexpected），不写盘。
-
-## 三种模式边界
-
-========  ============================  ==========================  ==========================
-kind      输入                           plan 填什么                 不做什么
-========  ============================  ==========================  ==========================
-agent     instrument + command           prompt（renderer 或回退）+  不替 agent 改文件/执行命令
-                                        command + notes=需 agent 执行
-mcp       tools: tuple[ToolBinding]      tool（id/mcp_name/args 模板） 不 import MCP client、不调用
-auto      command 模板                   command + unfilled 占位提示   不起子进程、不 import subprocess
-========  ============================  ==========================  ==========================
-
-## 与 P5-A / P5-B / P5-C 的接口对齐（**不 import 未合入分支**）
-
-本模块用鸭子类型读取 ``TaskSpec``（``task_spec.task_type / phase / purpose /
-upstream / downstream / tools / gate / hook_gates / command / executor /
-fallback / retryable / instrument / prompt_addendum``），字段与 P5-A
-``wip/p5-task-model`` 的 ``pipeline.task_registry.TaskSpec`` 逐字对齐；
-``executor`` 接受 P5-A 的 ``Executor`` 枚举或 ``"agent"/"mcp"/"auto"`` 字符串。
-fake TaskSpec / fake Blackboard 足以测试（见 ``Plugins/ops/tests/test_executor.py``）。
-
-## 命名提醒
-
-本模块的 :class:`Executor` 是**执行器门面**（plan/record）；P5-A
-``task_registry.Executor`` 是**派发方式枚举**。合入后 import 时建议::
-
-    from pipeline.executor import Executor as ExecutorRunner
-    from pipeline.task_registry import Executor as ExecutorMode
-"""
 from __future__ import annotations
 
 import re
@@ -83,19 +34,14 @@ __all__ = [
     "evidence_of",
 ]
 
-#: 契约版本（进报告/快照，便于合入时对账）。
 POLICY_ID = "P5-E/executor-v0"
 
-#: 三种派发方式（= P5-A ``task_registry.Executor`` 枚举的取值，只增不改）。
 KIND_AGENT = "agent"      # prompt + command 交给 agent 执行（写实现/改 candidates）
 KIND_MCP = "mcp"          # 经 MCP 工具执行（isa_probe / distill_knowledge）
 KIND_AUTO = "auto"        # 由调用方跑 command（脚本/CLI 动作，如 loop.py run）
 
 EXECUTION_KINDS: tuple[str, ...] = (KIND_AGENT, KIND_MCP, KIND_AUTO)
 
-#: 过渡期默认派发方式：与 P5-A 12 个 ``task.py`` 的声明**逐条一致**
-#: （base ``wip/p5-task-model`` @80321b4 实测）。仅当 fake/旧 TaskSpec 缺
-#: ``executor`` 字段时使用；真 TaskSpec 必须显式声明，不许靠猜。
 DEFAULT_EXECUTOR_BY_TASK: dict[str, str] = {
     "card": KIND_AUTO,
     "analyze": KIND_AUTO,
@@ -111,8 +57,6 @@ DEFAULT_EXECUTOR_BY_TASK: dict[str, str] = {
     "sediment": KIND_MCP,
 }
 
-#: MCP 工具的 args **模板**（``<...>`` 占位保持原样：executor 不渲染、不读卡）。
-#: 未登记的 MCP 工具退回 :data:`DEFAULT_TOOL_ARGS`，由调用方补 args。
 ARGS_TEMPLATES: dict[str, dict[str, Any]] = {
     "isa_probe": {
         "so_path": "<build>/ship.so",
@@ -123,44 +67,27 @@ ARGS_TEMPLATES: dict[str, dict[str, Any]] = {
 }
 DEFAULT_TOOL_ARGS: dict[str, Any] = {"card": "<card>"}
 
-#: command 里的占位（``<tag>`` / ``{card}``）：只提示，不渲染（渲染归引擎/调用方）。
 _PLACEHOLDER_RE = re.compile(r"<([A-Za-z_][\w.-]*)>|\{([A-Za-z_][\w.]*)\}")
 
-#: artifact kind / 工具 id 的合法写法（``contracts`` 口径：小写 snake_case）。
 _ARTIFACT_KEY_RE = re.compile(r"^[a-z][a-z0-9_]*$")
 _ID_RE = _ARTIFACT_KEY_RE
 
-#: executor 派发方式允许的写法。
 _KIND_RE = re.compile(r"^[a-z]+$")
 
-
 class ExecutorError(ValueError):
-    """executor 契约不合法（未知 executor / 非法 task_spec / renderer 非法返回）。
-
-    fail-closed：宁可炸，不许静默退回某个默认派发方式（否则等于绕门）。
-    """
-
+    pass
 
 def _text(value: Any) -> str:
-    """把可空字段归一成 str（``None`` → 空串；其它类型 reject）。"""
     if value is None:
         return ""
     if not isinstance(value, str):
         raise ExecutorError("期望 str，收到 %r（类型 %s）" % (value, type(value).__name__))
     return value.strip()
 
-
 def _enum_value(raw: Any) -> Any:
-    """取枚举成员的 ``.value``（P5-A 的 TaskType/Phase/Executor/ArtifactKind 都是 str Enum）。"""
     return getattr(raw, "value", raw)
 
-
 def evidence_kind(raw: Any) -> str:
-    """归一一个 artifact kind：``ArtifactKind`` 或裸字符串 → 规范字符串值。
-
-    只认 ``^[a-z][a-z0-9_]*$``（与 ``contracts.ArtifactKind`` 口径一致）；
-    空串/未知类型直接抛 :class:`ExecutorError`（不猜、不静默丢弃）。
-    """
     value = _enum_value(raw)
     if not isinstance(value, str):
         raise ExecutorError("artifact kind 必须是 ArtifactKind 或 str，收到 %r" % (raw,))
@@ -171,9 +98,7 @@ def evidence_kind(raw: Any) -> str:
         raise ExecutorError("artifact kind 非法（要小写 snake_case）：%r" % value)
     return value
 
-
 def _kind_list(raw: Any, where: str) -> tuple[str, ...]:
-    """``upstream/downstream`` 归一成 ``tuple[str, ...]``（保持声明顺序）。"""
     if raw is None:
         return ()
     if isinstance(raw, (str, C.ArtifactKind)):
@@ -182,9 +107,7 @@ def _kind_list(raw: Any, where: str) -> tuple[str, ...]:
         raise ExecutorError("%s 必须是可迭代的 ArtifactKind 序列，收到 %r" % (where, raw))
     return tuple(evidence_kind(item) for item in raw)
 
-
 def _str_tuple(raw: Any, where: str) -> tuple[str, ...]:
-    """``hook_gates`` 之类的 str 元组归一（保持顺序，去空）。"""
     if raw is None:
         return ()
     if isinstance(raw, str):
@@ -198,19 +121,7 @@ def _str_tuple(raw: Any, where: str) -> tuple[str, ...]:
             out.append(value)
     return tuple(out)
 
-
 def evidence_of(bb: Any) -> dict[str, Any]:
-    """从 Blackboard 取证据表并归一成 ``dict[str, ArtifactRef]``（只读，不复制）。
-
-    接受的形态（便于 fake / 真实黑板书 / to_dict 快照）：
-
-    - 真实 ``pipeline.blackboard.Blackboard``（有 ``.evidence`` 属性）；
-    - ``SimpleNamespace(evidence={...})`` / ``Decision`` 上挂的 dict；
-    - ``{"evidence": {...}, ...}`` 的 Blackboard.to_dict() 形态；
-    - 直接传 ``{ArtifactKind.X: ref}`` 证据表（测试便利，**已文档化**）。
-
-    只判「在不在」，**不判新鲜度**（freshness/sha/ttl 归 gate，见 P4-C）。
-    """
     if bb is None:
         return {}
     if isinstance(bb, Mapping):
@@ -224,12 +135,9 @@ def evidence_of(bb: Any) -> dict[str, Any]:
             "bb.evidence 必须是 Mapping[ArtifactKind, ArtifactRef]，收到 %s"
             % type(raw).__name__
         )
-    # FIX4 P0-1：None 值 = 未产出（P5-E 旧契约），上游判据里等同「不在 evidence」
     return {evidence_kind(key): ref for key, ref in raw.items() if ref is not None}
 
-
 def _coerce_kind(raw: Any, where: str = "executor") -> str:
-    """把派发方式归一成 ``agent/mcp/auto``；未知值抛错（**不猜**）。"""
     value = _enum_value(raw)
     if not isinstance(value, str):
         raise ExecutorError("%s 必须是 str/枚举，收到 %r" % (where, raw))
@@ -242,9 +150,7 @@ def _coerce_kind(raw: Any, where: str = "executor") -> str:
         )
     return value
 
-
 def _task_type_of(task_spec: Any) -> str:
-    """读 ``task_spec.task_type``（TaskType 枚举或字符串）→ 小写规范名。"""
     value = _enum_value(getattr(task_spec, "task_type", ""))
     if not isinstance(value, str):
         raise ExecutorError("task_spec.task_type 必须是 str/TaskType，收到 %r" % (value,))
@@ -253,19 +159,7 @@ def _task_type_of(task_spec: Any) -> str:
         raise ExecutorError("task_spec.task_type 不能为空")
     return value
 
-
 def resolve_executor_mode(task_spec: Any) -> str:
-    """决定本次派发方式（``agent/mcp/auto``）。
-
-    优先级：
-
-    1. ``task_spec.executor``（P5-A 必填字段；``Executor`` 枚举或字符串）；
-    2. 缺该字段时按 :data:`DEFAULT_EXECUTOR_BY_TASK` 推导（fake / 旧契约过渡），
-       并在 plan.notes 标 ``executor_inferred``；
-    3. 未知 task_type 再按「有 command → auto；有 tools → mcp；否则 agent」兜底。
-
-    显式值非法时抛 :class:`ExecutorError`（fail-closed，不退回默认）。
-    """
     if task_spec is None:
         raise ExecutorError("task_spec 不能为空")
     raw = getattr(task_spec, "executor", None)
@@ -280,26 +174,10 @@ def resolve_executor_mode(task_spec: Any) -> str:
         return KIND_MCP
     return KIND_AGENT
 
-
-# ---------------------------------------------------------------------------
-# 契约结构
-# ---------------------------------------------------------------------------
-
-
-#: blocked 条目统一用 :class:`contracts.GateProblem`（FIX4 P0-2 / R1 P1-1）：
-#: 以前 executor 自带 8 字段版本、decision 7 字段、compose 8 字段，三套互不兼容。
-#: 现在同一个类；对外 JSON 只有 P4-C 五字段（``to_dict()``）。
 GateProblem = C.GateProblem
-
 
 @dataclass(frozen=True)
 class PlannedTool:
-    """``plan.tool``：一次 MCP 工具派发的 planned 形态（``ToolBinding`` 的显式化）。
-
-    字段 = P5-A ``ToolBinding`` 的 ``tool/collects/required`` + 派发所需的
-    ``mcp_name`` 与 ``args`` 模板。``args`` 里的 ``<...>`` 占位**不渲染**
-    （executor 不读卡；由调用方/MCP client 填）。
-    """
 
     tool: str
     mcp_name: str = ""
@@ -309,7 +187,6 @@ class PlannedTool:
 
     @property
     def id(self) -> str:
-        """别名：工具 id（= ``ToolBinding.tool``）。"""
         return self.tool
 
     def to_json(self) -> dict[str, Any]:
@@ -321,19 +198,8 @@ class PlannedTool:
             "required": self.required,
         }
 
-
 @dataclass(frozen=True)
 class ExecutionPlan:
-    """一次 task 的执行计划（**只描述、不执行**）。
-
-    :param kind: ``agent`` / ``mcp`` / ``auto``（= P5-A ``Executor`` 枚举值）；
-    :param prompt: 仅 agent：renderer 渲染的任务卡，或 instrument+command 回退文本；
-    :param command: auto 的 command 模板 / agent 的命令提示；**mcp 恒为空**；
-    :param tool: 仅 mcp：要派发的工具（id / mcp_name / args 模板）；
-    :param expected_downstream: 本 task 必须产出的 artifact kind（完成判据）；
-    :param blocked: 入口校验/派发契约问题；**非空 = 不可执行**（executable=False）；
-    :param notes: 审计备注（prompt 来源、inferred、未渲染占位、不执行的声明等）。
-    """
 
     kind: str
     task_type: str = ""
@@ -367,11 +233,9 @@ class ExecutionPlan:
 
     @property
     def executable(self) -> bool:
-        """没有 blocked 才允许派发（缺上游的证据不许带着走）。"""
         return not self.blocked
 
     def to_json(self) -> dict[str, Any]:
-        """JSON 可序列化的审计快照（字段顺序固定，便于快照/对账）。"""
         return {
             "policy_id": POLICY_ID,
             "kind": self.kind,
@@ -389,16 +253,8 @@ class ExecutionPlan:
             "notes": list(self.notes),
         }
 
-
 @dataclass(frozen=True)
 class ExecutionResult:
-    """一次 task 的结果登记（**纯判定，不写盘**）。
-
-    :param ok: ``plan.blocked`` 为空 **且** ``missing`` 为空；
-    :param produced: 实际收到的 artifact kind（按输入顺序）；
-    :param missing: ``expected_downstream`` 里缺的（按声明顺序）；
-    :param unexpected: 收到但不在 ``expected_downstream`` 里的（只提示，不判失败）。
-    """
 
     kind: str
     ok: bool
@@ -432,14 +288,7 @@ class ExecutionResult:
             "notes": list(self.notes),
         }
 
-
-# ---------------------------------------------------------------------------
-# 入参读取助手（全部只读；鸭子类型，不 import engine/P5 分支）
-# ---------------------------------------------------------------------------
-
-
 def _resolve_spec(task_spec: Any, tasks: Any) -> Any:
-    """允许 ``task_spec`` 是 TaskSpec 对象，或 task_type 字符串（配合注入 ``tasks=``）。"""
     if task_spec is None:
         raise ExecutorError("task_spec 不能为空")
     if hasattr(task_spec, "task_type"):
@@ -455,9 +304,7 @@ def _resolve_spec(task_spec: Any, tasks: Any) -> Any:
         )
     return found
 
-
 def _lookup_task(tasks: Any, wanted: str) -> Any:
-    """从注入的 ``tasks=`` 找一条 TaskSpec（Mapping / 序列 / 带 spec_for 的注册表）。"""
     if tasks is None:
         return None
     if isinstance(tasks, Mapping):
@@ -479,19 +326,15 @@ def _lookup_task(tasks: Any, wanted: str) -> Any:
                 return value
     return None
 
-
 def _instrument_of(task_spec: Any) -> Any:
     return getattr(task_spec, "instrument", None)
 
-
 def _instrument_field(instrument: Any, name: str) -> Any:
-    """读 instrument 的一个字段（支持 dataclass 属性或 Mapping）。"""
     if instrument is None:
         return None
     if isinstance(instrument, Mapping):
         return instrument.get(name)
     return getattr(instrument, name, None)
-
 
 def _instrument_list(instrument: Any, name: str) -> tuple[str, ...]:
     raw = _instrument_field(instrument, name)
@@ -503,13 +346,7 @@ def _instrument_list(instrument: Any, name: str) -> tuple[str, ...]:
         raise ExecutorError("instrument.%s 必须是 str 序列" % name)
     return tuple(str(item).strip() for item in raw if str(item).strip())
 
-
 def _fallback_prompt(task_spec: Any) -> str:
-    """未注入 renderer 时的 agent prompt：``instrument + command`` 文本（不读文件）。
-
-    这是**降级路径**：renderer（P5-C ``render_task_card``）不可用时，至少把
-    ``TaskSpec.instrument`` 的目标/步骤/验收/禁止/输出契约和 command 交给 agent。
-    """
     task_type = _task_type_of(task_spec)
     phase = _text(_enum_value(getattr(task_spec, "phase", "")))
     purpose = _text(getattr(task_spec, "purpose", ""))
@@ -526,7 +363,6 @@ def _fallback_prompt(task_spec: Any) -> str:
 
     if instrument is None:
         if not command:
-            # 没有任何可下发的内容：不许拿一个只有标题的空 prompt 去骗过校验。
             return ""
         lines.append("命令：%s" % command)
         lines.append("（instrument 未注入：完整 prompt 见 %s）" % (addendum or "prompts/tasks/<task>.md"))
@@ -556,9 +392,7 @@ def _fallback_prompt(task_spec: Any) -> str:
         lines.append("完整 prompt：%s" % addendum)
     return "\n".join(lines)
 
-
 def _render(renderer: Any, bb: Any, task_spec: Any) -> str:
-    """调用注入的 renderer（P5-C ``render_task_card(bb, task_spec)``），校验返回 str。"""
     try:
         rendered = renderer(bb, task_spec)
     except Exception as exc:  # noqa: BLE001 - renderer 失败必须显式，不许静默降级
@@ -569,9 +403,7 @@ def _render(renderer: Any, bb: Any, task_spec: Any) -> str:
         )
     return rendered
 
-
 def _tool_index(tools: Any) -> dict[str, str]:
-    """注入的工具注册表 → ``{tool_id: mcp_name}``（只建索引，不解析、不调用）。"""
     index: dict[str, str] = {}
     if tools is None:
         return index
@@ -593,9 +425,7 @@ def _tool_index(tools: Any) -> dict[str, str]:
         index[tool_id] = _text(mcp_name)
     return index
 
-
 def _binding_tool(binding: Any) -> str:
-    """读 ToolBinding 的工具 id（dataclass ``.tool`` 或 Mapping ``tool``）。"""
     raw = binding.get("tool") if isinstance(binding, Mapping) else getattr(binding, "tool", None)
     value = _text(_enum_value(raw))
     if not value:
@@ -604,15 +434,12 @@ def _binding_tool(binding: Any) -> str:
         raise ExecutorError("ToolBinding.tool 必须是合法工具 id：%r" % (value,))
     return value
 
-
 def _binding_attr(binding: Any, name: str, default: Any = None) -> Any:
     if isinstance(binding, Mapping):
         return binding.get(name, default)
     return getattr(binding, name, default)
 
-
 def _select_binding(task_spec: Any, tool_index: Mapping[str, str]) -> Any:
-    """选出 mcp 派发的那一条 ToolBinding：required 优先、能解析 mcp_name 的优先。"""
     bindings = tuple(getattr(task_spec, "tools", ()) or ())
     if not bindings:
         return None
@@ -626,7 +453,6 @@ def _select_binding(task_spec: Any, tool_index: Mapping[str, str]) -> Any:
         if tool_index.get(tool_id):
             return binding
     return candidates[0]
-
 
 def _planned_tool(binding: Any, tool_index: Mapping[str, str]) -> PlannedTool:
     tool_id = _binding_tool(binding)
@@ -649,35 +475,14 @@ def _planned_tool(binding: Any, tool_index: Mapping[str, str]) -> PlannedTool:
         required=required,
     )
 
-
 def _placeholders(command: str) -> tuple[str, ...]:
-    """列出 command 里未渲染的 ``{x}`` 占位（FIX4 P1-1：统一单花括号，不再认尖括号）。"""
     return CMD.unfilled_placeholders(command)
-
-
-# ---------------------------------------------------------------------------
-# 入口校验
-# ---------------------------------------------------------------------------
-#
-# FIX4 P0-1 / P1-9：以前 executor 与 decision 各自校验 upstream（executor 只查
-# evidence 存在性、decision 查签名谓词）→ 同一缺口两套 rule_id（同一件事三份
-# 补齐指引）。现在两边共用 ``producers.upstream_problem``：
-#
-#   · 满足条件 = 签名谓词为真 / 外部输入（SPEC）/ evidence 里已有；
-#   · rule_id 与 decision 完全一致（``upstream.<谓词>``），compose 汇总时只加 source；
-#   · how_to_satisfy 带生产者（tool/task/engine），不要求 agent 读 tools/registry。
-
 
 def _upstream_problems(
     upstream: tuple[str, ...],
     evidence: Mapping[str, Any],
     signature: Any = None,
 ) -> tuple[GateProblem, ...]:
-    """``task_spec.upstream`` 缺口；与 decision 同一判据（见上）。
-
-    ``signature`` 由 compose 注入（P5-B 的 11 布尔）；缺省时只按 evidence +
-    外部输入判定（P5-E 单独用也能工作）。
-    """
     problems: list[GateProblem] = []
     seen: set[str] = set()
     for kind in upstream:
@@ -690,11 +495,9 @@ def _upstream_problems(
         problems.append(problem)
     return tuple(problems)
 
-
 def _dispatch_agent(
     bb: Any, task_spec: Any, renderer: Any
 ) -> tuple[str, str, tuple[GateProblem, ...], list[str]]:
-    """agent 派发：prompt（renderer 或 instrument+command 回退）+ command。"""
     notes: list[str] = ["requires_agent_execution: 由 agent 执行，executor 不代跑"]
     problems: list[GateProblem] = []
     command = CMD.render_command(_text(getattr(task_spec, "command", "")), bb, task_spec)
@@ -723,11 +526,9 @@ def _dispatch_agent(
         )
     return prompt, command, tuple(problems), notes
 
-
 def _dispatch_mcp(
     task_spec: Any, tool_index: Mapping[str, str]
 ) -> tuple[PlannedTool | None, tuple[GateProblem, ...], list[str]]:
-    """mcp 派发：给出 tool id / mcp_name / args 模板；**不调用 MCP**。"""
     notes: list[str] = ["mcp_call_not_made: executor 不 import MCP client、不调用工具"]
     problems: list[GateProblem] = []
     binding = _select_binding(task_spec, tool_index)
@@ -748,15 +549,12 @@ def _dispatch_mcp(
         )
     spec_command = _text(getattr(task_spec, "command", ""))
     if spec_command:
-        # MCP 的 command 是给人读的调用说明，**不能**当子进程命令执行。
         notes.append("spec_command(仅说明，不执行)=%s" % spec_command)
     return tool, tuple(problems), notes
-
 
 def _dispatch_auto(
     bb: Any, task_spec: Any,
 ) -> tuple[str, tuple[GateProblem, ...], list[str]]:
-    """auto 派发：渲染命令模板；**不起子进程**。"""
     notes: list[str] = [
         "subprocess_plan_only: executor 不 import subprocess、不执行命令",
         "caller_executes_command: 命令已按 pipeline.command 渲染，运行期占位由调用方填",
@@ -777,12 +575,6 @@ def _dispatch_auto(
         notes.append("unfilled_placeholders=%s（运行期才知道，由调用方填）" % ",".join(placeholders))
     return command, tuple(problems), notes
 
-
-# ---------------------------------------------------------------------------
-# 公开 API
-# ---------------------------------------------------------------------------
-
-
 def plan_execution(
     bb: Any,
     task_spec: Any,
@@ -791,21 +583,6 @@ def plan_execution(
     tools: Any = None,
     signature: Any = None,
 ) -> ExecutionPlan:
-    """把 ``TaskSpec`` 翻译成 :class:`ExecutionPlan`（**纯函数、不执行**）。
-
-    :param bb: Blackboard（或 fake：映射/命名空间）；只读 ``evidence``；
-    :param task_spec: P5-A ``TaskSpec``（鸭子类型）或 task_type 字符串（配合 ``tasks=``）；
-    :param renderer: 可选 ``render_task_card(bb, task_spec) -> str``（P5-C）；
-        未注入时 agent prompt 走 instrument+command 回退；
-    :param tasks: 可选 task 注册表（Mapping / 序列 / 带 ``spec_for`` 的对象）；
-    :param tools: 可选工具注册表（Mapping / ToolSpec 序列），用于解析 MCP 名。
-    :param signature: 可选 P5-B :class:`decision.StateSignature`；注入后 upstream 校验
-        与 decision 完全同源（签名谓词为真即视为满足），否则只按 evidence + 外部输入判。
-
-    返回值：``ExecutionPlan``；``blocked`` 非空 → ``executable=False``。
-    任何非法入参（未知 executor / 非法 kind / renderer 非 str）都抛
-    :class:`ExecutorError`（fail-closed，不静默退回默认派发）。
-    """
     spec = _resolve_spec(task_spec, tasks)
     kind = resolve_executor_mode(spec)
     explicit_mode = getattr(spec, "executor", None) is not None
@@ -859,9 +636,7 @@ def plan_execution(
         retryable=bool(getattr(spec, "retryable", True)),
     )
 
-
 def _artifact_present(value: Any) -> bool:
-    """artifact 引用是否「真的产出了」：None/False/空串/空容器/空 path → 未产出。"""
     if value is None or value is False:
         return False
     if isinstance(value, Mapping):
@@ -875,13 +650,7 @@ def _artifact_present(value: Any) -> bool:
         return bool(str(path).strip())
     return True
 
-
 def _produced_map(artifacts: Any) -> dict[str, Any]:
-    """把 ``artifacts`` 归一成 ``{kind: 原始引用}``（只收真正产出的项）。
-
-    接受：``{ArtifactKind|str: ArtifactRef|path|True}``、``Iterable[ArtifactRef|str]``、
-    单个 kind 字符串。未知形态抛 :class:`ExecutorError`（不静默丢弃产物）。
-    """
     if artifacts is None:
         return {}
     if isinstance(artifacts, Mapping):
@@ -916,16 +685,7 @@ def _produced_map(artifacts: Any) -> dict[str, Any]:
             out[kind] = item
     return out
 
-
 def record_result(plan: Any, artifacts: Any) -> ExecutionResult:
-    """登记一次执行结果：``downstream`` 是否齐全（**纯函数、不写盘**）。
-
-    - ``plan.blocked`` 非空 → ``ok=False``（计划本就不可执行；结果只作审计）；
-    - ``expected_downstream`` 里缺的按声明顺序进 ``missing``；
-    - 多出来的产物进 ``unexpected``（只提示，不判失败——不惩罚额外证据）。
-
-    不修改 ``plan``/``artifacts``，不读盘、不 print。
-    """
     if not isinstance(plan, ExecutionPlan):
         raise ExecutorError("record_result 需要 ExecutionPlan，收到 %r" % type(plan).__name__)
     produced_map = _produced_map(artifacts)
@@ -953,21 +713,7 @@ def record_result(plan: Any, artifacts: Any) -> ExecutionResult:
         notes=tuple(notes),
     )
 
-
 class Executor:
-    """统一执行器门面（P5-E）：只做 ``plan`` / ``record``，**不执行、不写盘**。
-
-    与 P5-A ``task_registry.Executor``（派发方式枚举）不是一回事，导入时建议
-    ``from pipeline.executor import Executor as ExecutorRunner``。
-
-    用法::
-
-        runner = Executor(renderer=render_task_card)
-        plan = runner.plan(bb, task_spec)          # validate + dispatch
-        if plan.executable:
-            ...                                     # 调用方真正执行（agent/mcp/auto）
-        result = runner.record(plan, artifacts)     # 校验 downstream 是否齐全
-    """
 
     def __init__(self, renderer: Any = None, tasks: Any = None, tools: Any = None) -> None:
         self.renderer = renderer
@@ -975,11 +721,9 @@ class Executor:
         self.tools = tools
 
     def plan(self, bb: Any, task_spec: Any) -> ExecutionPlan:
-        """= :func:`plan_execution`（带本实例的注入项）。"""
         return plan_execution(
             bb, task_spec, renderer=self.renderer, tasks=self.tasks, tools=self.tools
         )
 
     def record(self, plan: ExecutionPlan, artifacts: Any) -> ExecutionResult:
-        """= :func:`record_result`（纯判定，不写盘）。"""
         return record_result(plan, artifacts)

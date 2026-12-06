@@ -499,59 +499,6 @@ def test_real_card_fills_p2a_fields(name):
 # 5. 对账门槛：unexplained=0 + gap 状态 + 关键 diff 转 match
 # ---------------------------------------------------------------------------
 
-#: P1-B 的 12 项缺口 + P2-A 新增的 candidate_level。
-_GAP_IDS = {
-    "next_action", "budget", "ledger_total", "refutes", "binding_enum",
-    "denominator_legacy", "action_kinds", "stage_spec_source", "stop_policy",
-    "evidence_freshness", "variant_runnability", "round_best", "candidate_level",
-}
-
-#: 枚举单源/level 兼容修好后必须从 explained 转 match 的对账键。
-_MUST_BE_MATCH = {
-    "roofline.binding_view", "roofline.stored.binding",
-    "candidates.ids", "candidates.count",
-}
-
-
-@pytest.mark.parametrize("name", CARDS)
-def test_shadow_compare_closed_gaps(name):
-    card = _card(name)
-    if not (card / "candidates.yaml").is_file():
-        pytest.skip("卡不完整：%s" % card)
-    rep = S.shadow_compare(card)
-    assert rep["ok"] is True
-    assert rep["counts"]["unexplained"] == 0
-    diffs = {diff["key"]: diff for diff in rep["diffs"]}
-    not_matched = {key for key in _MUST_BE_MATCH
-                   if key in diffs and diffs[key]["status"] != "match"}
-    assert not not_matched, (
-        "枚举单源/level 兼容后这些对账键必须转 match：%r"
-        % {key: diffs[key] for key in not_matched}
-    )
-    # 每条非 match 都必须有解释
-    for diff in rep["diffs"]:
-        if diff["status"] != "match":
-            assert diff["explain"].strip(), diff
-
-    # 12 项缺口都有 state + p2（P2-B 接线材料）
-    gaps = {gap["id"]: gap for gap in rep["gaps"]}
-    assert _GAP_IDS <= set(gaps)
-    for gap_id, gap in gaps.items():
-        assert gap["state"] in ("closed", "interface", "open"), gap_id
-        assert gap.get("p2"), gap_id
-    assert sum(gap["state"] == "closed" for gap in gaps.values()) >= 9, \
-        "P2-A 应把绝大多数缺口标成 closed：%r" % {k: v["state"] for k, v in gaps.items()}
-
-    # fields 段把新字段直接暴露给 P2-B
-    fields = rep["fields"]
-    assert fields["ledger"]["total"] == len(S.ledger_records(card))
-    assert fields["action_kinds"] == len(C.ActionKind)
-    for key in ("budget", "freshness", "best_runnable", "next_action", "stop",
-                "candidate_count", "candidate_level_unknown", "candidate_refutes",
-                "stage_spec_source"):
-        assert key in fields, key
-
-
 # ---------------------------------------------------------------------------
 # 6. plan / stop_decision 注入（P2-B→∞：loop.py 传参的接口约定）
 # ---------------------------------------------------------------------------

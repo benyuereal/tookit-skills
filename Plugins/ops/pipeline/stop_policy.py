@@ -1,57 +1,5 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""stop_policy —— 停止判定的**唯一策略**（P1-A，影子模式）。
-
-## 状态：影子，不接入
-
-本模块是**纯新增**，P1-A 阶段没有任何运行时路径调用它（``SHADOW_MODE = True``）。
-它把现在散在 4 处的判停逻辑收成一个函数，并接受对账测试：
-
-| # | 现有判停点 | 现有实现 | 本模块对应的输入字段 |
-|---|---|---|---|
-| 1 | 性能目标 | ``engine/perf_targets.py::evaluate/gate``（verdict ``met/short/ceiling/unknown``）| ``perf_verdict`` / ``achieved_ratio`` / ``ceiling_hit`` |
-| 2 | 晋升/方向 | ``engine/escalation.py::escalation_report``（E1–E7、``physical_ceiling``、``route``）| ``required_language`` / ``route_level`` / ``route_axis`` / ``all_directions_dead`` / ``direction_refutes`` |
-| 3 | Stop 门 | ``hooks/ops_stop.py::_perf_gate_reason``（``short`` 不许收工）| ``perf_verdict``（同 1，门只拦 ``short``）|
-| 4 | 预算 | ``hooks/ops_gate.py::_budget_state/_budget_gate`` + harness ``--budget`` | ``remain_ratio`` / ``records`` / ``budget_s`` |
-
-替换顺序与接入点见 ``updates/handoff/P1-A-NOTES.md``。
-
-## 阈值：引用现有代码常量，不重写
-
-``THRESHOLDS`` 在 import 时**按路径加载** engine/hooks 模块、读取那里的常量
-（仓库架构本来就是「按路径加载」，见 ``engine/__init__.py`` 的说明）；
-``THRESHOLD_SOURCES`` 记录每个值的出处（文件 + 常量名 + 行号）。
-读不到引擎模块 → **直接 ImportError**（宁可炸，也不许悄悄漂移成第二套阈值）。
-
-唯一的跨仓引用是 ``budget_wall_s``：harness 的 ``--budget`` 默认值
-（``/workspace/toolkit-opbench/harness/launch.py``）。找不到 harness 时退到
-``_HARNESS_BUDGET_FALLBACK_S``，并在 ``THRESHOLD_SOURCES`` 里标 ``fallback``。
-
-## 纯函数
-
-``decide()`` **不读文件、不读环境、不 print**：输入全部由调用方给
-（``StopState`` / dict / P0-D ``Blackboard``），输出 ``dict`` 可 JSON 往返。
-唯一「读」发生在 import 期的常量加载（模块源码，不是卡/账本数据）。
-
-## 动作映射（不是「只 stop」）
-
-返回值同时给两层动作：
-
-- ``action``：P0-D ``blackboard.STOP_ACTIONS`` 的四值之一
-  （``continue`` / ``finish`` / ``goto_route`` / ``blocked``），可直接写进
-  ``Blackboard.stop``；P0-D 校验器要求「不停 ⇒ action=continue」，所以它很粗。
-- ``directive``：本模块的细粒度动作，**不是 stop 的同义词**：
-  ``change_route``（改路线，缺省 P0 兜底换库）/ ``change_language``（换语言）/
-  ``change_algorithm``（换算法，P4）/ ``next_candidate``（换候选）/
-  ``run_engine_first``（先跑引擎拿收据）/ ``deliver`` / ``sediment`` /
-  ``finish`` / ``wrap_up`` / ``collect_evidence`` / ``continue``。
-  ``directives`` 给出全部适用项（有序），``target`` 给出目标 P 层/语言。
-
-## 优先级（写死并测试）
-
-``触顶 > 达标 > 预算耗尽 > 全方向封 > 停滞 > 方向预算用尽 > 继续``
-（预算「将尽」不判停，只给 ``run_engine_first`` / ``wrap_up`` 提示）。
-"""
 from __future__ import annotations
 
 import importlib.util
@@ -62,10 +10,8 @@ from dataclasses import dataclass, fields
 from pathlib import Path
 from typing import Any, Iterable, Mapping
 
-#: 影子模式标记：本模块不接入任何现有调用路径（P1-A 交付物是「对账」，不是「生效」）。
 SHADOW_MODE = True
 
-#: 策略版本（写进返回值，便于对账报告引用）。
 POLICY_ID = "P1-A/stop-policy-v0"
 
 _HERE = Path(__file__).resolve().parent          # Plugins/ops/pipeline
@@ -73,37 +19,22 @@ _OPS = _HERE.parent                              # Plugins/ops
 _ENGINE = _OPS / "engine"
 _HOOKS = _OPS / "hooks"
 
-#: harness 不可读时的兜底预算（秒）。来源：toolkit-opbench/harness/launch.py
-#: ``--budget`` 的默认值；只在跨仓文件缺失时使用，并在出处里标 fallback。
 _HARNESS_BUDGET_FALLBACK_S = 1800
 
-#: 规范停止原因（与 ``pipeline/blackboard.py::STOP_REASONS`` 同词表）。
 STOP_REASONS = ("none", "achieved", "budget", "stagnation",
                 "all_directions_dead", "blocked")
 
-#: 规范停止动作（与 ``pipeline/blackboard.py::STOP_ACTIONS`` 同词表）。
 STOP_ACTIONS = ("continue", "finish", "goto_route", "blocked")
 
-#: 细粒度动作（``directive`` 的取值域；不是 stop 的同义词）。
 DIRECTIVES = (
     "continue", "next_candidate", "change_route", "change_language",
     "change_algorithm", "run_engine_first", "collect_evidence",
     "wrap_up", "deliver", "sediment", "finish",
 )
 
-
-# ══════════════════════════════════════════════════════════════════
-# 常量出处：按路径加载 engine/hooks（仓库既有加载方式）
-# ══════════════════════════════════════════════════════════════════
 _SOURCES: dict[str, Any] | None = None
 
-
 def _load_module(name: str, path: Path):
-    """按路径加载模块（不依赖 ``Plugins/ops`` 是不是包）。
-
-    注册进 ``sys.modules`` 时加 ``_stop_policy_`` 前缀，避免与测试/钩子用别的
-    名字重复加载同一文件时互相覆盖。
-    """
     key = "_stop_policy_" + name
     cached = sys.modules.get(key)
     if cached is not None:
@@ -120,9 +51,7 @@ def _load_module(name: str, path: Path):
     spec.loader.exec_module(mod)
     return mod
 
-
 def _sources() -> dict[str, Any]:
-    """懒加载阈值出处的模块（import stop_policy 时加载一次并缓存）。"""
     global _SOURCES
     if _SOURCES is None:
         _SOURCES = {
@@ -134,12 +63,9 @@ def _sources() -> dict[str, Any]:
         }
     return _SOURCES
 
-
 _BUDGET_RX = re.compile(r'"--budget"\s*,\s*type=int\s*,\s*default=(\d+)')
 
-
 def _harness_budget_default() -> tuple[int, str]:
-    """harness ``--budget`` 默认值（跨仓引用）。返回 ``(秒, 出处)``。"""
     cands: list[Path] = []
     env_h = os.environ.get("OPBENCH_HARNESS") or ""
     if env_h:
@@ -162,38 +88,24 @@ def _harness_budget_default() -> tuple[int, str]:
             "fallback：harness --budget 默认值 %ds（跨仓文件未找到）"
             % _HARNESS_BUDGET_FALLBACK_S)
 
-
 def _build_thresholds() -> dict[str, float]:
     src = _sources()
     tiers = dict(getattr(src["opt_matrix"], "_DEFAULT_BW_TIERS"))
     budget_s, _ = _harness_budget_default()
     return {
-        # 达成率目标：离「同形状实测可达」还差 30% 以内即可收工。
         "achieved_ratio_target": float(src["perf_targets"].ACHIEVED_RATIO_TARGET),
-        # 带宽静态上限：opt_matrix 分档表里 M=32 档（0.85）；**实际判据按
-        # opt_matrix.bw_ceiling_for_m(M) 分档**，这里只是「调用方没给 ceiling 结论
-        # 时的静态兜底上限」。
         "bandwidth_util_max": float(tiers[32]),
-        # 算力（TC/FFMA）利用率上限：opt_matrix._COMPUTE_CEILING。
         "compute_util_max": float(src["opt_matrix"]._COMPUTE_CEILING),
-        # 同一方向被机制性证伪 N 次 ⇒ 封方向（stalled 不计）。
         "max_direction_refutes": int(src["loop"].MAX_DIRECTION_REFUTES),
-        # 总预算兜底（harness --budget 默认值）。
         "budget_wall_s": float(budget_s),
-        # 同层连续 N 次 REJECTED_NO_GAIN ⇒ 该层停滞（escalation.NOGAIN_STREAK）。
         "stagnation_rounds": int(src["escalation"].NOGAIN_STREAK),
-        # 判定容差（perf_targets.TOL，0.5pt）。
         "tolerance": float(src["perf_targets"].TOL),
-        # 预算门比例（ops_gate：剩余 <50% 且账本 0 条 ⇒ 拦长命令；<60% ⇒ 告警）。
         "budget_gate_ratio": float(src["ops_gate"].BUDGET_GATE_RATIO),
         "budget_warn_ratio": float(src["ops_gate"].BUDGET_WARN_RATIO),
     }
 
-
-#: 唯一阈值表（值是 import 时从现有常量读出来的，不是手抄的）。
 THRESHOLDS: dict[str, float] = _build_thresholds()
 
-#: 每个阈值的出处（人工核对用；与 THRESHOLDS 同键）。
 THRESHOLD_SOURCES: dict[str, dict[str, str]] = {
     "achieved_ratio_target": {
         "source": "Plugins/ops/engine/perf_targets.py:98 ACHIEVED_RATIO_TARGET",
@@ -233,10 +145,6 @@ THRESHOLD_SOURCES: dict[str, dict[str, str]] = {
     },
 }
 
-
-# ══════════════════════════════════════════════════════════════════
-# 输入：判停信号快照
-# ══════════════════════════════════════════════════════════════════
 def _as_float(value: Any) -> float | None:
     if value is None or isinstance(value, bool):
         return None
@@ -244,7 +152,6 @@ def _as_float(value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
-
 
 def _as_int(value: Any) -> int | None:
     if value is None or isinstance(value, bool):
@@ -254,10 +161,8 @@ def _as_int(value: Any) -> int | None:
     except (TypeError, ValueError):
         return None
 
-
 def _as_bool(value: Any) -> bool:
     return bool(value) if value is not None else False
-
 
 def _as_names(value: Any) -> tuple[str, ...]:
     if value is None:
@@ -269,21 +174,9 @@ def _as_names(value: Any) -> tuple[str, ...]:
     except TypeError:
         return ()
 
-
 @dataclass(frozen=True)
 class StopState:
-    """判停**输入信号**快照（不是 P0-D ``blackboard.StopState`` 的结果结构）。
 
-    两个同名类的分工：
-    - 本类 = 输入（由调用方从引擎产物/黑板里抽出来）；
-    - ``pipeline.blackboard.StopState`` = 输出（本模块的 ``decide()`` 结果经
-      ``to_blackboard_stop()`` 映射成它，写进 Blackboard.stop）。
-
-    所有字段缺省 None/0/""，**不许编造**；``decide()`` 对缺失数据只给
-    ``collect_evidence`` 提示，不猜达标/不猜触顶。
-    """
-
-    # ── 达标 / 触顶（现有判停点 1、3）──────────────────────────────
     achieved_ratio: float | None = None      # achieved_tf / achievable_tf
     perf_verdict: str = ""                   # perf_targets 原样：met|short|ceiling|unknown
     ceiling_hit: bool = False                # opt_matrix.at_physical_ceiling / perf_targets.ceiling
@@ -291,7 +184,6 @@ class StopState:
     bw_util: float | None = None             # 带宽利用率（仅当调用方没有 ceiling 结论时兜底）
     compute_util: float | None = None        # 算力利用率（同上）
 
-    # ── 方向 / 路线 / 语言（现有判停点 2）───────────────────────────
     level: str = ""                          # 当前 P 层
     language: str = ""                       # 当前实现语言
     route_level: str = ""                    # escalation.route_level().level
@@ -304,23 +196,18 @@ class StopState:
     asm_needed: bool = False                 # 语言轴是否已到 asm（escalation.asm_needed）
     algorithm_tried: bool = False            # P4「换算法」是否已试过
 
-    # ── 预算（现有判停点 4）─────────────────────────────────────────
     budget_s: float | None = None            # 总预算（秒）
     remain_s: float | None = None            # 剩余预算（秒）
     remain_ratio: float | None = None        # 剩余比例（0..1）
     records: int | None = None               # 本轮账本记录条数（预算门判据）
 
-    # ── 停滞 ────────────────────────────────────────────────────────
     stagnation_rounds: int = 0               # 同层连续 REJECTED_NO_GAIN 次数
 
-    # ── 元信息（只用于 detail，不参与判定）──────────────────────────
     shape: str = ""
     stage: str = ""
 
-    # -- 构造 -------------------------------------------------------
     @classmethod
     def from_dict(cls, raw: Mapping[str, Any] | None) -> "StopState":
-        """宽松构造：未知键忽略、非法类型当 None（判停输入不该炸）。"""
         if not isinstance(raw, Mapping):
             return cls()
         known = {f.name for f in fields(cls)}
@@ -348,11 +235,6 @@ class StopState:
 
     @classmethod
     def from_blackboard(cls, bb: Any) -> "StopState":
-        """从 P0-D ``Blackboard`` 抽信号（只做映射，不重算；缺的就是 None）。
-
-        ``Blackboard`` 不带预算/语言/停滞的完整信息，所以这些字段留空，
-        由 P1-B/P2 接线时再补（或调用方先构造 dict 再 ``from_dict``）。
-        """
         kwargs: dict[str, Any] = {"stage": str(getattr(
             getattr(bb, "stage", ""), "value", getattr(bb, "stage", "")) or "")}
 
@@ -414,9 +296,7 @@ class StopState:
             "stage": self.stage,
         }
 
-
 def _coerce_state(raw: Any) -> StopState:
-    """把 ``StopState`` / dict / P0-D ``Blackboard`` 归一成输入快照。"""
     if raw is None:
         return StopState()
     if isinstance(raw, StopState):
@@ -428,13 +308,8 @@ def _coerce_state(raw: Any) -> StopState:
     raise TypeError(
         "decide() 只接受 StopState / dict / Blackboard，收到 %r" % (type(raw),))
 
-
-# ══════════════════════════════════════════════════════════════════
-# 判据（每个判据一个纯函数，便于单测与对账）
-# ══════════════════════════════════════════════════════════════════
 def _judge_ceiling(st: StopState, th: Mapping[str, float],
                    warnings: list[str]) -> tuple[bool, str]:
-    """物理触顶。优先用调用方给的引擎结论；没给时用静态上限兜底。"""
     if st.ceiling_hit:
         return True, st.ceiling_why or "调用方判定物理触顶（ceiling_hit=True）"
     if st.perf_verdict == "ceiling":
@@ -454,10 +329,8 @@ def _judge_ceiling(st: StopState, th: Mapping[str, float],
                       % (st.compute_util * 100, th["compute_util_max"] * 100))
     return False, ""
 
-
 def _judge_achieved(st: StopState, th: Mapping[str, float],
                     warnings: list[str]) -> tuple[bool, str]:
-    """达标判定。引擎 verdict 优先（单源），缺 verdict 时用达成率+容差。"""
     target = float(th["achieved_ratio_target"])
     tol = float(th["tolerance"])
     if st.perf_verdict == "met":
@@ -476,10 +349,8 @@ def _judge_achieved(st: StopState, th: Mapping[str, float],
                       % (st.achieved_ratio, target, tol))
     return False, ""
 
-
 def _judge_budget(st: StopState, th: Mapping[str, float],
                   warnings: list[str]) -> dict[str, Any]:
-    """预算状态：耗尽（判停）/ 预算门（先跑引擎）/ 将尽（只告警）。"""
     ratio = st.remain_ratio
     source = "remain_ratio"
     if ratio is None and st.remain_s is not None:
@@ -501,13 +372,7 @@ def _judge_budget(st: StopState, th: Mapping[str, float],
         out["warn"] = True
     return out
 
-
 def _language_plan(st: StopState) -> str:
-    """全方向封时该换到哪个语言（"" = 语言轴也到顶）。
-
-    语言序引用 ``escalation.LANG_ORDER``；``hip`` 是常规终点
-    （``escalation.TERMINAL_LANGUAGE``），只有 ``asm_needed`` 才继续到 ``asm``。
-    """
     try:
         order = list(_sources()["escalation"].LANG_ORDER)
         terminal = str(getattr(_sources()["escalation"], "TERMINAL_LANGUAGE",
@@ -524,13 +389,10 @@ def _language_plan(st: StopState) -> str:
             return ""                                    # 常规终点：不再要求换语言
         i = order.index(st.language)
         return order[i + 1] if i + 1 < len(order) else ""
-    # 当前语言未知：高性能算子（GEMM/MoE）的底线是 hip，先跳它。
     return "" if "hip" in tried else "hip"
-
 
 def _single_line(text: Any) -> str:
     return " ".join(str(text or "").split())
-
 
 def _result(*, stop: bool, reasons: Iterable[str], action: str,
             directive: str, directives: Iterable[str],
@@ -538,7 +400,6 @@ def _result(*, stop: bool, reasons: Iterable[str], action: str,
             warnings: Iterable[str], th: Mapping[str, float],
             state: StopState) -> dict[str, Any]:
     reasons = [r for r in reasons if r] or ["none"]
-    # 去重保序
     seen: set[str] = set()
     reasons = [r for r in reasons
                if not (r in seen or seen.add(r))]                 # type: ignore[func-returns-value]
@@ -576,30 +437,8 @@ def _result(*, stop: bool, reasons: Iterable[str], action: str,
         "state": state.to_dict(),
     }
 
-
-# ══════════════════════════════════════════════════════════════════
-# 主入口
-# ══════════════════════════════════════════════════════════════════
 def decide(blackboard_or_dict: Any, *,
            thresholds: Mapping[str, float] | None = None) -> dict[str, Any]:
-    """算「该不该停」+「不停该干什么」（**影子**：不接入任何现有调用路径）。
-
-    入参：
-      - ``StopState``：直接给信号快照；
-      - ``dict``：同 StopState 字段的部分/全部（未知键忽略）；
-      - P0-D ``Blackboard``：从 roofline/candidates/history 抽能抽的信号。
-
-    返回 dict（JSON 可往返）：
-    ```python
-    {"policy": "P1-A/stop-policy-v0", "shadow": True,
-     "stop": bool, "reasons": [...], "reason": "...", "action": "continue|finish",
-     "directive": "...", "directives": [...], "target": {"level", "language"},
-     "detail": "单行", "warnings": [...], "thresholds": {...}, "state": {...}}
-    ```
-
-    优先级（见模块 docstring）：触顶 > 达标 > 预算耗尽 > 全方向封 > 停滞 >
-    方向预算用尽 > 继续。「预算将尽」不判停（只给 ``wrap_up`` 提示）。
-    """
     th = dict(THRESHOLDS)
     if thresholds:
         th.update({k: v for k, v in thresholds.items() if k in th})
@@ -610,7 +449,6 @@ def decide(blackboard_or_dict: Any, *,
     achieved, achieved_why = _judge_achieved(st, th, warnings)
     budget = _judge_budget(st, th, warnings)
 
-    # ① 物理触顶：最高优先（到了就收尾，不再逼继续）
     if ceiling_hit:
         return _result(
             stop=True, reasons=["blocked"], action="finish",
@@ -621,7 +459,6 @@ def decide(blackboard_or_dict: Any, *,
                    % ceiling_why,
             warnings=warnings, th=th, state=st)
 
-    # ② 达标：可以收工
     if achieved:
         return _result(
             stop=True, reasons=["achieved"], action="finish",
@@ -630,7 +467,6 @@ def decide(blackboard_or_dict: Any, *,
             detail="达标：%s ⇒ 可以收工（先交付再沉淀）" % achieved_why,
             warnings=warnings, th=th, state=st)
 
-    # ③ 预算耗尽：收尾（预算门不是「达标」，是「没时间了」）
     if budget["exhausted"]:
         ratio = budget["ratio"]
         return _result(
@@ -646,7 +482,6 @@ def decide(blackboard_or_dict: Any, *,
     target: dict[str, Any] = {"level": None, "language": None}
     detail_bits: list[str] = []
 
-    # ③.5 预算门：剩余 <50% 且账本 0 条 → 先跑引擎拿第一条收据（L4 进度门）
     if budget["gate"]:
         directives.append("run_engine_first")
         reasons.append("budget")
@@ -659,7 +494,6 @@ def decide(blackboard_or_dict: Any, *,
         detail_bits.append("剩余预算 %.0f%% ⇒ 收紧范围，别再开新方向"
                            % (budget["ratio"] * 100))
 
-    # ③.6 语言硬标准：escalation 要求换语言（且当前没试过）⇒ 换语言
     _tried_langs = set(st.languages_tried)
     if st.language:
         _tried_langs.add(st.language)
@@ -670,7 +504,6 @@ def decide(blackboard_or_dict: Any, *,
             "语言硬标准命中 ⇒ 换语言到 %s（escalation.required_language；"
             "不是建议，是硬标准）" % st.required_language)
 
-    # ④ 全部方向封：换语言 → 换算法 → 真到顶才停
     if st.all_directions_dead:
         language = _language_plan(st)
         if language:
@@ -697,7 +530,6 @@ def decide(blackboard_or_dict: Any, *,
                        "收尾沉淀（把已证伪的东西写回卡）",
                 warnings=warnings, th=th, state=st)
 
-    # ⑤ 停滞：同层连续 NO_GAIN 达到阈值 ⇒ 改路线（缺省 P0 兜底换库）
     if st.stagnation_rounds >= th["stagnation_rounds"]:
         route = st.route_level
         if not route or route == st.level:
@@ -709,7 +541,6 @@ def decide(blackboard_or_dict: Any, *,
             "同层连续 %d 次无进展（阈值 %d）⇒ 改路线到 %s"
             % (st.stagnation_rounds, int(th["stagnation_rounds"]), route))
 
-    # ⑥ 方向预算用尽：该方向已封，换下一条候选（不是收工）
     if (not st.all_directions_dead
             and st.direction_refutes >= th["max_direction_refutes"]
             and (st.alive_candidates is None or st.alive_candidates > 0)):
@@ -728,7 +559,6 @@ def decide(blackboard_or_dict: Any, *,
             detail="；".join(detail_bits) or "继续当前路线",
             warnings=warnings, th=th, state=st)
 
-    # ⑦ 缺数据：不猜达标，先补证据
     if st.achieved_ratio is None and st.perf_verdict in ("", "unknown"):
         warnings.append(
             "缺达成率数据（achieved_ratio/perf_verdict 都没给）⇒ 判不了达标，"
@@ -740,7 +570,6 @@ def decide(blackboard_or_dict: Any, *,
             detail="缺达成率数据 ⇒ 先补测量/derive（不猜达标，也不猜触顶）",
             warnings=warnings, th=th, state=st)
 
-    # ⑧ 继续（本轮没到任何停/换条件）
     return _result(
         stop=False, reasons=["none"], action="continue",
         directive="continue", directives=["continue"],
@@ -748,17 +577,7 @@ def decide(blackboard_or_dict: Any, *,
         detail="未命中任何停判据 ⇒ 继续当前路线",
         warnings=warnings, th=th, state=st)
 
-
-# ══════════════════════════════════════════════════════════════════
-# 与 P0-D Blackboard 的桥（只做映射，不写黑板；影子阶段没人调用）
-# ══════════════════════════════════════════════════════════════════
 def to_blackboard_stop(decision: Mapping[str, Any]) -> dict[str, Any]:
-    """把 ``decide()`` 结果映射成 P0-D ``blackboard.StopState`` 的字段 dict。
-
-    注意：P0-D 校验器要求「不停 ⇒ action=continue」，而细粒度动作在
-    ``directive``（例如 ``change_language``）里 —— 所以这里只映射
-    ``should_stop/reason/action/detail``，别把 directive 塞进 action。
-    """
     stop = bool(decision.get("stop"))
     reason = str(decision.get("reason") or "none")
     if reason not in STOP_REASONS:                       # pragma: no cover
@@ -776,14 +595,11 @@ def to_blackboard_stop(decision: Mapping[str, Any]) -> dict[str, Any]:
         "detail": _single_line(decision.get("detail")),
     }
 
-
 def render_line(decision: Mapping[str, Any]) -> str:
-    """一行给 brief/status 用（P1-B 接线时用；影子阶段只测试用）。"""
     state = "停止" if decision.get("stop") else "继续"
     return ("停止判据  %s（reason=%s，directive=%s）— %s"
             % (state, decision.get("reason"),
                decision.get("directive"), decision.get("detail")))
-
 
 __all__ = [
     "SHADOW_MODE", "POLICY_ID", "STOP_REASONS", "STOP_ACTIONS", "DIRECTIVES",
