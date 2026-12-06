@@ -22,6 +22,13 @@ if str(_ENGINE_DIR) not in sys.path:
     sys.path.insert(0, str(_ENGINE_DIR))
 from _loader import sibling as _loader_sibling  # noqa: E402
 
+# P4-C：`blocked` 五字段结构（plan/blocked.py）。单文件部署/裁剪副本可能没有
+# plan/ 包 —— 那种环境退化为 None，渲染层自动跳过，不许因此让 status 崩掉。
+try:                                             # pragma: no cover - 环境分支
+    from plan import blocked as _BLOCKED        # noqa: E402
+except Exception:                                # noqa: BLE001
+    _BLOCKED = None
+
 
 def _sibling(name):
     """加载 engine/ 下的兄弟模块；**文件不存在时返回 None**。
@@ -538,6 +545,15 @@ def cmd_next(a):
         if _b:
             print(_b)
         print(ns.render(plan))
+        # ★ P4-C（2026-12-06）：阻塞必须**在第一屏说清 rule_id + 满足方式**。
+        # attempt-64 实测：agent 读 10 次引擎源码才拼出「为什么被拒」——
+        # 因为 `next` 只给散文 reason，不给判据。这里直接给 `blocked`。
+        _pb = plan.get("blocked") or []
+        if _pb:
+            print("\n阻塞（报告 rule_id，**不要读 engine/ 源码推规则、不要绕门**）：")
+            for _ln in _blocked_lines(_pb):
+                print(_ln)
+            print("  （机器读：`loop.py next --json | jq .blocked`）")
         # ★ 强制晋升状态（2026-12-04）：把硬标准挂到 `next` 第一屏。
         #
         # 为什么必须印在这里：`gate_problems` 只在 `run` 时拒绝，agent 读
@@ -965,6 +981,119 @@ def _budget_left_s():
 
 
 
+#: `status` 人读最多列几条阻塞（其余指向 --json）。
+_BLOCKED_SHOW = 4
+
+
+def _blocked_entry(rule_id, current="", **kw):
+    """造一条阻塞；`plan.blocked` 不可用时返回 None（调用方过滤）。"""
+    if _BLOCKED is None:
+        return None
+    return _BLOCKED.entry(rule_id, current, **kw)
+
+
+def _blocked_merge(items):
+    """去重合并（`plan.blocked` 不可用时原样返回非空项）。"""
+    if _BLOCKED is None:
+        try:
+            from plan.blocked import merge as _m
+            return _m(items)
+        except Exception:                        # noqa: BLE001
+            return [x for x in items if x]
+    return _BLOCKED.merge(items)
+
+
+def _blocked_lines(items, limit=_BLOCKED_SHOW):
+    """人读行；`plan.blocked` 不可用时给一行兜底（不许静默消失）。"""
+    if not items:
+        return []
+    if _BLOCKED is None:
+        return ["  - " + str(x) for x in items[:limit]]
+    return _BLOCKED.render_lines(items, limit=limit)
+
+
+def _gate_blockers(card, plan, recs, cands):
+    """`status` 的阻塞全量 = plan 的阻塞 + **运行期才会撞到的门**（P4-C）。
+
+    ## 为什么 status 要比 next 多算一步（attempt-64 实测）
+
+    attempt-64 的 `next` 打印「六道门·方向预算 通过」，agent 照做却被
+    `run` 的语言门/性能证据门拒；因为 `next` 的 preflight 与 `run` 的门不是
+    同一套。它于是 08:26:52 / 08:36:35 两次去 `grep engine/loop.py` 反推。
+    这里把「run 前会被哪道门拒」提前算出来，agent 读一次 `status --json` 就有
+    rule_id + 满足方式，不必读源码。
+
+    额外三类（next 看不到，因为它们在测量/交付时刻才成立）：
+      · 性能证据缺项（perf_evidence.check：direction → 必需 pmc/isa/trace）；
+      · 脏窗口（最近一条记录 window.contention=dirty / 脏分母熔断）；
+      · 预算（剩余秒数低于收尾阈值）。
+    """
+    items = list((plan or {}).get("blocked") or [])
+    det = (plan or {}).get("detail") or {}
+    _cands = [c for c in (cands or {}).get("candidates") or []
+              if isinstance(c, dict)]
+    # ① 性能证据门：run 前会被拒的缺项（与 run 的判据同源）
+    try:
+        _pe = _engine("perf_evidence")
+        _tag = str(det.get("tag") or "")
+        if not _tag and recs:
+            _tag = str(recs[-1].get("tag") or "")
+        _cand = None
+        for _c in _cands:
+            if _tag and str(_c.get("id") or "") == _tag:
+                _cand = _c
+                break
+            if _tag and str(_c.get("variant") or "") == _tag:
+                _cand = _c
+                break
+        _dirn = str((_cand or {}).get("direction") or "")
+        if _pe is not None and _dirn:
+            _probs = [p for p in _pe.check(Path(str(card)), _dirn, _tag)
+                      if not p.get("soft")]
+            for _p in _probs[:3]:
+                _e = _blocked_entry(
+                    _p.get("rule_id") or "gate.perf_evidence",
+                    current=_p.get("why") or "缺必需性能证据",
+                    how_to_satisfy=_p.get("hint") or "")
+                if _e:
+                    items.append(_e)
+    except Exception:                            # noqa: BLE001
+        pass                                     # 门判定坏了不许让 status 崩
+    # ② 窗口脏 / 脏分母熔断（最近一条记录的 window）
+    if recs:
+        _last = recs[-1]
+        _win = _last.get("window") or {}
+        _why = str(_last.get("reason") or "")
+        _cont = str(_win.get("contention") or "")
+        if _cont == "dirty" or "脏分母" in _why:
+            _e = _blocked_entry(
+                "gate.dirty_denominator" if "脏分母" in _why else "env.gpu_contended",
+                current="%s %s：%s" % (_last.get("tag") or "?",
+                                      _last.get("decision") or "?",
+                                      _why or "窗口不 clean"))
+            if _e:
+                items.append(_e)
+    # ③ 预算：低于 3 分钟时先收尾，不再开新方向（与 L4 预算门同阈值口径）
+    _bl = _budget_left_s()
+    if _bl is not None and _bl <= 180:
+        _e = _blocked_entry("budget.exhausted", current="剩余 %ds" % _bl)
+        if _e:
+            items.append(_e)
+    # ④ 非 normal purpose 的队列候选：只可诊断，不可 claim/交付（P4-B 白名单）
+    _diag = [str(c.get("id") or "?") for c in _cands
+             if str(c.get("status") or "pending") in ("pending", "todo", "proposed")
+             and str(c.get("purpose") or "performance").lower()
+             in ("ablation", "calibration", "ablate", "debug")]
+    if _diag:
+        _e = _blocked_entry(
+            "gate.purpose_exempt",
+            current="队列里 %d 条诊断件（%s）—— 只出诊断数，不进 claim/交付"
+                    % (len(_diag), ", ".join(_diag[:4])))
+        if _e:
+            items.append(_e)
+    return _blocked_merge(items)
+
+
 def _status_records(card):
     """`status` 的账本视图：**与 `next` 同源**（本轮 `.artifacts` + 卡内历史）。
 
@@ -1018,14 +1147,21 @@ def cmd_status(a):
     # `status`，读到「待做 0」就走了。它不会再读第二屏 —— 所以下一步必须在这儿。
     _plan = None
     _ns = None
+    _blocked = []
     try:
         _ns = _nextstep()
         _plan = _ns.plan_next(card)
+        _blocked = _gate_blockers(card, _plan, recs, cands)
         _lbl = {"run": "跑实验", "implement": "实现变体", "explore": "出题",
                 "baseline": "先测基线", "stop": "停止"}.get(_plan.get("action"),
                                                            _plan.get("action"))
         print("下一步    %s —— %s" % (_lbl, str(_plan.get("reason", ""))[:100]))
         print("命令      %s" % _plan.get("cmd", ""))
+        if _blocked and not _want_json(a):
+            print("\n阻塞（机器读 `loop.py status --json | jq .blocked`；"
+                  "报告 rule_id，不要读 engine/ 源码、不要绕门）：")
+            for _ln in _blocked_lines(_blocked):
+                print(_ln)
         # ★ stage 模板块（2026-12-03，业主设计）：role/rules/context/next 四段。
         # 必须传真实 _plan —— 传 None 会让字段全变「—」且 stage 误判 blocked（已实测）。
         # 注意：禁止写进 harness prompt（三臂必须逐字相同），只在这里渲染。
@@ -1307,12 +1443,17 @@ def cmd_status(a):
         _json_line(json.dumps({
             "card": card.name,
             "next": ({"action": _plan.get("action"), "reason": _plan.get("reason"),
-                      "cmd": _plan.get("cmd")} if _plan else None),
+                      "cmd": _plan.get("cmd"),
+                      # 结构化阻塞（五字段：rule_id/threshold/current/
+                      # how_to_satisfy/retry_hint）。P4-C 起是**契约字段**。
+                      "blocked": _blocked} if _plan else None),
             "candidates": {"pending": len(pend), "proposed": len(prop),
                            "refuted": len(cands["refuted"]),
                            "stalled": len(cands.get("stalled") or [])},
             "records": {"total": len(recs), "rounds": len(_rounds),
                         "reruns": len(_reruns)},
+            # 顶层也放一份（`next.blocked` 之外，status 才有「运行期阻塞」）。
+            "blocked": _blocked,
             # 知识层（卡作者维护的已知最好）。**不是本轮证据**，不进上面
             # records/rounds/best 任何一项 —— 调用方要区分「本轮」与「历史」。
             "knowledge": _knowledge_json(_know),

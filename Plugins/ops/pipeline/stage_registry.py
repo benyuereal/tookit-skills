@@ -195,6 +195,11 @@ class GateResult:
     ok: bool
     reasons: tuple[str, ...]
     back_edge: C.StageId | None = None
+    #: P4-C：稳定规则号（`gate.*` / `stage.*`）—— 消费方（scheduler/agent）报告它，
+    #: 不要靠读 engine/ 源码推规则。空 tuple = 通过。
+    rule_ids: tuple[str, ...] = ()
+    #: P4-C：怎么满足这条门（可执行动作）；空串 = 通过/无文案。
+    how_to_satisfy: str = ""
 
     def validate(self) -> list[str]:
         problems: list[str] = []
@@ -207,6 +212,46 @@ class GateResult:
         if self.back_edge is not None and not isinstance(self.back_edge, C.StageId):
             problems.append("back_edge 必须是 StageId 或 None")
         return problems
+
+
+#: stage 出口的 rule_id → 满足方式（P4-C）。**本文件是独立层，不 import engine**
+#: （`test_registry_source_does_not_import_engine` 守这条），所以文案在本地维护；
+#: 与 `engine/plan/blocked.py::RULES["stage.*"]` 保持一致（改一处要同步，测试锚点
+#: 在 tests/test_p4c_blocked.py::test_stage_rule_help_matches_catalog）。
+_GATE_HOW = {
+    "stage.s0_cardspec": "按 reasons 补 contract/candidates 卡面字段，或先 op_bootstrap 建卡",
+    "stage.s0_baseline": "先跑 `loop.py run <tag>` 落一条基线记录（引擎发收据）",
+    "stage.s1_roofline": "补 roofline_inputs.json 后重跑 derive；缺实测分母先采 PMC",
+    "stage.s1_evidence": "调 pmc_counters / isa_probe / kernel_trace 真采（会落 runs/ 产物）",
+    "stage.s2_pool": "跑 explore/route 出题，或在 candidates.yaml 登记候选（direction+expect）",
+    "stage.s3_plan": "select 一条候选并写 expect/means；缺字段按 reasons 补",
+    "stage.s4_impl": "把剩余 todo/doing 实现成变体并 `loop.py run`；不要只测不实现",
+    "stage.s5_target": "改实现（grid/驻留/语言）；确认目标本身不可达就修卡内数据，不要绕门",
+    "stage.s6_sediment": "按 S4/S5 完成剩余候选，或把负结论写进 refuted/knowledge",
+    "stage.unknown_gate": "把 gate id 改成已注册的 stage gate（s0_intake_gate…s6_sediment_gate）",
+}
+
+
+def _rule_help(rule_id: str) -> str:
+    """rule_id → 满足方式（本地目录；未知返回空串，不影响门判定）。"""
+    return str(_GATE_HOW.get(str(rule_id)) or "")
+
+
+def _fail(rule_id: str, reasons, *, how: str = "", back_edge=None) -> "GateResult":
+    """失败出口：**第一条 reason 带 `[rule_id]`，并附满足方式**（P4-C 统一文案）。
+
+    所有 stage 出口的 False 都走这里 —— 漏一个出口就少一条可解释的阻塞，
+    而 agent 只会看到「被 stage 拒了」然后回去读源码。
+    """
+    items = [str(x) for x in (reasons if isinstance(reasons, (list, tuple)) else (reasons,))]
+    items = [x for x in items if x.strip()] or ["未给出理由（引擎 bug）"]
+    rid = str(rule_id or "stage.unknown")
+    items[0] = "[%s] %s" % (rid, items[0])
+    tip = str(how or _rule_help(rid) or "")
+    if tip:
+        items[-1] = items[-1] + "（满足方式：%s）" % tip
+    return GateResult(False, tuple(items), back_edge=back_edge,
+                      rule_ids=(rid,), how_to_satisfy=tip)
 
 
 def _have(bb, kind: C.ArtifactKind) -> bool:
@@ -263,14 +308,15 @@ def s0_intake_gate(bb) -> GateResult:
     spec = bb.spec
     problems = spec.validate() if isinstance(spec, CardSpec) else ["缺 CardSpec"]
     if problems:
-        return GateResult(False, ("卡面非法：%s" % "；".join(problems[:2]),))
+        return _fail("stage.s0_cardspec",
+                     "卡面非法：%s" % "；".join(problems[:2]))
     if _have(bb, C.ArtifactKind.BASELINE_RECEIPT):
         return GateResult(True, ("基线收据已就绪（baselines/base.json）",))
     if bb.history:
         return GateResult(True, ("账本已有 %d 条基线记录" % len(bb.history),))
-    return GateResult(
-        False,
-        ("还没有可 claim 的基线：先跑 baseline-ref / loop.py run 落首条记录",),
+    return _fail(
+        "stage.s0_baseline",
+        "还没有可 claim 的基线：先跑 baseline-ref / loop.py run 落首条记录",
     )
 
 
@@ -278,25 +324,25 @@ def s1_profile_gate(bb) -> GateResult:
     """S1 出口：roofline 三数可判 + 至少一类归因证据（PMC/ISA/TRACE）。"""
     roof = bb.roofline
     if roof is None:
-        return GateResult(False, ("缺 roofline 快照：先冻结瓶颈画像",))
+        return _fail("stage.s1_roofline", "缺 roofline 快照：先冻结瓶颈画像")
     if roof.denominator_policy == "unknown":
-        return GateResult(
-            False,
-            ("分母口径 unknown（achievable 缺失）：画像不可判，先补 roofline_inputs",),
+        return _fail(
+            "stage.s1_roofline",
+            "分母口径 unknown（achievable 缺失）：画像不可判，先补 roofline_inputs",
         )
     if roof.achieved_tf is None or roof.achievable_tf is None:
-        return GateResult(
-            False,
-            ("roofline 缺 achieved/achievable：不许拿别的数充数，先重算",),
+        return _fail(
+            "stage.s1_roofline",
+            "roofline 缺 achieved/achievable：不许拿别的数充数，先重算",
         )
     evidence = [
         kind.value for kind in (C.ArtifactKind.PMC, C.ArtifactKind.ISA, C.ArtifactKind.TRACE)
         if _have(bb, kind)
     ]
     if not evidence:
-        return GateResult(
-            False,
-            ("只有 roofline 数字、没有 PMC/ISA/TRACE 归因证据：先 pmc_counters/isa_probe",),
+        return _fail(
+            "stage.s1_evidence",
+            "只有 roofline 数字、没有 PMC/ISA/TRACE 归因证据：先 pmc_counters/isa_probe",
         )
     return GateResult(
         True,
@@ -309,13 +355,14 @@ def s1_profile_gate(bb) -> GateResult:
 def s2_route_gate(bb) -> GateResult:
     """S2 出口：候选池里有能做的（todo/doing）—— 出题完成。"""
     if not bb.candidates:
-        return GateResult(False, ("候选池空：先 route 出题（explore/method_options）",))
+        return _fail("stage.s2_pool",
+                     "候选池空：先 route 出题（explore/method_options）")
     pending = [c for c in bb.candidates if c.status in ("todo", "doing")]
     if not pending:
-        return GateResult(
-            False,
-            ("候选池无 todo/doing（%d 条全部 refuted/dead/stalled）：需换路线或该停"
-             % len(bb.candidates),),
+        return _fail(
+            "stage.s2_pool",
+            "候选池无 todo/doing（%d 条全部 refuted/dead/stalled）：需换路线或该停"
+            % len(bb.candidates),
         )
     return GateResult(True, ("有可做候选 %d 条（todo/doing）" % len(pending),))
 
@@ -324,15 +371,15 @@ def s3_select_plan_gate(bb) -> GateResult:
     """S3 出口：选中一条候选（doing）且 ``expect`` 可证伪。"""
     doing = [c for c in bb.candidates if c.status == "doing"]
     if not doing:
-        return GateResult(
-            False,
-            ("还没有选中的候选（status=doing）：先 select 一条并登记",),
+        return _fail(
+            "stage.s3_plan",
+            "还没有选中的候选（status=doing）：先 select 一条并登记",
         )
     planned = [c for c in doing if c.expect and c.expect.strip()]
     if not planned:
-        return GateResult(
-            False,
-            ("选中候选缺 expect（可证伪预期）：先 check_expect / check_means",),
+        return _fail(
+            "stage.s3_plan",
+            "选中候选缺 expect（可证伪预期）：先 check_expect / check_means",
         )
     return GateResult(
         True,
@@ -344,17 +391,18 @@ def s4_implement_gate(bb) -> GateResult:
     """S4 出口：候选都实现完 + 账本里有可追溯的实测记录。"""
     pending = [c for c in bb.candidates if c.status in ("todo", "doing")]
     if pending:
-        return GateResult(
-            False,
-            ("还有 %d 条候选未实现（todo/doing）：继续 implement" % len(pending),),
+        return _fail(
+            "stage.s4_impl",
+            "还有 %d 条候选未实现（todo/doing）：继续 implement" % len(pending),
         )
     if not bb.history:
-        return GateResult(False, ("无实测记录：实现后必须 loop.py run 落账本",))
+        return _fail("stage.s4_impl",
+                     "无实测记录：实现后必须 loop.py run 落账本")
     measured = [trial for trial in bb.history if trial.candidate_id]
     if not measured:
-        return GateResult(
-            False,
-            ("账本记录缺 candidate_id：无法确认哪个候选被实现/测量",),
+        return _fail(
+            "stage.s4_impl",
+            "账本记录缺 candidate_id：无法确认哪个候选被实现/测量",
         )
     return GateResult(
         True,
@@ -374,15 +422,15 @@ def s5_verify_gate(bb) -> GateResult:
     ratio = _ratio(bb)
     target = achieved_ratio_target()
     if ratio is None:
-        return GateResult(
-            False,
-            ("无法判达标：roofline achieved/achievable 缺失（分母不可追溯）",),
+        return _fail(
+            "stage.s5_target",
+            "无法判达标：roofline achieved/achievable 缺失（分母不可追溯）",
             back_edge=C.StageId.S4_IMPLEMENT,
         )
     if target is None:
-        return GateResult(
-            False,
-            ("达标阈值不可用（pipeline.stop_policy.THRESHOLDS 读不到）：fail-closed",),
+        return _fail(
+            "stage.s5_target",
+            "达标阈值不可用（pipeline.stop_policy.THRESHOLDS 读不到）：fail-closed",
         )
     if ratio + 1e-9 >= target:
         return GateResult(
@@ -398,20 +446,22 @@ def s5_verify_gate(bb) -> GateResult:
             and float(roof.achieved_tf) / float(roof.ceiling_tf) >= 0.99):
         reason += ("；已触当前配置天花板（%.2f/%.2f TF）→ 只能改 grid/实现"
                    % (float(roof.achieved_tf), float(roof.ceiling_tf)))
-    return GateResult(
-        False, (reason + " ⇒ 回 S4 继续实现新候选",), back_edge=C.StageId.S4_IMPLEMENT
+    return _fail(
+        "stage.s5_target", reason + " ⇒ 回 S4 继续实现新候选",
+        back_edge=C.StageId.S4_IMPLEMENT,
     )
 
 
 def s6_sediment_gate(bb) -> GateResult:
     """S6 出口：有冠军且候选池收口 → 可交付/沉淀（终态；通过即收工）。"""
     if bb.best is None:
-        return GateResult(False, ("还没有冠军：无可沉淀内容",))
+        return _fail("stage.s6_sediment",
+                     "还没有冠军：无可沉淀内容")
     pending = [c for c in bb.candidates if c.status in ("todo", "doing")]
     if pending:
-        return GateResult(
-            False,
-            ("还有 %d 条候选未收口：先完成 S4/S5 再沉淀" % len(pending),),
+        return _fail(
+            "stage.s6_sediment",
+            "还有 %d 条候选未收口：先完成 S4/S5 再沉淀" % len(pending),
         )
     return GateResult(
         True,
@@ -448,7 +498,8 @@ def evaluate_gate(gate_id: str, bb) -> GateResult:
     """按 gate id 执行出口门；未注册的 gate 显式报错（不静默放行）。"""
     fn = GATES.get(str(gate_id or ""))
     if fn is None:
-        return GateResult(False, ("未注册的 gate id：%r" % (gate_id,),))
+        return _fail("stage.unknown_gate",
+                     "未注册的 gate id：%r" % (gate_id,))
     result = fn(bb)
     problems = result.validate()
     if problems:

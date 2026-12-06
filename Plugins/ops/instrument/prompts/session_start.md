@@ -23,6 +23,21 @@
 | `stop` | 收工。写 `report.md`，引用的每个数字都要能指到
 |        | `<卡>/runs/loop/*.jsonl` 里的某条记录。 |
 
+## 硬规则：**不要逆向门禁**（2026-12-06，attempt-64 实测）
+
+规则**不在 `engine/` 源码里**，在产物里。反推源码 = 自己给自己写门禁，实测
+attempt-64 有 48% 工具调用在读代码、10 次在读 `engine/escalation.py` /
+`perf_targets.py` / `loop_run_*.py`，最后拿读到的「例外条款」去绕门。
+
+1. **要判据，问引擎**：`loop.py next --json` / `status --json` 的 `blocked[]`
+   给出 `rule_id` / `threshold` / `current` / `how_to_satisfy` / `retry_hint`；
+   可用工具看 `loop.py tools`。**不要读 `engine/` 内部实现来推断规则。**
+2. **被拒时按文案做**：拒绝消息以 `[rule_id]` 开头，后面有「满足方式 / 重试」；
+   照着满足，不要换个写法再试同一条命令。
+3. **被阻就报告 rule_id，不要绕门**：改 `purpose`、加 `OPS_GATE_*=off`、
+   复制/手写产物、换路径重试 —— 都算绕门，会被判无效交付并在报告里留痕。
+4. 只有 `blocked[]` 解释不了时才读源码；那说明是引擎的信息缺口，写进结论。
+
 ## 硬要求（少一项判未完成）
 
 1. `<卡>/runs/loop/*.jsonl` 必须有记录 —— 引擎实测的账本，手搓测量不算。

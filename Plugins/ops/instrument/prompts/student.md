@@ -11,6 +11,8 @@
 - **所有实现必须写进 `<卡>/_common.py`**（`VARIANTS` / `HIP_VARIANTS` + `get_runner` 分支）；需要新 kernel 就加 `<卡>/kernels/*.hip` 并登记。
 - **每完成一段就落卡**，不要等「最后一次性写回」。引擎只认工作区里的改动。
 - `/tmp` 只允许临时验证；临时文件请放 `<工作区>/.scratch/`（引擎看得见）。
+- **不要读 `engine/` 源码推断规则**：判据用 `loop.py next --json` / `status --json`
+  的 `blocked[]`（rule_id + 满足方式）；被拒就按 `[rule_id]` 报告，不要绕门。
 
 ## 任务
 
