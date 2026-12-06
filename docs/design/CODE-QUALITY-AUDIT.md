@@ -184,7 +184,7 @@ Top 20（行数 / CC）：
 | 2 | `5e22a17` | **删 20 条未用 import**（19 文件；scripts/ 与根文件清零） | `engine/strategy.py`、`sanitize.py`、17 个 `scripts/*.py` | 19 文件 `py_compile` 全过；`python3 sanitize.py --selftest` OK；13 个相关测试文件 **94 passed**（唯一红 `test_code_map` 是并行轨留下的 `scripts/._brief.py` AppleDouble，非本改动） |
 | 3 | `d2b61a7` | **删 4 处全仓零引用死代码** | `engine/ledger.py::track_spend`、`engine/strategy.py::force_hip`、`engine/guard.py::GuardViolation`、`scripts/roofline_inputs.py::_pattern_from_contract` | 4 文件 `py_compile`；`pytest test_ledger_{types,rounds} test_strategy test_force_hip test_guard test_accountability test_missing_data_blocks test_engine_credibility` → **77 passed** |
 | 4 | `cd00f10` | **`_engine()` 加载器收口到 `engine/_loader.py`**（10→6 份；4 处改为 `_loader.sibling` 别名，键不变） | `engine/signals.py`、`engine/iterate.py`、`scripts/floor.py`、`scripts/tools/explore.py` | `py_compile`；3 个入口 `--help` rc=0（`-I` 裸跑仍通）；`pytest test_iterate_fixes test_driver_fake test_floor_block test_floor_caliber test_missing_data_blocks test_explore_and_hint test_instrument_commands test_advance` → **73 passed** |
-| 5 | （本报告） | 审计报告 + E 轨交接说明 | `docs/design/CODE-QUALITY-AUDIT.md`、`updates/handoff/REFACTOR-P0E-QUALITY.md` | 只加文档 |
+| 5 | （本报告） | 审计报告 + E 轨交接说明 | `docs/design/CODE-QUALITY-AUDIT.md`、`updates/handoff/archive/2026-12/REFACTOR-P0E-QUALITY.md` | 只加文档 |
 
 **未修（明确说明）**：
 - 分母/常量散落（P0）——`op-roofline/models/` 与 A 轨 ADR-001 口径强相关，**主动让给 A 轨**，只在报告里给清单；

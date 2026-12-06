@@ -9,7 +9,7 @@
 - `hbird-gemm` 参考去重：`Plugins/ops/skills/op-moe-layer-l1/kernels/reference/`（目录内为 `hbird-gemm/`）
   → `docs/reference/hbird-gemm/`（`git mv`，73 文件 / 1.3M，内容不变；旧路径删除）。
   引用同步 4 处：卡片 `kernels/README.md`、`kernels/QUICKSTART.md`、`docs/reference/hbird-gemm/NOTICE.md`、
-  `updates/design/2026-12-06-PIPELINE-BLACKBOARD-REFACTOR.md`。
+  `docs/design/2026-12-06-pipeline-blackboard-design.md` 附录 D。
   断链：`git grep -nE 'kernels/reference/hbird-?gemm'` = **0 匹配**（清理前 3）。
 - 删卡内 `candidates.yaml.bak-persist-*` 2 个（52K）。注意：它们是**未跟踪**文件
   （`git ls-files` 无记录、被旧 `*.bak-persist-*` 忽略），**`git rm` 不适用，改用 `rm`**。

@@ -7,6 +7,7 @@
 | 想**点卡片**逛 | [`INDEX.html`](INDEX.html) —— 可视化全局索引（零外链、可离线打开） |
 | 想**按任务查表** | 就是本页，往下看 §一 |
 | 想**按路径找文件**（不是找概念） | [`CODE_MAP.md`](CODE_MAP.md) —— 自动生成，测试守住不腐烂 |
+| 想**按文件/概念查全仓文档** | [`INDEX.md`](INDEX.md) —— 全仓文档地图（分区清单 + P0–P5 设计/验收 + 合并/归档映射） |
 
 **目录**
 
@@ -44,6 +45,7 @@
 | **加 / 改 task_type** | [`architecture/ARCH-COORDINATOR.md`](architecture/ARCH-COORDINATOR.md) | 12 类规格与上下游产物契约（判定表的规格来源） |
 | **改 Skill 结构** | [`architecture/SKILL-DESIGN.md`](architecture/SKILL-DESIGN.md) | 三层分离、frontmatter 硬要求 |
 | **找某个 .py 在哪** | [`CODE_MAP.md`](CODE_MAP.md) | 自动生成，按角色分组 |
+| **看 P0–P5 重构设计与验收** | [`design/2026-12-06-pipeline-blackboard-design.md`](design/2026-12-06-pipeline-blackboard-design.md) | v2 任务模型/Blackboard/门禁设计；验收、审计、清理报告索引见 [`INDEX.md`](INDEX.md) §三 |
 | **参考上游实现** | [`architecture/HBIRD-GEMM-PIPELINE.md`](architecture/HBIRD-GEMM-PIPELINE.md) | hbird-gemm 四层流水深度剖析（被 `acceptance_gate.py` 引用） |
 
 ### 1.3 我要验收 / 判定「算不算过」
@@ -69,7 +71,7 @@
 
 | 我要… | 去哪 | 说明 |
 |---|---|---|
-| **接手这件事** | [`../updates/handoff/`](../updates/handoff/README.md) | 最近 10 份交接在顶层，更早按月归档 |
+| **接手这件事** | [`../updates/handoff/`](../updates/handoff/README.md) | 顶层为在用交接（16 份 + README），更早按月归档（160 份） |
 | **看工程演进** | [`../updates/engineering-iteration/`](../updates/engineering-iteration/README.md) | 一个 sprint 一篇复盘 + 路线图版本留存 |
 | **翻更早的东西** | [`../updates/archive/`](../updates/archive/README.md) | 2026-12-02 的整体归档 |
 
@@ -101,6 +103,8 @@ docs/
   ladder/              ← 优化手段阶梯
   judgment/            ← 判据与规范
   operations/          ← 使用与运维
+  design/              ← P0–P5 重构设计、验收与清理报告（索引见 INDEX.md §三）
+  INDEX.md             ← 全仓文档地图（分区清单 + 合并/归档映射；机器可读）
   arch-html/           ← 架构图（HTML，单文件自包含；内容不随文档重构改动）
   archive/             ← 已冻结的旧文档（含一次性报告、设计演示页）
   assets/              ← 图片资源（被多篇 md 引用）
@@ -153,4 +157,5 @@ python3 -I scripts/check_reachability.py | grep 可达     # 必须 26/26
 | [`arch-html/escalation.html`](arch-html/escalation.html) | 两条晋升轴（P 层 / 语言）的决策子流程 |
 | [`arch-html/architecture.html`](arch-html/architecture.html) | 系统静态结构图（`ARCHITECTURE.md` 的可视化版本） |
 | [`assets/`](assets/) | 工作流大图（`WORKFLOW.png` 等，被 `OPTIMIZATION-SOP.md` 引用） |
+| [`INDEX.md`](INDEX.md) | 全仓文档地图：分区清单 + P0–P5 设计/验收 + 合并/归档映射 |
 | [`archive/`](archive/README.md) | 已冻结：一次性盘点 / 修复计划 / 旧口径 / 设计演示页 |

@@ -1,7 +1,7 @@
 # Gates 分层设计：14 门 → safety / evidence / stage（只设计，不改行为）
 
 > 日期：2026-12-06 · 执行：P1-E 轨 · 状态：**设计稿（shim 方案）**，`Plugins/ops/hooks/ops_gate.py` **未改一行**
-> 关联：P0-E `docs/design/CODE-QUALITY-AUDIT.md` §2.9、`docs/design/2026-12-06-pipeline-blackboard-design.md` §8、`docs/design/REFACTOR-EXECUTION-PLAN.md` P2 第 3 项
+> 关联：P0-E `docs/design/CODE-QUALITY-AUDIT.md` §2.9、`docs/design/2026-12-06-pipeline-blackboard-design.md` §8、`docs/design/2026-12-06-pipeline-blackboard-design.md` 附录 E（P2 第 3 项）
 > 目标：14 个门按**性质**拆到 `gates/{safety,evidence,stage}.py`，先 shim 兼容（行为不变），再逐步退役行为提示门；每步可单 commit 回滚。
 
 ## 0. 结论速览

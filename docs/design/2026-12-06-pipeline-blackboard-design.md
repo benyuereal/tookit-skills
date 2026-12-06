@@ -463,3 +463,127 @@ Plugins/ops/
 2. 不读 engine 内部推断规则；被阻报告 `rule_id`；
 3. 不改卡外文件；不用 `2>/dev/null`；不手写 bench_std；
 4. 每步显式路径提交、char/全量/真臂三级验证、保留回滚分支。
+
+---
+
+## 附录 D：v1 Stage 设计评审要点（2026-12-06 早期版，已合并）
+
+> 来源：`updates/design/2026-12-06-PIPELINE-BLACKBOARD-REFACTOR.md`（276 行，已并入本附录后删除）。
+> v1 的 Stage 层设计（StageSpec/scheduler/StageId）已由 v2 取代（差异见附录 B）；本附录只保留仍有追溯价值的评审结论与风险清单。
+
+### D.1 attempt-54 前后的现状评审（结论）
+
+| 维度 | 结论 | 证据（编写时 HEAD=`00ddf89`） |
+|---|---|---|
+| 流程/纪律 | 明显更好 | 证据门强制；ISA sidecar；20 个 MCP 工具真执行；brief 解冻并带读数；status/prompt 同源；14 道门有测试；attempt-59 门拦 2 次 → agent 采 ISA+PMC |
+| 性能产出 | 没有更好 | champion 仍 `impl-kpack` 0.15696 ms；attempt-55~59 的 HIP 全部更慢（0.24→3.34 ms）；roofline achieved/util 三次变动 89.67→102.49→54.73，口径不稳定 |
+| 代码体积 | 变大了 | 236 files changed / +3963−603（`0fa25e0..HEAD`）；engine +1100 行；hooks +457；brief.py +387；workspace 152M、.git 56M |
+| 可维护性 | 变差了 | `loop.py` 7191 行、`nextstep.py` 5129 行、`persist.py` 2888 行；14 道 gate 分散；toolbox 17 vs MCP owners 20 不一致；skills 26 目录 / 126 md / 10.6k 行 |
+
+一句话：**纪律和“判据依据”明显进步，但复杂度和体积同步膨胀；工具植入仍是点状，性能没突破，需要结构化重构。**
+
+### D.2 当时核实的问题（6 条）
+
+1. **状态源多套**：brief / summary / stage_prompt / status / knowledge / base.json / roofline 各自渲染“当前局势”，数字互相矛盾。
+2. **门禁点状分布**：14 个 gate 函数 + loop 内拒绝逻辑 + harness enforce，重复且无统一契约。
+3. **工具注册三份事实不一致**：`engine/toolbox.py::TOOLS` 17 个、`engine/mcp_tool_owners.py` 20 个、`nextstep._TOOLS_OF_TASK` 6 类 task —— 阈值是“有名字 ≠ 有用”：attempt-59 真臂 MCP 调用仅 3 次，其余 17 个工具 0 次。
+4. **Stage 概念名不副实**：`stage_prompt` 只有 5 个 action 模板，与 prompts/instrument 的 task 模板、nextstep 的 task_type 形成三套词表。
+5. **skills 边界混乱**：17 张算子卡 + 9 个支撑 skill 平铺；卡片目录塞了 `runs/`（24M）等运行态；文档 126 md / 10.6k 行大量重复纪律/口径说明。
+6. **做题知识 vs 运行时状态混存**：候选/账本/知识/brief 都在卡目录，harness 每轮拷整棵树，跨轮状态靠 persist 文本回写，易丢/易分叉。
+
+> 这 6 条是 P0–P3 的施工依据，也是 v2 保留“State 唯一事实源 + Task 唯一动作层”的直接动机。
+
+### D.3 工具植入盘点（结论）
+
+- 当时只有“run 前按 direction 要证据（+ 任意 MCP 一次）”这一条真正硬植入；其余 15+ 工具靠 nextstep 文案“建议”，没有动作级的“必须产出→否则不进下一步”契约。
+- 盘点矩阵覆盖 20 个工具 × 6 个植入面（MCP / brief / stage_prompt / nextstep 提示 / gate 强制 / 覆盖缺口），结论：`pmc_counters`/`kernel_trace`/`isa_probe`/`att_trace` 有门强制，`measure_mode`/`method_options`/`distill_knowledge` 等在关键动作前无强制。
+- v2 的对应落地：`ToolSpec.tasks` + `TaskSpec.tools(ToolBinding.required)` + `owner_gate` + `GateProblem.rule_id`（见正文 §3.3/§3.4/§6）。
+
+### D.4 v1 目标架构与迁移计划（历史记录）
+
+- v1 曾拟 7 个 Stage（S0 Intake / S1 Profile / S2 Route / S3 Select / S4 Implement / S5 Verify / S6 Sediment），每 Stage 声明 requires/tools/produces/gate/prompt，由 `scheduler.run(bb)` 驱动；
+- 迁移按 P0（口径冻结 + ToolRegistry 单源 + 体积清理）→ P1（Blackboard v0 + StopPolicy 影子）→ P2（StageSpec+scheduler 影子）→ P3（拆 loop/nextstep/persist + skills 合并）推进；
+- **结果**：P0–P2 的骨架与工具单源按计划落地；P2 的 StageSpec/scheduler 只做到影子、从未接运行时，P5 决定删除（见附录 B），其余 P3 拆分/收敛已执行（见附录 E）。
+
+### D.5 风险与反模式（仍适用）
+
+1. 不要让 LLM 自判止损：阈值/读数必须来自代码模块。
+2. 现有 P0–P4（换库/结构/执行配置/ISA/算法）词表要保留别名，迁移期不双轨。
+3. DCU 特化阈值不同：bandwidth_util 须从 PMC 算，通用 roofline 的 `bw>85%` 不能直接套。
+4. brief 不能再当状态源：它只应是 Blackboard 的渲染视图。
+5. 一次只迁一个动作，保留旧路开关；真臂 A/B 对比后才删旧代码。
+6. 工具注册表必须 CI 一致，否则又会漂移成 17/20/6 三套。
+
+---
+
+## 附录 E：P0–P3 执行计划与落地状态（2026-12-06，已合并）
+
+> 来源：`docs/design/REFACTOR-EXECUTION-PLAN.md`（56 行，已并入本附录后删除）。
+> 原则：小步、并行、**每个任务独立 scope + 独立测试 + 可回滚**；先 P0 并行 4 轨，再集成，再 P1/P2/P3。
+> 硬约束：不 `git add -A`；只提交显式路径；不 kill 无关进程；所有新逻辑必须有测试。
+
+### E.1 总目标（验收）
+
+1. **语义冻结**：roofline/denominator 口径唯一；brief/status/roofline 数字同源；一致性断言测试通过。
+2. **工具单源**：20 个工具一份 `ToolRegistry`，自动生成 MCP/toolbox/提示/brief/gate；CI 一致性测试。
+3. **体积下降**：`runs/` 与重复 reference 移出/去重；`.bak`/pycache/AppleDouble 清零；给出可量化前后对比。
+4. **骨架就位**：`pipeline/contracts.py` + `pipeline/blackboard.py` 可 import、有 schema/渲染/单测，**不接入运行时**。
+5. **不回退**：全量测试保持 ≥ 当前基线；真臂 attempt-61 不受影响。
+
+### E.2 Phase P0（4 轨并行 + E 质量轨）
+
+| 轨道 | 任务 | 主要文件（只动这些） | 验收 |
+|---|---|---|---|
+| A. 语义/口径 | 冻结 roofline denominator + 一致性断言 + 统一渲染入口 | `engine/perf_targets.py`、`engine/perf_evidence.py`、`scripts/brief.py`、新 `tests/test_roofline_consistency.py`、`docs/adr/ADR-001-roofline-denominator.md` | `achieved ≤ ceiling ≤ achievable`、binding 合法、util 可复算；brief/status 同源；测试绿 |
+| B. 工具单源 | `tools/registry.py`（20 条）；生成 MCP/toolbox/提示/brief/gate；删手写归属表 | `tools/registry.py`(新)、`engine/toolbox.py`、`engine/mcp_tool_owners.py`(删/兼容 shim)、`scripts/mcp_toolbox_server.py`、`nextstep.py`(仅 `_TOOLS_OF_TASK`)、`tests/test_tool_registry.py`(新) | 5 个消费点由 registry 生成；测试绿；`--show`/MCP 20 工具回归 |
+| C. 仓库卫生/体积 | 删 `.bak`、pycache、AppleDouble；hbird reference 去重；记前后体积 | `docs/reference/hbird-gemm/`(新)、卡片引用、`.gitignore`、删 `*.bak-*`；不改 engine | 体积对比表；无断链 |
+| D. Pipeline 骨架 | `pipeline/contracts.py` + `pipeline/blackboard.py` 新文件（dataclass/schema/`render()` 纯函数；不接运行时） | `Plugins/ops/pipeline/`(新)、`tests/test_pipeline_contracts.py`、`tests/test_blackboard_render.py` | 可 import；schema 校验；渲染快照测试；不改现有模块 |
+| E. 代码质量 | 死代码/重复代码审计、无引用模块清单、低风险清理 | `docs/design/CODE-QUALITY-AUDIT.md` + 安全修复 | 报告 + 不碰 A/B/C/D scope |
+
+并行冲突规则：A 不碰 hooks；B 只碰列出的文件；C 只碰 docs/cards/引用；D 只加新目录；跨 scope 需求写 handoff 交 lead。
+
+### E.3 Phase P0.5 / P1 / P2 / P3 目标（历史）
+
+- **P0.5 集成**：合并 A/B/C/D + E 报告；修交叉引用；全量 ≥ 基线；`CODE_MAP.md` 重生成。
+- **P1**：StopPolicy 单源（影子对账，diff=0）；Blackboard 只读渲染接入 brief/status/stage_prompt（`OPS_BB=0` 可回旧路）；gates 分层起步（shim，行为不变）。
+- **P2**：StageSpec + scheduler 影子（profile/route 先行）；每 stage 渲染上限测试；真臂 A/B（工具覆盖、误拦率、性能不降）。
+- **P3**：拆 loop/nextstep/persist；旧 14 门删减；skills 合并为知识域；体积目标 workspace <80M、skills md ≤40/≤4k 行、engine ≤20k、hooks ≤0.9k。
+
+### E.4 落地状态（2026-12-06 10:00 汇总）
+
+- P0：口径冻结 / ToolRegistry 单源 / 体积清理完成（19 commits），验收见 `P0-ACCEPTANCE.md`。
+- P1：StopPolicy 影子 + Blackboard 影子（0 冲突 diff），验收见 `P1-ACCEPTANCE.md`。
+- P2：字段/枚举补齐、StageSpec+scheduler 影子（**P5 将移除**）、fail-closed 10/10、模型常量化，验收见 `P2-ACCEPTANCE.md`。
+- P3：persist 2888→124、loop 7257→1472、nextstep 5225→766；char 29 passed；main=`8377a64`（详见 `P3-SPLIT-PLAN.md` 与 P3 handoff 记录）。
+- P4（门禁语义）与 P5（v2 任务模型）并行推进中，见正文 §8/§10。
+
+### E.5 协作纪律（仍生效）
+
+所有并行任务在 Team 任务板领取（claim → 执行 → complete）；每任务显式路径提交、跑本任务测试、push、200 字结论；口头/文件交接只写入 `updates/handoff/REFACTOR-*.md`；真臂运行中不要 kill claude/harness，不动卡内 `runs/`。
+
+---
+
+## 附录 F：P3 WIP 分支验证与合并计划（已合并）
+
+> 来源：`docs/design/P3-BRANCH-VERIFY-PLAN.md`（49 行，已并入本附录后删除）。
+> 背景：node3 内网 04:23 中断期间，P3.2/P3.3/P3.4 在独立 feature 分支完成机械拆分；本附录定义“一次验证、一次合并”。
+
+### F.1 分支清单（编写时）
+
+| 分支 | HEAD（编写时） | 内容 | 本地证据 | 容器必验 |
+|---|---|---|---|---|
+| `wip/p3-persist` | `9aa93ca` | persist.py 2888→124 门面 + `engine/persist/` 8 模块 | 65 passed；A/B 写回树逐字节同；202 文件 rc 一致 | char 25/29 + 全量 1697/7 + 真臂 writeback |
+| `wip/p3-loop` | `da626fd` | loop.py 7257→1472 + 8 模块；`cmd_run` 未动 | 67 CLI 快照 rc+stdout 0 diff；199 文件 rc 一致 | char 25/29 + 全量 + 真臂 A/B + `queue` 单文件部署评审 |
+| `wip/p3-nextstep` | `3839acf` | `_plan_next_impl` 1956→26 行、14 plan 函数；P3.2b 拆 `engine/plan/` | 定向 107 passed/3 平台；全量 1371/31F/63S 与基线一致；525 次 A/B 逐字节同 | char 25/29 + 全量 + 真臂 A/B |
+
+### F.2 验证顺序
+
+1. **先主分支**（task-49）：`git pull` → 确认 origin/main 与容器 HEAD 一致 → `OPS_CHAR_REGEN=1 pytest tests/test_characterization.py` 生成 25 条快照（main 上生成并单独 commit push）→ 全量 `pytest -q`（期望 1697 passed / 7 skipped / 0 failed）→ 起 attempt-64（ACCEPTED 记录 + bench_std 闭环 + accuracy.ok + ISA 门 0 误拦）。
+2. **集成分支**：从 origin/main 建 `wip/p3-integration` → 依次 `merge --no-ff` 三个 WIP 分支（文件不重叠，冲突预期 0）→ 本地 root 52 + 199 文件 rc 对照 + char 真跑 → push → 容器全量 + char 逐字节 + ≥1 轮真臂 → 全绿后 `merge --ff-only` 到 main（保留分支作审计）。
+3. **合并后**：main 全量 + 真臂 A/B（同卡同 seed：工具覆盖/误拦率/性能不降）→ 更新 `P3-ACCEPTANCE.md` → 再进 P3.3b/P3.5。
+
+### F.3 回滚与风险
+
+- 集成分支不绿 → 不合并，逐分支排查；合并后出问题 → `git revert -m 1 <merge-commit>`；所有分支保留在 origin。
+- 主要风险：三分支 import/加载器交叉破坏（先本地 rc 对照再容器全量）；char 快照环境相关（main 生成一次、分支只读，diff 先解释）；persist 新包 `__file__` 深度（真臂 writeback 验证）；loop 剥层后 `queue` 单文件部署退化（容器单独评审）。
+- **当前状态**：P3 集成分支已合 main（`8377a64`），char 29 passed、clean 分片 1622 passed/9 ENV/0 CODE（见正文 §10）。

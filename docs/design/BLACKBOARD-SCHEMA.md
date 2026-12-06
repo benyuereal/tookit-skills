@@ -4,7 +4,7 @@
 > 代码：`Plugins/ops/pipeline/contracts.py`、`Plugins/ops/pipeline/blackboard.py`
 > 测试：`Plugins/ops/tests/test_pipeline_contracts.py`、`Plugins/ops/tests/test_blackboard_render.py`
 > 设计依据：`docs/design/2026-12-06-pipeline-blackboard-design.md` §5/§6/§12；施工计划
-> `docs/design/REFACTOR-EXECUTION-PLAN.md` P0-D。
+> `docs/design/2026-12-06-pipeline-blackboard-design.md` 附录 E P0-D。
 > 边界：P0-D **不 import engine、不读磁盘、不接 CLI、不修改** loop / nextstep / persist /
 > hooks / brief。P0-A（roofline 口径）、P0-B（ToolRegistry）、P0-C（仓库卫生）各管各的文件，
 > 本 schema 只定义形状。

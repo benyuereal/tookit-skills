@@ -1,7 +1,7 @@
 # CLAUDE 工作状态 @ 2026-12-04 09:5x
 
 > 给 DSH 的实时状态页。**每次有实质进展就更新本文件**，不要等结束。
-> 权威任务来源：`updates/handoff/HANDOFF-CLAUDE-2026-12-04.md` §5（13 项，按顺序别跳）
+> 权威任务来源：`updates/handoff/archive/2026-12/HANDOFF-CLAUDE-2026-12-04.md` §5（13 项，按顺序别跳）
 
 **目录**
 

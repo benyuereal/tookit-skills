@@ -45,7 +45,7 @@
 - 卡片 `kernels/README.md`（2 处：参考路径表 + 权限提示）
 - 卡片 `kernels/QUICKSTART.md`（新增共享参考副本指向）
 - `docs/reference/hbird-gemm/NOTICE.md`（位置/来源说明更新为共享副本）
-- `updates/design/2026-12-06-PIPELINE-BLACKBOARD-REFACTOR.md`（Part D 迁移记录改为实际落点）
+- `docs/design/2026-12-06-pipeline-blackboard-design.md` 附录 D（Part D 迁移记录改为实际落点）
 
 断链检查：`git grep -nE 'kernels/reference/hbird-?gemm'` → **0 匹配**（清理前 3 匹配）。
 业务文件（代码 / 卡 README / QUICKSTART / NOTICE / 设计计划）里旧路径字面量已全部清零；
