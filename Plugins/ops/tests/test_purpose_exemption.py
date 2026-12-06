@@ -326,7 +326,7 @@ def test_fuzz_exempt_decisions_never_claimable(purpose, decision):
     # 判定层：不是 ACCEPTED（冠军/atlas/晋升的共同判据）
     assert not _decisions().is_accepted(rec["decision"]), rec
     # 主张门：claim_gate 必须拒
-    gates = _load("loop_gates", ENGINE / "loop_gates.py")
+    gates = _load("loop_gates", ENGINE / "loop.py")
     ok, reasons = gates.claim_gate(rec)
     assert not ok and "purpose_exempt" in reasons, (ok, reasons)
     # 交付面：ablation 归一的判定名本身也不可 claim（calibration 走 finalize 的
@@ -340,7 +340,7 @@ def test_fuzz_normal_purpose_still_claimable():
     """对照：正常候选同一记录必须 claim PASS（证明上面的拒绝是 purpose 造成的）。"""
     rec = good_rec()
     _pp().annotate_record(rec, {"candidates": [cand(None)]})
-    gates = _load("loop_gates", ENGINE / "loop_gates.py")
+    gates = _load("loop_gates", ENGINE / "loop.py")
     ok, reasons = gates.claim_gate(rec)
     assert ok, reasons
 
@@ -624,7 +624,7 @@ def test_direction_refuted_rejects_exempt_candidate(tmp_path, capsys, purpose):
 
 def test_bump_direction_refutes_skips_exempt_records(tmp_path):
     """账本里豁免 purpose 的 REJECTED 记录不回写方向证伪（loop_base 层）。"""
-    base = _load("loop_base", ENGINE / "loop_base.py")
+    base = _load("loop_base", ENGINE / "loop.py")
     card = make_card(tmp_path, [cand("ablation")])
     rec = {"tag": "v-probe", "candidate": "c-probe", "level": "P2",
            "decision": _pp().ABLATION_ONLY, "purpose": "ablation",

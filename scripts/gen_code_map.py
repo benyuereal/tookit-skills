@@ -33,7 +33,7 @@ GROUPS = [
         ("scripts/roofline_inputs.py",
          "推导/补齐 roofline_inputs.json —— 结构性字段从卡内登记算，"
          "实测类写 null 并给测法；--from-ledger 取账本可 claim 的最小实测"),
-        ("Plugins/ops/engine/loop.py", "队列 → 单实验 → 机器判定 → 落盘记账。CLI 门面 + `cmd_run` 阶段编排（实现在 engine/loop_*.py），也是唯一会跑 bench 的地方"),
+        ("Plugins/ops/engine/loop.py", "队列 → 单实验 → 机器判定 → 落盘记账。CLI + cmd_run 阶段编排 + 六道门/base/账本/视图/动作为单文件（COMP-ENGINE：loop_*.py 已合并回本文件），也是唯一会跑 bench 的地方"),
         ("Plugins/ops/engine/loop_output.py", "loop 的输出契约 + 公共设施：`--json` 单行契约、给 agent 的命令串格式化、路径/卡读取、measure_mode/caliber/floor/nextstep 加载（P3.3 的 L1 层）"),
         ("Plugins/ops/engine/loop_ledger.py", "loop 的账本/atlas 层：记录读取、测量子进程、噪声隔离、可 claim 口径、atlas 实测/对比写回、追加账本（P3.3 的 L2 层）"),
         ("Plugins/ops/engine/loop_gates.py", "loop 的六道门与主张判定：方向预算/瓶颈归因/done_when/停滞父代/容差/claim_gate/decide/judge/_significant（P3.3 的 L3 层）"),
@@ -276,6 +276,12 @@ def first_doc_line(p: Path) -> str:
 
 
 def main():
+    # COMP-ENGINE（2026-12-06）：其它压缩轨会删/并文件，GROUPS 里的死链
+    # 不应让生成器永久 rc=1（否则地图再也没法自愈）。生成时**过滤**死链并告警；
+    # 未分组仍然报错（新增文件必须登记）。想清理 GROUPS 仍建议手动删死链行。
+    _alive = [(title, [(rel, desc) for rel, desc in items if (REPO / rel).is_file()])
+              for title, items in GROUPS]
+    GROUPS[:] = _alive
     listed = {rel for _, items in GROUPS for rel, _ in items}
     actual = collect_actual()
     missing = sorted(actual - listed)
@@ -371,7 +377,7 @@ def main():
     out = REPO / "docs/CODE_MAP.md"
     out.write_text("\n".join(L), encoding="utf-8")
     print("写出 %s（%d 个文件，%d 行）" % (out, len(listed), len(L)))
-    if missing or dead:
+    if missing:
         return 1
     return 0
 

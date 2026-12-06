@@ -376,7 +376,8 @@ SPECS = (
         owners=("manual:查消融用法",),
         when="我已经有冠军，但还没弄清收益到底是哪一步带来的",
         path="scripts/tools/ablate.py",
-        engine="Plugins/ops/engine/ablate.py",
+        # COMP-ENGINE（2026-12-06）：engine/ablate.py 已随 dead 模块批 A 删除；
+        # 保留 registry 条目与 CLI 形状，去掉 engine 实现路径（toolbox 文件行不再指向空气）。
         cmd="python3 -I scripts/tools/ablate.py --card {card} --spec ...",
     ),
     # ────────────────────────────── 归因 / 闭环（verify / sediment）
