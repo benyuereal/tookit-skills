@@ -1,0 +1,9 @@
+[
+ {
+  "rule_id": "gate.language",
+  "threshold": "卡内 force_language（如 hip）要求新候选声明并实现对应语言",
+  "current": "要求实现语言 hip；队列里需声明 language: hip 的可实现候选",
+  "how_to_satisfy": "把候选实现成 required_language 的产物并在 candidates.yaml 声明 `language: <lang>`；变量表里要有可运行实体（HIP 需 kernels/<so> 存在）",
+  "retry_hint": "补完重跑 `loop.py next`；**purpose: ablation/calibration 只许做诊断，不能当交付**"
+ }
+]

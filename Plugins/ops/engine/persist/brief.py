@@ -68,6 +68,25 @@ def _render_faststart(ctx: dict) -> str:
     cmd = str(plan.get("cmd") or "").strip()
     if cmd:
         lines += ["", "```bash", cmd, "```"]
+    # ★ P4-C（2026-12-06）：**被阻时判据从哪来**。
+    # attempt-64 实测：brief 只给「下一步 + 为什么」，没给「规则在哪」——agent 为了
+    # 解释「为什么被拒」去 grep engine/loop.py / escalation.py 共 10 次（48% 调用在
+    # 读代码），最后还拿读到的例外条款去绕门。这里把 blocked 和硬规则钉在简报顶部。
+    _blocked = plan.get("blocked") or []
+    if _blocked:
+        lines += ["", "**阻塞（报告 rule_id，不要读 engine/ 源码推规则、不要绕门）**："]
+        for _it in _blocked[:3]:
+            lines.append("- `[%s]` %s" % (_it.get("rule_id"),
+                                          str(_it.get("how_to_satisfy") or "")[:160]))
+            if _it.get("current"):
+                lines.append("  当前：%s" % str(_it["current"])[:140])
+            if _it.get("retry_hint"):
+                lines.append("  重试：%s" % str(_it["retry_hint"])[:140])
+    lines += ["", "**硬规则·被阻时**：判据在 `loop.py next --json` / `status --json` 的 "
+              "`blocked[]`（rule_id + threshold + current + how_to_satisfy + retry_hint），"
+              "**不要读 engine/ 源码推断规则**（escalation / perf_targets / opt_matrix / "
+              "loop_run_* 都不许拿来反推门禁）；被拒按 `[rule_id]` 满足并在报告里写 rule_id，"
+              "改 purpose、加 `OPS_GATE_*=off`、复制/手写产物都算绕门。"]
     fl = det.get("fast_lane") or {}
     if fl:
         lines += ["", "**快速公路**（变体/候选已预置，只需实现 kernel 体）："]

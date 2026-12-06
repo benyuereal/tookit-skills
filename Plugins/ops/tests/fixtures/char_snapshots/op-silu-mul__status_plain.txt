@@ -5,6 +5,20 @@
 卡片      <TMP>/repo/Plugins/ops/skills/op-silu-mul
 下一步    fix —— 这条候选还不能跑，预检发现 1 个问题（见下）。先照修，修完再 next
 命令      
+
+阻塞（机器读 `loop.py status --json | jq .blocked`；报告 rule_id，不要读 engine/ 源码、不要绕门）：
+  - [gate.premise] 换掉撞硬结论的改法（split-K/persistent/combine 融合等已证伪结构），或补 cost_account 后再登记
+    阈值：候选硬前提必须成立（cost_account 不判 neutral/净负、不撞已知硬结论）
+    当前：成本账：候选 vec4-single-pass-triton 缺 `cost_account`（纪律 1：先算成本账再试；verdict=neutral/net_negative 的候选不消耗实验轮次）
+    重试：改完重跑 `loop.py next`；「没有前提成立的候选」是合法 stop，但要先把可修的修掉
+  - [gate.perf_evidence.isa] 调用 MCP 工具 `isa_probe`（真执行，会落盘 `runs/isa/<kernel>.ISA`）
+    阈值：direction 要求的 ISA 证据必须存在且新鲜（runs/isa/<kernel>.ISA + sidecar 指纹）
+    当前：卡里没有任何 ISA 产物（runs/isa/ 空）
+    重试：采完重跑 `loop.py run`；不要复制旧 .ISA 骗指纹（sidecar 会校验）
+  - [gate.purpose_exempt] 诊断件照常跑，但结论必须走 normal purpose 的新候选 + 完整六道门；交付物只认 normal 的 ACCEPTED*
+    阈值：purpose=ablation/calibration 只豁免层/语言门，**不产生 claimable/冠军**
+    当前：队列里 3 条诊断件（vec4-no-fusion.single_pass, vec4-granularity-8192, baseline-ref）—— 只出诊断数，不进 claim/交付
+    重试：要产出成绩就换回 `purpose: performance` 的候选；别用 purpose 绕语言门/方向门
 <role>
 算子优化执行者。任务 op-silu-mul｜卡 <TMP>/repo/Plugins/ops/skills/op-silu-mul
 当前阶段：has_candidate —— 有候选可跑，先看清时间花在哪，再决定改哪里

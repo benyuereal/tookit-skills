@@ -5,6 +5,16 @@
 卡片      <TMP>/repo/Plugins/ops/skills/op-flash-mla
 下一步    实现变体 —— **强制换语言**（硬标准命中，不是建议）：P2 层 0 条候选**从没跑过**（池内 2 条 / 已终结 1 条）—— 跑不动就用 `loop.py impl-broken <tag> --reas
 命令      
+
+阻塞（机器读 `loop.py status --json | jq .blocked`；报告 rule_id，不要读 engine/ 源码、不要绕门）：
+  - [gate.language] 把候选实现成 required_language 的产物并在 candidates.yaml 声明 `language: <lang>`；变量表里要有可运行实体（HIP 需 kernels/<so> 存在）
+    阈值：卡内 force_language（如 hip）要求新候选声明并实现对应语言
+    当前：要求实现语言 hip；队列里需声明 language: hip 的可实现候选
+    重试：补完重跑 `loop.py next`；**purpose: ablation/calibration 只许做诊断，不能当交付**
+  - [gate.purpose_exempt] 诊断件照常跑，但结论必须走 normal purpose 的新候选 + 完整六道门；交付物只认 normal 的 ACCEPTED*
+    阈值：purpose=ablation/calibration 只豁免层/语言门，**不产生 claimable/冠军**
+    当前：队列里 1 条诊断件（hip-glm-as-ablation）—— 只出诊断数，不进 claim/交付
+    重试：要产出成绩就换回 `purpose: performance` 的候选；别用 purpose 绕语言门/方向门
 <role>
 算子优化执行者。任务 op-flash-mla｜卡 <TMP>/repo/Plugins/ops/skills/op-flash-mla
 当前阶段：has_candidate —— 有候选可跑，先看清时间花在哪，再决定改哪里

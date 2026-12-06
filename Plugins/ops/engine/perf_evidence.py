@@ -89,6 +89,20 @@ _SOURCE_GLOBS = ("kernels/*.hip", "kernels/*.cpp", "kernels/*.cu", "kernels/*.cc
                  "scripts/pmc_kernel_driver.py")
 
 #: 各证据种类的采集方式（写进拒绝信息，agent 不需要猜）
+#: 证据种类 → 稳定 rule_id（P4-C：门拒绝文案必须带 rule_id，agent 报告它而不是绕门）。
+EVIDENCE_RULE_ID = {
+    "pmc": "gate.perf_evidence.pmc",
+    "isa": "gate.perf_evidence.isa",
+    "trace": "gate.perf_evidence.trace",
+    "isa_expect": "gate.isa_expect",
+}
+
+
+def rule_id_for(kind) -> str:
+    """证据种类 → rule_id（未知种类归到 gate.perf_evidence，绝不返回空）。"""
+    return EVIDENCE_RULE_ID.get(str(kind or ""), "gate.perf_evidence")
+
+
 COLLECT_HINT = {
     "pmc": ("调用 MCP 工具 `pmc_counters`（真执行，会落盘 "
             "`runs/pmc/<ts>.json`，含 geometry / metrics / profiled_source_sha256）"),
@@ -447,7 +461,8 @@ def check_isa_expect(card, tag: str):
               ">": got > want, "<": got < want}[cmp]
         if not ok:
             problems.append({
-                "kind": "isa_expect", "soft": False,
+                "kind": "isa_expect", "rule_id": rule_id_for("isa_expect"),
+                "soft": False,
                 "why": "ISA 对账失败：%s 实际 %d，不满足 `%s`" % (op, got, expr),
                 "hint": ("先按 kernels/GEMM1-HIP-PLAN.md 用 gfx938 张量核 intrinsic（v_mmac，不是 v_mfma）写 kernel 再采 ISA；"
                          "SIMT FMA(v_fmac) 版等于没用张量核（attempt-59：v_mfma=0 → 21× 慢）"),
@@ -471,17 +486,20 @@ def check(card, direction: str, tag: str = ""):
             st = _STATUS[kind](Path(card))
         except Exception as e:                # noqa: BLE001
             # 判据自己坏了 ⇒ 不拦（宁可漏拦不可误锁）；真要拦得先修门。
-            problems.append({"kind": kind, "why": "判定异常：%s: %s" % (type(e).__name__, e),
+            problems.append({"kind": kind, "rule_id": rule_id_for(kind),
+                             "why": "判定异常：%s: %s" % (type(e).__name__, e),
                              "hint": COLLECT_HINT.get(kind, ""), "soft": True})
             continue
         if not st.get("ok"):
-            problems.append({"kind": kind, "why": st.get("why") or "无效",
+            problems.append({"kind": kind, "rule_id": rule_id_for(kind),
+                             "why": st.get("why") or "无效",
                              "hint": COLLECT_HINT.get(kind, ""), "soft": False})
     if tag:
         try:
             problems += check_isa_expect(card, str(tag))
         except Exception:                # noqa: BLE001
-            problems.append({"kind": "isa_expect", "soft": True,
+            problems.append({"kind": "isa_expect",
+                             "rule_id": rule_id_for("isa_expect"), "soft": True,
                              "why": "isa_expect 判定异常", "hint": ""})
     return problems
 
@@ -491,24 +509,29 @@ def block_message(tag: str, direction: str, problems) -> str:
     if not hard:
         return ""
     lines = [
-        "性能证据门：候选 `%s` 的 direction=%s，缺**必需的性能证据**，拒绝 run。" % (tag, direction),
+        "性能证据门（rule_id 见下）拒绝 run：候选 `%s` 的 direction=%s 缺**必需的性能证据**。"
+        % (tag, direction),
         "",
         "为什么必须：没有这些数据，「怎么优化」就没有依据 —— 不知道每条 LDS 等几个周期、",
         "驻留被谁卡住、内层循环用了哪些指令，剩下的都是猜。这不是流程规范，是判定前提：",
         "判据不成立时不该产出结论（和脏分母同级）。",
         "",
-        "缺的是：",
+        "缺的是（**报告 rule_id，不要读 engine/ 源码推规则，也不要绕门**）：",
     ]
     for p in hard:
-        lines.append("  - **%s**：%s" % (p["kind"].upper(), p["why"]))
+        _rid = str(p.get("rule_id") or rule_id_for(p.get("kind")))
+        lines.append("  - [%s] **%s**：%s" % (_rid, str(p["kind"]).upper(),
+                                               p["why"]))
         if p.get("hint"):
-            lines.append("    采集：%s" % p["hint"])
+            lines.append("    满足方式：%s" % p["hint"])
+        lines.append("    重试：采集完直接重跑同一条 `loop.py run`（门只看产物，不看你调了几次）")
     lines += [
         "",
-        "已经采集过、且被测源码没变的话**不用重采** —— 门只看产物在不在、指纹对不对，",
-        "不看你调了几次工具。归因消融需要多份对照时尽管多采，门不会因为「已经有一份」拦你。",
+        "已经采集过、且被测源码没变的话**不用重采** —— 门只看产物在不在、指纹对不对。",
+        "归因消融需要多份对照时尽管多采，门不会因为「已经有一份」拦你。",
         "",
-        "（测试/调试可 `OPS_GATE_PERF_EVIDENCE=off` 关掉本门。）",
+        "被拒不需要也不允许用环境变量关掉本门；有疑问看 `loop.py status --json` 的",
+        "`blocked[]`（同一条 rule_id + how_to_satisfy），或把 rule_id 报给引擎维护者。",
     ]
     return "\n".join(lines)
 

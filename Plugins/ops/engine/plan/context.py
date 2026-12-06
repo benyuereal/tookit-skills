@@ -10,6 +10,8 @@ import sys
 from pathlib import Path
 import time
 
+from plan.blocked import (entry as _blocked_entry,
+                      merge as _blocked_merge)
 from plan.common import (ACTION_ALIAS,
     MAX_LISTED,
     _ENGINE_DIR,
@@ -283,7 +285,7 @@ class _PlanCtx:
 
 
         def mk(task_type, why, cmd, upstream=None, downstream=None,
-               blocked_by=None, **kw):
+               blocked_by=None, blocked=None, **kw):
             d = dict(base)
             d["action"] = ACTION_ALIAS.get(task_type, task_type)
             d["task_type"] = task_type
@@ -335,6 +337,10 @@ class _PlanCtx:
             kw = dict(kw)
             kw.setdefault("route", _route_detail(_route_info))
             d["detail"] = kw
+            # P4-C：结构化阻塞（五字段）。显式传的优先；`blocked_by` 的中文串
+            # 由 `plan.blocked.attach()` 在唯一出口补成同结构 —— 两处都不许缺，
+            # 否则 agent 只能回源码里逆向（attempt-64：10 次 grep engine/*.py）。
+            d["blocked"] = _blocked_merge(blocked)
             return d
 
         def _perf_gate_plan(head, tag, *, upstream=None, downstream=None, **kw):
@@ -351,6 +357,17 @@ class _PlanCtx:
             blocked, why, ev = _perf_gate(card)
             if not blocked:
                 return None, why, ev
+            _tgt = ((ev.get("targets") or {}).get("achieved_ratio")
+                    if isinstance(ev, dict) else None)
+            _act = ((ev.get("actual") or {}).get("achieved_ratio")
+                    if isinstance(ev, dict) else None)
+            _bentry = _blocked_entry(
+                "perf.target_not_met",
+                current=("achieved_ratio=%.1f%%（verdict=%s）"
+                         % (_act * 100, ev.get("verdict") or "short")
+                         if isinstance(_act, (int, float)) else why),
+                threshold=("achieved_ratio >= %.1f%%（perf_targets 口径）"
+                           % (_tgt * 100) if isinstance(_tgt, (int, float)) else None))
             return mk("implement",
                       head + " —— **不许收工**（判据是 roofline 目标，不是跑赢基线）："
                       + why + "。按 manual_steps 换结构继续压，直到触顶或达标",
@@ -359,7 +376,7 @@ class _PlanCtx:
                       tag=tag, perf_gate=True, perf_gap=why,
                       perf_targets=_pdump(ev),
                       manual_steps=_perf_steps(card, ev),
-                      need=_perf_need(ev), **kw), why, ev
+                      need=_perf_need(ev), blocked=[_bentry], **kw), why, ev
         # ── 只读导出（判定函数读；不在判定函数里重算）──
         self.card = card
         self.cid = cid

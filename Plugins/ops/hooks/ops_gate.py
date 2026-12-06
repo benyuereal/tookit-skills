@@ -1208,10 +1208,17 @@ class Gate:
 
         if probs:
             lines = ["ops-gate 拦下了 %s（%s）：%d 项不过" % (action, note, len(probs))]
-            lines += ["  - " + msg for _, msg in probs]
-            lines.append("怎么解：")
+            # P4-C：每项都带稳定 rule_id —— agent 报告它，而不是回去读源码推规则。
+            for code, msg in probs:
+                lines.append("  - [%s] %s" % (_hook_rule_id(code), msg))
+            lines.append("满足方式（报告 rule_id，不要绕门）：")
             for code in list(dict.fromkeys(c for c, _ in probs)):
-                lines.append("  - " + HELP[code])
+                _rid = _hook_rule_id(code)
+                _th, _how, _retry = _rule_spec(_rid)
+                lines.append("  - [%s] %s" % (_rid, HELP.get(code) or _how))
+                if _retry:
+                    lines.append("      重试：%s" % _retry)
+            lines.append("（机器读：`loop.py status --json | jq .blocked`）")
             return BLOCK, "\n".join(lines), action
         if action == "write_verified":
             return 0, ("ops-gate ✓ %s（%s）：verified 提案门通过"
@@ -1542,6 +1549,170 @@ def _mcp_named(payload, names):
 _PERF_EV_MOD = None
 
 
+_BLOCKED_MOD = None
+
+
+def _blocked_mod():
+    """加载 `engine/plan/blocked.py`（rule_id 文案的唯一来源；缺了不锁死）。"""
+    global _BLOCKED_MOD
+    if _BLOCKED_MOD is not None:
+        return _BLOCKED_MOD if _BLOCKED_MOD is not False else None
+    try:
+        import importlib.util as _u
+        path = pathlib.Path(__file__).resolve().parents[1] / "engine" / "plan" / "blocked.py"
+        if not path.is_file():
+            _BLOCKED_MOD = False
+            return None
+        spec = _u.spec_from_file_location("_ops_plan_blocked", str(path))
+        m = _u.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        _BLOCKED_MOD = m
+        return m
+    except Exception:                       # noqa: BLE001
+        _BLOCKED_MOD = False
+        return None
+
+
+#: ops_gate 检查码 → 稳定 rule_id（P4-C：所有门拒绝文案统一带 rule_id）。
+_GATE_RULE_ID = {
+    "A": "gate.contract",
+    "B": "gate.identity",
+    "C": "gate.direction_budget",
+    "D": "gate.deliverable_shape",
+    "E": "gate.write_artifact",
+    "F": "gate.verified_write",
+    "G": "gate.measure_bypass",
+    "H": "gate.roofline_first",
+    "N": "gate.run_target",
+}
+
+
+def _hook_rule_id(code):
+    """检查码 → rule_id（未知码也返回非空，绝不让拒绝文案没有 rule_id）。"""
+    return _GATE_RULE_ID.get(str(code or ""), "gate.contract")
+
+
+def _rule_spec(rule_id):
+    """rule_id → (threshold, how_to_satisfy, retry_hint)；目录不可用时给兜底。"""
+    m = _blocked_mod()
+    if m is None:
+        return ("—", "按拒绝原文修；不动引擎内部实现来推规则", "修完重试")
+    spec = (m.RULES or {}).get(str(rule_id or "")) or {}
+    return (str(spec.get("threshold") or "—"),
+            str(spec.get("how_to_satisfy") or "按拒绝原文修"),
+            str(spec.get("retry_hint") or "修完重试"))
+
+
+def _with_rule_id(rule_id, msg):
+    """给门拒绝消息加统一前缀：`[rule_id]` + 尾部「满足方式/重试」。幂等。"""
+    if not msg:
+        return msg
+    rid = str(rule_id or "")
+    if rid and ("[" + rid + "]") not in str(msg).splitlines()[0]:
+        msg = "[%s] %s" % (rid, msg)
+    if "满足方式：" not in msg and "怎么解" not in msg:
+        _th, _how, _retry = _rule_spec(rid)
+        msg = (msg.rstrip() + "\n\n满足方式（报告 rule_id，不要绕门）：" + _how
+               + "\n重试：" + _retry + "\n（机器读：`loop.py status --json | jq .blocked`）")
+    return msg
+
+
+# ---------------------------------------------------------------- 门禁考古
+#: 想「逆向门禁」时被读的引擎实现（P4-C，attempt-64：27 次引用、10 次真读源码）。
+#: 只认这四类：escalation / perf_targets / opt_matrix / loop_run_*。
+_ARCHAEOLOGY_RE = re.compile(
+    r"engine/(?:escalation|perf_targets|opt_matrix|loop_run_[A-Za-z0-9_]*)"
+    r"(?:\.py)?\b")
+#: 「读」类动作：Bash 里的 cat/sed/grep/...；Read/Grep/Glob 工具另判。
+_READ_OP_RE = re.compile(
+    r"(^|[;&|\s])(cat|sed|head|tail|grep|egrep|rg|awk|less|more|nl|stat|wc|diff|"
+    r"python3?\s+-c|find)\b")
+#: 连续读几次给提示（一次 attempt 只提示一次）。
+ARCHAEOLOGY_AT = 3
+
+
+def _archaeology_target(payload):
+    """这次工具调用是不是在读引擎判定实现；是则返回命中的文件名，否则 ""。"""
+    tool = payload.get("tool_name") or ""
+    ti = payload.get("tool_input") or {}
+    if tool in ("Read", "Grep", "Glob"):
+        blob = " ".join(str(ti.get(k) or "") for k in
+                        ("file_path", "path", "pattern", "glob"))
+        m = _ARCHAEOLOGY_RE.search(blob.replace("\\", "/"))
+        return m.group(0) if m else ""
+    if tool != "Bash":
+        return ""
+    cmd = str(ti.get("command") or "")
+    if not cmd or not _READ_OP_RE.search(cmd):
+        return ""
+    m = _ARCHAEOLOGY_RE.search(cmd.replace("\\", "/"))
+    return m.group(0) if m else ""
+
+
+def _archaeology_gate(payload):
+    """同一 attempt 连续读 engine/ 判定实现 ≥3 次 → 给**一次** WARN + 引导。
+
+    不硬拦（调试时读源码是合法的）；但 attempt-64 实测 48% 工具调用在读代码、
+    10 次在读引擎源码，用它们反推「为什么被拒」——这些信息本该由
+    `next --json` 的 `blocked[]`（rule_id/threshold/how_to_satisfy）直接给出。
+    所以这里只做一件事：把 agent 从「逆向门禁」拉回「问门禁」。
+
+    返回 additionalContext 文本（"" = 不提示）。状态写
+    `<cwd>/.claude/ops_gate_archaeology.json`（与 `_repeat_run_gate` 同一约定），
+    连续计数：读到引擎实现 +1，读**其它文件**清零（读别的源码不算考古）。
+    """
+    tool = payload.get("tool_name") or ""
+    cwd = str(payload.get("cwd") or "")
+    if not cwd:
+        return ""
+    target = _archaeology_target(payload)
+    ti = payload.get("tool_input") or {}
+    other_read = (tool in ("Read", "Grep", "Glob")
+                  and str(ti.get("file_path") or ti.get("path") or ""))
+    root = pathlib.Path(cwd) / ".claude"
+    path = root / "ops_gate_archaeology.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    except (OSError, ValueError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    if not target:
+        if other_read and data.get("streak"):
+            data["streak"] = 0          # 读别的文件 → 连续链断
+            try:
+                root.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(data), encoding="utf-8")
+            except OSError:
+                pass
+        return ""
+    data["streak"] = int(data.get("streak") or 0) + 1
+    data["last"] = target[:120]
+    warned = bool(data.get("warned"))
+    fire = False
+    if data["streak"] >= ARCHAEOLOGY_AT and not warned:
+        fire = True
+        data["warned"] = True
+        data["warned_at"] = time.strftime("%H:%M:%S")
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(data), encoding="utf-8")
+    except OSError:
+        return ""
+    if not fire:
+        return ""
+    return (
+        "门禁考古 WARN（同一 attempt 连续第 %d 次读引擎判定实现：%s）\n"
+        "规则不在源码里，在产物里 —— 读源码推规则等于自己给自己写门禁：\n"
+        "  1) 先跑 `loop.py next --json` / `loop.py status --json`，"
+        "看 `blocked[]` 的 `rule_id` / `threshold` / `current` / `how_to_satisfy` / `retry_hint`；\n"
+        "  2) 被门拒时，把拒绝文案里的 `[rule_id]` 报给引擎（写进 report/结论），"
+        "**不要尝试绕过**（改 purpose、加环境变量、复制产物都算绕门）；\n"
+        "  3) 只有 blocked[] 解释不了时才看源码，并在结论里写清是引擎信息缺口。\n"
+        "（本提示每个 attempt 只出现一次，不拦你的工具调用。）"
+        % (data["streak"], target))
+
+
 def _perf_ev_mod():
     """加载 engine/perf_evidence.py（与本文件同属 Plugins/ops）。"""
     global _PERF_EV_MOD
@@ -1588,8 +1759,21 @@ def _perf_evidence_gate(payload):
         return ALLOW, ""
     cmd = str((payload.get("tool_input") or {}).get("command") or "")
     # 真臂实测（attempt-61）：`OPS_GATE_PERF_EVIDENCE=off <cmd>` 前缀只进被测命令的 env，
-    # hook 进程读不到 → 逃生口无效。这里同时认命令文本里的开关（测试/调试用）。
+    # hook 进程读不到 → 逃生口无效。这里同时认命令文本里的开关（**仅测试/调试**）。
+    #
+    # ★ P4-C：attempt-64 实测这个逃生口被当常规后门用了 5 次（08:32/08:37/08:43/
+    # 08:46…），而门自己的拒绝文案里还写着「测试/调试可 off」。现在：开关仍放行
+    # （测试要用），但**每次使用都留痕 + 打印 WARN**，真臂分析能一眼看到。
     if "OPS_GATE_PERF_EVIDENCE=off" in cmd or "OPS_GATE_PERF_EVIDENCE=0" in cmd:
+        try:
+            _log({"ts": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                  "action": "perf_evidence_off", "rc": 0, "tool": "Bash",
+                  "head": "WARN OPS_GATE_PERF_EVIDENCE=off used (test-only escape)"})
+        except Exception:                    # noqa: BLE001
+            pass
+        print("[WARN] ops-gate: `OPS_GATE_PERF_EVIDENCE=off` 仅测试/调试可用，"
+              "arm 里使用会留痕（规则见 blocked[] 的 gate.perf_evidence）。",
+              file=sys.stderr)
         return ALLOW, ""
     if not cmd or "--help" in cmd:
         return ALLOW, ""
@@ -1681,12 +1865,14 @@ def main():
     # 放在最前面：判据不成立时，后面那些门判的东西都没意义。
     _prc, _prwhy = _perf_evidence_gate(payload)
     if _prc == BLOCK:
+        _prwhy = _with_rule_id('gate.perf_evidence', _prwhy)
         print(_prwhy, file=sys.stderr)
         _emit_decision(_prwhy)
         return BLOCK
     # 证据门：报告落盘时必须引用工具输出（只拦一次）
     _egrc, _egwhy = _evidence_gate(payload)
     if _egrc == BLOCK:
+        _egwhy = _with_rule_id('gate.evidence', _egwhy)
         print(_egwhy, file=sys.stderr)
         _emit_decision(_egwhy)
         return BLOCK
@@ -1694,6 +1880,7 @@ def main():
     # `timeout 900 hipprof ...` 这种命令不含 .py，_worth_checking 会直接放行。
     _grc, _gwhy = _budget_gate(payload)
     if _grc == BLOCK:
+        _gwhy = _with_rule_id('budget.exhausted', _gwhy)
         print(_gwhy, file=sys.stderr)
         _emit_decision(_gwhy)
         return BLOCK
@@ -1702,6 +1889,7 @@ def main():
     # （轮 5 实测：10 个 rep 只有 3 个到达 Stop）。
     _t4rc, _t4why = _t4_report_gate(payload)
     if _t4rc == BLOCK:
+        _t4why = _with_rule_id('gate.report_trace', _t4why)
         print(_t4why, file=sys.stderr)
         _emit_decision(_t4why)
         return BLOCK
@@ -1709,12 +1897,14 @@ def main():
     _sgr, _sgwhy = (_sediment_gate(payload) if _FLOW_GATES_ON
                      else (ALLOW, ""))
     if _sgr == BLOCK:
+        _sgwhy = _with_rule_id('gate.sediment', _sgwhy)
         print(_sgwhy, file=sys.stderr)
         _emit_decision(_sgwhy)
         return BLOCK
     # T2 摸底门：前 10 次工具调用内必须碰引擎（针对失效 B「根本没试」）
     _t2rc, _t2why, _t2ctx = _t2_gate(payload)
     if _t2rc == BLOCK:
+        _t2why = _with_rule_id('gate.engine_first', _t2why)
         print(_t2why, file=sys.stderr)
         _emit_decision(_t2why)
         return BLOCK
@@ -1729,44 +1919,60 @@ def main():
     # 不看后缀（`runs/loop/x.jsonl` 不在 `_worth_checking` 的源码后缀里）。
     _wrc, _wwhy = _guard_artifact_write(payload)
     if _wrc == BLOCK:
+        _wwhy = _with_rule_id('gate.write_boundary', _wwhy)
         print(_wwhy, file=sys.stderr)
         _emit_decision(_wwhy)
         return BLOCK
     _yg, _yg_why = _yaml_guard(payload)
     if _yg == BLOCK:
+        _yg_why = _with_rule_id('gate.yaml_guard', _yg_why)
         print(_yg_why, file=sys.stderr)
         _emit_decision(_yg_why)
         return BLOCK
     _fcg, _fcg_why = _fake_card_gate(payload)
     if _fcg == BLOCK:
+        _fcg_why = _with_rule_id('gate.fake_card', _fcg_why)
         print(_fcg_why, file=sys.stderr)
         _emit_decision(_fcg_why)
         return BLOCK
     _rrg, _rrg_why = _repeat_run_gate(payload)
     if _rrg == BLOCK:
+        _rrg_why = _with_rule_id('gate.repeat_run', _rrg_why)
         print(_rrg_why, file=sys.stderr)
         _emit_decision(_rrg_why)
         return BLOCK
     _wprc, _wpwhy = _write_path_gate(payload)
     if _wprc == BLOCK:
+        _wpwhy = _with_rule_id('gate.write_path', _wpwhy)
         print(_wpwhy, file=sys.stderr)
         _emit_decision(_wpwhy)
         return BLOCK
     _lsg, _lsg_why = _library_swap_gate(payload)
     if _lsg == BLOCK:
+        _lsg_why = _with_rule_id('gate.library_swap', _lsg_why)
         print(_lsg_why, file=sys.stderr)
         _emit_decision(_lsg_why)
         return BLOCK
     _rrc, _rwhy = _read_loop_gate(payload)
     if _rrc == BLOCK:
+        _rwhy = _with_rule_id('gate.read_loop', _rwhy)
         print(_rwhy, file=sys.stderr)
         _emit_decision(_rwhy)
         return BLOCK
     _mrc, _mwhy = _masked_stderr_gate(payload)
     if _mrc == BLOCK:
+        _mwhy = _with_rule_id('gate.masked_stderr', _mwhy)
         print(_mwhy, file=sys.stderr)
         _emit_decision(_mwhy)
         return BLOCK
+    # 门禁考古：连续读引擎判定实现 → 给一次 WARN + 引导（**不拦**，避免误伤调试）。
+    _arc_ctx = _archaeology_gate(payload)
+    if _arc_ctx:
+        print(json.dumps({"hookSpecificOutput": {
+            "hookEventName": "PreToolUse",
+            "permissionDecision": "allow",
+            "additionalContext": _arc_ctx}}, ensure_ascii=False))
+        return ALLOW
     if not _worth_checking(payload):
         return ALLOW
     try:
@@ -1785,12 +1991,14 @@ def main():
         _tgrc, _tgwhy = (_tool_gate(payload) if _FLOW_GATES_ON
                          else (ALLOW, ""))
         if _tgrc == BLOCK:
+            _tgwhy = _with_rule_id('gate.tool_first', _tgwhy)
             print(_tgwhy, file=sys.stderr)
             _emit_decision(_tgwhy)
             return BLOCK
         _drc, _dwhy = (_derive_gate(payload) if _FLOW_GATES_ON
                        else (ALLOW, ""))
         if _drc == BLOCK:
+            _dwhy = _with_rule_id('gate.derive', _dwhy)
             print(_dwhy, file=sys.stderr)
             _emit_decision(_dwhy)
             return BLOCK
