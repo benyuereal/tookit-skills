@@ -10,8 +10,9 @@
 2. :func:`next_task`：决策表唯一入口，返回 :class:`Decision`；
    同一签名**恰好**返回一个 task（互斥/完备），且幂等（纯函数）。
 3. :class:`Decision`：``task + blocked[] + reasons + command + retry_hint``，
-   ``to_json()`` 可落盘。``blocked`` 先用**简化版** :class:`GateProblem`
-   （``rule_id/how_to_satisfy/retryable``），P4-C 接真实 GateProblem 后替换。
+   ``to_json()`` 可落盘；``to_action()`` 投影成契约层 :class:`contracts.Action`
+   （含 ``blocked``，FIX1）。``blocked`` 的元素是 :class:`contracts.GateProblem`
+   （本模块 re-export；P4-C 接真实门谓词后只换生成方）。
 
 决策表优先级（与 task-76 一致，写死在 :func:`_route` 里）：:
 
@@ -46,9 +47,15 @@ from . import command as CMD
 from . import producers as PROD
 from . import rules
 from .blackboard import Blackboard
-from .contracts import ArtifactKind, ContractError, action_kind_for_task
-from .contracts import GateProblem  # FIX4 P0-2：全层统一 blocked dataclass（contracts）
-from .contracts import is_exempt_purpose
+from .contracts import (
+    Action,
+    ActionKind,
+    ArtifactKind,
+    ContractError,
+    GateProblem,  # FIX4 P0-2 + FIX1：唯一 blocked dataclass（五字段；Action.blocked 元素）
+    action_kind_for_task,
+    is_exempt_purpose,
+)
 
 __all__ = [
     "CANONICAL_TASKS",
@@ -206,14 +213,14 @@ class StateSignature:
 
 
 # ---------------------------------------------------------------------------
-# GateProblem：**唯一形状在 contracts**（FIX4 P0-2 / R1 P1-1）
+# GateProblem：**唯一真源在 contracts**（FIX1 上移 + FIX4 五字段收敛）
 # ---------------------------------------------------------------------------
-#
-# 以前本模块自带 7 字段 GateProblem，executor/compose 各有一套 8 字段，
-# 三处字段名与 rule_id 命名空间互不相交。现在：
-#   · dataclass = ``contracts.GateProblem``（对外五字段，to_dict() 只输出五字段）；
-#   · 规则目录/补齐文案 = ``pipeline.rules.RULES``（未登记 rule_id 直接报错）；
-#   · 本模块保留 ``GateProblem`` 名字只为兼容老调用方（== contracts 的同一个类）。
+# ``contracts.GateProblem`` 既是 ``Action.blocked`` 的元素类型（FIX1：P5-F 报告 S2，
+# 契约层不能反向 import 决策层），也是 decision/executor/compose/render 共用的
+# blocked 形状（FIX4：R1 P1-1，对外五字段 rule_id/threshold/current/how_to_satisfy/
+# retry_hint；severity/message/retryable 为内部审计字段）。
+# 本模块保留 ``GateProblem`` 名字只为兼容老调用方（== contracts 的同一个类）；
+# 规则目录/补齐文案在 ``pipeline.rules.RULES``（未登记 rule_id 直接报错）。
 
 
 # ---------------------------------------------------------------------------
@@ -340,7 +347,10 @@ DEFAULT_TASKS: Mapping[str, Task] = MappingProxyType(
             _make_task(
                 "card",
                 "建/修复卡面：题面、形状、基准、基线可复核且可 claim",
-                upstream=(ArtifactKind.SPEC,),
+                # FIX1（P5-F S3）：card 不消费已入库 artifact（SPEC 是产物）。
+                # 材料 task.md/reference 在 TaskSpec.external_inputs（不参与 evidence
+                # 校验）；FIX4 仍把 SPEC 登记为 producers.EXTERNAL_INPUTS。
+                upstream=(),
                 downstream=(ArtifactKind.SPEC, ArtifactKind.BASELINE_RECEIPT),
                 command="python3 -I scripts/op_bootstrap.py --from-task {card}",
                 retry_hint="先跑 card_doctor 查卡；卡面契约/基线不可测时不要往下走",
@@ -1041,6 +1051,31 @@ class Decision:
             return "blocked"
         kind = action_kind_for_task(self.task.task_type)
         return kind.value if kind is not None else ""
+
+    def to_action(self) -> Action:
+        """把本轮 Decision 投影成 :class:`contracts.Action`（next_action 的真实形状）。
+
+        FIX1（P5-F 报告 S2）：``Action`` 已有 ``blocked`` 字段，决策层的阻塞明细
+        不再需要组合层造只读替身，直接投影即可：
+
+        - ``kind``：走 :func:`contracts.action_kind_for_task` 唯一映射表
+          （``Decision.action_kind``；blocked 时显式 ``ActionKind.BLOCKED``）；
+        - ``task_type``：12 类规范名（与 ``Decision.task.task_type`` 同源，
+          ``TaskSpec`` 差异由组合层按 task_type 解析，本投影不携带 TaskSpec 字段）；
+        - ``blocked``：``tuple[GateProblem, ...]`` 原样带（被 blocked 时
+          ``Decision.command`` 必为空，由 ``Decision.__post_init__`` 保证）。
+
+        只做**投影**，不补工具/阈值（``Action.validate()`` 的 ``analyze 必须给
+        tool`` 等约束仍由调用方/门负责），不写盘、不执行。
+        """
+        return Action(
+            kind=ActionKind.parse(self.action_kind, where="Decision.action_kind"),
+            reason=self.reasons[0],
+            command=self.command,
+            task_type=self.task.task_type,
+            requires_artifact=self.task.upstream,
+            blocked=self.blocked,
+        )
 
     def to_json(self) -> dict[str, Any]:
         """JSON 可落盘形态（``task_type/phase`` 顶层冗余便于渲染任务卡）。"""

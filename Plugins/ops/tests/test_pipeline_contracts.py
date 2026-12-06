@@ -327,6 +327,54 @@ class TestAction:
         assert _json_roundtrip(action) == action
         assert action.validate() == []
 
+    def test_blocked_field_and_backward_compatible_from_dict(self):
+        """FIX1（P5-F S2）：blocked 进 Action 契约；历史 JSON（无该字段）仍可读。"""
+        problem = C.GateProblem(
+            rule_id="upstream.has_impl",
+            threshold="has_impl=true",
+            current="has_impl=false",
+            how_to_satisfy="先写实现并构建",
+        )
+        action = C.Action(
+            kind="blocked",
+            reason="缺实现证据",
+            task_type="implement",
+            blocked=(problem,),
+        )
+        assert action.blocked == (problem,)
+        assert action.validate() == []
+        payload = action.to_dict()
+        assert payload["blocked"] == [problem.to_dict()]
+        assert _json_roundtrip(action) == action
+
+        # 向后兼容：旧 Action JSON 没有 blocked 键 → 默认空元组
+        legacy = dict(payload)
+        legacy.pop("blocked")
+        assert C.Action.from_dict(legacy).blocked == ()
+
+    def test_blocked_accepts_mappings_and_rejects_garbage(self):
+        action = C.Action(
+            kind="blocked",
+            reason="缺证据",
+            blocked=[{"rule_id": "upstream.has_spec"}, {"rule_id": "state.blocked"}],
+        )
+        assert [item.rule_id for item in action.blocked] == [
+            "upstream.has_spec",
+            "state.blocked",
+        ]
+        with pytest.raises(C.ContractError):
+            C.Action(kind="wait", reason="等", blocked="not-a-list")
+        with pytest.raises(C.ContractError):
+            C.Action(kind="wait", reason="等", blocked=[{"severity": "block"}])
+
+    def test_blocked_duplicate_rule_id_reported_by_validate(self):
+        action = C.Action(
+            kind="blocked",
+            reason="缺证据",
+            blocked=[{"rule_id": "state.blocked"}, {"rule_id": "state.blocked"}],
+        )
+        assert any("重复 rule_id" in item for item in action.validate()), action.validate()
+
 
 # ---------------------------------------------------------------------------
 # StageSpec

@@ -225,6 +225,34 @@ def test_gate_problem_task_decision_reject_bad_input():
     assert json.loads(json.dumps(decision.to_json(), ensure_ascii=False))["task_type"] == "implement"
 
 
+def test_decision_to_action_contract():
+    """FIX1（P5-F 报告 S2）：Decision → contracts.Action 投影，blocked 进契约字段。"""
+    bb = _fixture("op-moe-layer-l1")["bb"]
+    decision = D.next_task(bb)
+    action = decision.to_action()
+
+    assert isinstance(action, C.Action)
+    assert action.kind.value == decision.action_kind
+    assert action.task_type == decision.task.task_type
+    assert action.command == decision.command
+    assert action.requires_artifact == decision.task.upstream
+    assert action.blocked == decision.blocked == ()
+
+    # blocked 分支：明细必须完整进 Action.blocked（render 任务卡直接消费）
+    blocked_stop = BB.StopState(
+        should_stop=True, reason="blocked", action="blocked", detail="GPU 被外部负载占满"
+    )
+    blocked = D.next_task(dataclasses.replace(bb, stop=blocked_stop))
+    blocked_action = blocked.to_action()
+    assert blocked_action.kind is C.ActionKind.BLOCKED
+    assert blocked_action.command == ""
+    assert blocked_action.blocked == blocked.blocked
+    assert all(isinstance(problem, C.GateProblem) for problem in blocked_action.blocked)
+    payload = json.loads(json.dumps(blocked_action.to_dict(), ensure_ascii=False))
+    assert payload["blocked"][0]["rule_id"] == "state.blocked"
+    assert payload["blocked"][0]["how_to_satisfy"]
+
+
 # ---------------------------------------------------------------------------
 # 2. 签名投影：真实卡（只读 / 可追溯 / 不 print / 不编造）
 # ---------------------------------------------------------------------------

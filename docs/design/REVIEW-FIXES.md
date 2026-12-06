@@ -10,7 +10,8 @@
 
 R1 的「接线三件套」缺两件（evidence 生产、命令渲染）与 P4-B 承接已补：**真实三卡
 不再恒 blocked、card 不再自锁、blocked 统一为五字段、12 条命令与真实 CLI 对齐**；
-10 条测试缺口全部落地。**未修**的是需要动 engine/跨分支的项（`Decision.task` 契约
+10 条测试缺口全部落地。**FIX4b 已并入 FIX1（external_inputs / Action.blocked /
+Decision.to_action / render 语义），两套语义并存**（见 §10）。**未修**的是需要动 engine/跨分支的项（`Decision.task` 契约
 断层、P1-2 attempt 水位、P1-4/5/6/7/8、P2-*），逐条给出原因与后续方案（§3）。
 
 ## 1. 修了什么（按 task-93 的 4 组 P0/P1）
@@ -256,6 +257,57 @@ python3 -m pytest test_pipeline_contracts test_blackboard_fields test_blackboard
    purpose/blocked 两边规则都已进 pipeline 单源，合入时做并集。
 5. **live fixture 是快照**：卡数据/账本后续变化不会让测试红（正是 P0-5 的目的）；
    它不替代接线后的真臂对账。
+
+## 10. FIX4b（2026-12-06）：并入 FIX1（`wip/p5-compose-fix @a19ef84`）
+
+**背景**：FIX4 基于 `wip/p5-compose @d88370e`，未含 FIX1；合 main 后 render 里 FIX1
+的 `_action_is_blocked` / `_command_vars` / `_render_command` / external_inputs 渲染
+路径被 FIX4 重写覆盖，而 FIX1 的测试还在（v2 设计要保留的语义）→ 32 红。
+本轨把 `origin/wip/p5-compose-fix` merge 进 `wip/review-fixes`，**两套语义都保留**。
+
+### 10.1 冲突与解决方式
+
+| 文件 | 冲突形态 | 解决（FIX1 + FIX4 都保留） |
+|---|---|---|
+| `pipeline/contracts.py` | 自动合并出**两个 `GateProblem` 类**（FIX1 7 字段 / FIX4 五字段，后者会覆盖前者） | 删 FIX1 重复类，保留 FIX4 五字段 `GateProblem`（`to_dict()` 只输出五字段）；`GATE_SEVERITIES` 公开；FIX1 的 `_gate_problem_tuple`、`Action.blocked` 字段/校验/序列化全部保留；`from_dict` 缺 `rule_id` 报 `ContractError`（满足 FIX1 反例测试） |
+| `pipeline/decision.py` | import 段 + GateProblem 注释段 | import 合并（`Action/ActionKind/GateProblem` + FIX4 `command/producers/rules/is_exempt_purpose`）；GateProblem 仍是 contracts 别名（五字段）；FIX1 `Decision.to_action()` 保留；`DEFAULT_TASKS.card.upstream=()` 与 FIX1 TaskSpec 对齐 |
+| `pipeline/render.py` | `_blocked_problems` docstring + `_blocked_rule_ids` / `_command_vars` / `_render_command` 删除对 | 保留 FIX4 `_blocked_rule_ids`（五字段投影）+ FIX1 `_action_is_blocked`（旧 `kind=blocked` 无明细形态）；`_command_vars`/`_render_command` 保留函数名但**委托** `pipeline.command`（FIX4 单源不破，FIX1 命令变量渲染语义保留）；external_inputs 行、legacy blocked 行都在 |
+| `pipeline/compose.py` | `upstream_overlap` 文案 1 处 | 取并集：FIX1 的 `_DecisionActionView`（包真 `contracts.Action` + `Decision.to_action()`）保留；FIX4 的 `ComposeProblem(C.GateProblem)` 子类、规则目录化 prompt 问题、`signature` 注入保留；overlap 文案合并说明两套修法 |
+| `pipeline/task_registry.py` | 自动合并（仅 FIX1 改） | 采用 FIX1：`TaskSpec.external_inputs` 字段 + 校验（upstream 为空必须有 external_inputs）+ to_dict/from_dict/loader 透传 |
+| `tasks/card/task.py` | 自动合并（双方都改） | 取并集：FIX1 `upstream=()`+`external_inputs=("task.md","reference")` + FIX4 修后 command |
+| `tests/test_compose.py` | card blocked 断言 1 处 | 两套修法合并注释：FIX1（upstream 空+external_inputs）+ FIX4（SPEC 登记 EXTERNAL_INPUTS），断言无阻塞 |
+| `tests/test_decision_table.py` / `test_render_task_card.py` | 自动合并（FIX1 新增测试 + FIX4 改旧断言） | 保留双方：FIX1 的 `test_decision_to_action_contract`、`test_task_card_renders_contracts_action_blocked_field`、`test_task_card_kind_blocked_without_details_is_still_shown`、`test_card_task_card_shows_external_inputs...` 全绿 |
+| `tests/test_pipeline_contracts.py` / `test_task_registry.py` | 自动合并（仅 FIX1 新增） | 采用 FIX1 新增 5 条用例 |
+
+**冲突数**：git 报 **4 个内容冲突**（compose/decision/render/test_compose）+ **1 个
+语义冲突**（contracts 自动合并出重复 `GateProblem` 类，会静默覆盖五字段契约；手工
+去重为五字段单类）。其余 FIX1 文件自动合并后人工复核语义。
+
+### 10.2 两套语义并存清单（回归锁）
+
+- **FIX1**：`TaskSpec.external_inputs`（校验/序列化/loader）、`Action.blocked`（契约
+  字段 + `to_dict/from_dict/validate`）、`Decision.to_action()`（Decision→Action 唯一
+  映射）、render 展示 blocked/external_inputs/旧 `kind=blocked`、命令变量渲染。
+- **FIX4**：producer 矩阵（24 kind）+ SPEC external、blocked 五字段 + `rules.RULES`、
+  purpose 守卫、`pipeline.command` 单源、DEFAULT_TASKS↔TASKS 对齐、10 条缺口测试。
+
+### 10.3 测试
+
+```sh
+# task-101 要求的 5 文件（另加 test_pipeline_contracts 覆盖 FIX1 契约新增）
+python3 -m pytest test_compose test_executor test_decision_table test_task_registry \
+  test_render_task_card -q                      # 296 passed（FIX1 新增用例后 370 含 pipeline_contracts）
+python3 -m pytest <5 要求 + 10 缺口 + pipeline_contracts> -q
+# → 429 passed, 1 skipped, 2 xfailed
+```
+
+相关 pipeline 18 文件：157 passed / 2 skipped / **4 failed**（`test_stage_registry`
+S0/S1、`test_scheduler_shadow` 2 条）—— 与合并前 base 的干净 clone 环境红完全一致
+（缺未跟踪 runs/ 的 PMC/ISA 归因证据），非本轮引入。
+
+### 10.4 提交
+
+- merge commit（`git log` 最新）+ push `wip/review-fixes`；**不推 main**。
 
 ## 9. 提交
 

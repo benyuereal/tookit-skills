@@ -52,6 +52,7 @@ __all__ = [
     "StageSpec",
     "ActionKind",
     "Action",
+    "GateProblem",
     "StageId",
     "BlackboardView",
     "Binding",
@@ -67,6 +68,7 @@ __all__ = [
     "COST_LEVELS",
     "ARTIFACT_KINDS",
     "GATE_PROBLEM_FIELDS",
+    "GATE_SEVERITIES",
     "GateProblem",
     "NORMAL_PURPOSE",
     "PURPOSES",
@@ -258,7 +260,9 @@ GATE_PROBLEM_FIELDS: tuple[str, ...] = (
     "retry_hint",
 )
 
-_GATE_SEVERITIES = ("block", "warn")
+#: ``GateProblem.severity`` 允许值（block 拦派发 / warn 只提示；与 P5-B/P5-E 对齐）。
+GATE_SEVERITIES: tuple[str, ...] = ("block", "warn")
+_GATE_SEVERITIES = GATE_SEVERITIES
 #: rule_id 命名空间：``upstream.*`` / ``state.*`` / ``executor.*`` / ``compose.*`` / ...
 _RULE_RE = re.compile(r"^[a-z][a-z0-9_.]*$")
 
@@ -331,6 +335,8 @@ class GateProblem:
         })
         if unknown:
             raise contract_fail(where, "未知字段：%r" % (unknown,))
+        if "rule_id" not in data:
+            raise contract_fail(where, "缺少必填字段 rule_id")
         return cls(
             rule_id=as_str(data["rule_id"], where + ".rule_id"),
             threshold=as_str(data.get("threshold", ""), where + ".threshold"),
@@ -1055,6 +1061,34 @@ def action_kind_for_task(raw: Any) -> ActionKind | None:
     return ACTION_KIND_BY_TASK.get(str(raw or "").strip().lower())
 
 
+# ---------------------------------------------------------------------------
+# GateProblem：next_action.blocked 的元素（唯一真源；decision 从这里 re-export）
+# ---------------------------------------------------------------------------
+# GateProblem：唯一真源见文件上方的 contracts.GateProblem（FIX1 的 Action.blocked 元素
+# 类型与 FIX4 的五字段契约合并；这里不再重复定义类，只保留 Action 的归一化助手）。
+
+
+def _gate_problem_tuple(raw: Any, where: str) -> tuple[GateProblem, ...]:
+    """``Action.blocked`` 归一成 ``GateProblem`` 元组（对象/映射两种写法都收）。"""
+    if raw is None:
+        return ()
+    if isinstance(raw, GateProblem):
+        return (raw,)
+    if not isinstance(raw, (list, tuple)):
+        raise contract_fail(where, "期望 GateProblem 数组")
+    out: list[GateProblem] = []
+    for index, item in enumerate(raw):
+        if isinstance(item, GateProblem):
+            out.append(item)
+        elif isinstance(item, Mapping):
+            out.append(GateProblem.from_dict(item))
+        else:
+            raise contract_fail(
+                "%s[%d]" % (where, index), "必须是 GateProblem 或 mapping"
+            )
+    return tuple(out)
+
+
 _ACTION_NEEDS_COMMAND = (ActionKind.RUN, ActionKind.MEASURE, ActionKind.RECORD)
 _ACTION_NEEDS_REASON = (
     ActionKind.FALLBACK,
@@ -1071,6 +1105,11 @@ class Action:
     - ``task_type``：nextstep 的 12 类规范名（可追溯；不参与分派）；
     - ``requires_artifact``：该动作**消费**哪些产物（StageSpec.requires 的运行时版），
       P2-B 的 scheduler 用它判断「这一步的入口证据齐了没有」。
+
+    FIX1 补 ``blocked``（P5-F 报告 S2）：引擎既能给出「下一步做什么」，也能给出
+    「为什么现在做不了」（``decision.blocked`` 原样投影）。默认空元组，历史
+    ``Action`` JSON（无该字段）仍可读；``render_task_card`` 直接渲染明细，
+    不再依赖组合层造只读替身。
     """
 
     kind: ActionKind
@@ -1081,6 +1120,7 @@ class Action:
     payload: dict[str, Any] = field(default_factory=dict)
     task_type: str = ""
     requires_artifact: tuple[ArtifactKind, ...] = ()
+    blocked: tuple[GateProblem, ...] = ()
 
     def __post_init__(self) -> None:
         if not isinstance(self.kind, ActionKind):
@@ -1102,6 +1142,9 @@ class Action:
                     for member in self.requires_artifact
                 ),
             )
+        object.__setattr__(
+            self, "blocked", _gate_problem_tuple(self.blocked, "Action.blocked")
+        )
 
     def validate(self) -> list[str]:
         problems: list[str] = []
@@ -1138,6 +1181,17 @@ class Action:
                     problems.append("requires_artifact[%d] 必须是 ArtifactKind" % index)
             if len(set(self.requires_artifact)) != len(self.requires_artifact):
                 problems.append("requires_artifact 有重复项")
+        if not isinstance(self.blocked, tuple):
+            problems.append("blocked 必须是 GateProblem 元组")
+        else:
+            seen_rules: set[str] = set()
+            for index, problem in enumerate(self.blocked):
+                if not isinstance(problem, GateProblem):
+                    problems.append("blocked[%d] 必须是 GateProblem" % index)
+                elif problem.rule_id in seen_rules:
+                    problems.append("blocked 有重复 rule_id：%r" % (problem.rule_id,))
+                else:
+                    seen_rules.add(problem.rule_id)
         return problems
 
     def to_dict(self) -> dict[str, Any]:
@@ -1150,6 +1204,7 @@ class Action:
             "payload": json_copy(self.payload, "Action.payload"),
             "task_type": self.task_type,
             "requires_artifact": [kind.value for kind in self.requires_artifact],
+            "blocked": [problem.to_dict() for problem in self.blocked],
         }
 
     @classmethod
@@ -1160,7 +1215,16 @@ class Action:
             data,
             where,
             ("kind",),
-            ("reason", "stage", "tool", "command", "payload", "task_type", "requires_artifact"),
+            (
+                "reason",
+                "stage",
+                "tool",
+                "command",
+                "payload",
+                "task_type",
+                "requires_artifact",
+                "blocked",
+            ),
         )
         stage_raw = data.get("stage")
         payload_raw = data.get("payload", {})
@@ -1176,6 +1240,7 @@ class Action:
             requires_artifact=as_enum_list(
                 data.get("requires_artifact", []), ArtifactKind, where + ".requires_artifact"
             ),
+            blocked=_gate_problem_tuple(data.get("blocked", []), where + ".blocked"),
         )
 
 

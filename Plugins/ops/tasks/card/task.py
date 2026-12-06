@@ -30,9 +30,12 @@ SPEC = TaskSpec(
     task_type=TaskType.CARD,
     phase=Phase.INTAKE,
     purpose="建/修复卡面：题面、形状、基准、基线可复核且可 claim",
-    upstream=(
-        C.ArtifactKind.SPEC,
-    ),
+    # FIX1（P5-F 报告 S3）：card 是「建卡」，不消费任何已入库 artifact（设计附录 A
+    # 的 upstream 是「—」）；原 upstream=(SPEC,) 是语义矛盾 —— SPEC 是它的产物，
+    # 导致无卡状态反而被自己的产物卡死（has_spec=false ⇒ card 永远 blocked）。
+    # task.md/reference 是外部材料，登记在 external_inputs（不参与 evidence 校验）。
+    upstream=(),
+    external_inputs=("task.md", "reference"),
     downstream=(
         C.ArtifactKind.SPEC,
         C.ArtifactKind.BASELINE_RECEIPT,

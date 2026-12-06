@@ -202,6 +202,19 @@ def _upstream_kinds(task_spec: Any) -> list[str]:
     return [_kind(item) for item in _items(_field(task_spec, "upstream", ()))]
 
 
+def _external_inputs(task_spec: Any) -> list[str]:
+    """``TaskSpec.external_inputs``（task.md/reference 等外部材料；不参与 evidence 校验）。
+
+    FIX1（P5-F 报告 S3）：card 的 upstream 为空、材料是 ``task.md``/``reference``，
+    任务卡要把「上游」这一行仍然讲清楚，不能让 agent 以为没有入口条件。
+    """
+    return [
+        _value(item)
+        for item in _items(_field(task_spec, "external_inputs", ()))
+        if _value(item)
+    ]
+
+
 def _downstream_kinds(task_spec: Any) -> list[str]:
     return [_kind(item) for item in _items(_field(task_spec, "downstream", ()))]
 
@@ -232,9 +245,12 @@ def _producer_tool(task_spec: Any, kind: str) -> str:
 def _blocked_problems(bb: Any) -> list[dict[str, str]]:
     """``bb.next_action.blocked`` 的**五字段**投影（FIX4 P0-2：与 P4-C 同契约）。
 
-    decision/executor/compose 共用一个 :class:`contracts.GateProblem`；这里只读
-    对外五字段（rule_id/threshold/current/how_to_satisfy/retry_hint），不猜、
-    不补阈值 —— 没有的字段渲染成空串。
+    FIX1 + FIX4 合并后的语义：``blocked`` 已是 :class:`contracts.Action` 的契约
+    字段（由 ``decision.Decision.to_action()`` 填充；FIX1/P5-F S2），元素是
+    :class:`contracts.GateProblem`（FIX4/P4-C 五字段：rule_id/threshold/current/
+    how_to_satisfy/retry_hint）。本函数按字段名读取，不 import decision/executor
+    （render 保持只依赖 task_registry 的鸭子类型纪律），不猜、不补阈值——没有的
+    字段渲染成空串，由任务卡决定是否展示。
     """
     decision = _field(bb, "next_action", None)
     problems: list[dict[str, str]] = []
@@ -257,6 +273,41 @@ def _blocked_problems(bb: Any) -> list[dict[str, str]]:
 def _blocked_rule_ids(bb: Any) -> set[str]:
     """本轮 Decision.blocked 的 rule_id 集合（判「upstream 是否真缺」用）。"""
     return {problem["rule_id"] for problem in _blocked_problems(bb)}
+
+
+def _action_is_blocked(bb: Any) -> bool:
+    """``next_action`` 是否被标 blocked（有明细，或 ``kind=blocked`` 的旧形态；FIX1）。
+
+    旧形态（引擎既有 Action 只有 ``kind=blocked``、没有明细）也要显示「被阻塞」，
+    不许退化成「无 blocked」。
+    """
+    action = _field(bb, "next_action", None)
+    if _items(_field(action, "blocked", None)):
+        return True
+    return _value(_field(action, "kind", "")).lower() == "blocked"
+
+
+def _command_vars(bb: Any, task_spec: Any) -> dict[str, str]:
+    """命令模板可用变量（FIX1 的公开助手；**唯一口径**在 ``pipeline.command``）。
+
+    FIX1 原实现在 render 里自算 card/shape/tag；FIX4 统一到
+    :func:`pipeline.command.command_vars`（card=绝对路径、tag 不拿历史冠军顶）。
+    保留本函数名只为老调用方/测试兼容，内容委托，不给第二份判据。
+    """
+    return CMD.command_vars(bb, task_spec)
+
+
+def _render_command(command: str, bb: Any, task_spec: Any) -> str:
+    """渲染命令模板（FIX1 命令变量渲染 + FIX4 单源：`pipeline.command`）。
+
+    历史缺陷：旧实现把 ``<card>`` 换成**卡名**、``<tag>`` 换成历史冠军 tag，与
+    decision 的绝对路径不一致。现在唯一口径见 :func:`pipeline.command.render_command`
+    （card=绝对路径，运行期占位保留）；空模板返回原提示语（FIX1 行为保留）。
+    """
+    text = _value(command)
+    if not text:
+        return "（TaskSpec.command 为空；用 `loop.py next --json` 取命令）"
+    return CMD.render_command(text, bb, task_spec)
 
 
 def _render_retry_hint(bb: Any, task_spec: Any) -> str:
@@ -304,7 +355,9 @@ def render_task_card(bb: Any, task_spec: Any) -> str:
 
     固定字段（设计 v2 §5.1）：``task_type / phase / upstream 缺口(rule_id) /
     downstream / tools(required) / gate 阈值 / command / retry_hint``；若有
-    ``Decision.blocked``，逐条给出 rule_id / threshold / current / how_to_satisfy。
+    ``Decision.blocked``（FIX1 起进入契约 ``contracts.Action.blocked``），逐条给出
+    rule_id / threshold / current / how_to_satisfy；``upstream`` 为空时展示
+    ``TaskSpec.external_inputs``（card：task.md/reference），上游行不缺失。
 
     纯函数：只读入参，不读文件、不读卡、不 print、不写。
     """
@@ -312,6 +365,7 @@ def render_task_card(bb: Any, task_spec: Any) -> str:
     phase = _value(_field(task_spec, "phase", ""))
     purpose = _value(_field(task_spec, "purpose", ""))
     upstream = _upstream_kinds(task_spec)
+    external = _external_inputs(task_spec)
     downstream = _downstream_kinds(task_spec)
     evidence = _evidence_kinds(bb)
 
@@ -348,6 +402,9 @@ def render_task_card(bb: Any, task_spec: Any) -> str:
             for kind in upstream
         ]
         lines.append("上游：%s" % "  ".join(marks))
+    elif external:
+        # card：不消费已入库 artifact，入口材料是外部输入（不参与 evidence 校验）。
+        lines.append("上游：（无 artifact；外部输入：%s）" % ", ".join(external))
     for kind in upstream:
         if not _upstream_gap(kind):
             continue
@@ -397,6 +454,10 @@ def render_task_card(bb: Any, task_spec: Any) -> str:
                 lines.append("  retry_hint：%s" % problem["retry_hint"])
         if len(problems) > _MAX_PROBLEMS:
             lines.append("…（另有 %d 条，见 `loop.py next --json`）" % (len(problems) - _MAX_PROBLEMS))
+    elif _action_is_blocked(bb):
+        # 旧形态：next_action.kind=blocked 但没带明细（引擎既有 Action）——
+        # 也要显示"被阻塞"，不许退化成"无 blocked"。
+        lines.append("阻塞：next_action 标 blocked 但没有明细（见 `loop.py next --json` 的 reason）")
     else:
         lines.append("gate 阈值：无 blocked 时以 gate 判定为准；判据从 `loop.py next --json` 读")
 

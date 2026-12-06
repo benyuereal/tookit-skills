@@ -30,14 +30,18 @@
 1. ``Decision.task`` 是 12 类**最小契约**（无 tools/instrument/executor/fallback），
    而 P5-E/P5-C 要的是 P5-A ``TaskSpec``（含工具、instrument、派发方式）。
    → 按 task_type 从 ``task_registry.TASKS`` 解析；解析不到才退 ``Decision.task``
-   并在 notes 记 ``task_spec_fallback``（不静默）。
-2. P5-C 的自动任务卡从 ``bb.next_action.blocked`` / ``retry_hint`` 取 GateProblem，
-   而 ``contracts.Action``（P2-A）没有 ``blocked``/``retry_hint`` 字段。
-   → :class:`_DecisionBlackboard` 只读视图把 ``next_action`` 覆盖成本轮 Decision，
-   **不修改入参黑板**；这样任务卡能透出 ``rule_id / how_to_satisfy``。
-3. P5-A ``card.upstream=(SPEC,)`` 与设计附录 A 的「card upstream=—」不一致 →
-   无卡状态（``has_spec=false``）的 card 会带 ``upstream.has_spec`` 缺口。
-   组合层**不静默修复**，在 notes 记 ``upstream_overlap`` 并把差异留给 P5-A 轨裁决。
+   并在 notes 记 ``task_spec_fallback``（不静默）。**层间类型契约**：
+   ``Decision.task`` 是 :class:`pipeline.decision.Task`（≠ ``TaskSpec``），
+   组合层是二者唯一映射点；``Action.task_type`` 由 ``contracts.ACTION_KIND_BY_TASK``
+   映射（见 ``Decision.to_action()``），不另建词表。
+2. P5-F 报告 S2（FIX1 已修）：P5-C 的自动任务卡从 ``bb.next_action.blocked`` 取
+   GateProblem，而 ``contracts.Action`` 原无该字段。现在 ``Action.blocked`` 是契约
+   字段，``Decision.to_action()`` 负责填充；组合层只把真 ``Action`` 包进只读视图并
+   补 render 还需要的 ``retry_hint`` / ``reasons``，不再伪造 Action。
+3. P5-F 报告 S3（FIX1 已修）：P5-A ``card.upstream=(SPEC,)`` 与设计附录 A 的
+   「card upstream=—（task.md/reference）」矛盾 → 已改为 ``upstream=()`` +
+   ``external_inputs=("task.md","reference")``（不参与 evidence 校验）。
+   组合层仍保留 ``upstream_overlap`` 审计备注（claim/deliver 等 artifact 双挂）。
 
 纯函数约束（测试用 AST + 运行期双重锁）：
 
@@ -85,44 +89,57 @@ RULE_PROMPT_MISSING = "compose.prompt.missing"
 # ---------------------------------------------------------------------------
 @dataclass(frozen=True)
 class _DecisionActionView:
-    """``contracts.Action`` 的只读替身（只补 P5-C 需要的两个字段）。
+    """下一动作视图：真 :class:`contracts.Action` + render 需要的两个补充字段。
 
-    P5-C 任务卡读 ``next_action.blocked``（GateProblem 投影）与
-    ``next_action.retry_hint``；P2-A 的 ``contracts.Action`` 里没有这两个字段
-    （它承载的是引擎既有 next_action，不装 P5-B 的 GateProblem）。
-    组合层用一个**视图**补齐，而不是去改 contracts 或 Decision。
+    FIX1（P5-F 报告 S2 修复）之后，``contracts.Action`` 已带 ``blocked`` 字段，
+    ``decision.Decision.to_action()`` 负责填充；组合层不再需要"假 Action"：
+    ``kind`` / ``task_type`` / ``blocked`` / ``command`` 全部从真 ``Action`` 透传，
+    只补 P5-C 任务卡还要读的 ``retry_hint`` 与 ``reasons``（Action 无这两个字段）。
+    构造时不改入参、不写盘；原黑板 ``next_action`` 不被覆盖（由 Mapping 视图兜住）。
     """
 
-    kind: str
-    task_type: str
-    blocked: tuple[Any, ...] = ()
+    action: C.Action
     retry_hint: str = ""
     reasons: tuple[str, ...] = ()
-    command: str = ""
+
+    @property
+    def kind(self) -> str:
+        return self.action.kind.value
+
+    @property
+    def task_type(self) -> str:
+        return self.action.task_type
+
+    @property
+    def blocked(self) -> tuple[C.GateProblem, ...]:
+        return self.action.blocked
+
+    @property
+    def command(self) -> str:
+        return self.action.command
 
     @classmethod
-    def of(cls, decision: Any) -> "_DecisionActionView":
-        blocked = tuple(getattr(decision, "blocked", ()) or ())
+    def of(cls, decision: D.Decision) -> "_DecisionActionView":
+        """按 ``Decision.to_action()``（Decision→Action 唯一映射）投影本轮动作。"""
         return cls(
-            kind="blocked" if blocked else str(getattr(decision, "action_kind", "") or ""),
-            task_type=str(getattr(decision, "task_type", "") or ""),
-            blocked=blocked,
+            action=decision.to_action(),
             retry_hint=str(getattr(decision, "retry_hint", "") or ""),
             reasons=tuple(getattr(decision, "reasons", ()) or ()),
-            command=str(getattr(decision, "command", "") or ""),
         )
 
 
 class _DecisionBlackboard(Mapping):
-    """只读黑板视图：其它字段透传，``next_action`` 覆盖为本题 Decision。
+    """只读黑板视图：其它字段透传，``next_action`` 覆盖为本轮动作视图。
 
-    P5-C ``render`` 的 ``_field()`` 同时接受 Mapping 与对象属性；本视图实现
-    ``Mapping`` 协议即可让两套取数方式都工作（``_as_object()`` 会把 Mapping
-    归一成 ``SimpleNamespace`` 再交给 P5-A 的 ``prompt_key`` 判定，所以键必须是
-    黑板的真实字段名）。构造时不复制、不修改原黑板。
+    ``next_action`` 的值是 :class:`_DecisionActionView`（真 ``contracts.Action``
+    + ``retry_hint``/``reasons``）。P5-C ``render`` 的 ``_field()`` 同时接受
+    Mapping 与对象属性；本视图实现 ``Mapping`` 协议即可让两套取数方式都工作
+    （``_as_object()`` 会把 Mapping 归一成 ``SimpleNamespace`` 再交给 P5-A 的
+    ``prompt_key`` 判定，所以键必须是黑板的真实字段名）。构造时不复制、
+    不修改原黑板（原 ``next_action`` 保持原样）。
     """
 
-    def __init__(self, bb: Any, decision: Any) -> None:
+    def __init__(self, bb: Any, decision: D.Decision) -> None:
         self._bb = bb
         self._next = _DecisionActionView.of(decision)
         try:
@@ -187,6 +204,9 @@ def _spec_summary(spec: Any) -> dict[str, Any] | None:
         "gate": str(getattr(spec, "gate", "") or ""),
         "command": str(getattr(spec, "command", "") or ""),
         "upstream": [str(getattr(kind, "value", kind)) for kind in (getattr(spec, "upstream", ()) or ())],
+        "external_inputs": [
+            str(item) for item in (getattr(spec, "external_inputs", ()) or ())
+        ],
         "downstream": [
             str(getattr(kind, "value", kind)) for kind in (getattr(spec, "downstream", ()) or ())
         ],
@@ -210,9 +230,10 @@ class ComposeResult:
     :param problems: 组合层自己的阻塞项（如 agent 缺 prompt）
     """
 
-    signature: Any
-    decision: Any
-    execution: Any
+    signature: D.StateSignature
+    decision: D.Decision
+    execution: EX.ExecutionPlan
+    #: 执行/渲染用的 P5-A ``TaskSpec``；注册表坏时是 ``Decision.task`` 兜底（duck-typed）。
     task_spec: Any
     prompt: str
     prompt_key: str = "unknown"
@@ -344,8 +365,15 @@ def _lookup_spec(tasks: Any, task_type: str) -> Any:
 # ---------------------------------------------------------------------------
 # 三个子步骤（全部只读；失败降级不抛）
 # ---------------------------------------------------------------------------
-def _resolve_spec(decision: Any, tasks: Any) -> tuple[Any, list[str]]:
-    """``Decision.task``（最小契约）→ 执行/渲染用的 ``TaskSpec``；缺则兜底 + note。"""
+def _resolve_spec(decision: D.Decision, tasks: Any) -> tuple[Any, list[str]]:
+    """``Decision.task``（P5-B 最小契约）→ 执行/渲染用的 ``TaskSpec``；缺则兜底 + note。
+
+    类型契约：``decision.task`` 是 :class:`decision.Task`（12 类最小契约，
+    无 tools/instrument/executor），**不是** P5-A ``TaskSpec``；本函数按
+    ``task_type`` 从注册表取权威 ``TaskSpec``（唯一映射点）。兜底时返回
+    ``Decision.task``（duck-typed），并在 notes 里显式记 ``task_spec_fallback``。
+    ``external_inputs`` 只做展示、不参与 evidence 校验（executor 只校验 upstream）。
+    """
     notes: list[str] = []
     task_type = str(getattr(decision, "task_type", "") or "")
     spec = _lookup_spec(tasks, task_type)
@@ -366,7 +394,8 @@ def _resolve_spec(decision: Any, tasks: Any) -> tuple[Any, list[str]]:
     if overlap:
         notes.append(
             "upstream_overlap=%s:%s（同一 artifact 既入口又出口：修复/审计类语义；"
-            "SPEC 已登记为外部输入（definition.json/task.md），不构成自锁 —— FIX4 P0-1）"
+            "组合层只记录不修复；FIX1 已把 card 的入口材料移到 external_inputs"
+            "（task.md/reference），FIX4 的 producers.EXTERNAL_INPUTS 也登记了 SPEC）"
             % (task_type, ",".join(_task_key(kind) for kind in overlap))
         )
     return spec, notes
@@ -485,7 +514,7 @@ def plan_next(
     spec, spec_notes = _resolve_spec(decision, tasks_mapping)
     notes.extend(spec_notes)
 
-    # ⑤ 只读视图：把本轮 Decision 接进 next_action（P5-C 任务卡要 blocked/retry_hint）
+    # ⑤ 只读视图：本轮 Decision → contracts.Action（blocked 已入契约）+ retry_hint/reasons
     view = _DecisionBlackboard(bb, decision)
 
     # ⑥ 执行契约（P5-E；不执行）
