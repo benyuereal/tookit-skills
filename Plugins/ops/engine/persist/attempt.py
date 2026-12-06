@@ -37,19 +37,58 @@ def _summarize_written(detail: dict) -> dict:
     }
 
 
+def _trace_mod():
+    """按路径加载 engine/trace.py（persist 包内不 import engine 层，避免耦合）。"""
+    try:
+        import importlib.util as _ilu
+        import sys as _sys
+        key = "_ops_persist_trace"
+        if key in _sys.modules:
+            return _sys.modules[key]
+        _p = Path(__file__).resolve().parents[1] / "trace.py"
+        spec = _ilu.spec_from_file_location(key, str(_p))
+        mod = _ilu.module_from_spec(spec)
+        _sys.modules[key] = mod
+        spec.loader.exec_module(mod)
+        return mod
+    except Exception:                                # noqa: BLE001
+        return None
+
+
+def _trace_step(name, status, detail) -> None:
+    """TRACE-1：sediment 事件（每个落盘 step 一条）。旁路，异常全吞。"""
+    try:
+        mod = _trace_mod()
+        if mod is None or not mod.writer().enabled:
+            return
+        _d = detail if isinstance(detail, dict) else {"value": detail}
+        _added = _d.get("added")
+        mod.event("sediment", what=name, status=status,
+                  wrote=bool(_d.get("wrote")),
+                  added=(len(_added) if isinstance(_added, list) else _added),
+                  reason=_d.get("reason") or _d.get("why"))
+    except Exception:                                # noqa: BLE001
+        pass
+
+
 def _run_step(report: dict, name: str, fn, ctx: dict) -> None:
     try:
         report["detail"][name] = fn(ctx)
+        # TRACE-1：只记「这一步跑了、结果如何」，判据仍只有各 step 一份。
+        _trace_step(name, "ok", report["detail"][name])
     except PersistError as e:
         report["errors"].append({"what": name, "reason": str(e)})
         report["detail"][name] = {"status": "error"}
+        _trace_step(name, "error", {"reason": str(e)})
     except OSError as e:
         report["errors"].append({"what": name, "reason": "IO 失败：%s" % e})
         report["detail"][name] = {"status": "error"}
+        _trace_step(name, "error", {"reason": "IO 失败：%s" % e})
     except Exception as e:                                     # noqa: BLE001
-        report["errors"].append(
-            {"what": name, "reason": "未预期异常 %s: %s" % (type(e).__name__, e)})
+        _msg = "未预期异常 %s: %s" % (type(e).__name__, e)
+        report["errors"].append({"what": name, "reason": _msg})
         report["detail"][name] = {"status": "error"}
+        _trace_step(name, "error", {"reason": _msg})
 
 
 def persist_attempt(attempt_dir, card_name, *, dry_run=False, repo_root=None) -> dict:
