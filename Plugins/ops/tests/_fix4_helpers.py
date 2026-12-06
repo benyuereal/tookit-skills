@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import importlib.util
 import itertools
 import sys
 from pathlib import Path
@@ -16,12 +17,43 @@ REPO = Path(__file__).resolve().parents[3]
 OPS = REPO / "Plugins" / "ops"
 TESTS = OPS / "tests"
 FIXTURES = TESTS / "fixtures" / "live_cards"
-if str(OPS) not in sys.path:
-    sys.path.insert(0, str(OPS))
+# 无条件抢回最前：仓库里有**两个同名顶层包**（Plugins/ops/tools 与 scripts/tools），
+# 而多个测试文件在模块导入期把 scripts/ 插到 sys.path[0]（如 test_bench_std_contract.py）。
+# 这里只保证 `pipeline` 等本目录模块解析稳定；`tools.registry` 一律按路径加载
+# （load_tool_registry），不参与 sys.path 竞争。
+if str(OPS) in sys.path:
+    sys.path.remove(str(OPS))
+sys.path.insert(0, str(OPS))
 
 from pipeline import blackboard as BB  # noqa: E402
 from pipeline import contracts as C  # noqa: E402
 from pipeline import decision as D  # noqa: E402
+
+
+def load_tool_registry():
+    """按路径加载 ``Plugins/ops/tools/registry.py``（**不要** ``from tools import registry``）。
+
+    仓库里有**两个同名顶层包**：
+
+    * ``Plugins/ops/tools/``  —— ToolRegistry 单一真源（``registry.py``）；
+    * ``scripts/tools/``      —— 工具实现脚本（compare_bench / isa_probe / ...）。
+
+    ``import tools`` 解析到哪个包，取决于 sys.path 上谁在前，而多个测试文件在
+    **模块导入期**执行 ``sys.path.insert(0, REPO/"scripts")``（如
+    ``test_bench_std_contract.py``）—— 于是全量收集时 ``tools`` 会解析到
+    ``scripts/tools``（没有 registry.py），表现为「单独跑绿、全量 collect 报
+    ImportError: cannot import name 'registry' from 'tools'」。
+
+    按路径加载与 sys.path 顺序无关，也符合本仓库约定（``Plugins/ops/tools/
+    __init__.py``：仓库统一按路径加载；``tests/test_tool_registry.py`` 同样做法）。
+    """
+    path = OPS / "tools" / "registry.py"
+    spec = importlib.util.spec_from_file_location("_ops_tool_registry", str(path))
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["_ops_tool_registry"] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
 
 SHA = "a" * 64
 CARDS = ("op-moe-layer-l1", "op-flash-mla", "op-silu-mul")

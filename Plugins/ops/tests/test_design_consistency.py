@@ -20,13 +20,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from _fix4_helpers import D  # noqa: E402
+from _fix4_helpers import D, load_tool_registry  # noqa: E402
 
 from pipeline import command as CMD  # noqa: E402
 from pipeline import contracts as C  # noqa: E402
 from pipeline import producers as PROD  # noqa: E402
 from pipeline import task_registry as TR  # noqa: E402
-from tools import registry as TOOL_REG  # noqa: E402
+# 按路径加载，不 `from tools import registry`（scripts/tools 同名抢占，见 helper）
+TOOL_REG = load_tool_registry()  # noqa: E402
 
 
 def test_default_tasks_match_real_taskspecs_field_by_field():
