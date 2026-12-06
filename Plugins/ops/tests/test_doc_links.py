@@ -254,7 +254,10 @@ class TestRegistry(unittest.TestCase):
         # 扫不到它 —— 实测 attempt-55 报 `Unknown skill: ops:auto-iteration`，
         # 白丢一次 Skill 调用）。它进了 skills/ 就得被索引门覆盖到。
         indexed = set(re.findall(
-            r"(?m)^\|\s*`((?:op-|auto-iteration)[\w-]*)`\s*\|", text))
+            # 2026-12-06（P3.5 Phase B）：3 个知识域 = auto-iteration / hip-kernel /
+            # perf-roofline；其余 op-* 是卡与旧方法论 skill。
+            r"(?m)^\|\s*`((?:op-|auto-iteration|hip-kernel|perf-roofline)[\w-]*)`\s*\|",
+            text))
         actual = {p.name for p in _skill_dirs()}
         self.assertEqual(indexed - actual, set(), "ops/SKILL.md 索引里有不存在的 skill")
         self.assertEqual(actual - indexed, set(), "ops/SKILL.md 索引漏登记 skill")

@@ -56,6 +56,9 @@ PREFIX_EXEMPT = {
     'model-pr-history-knowledge', 'torch-profiler-layer-track',
     # 调试
     'cross-engine-acceptance-gate', 'debug-cuda-crash', 'debug-distributed-hang',
+    # P3.5 聚合知识域：目录名不带 op- 前缀是设计决定（D-2026-12-06 P3.5），
+    # 与 dcu-*（平台）和 op-*（算子卡/方法论）区分开。
+    'hip-kernel', 'perf-roofline',
 }
 MAIN_SCHEMA = {'name', 'description', 'version', 'license', 'kind'}
 LEGACY_FIELDS = {'metadata', 'shard', 'standalone', 'capabilities', 'intents',

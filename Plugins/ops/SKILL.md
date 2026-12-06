@@ -41,7 +41,7 @@ license: MIT
 > `../../docs/architecture/ENGINE.md`（开发态解析到包根 `docs/`；安装态解析到
 > `<skills根>/_dcu-toolkit-shared/docs/architecture/ENGINE.md`，由 install.sh 同步）。
 
-> 命名约定：本域 skill 一律 `op-` 前缀、不带 `dcu-` 前缀（`dcu-` 保留给源码/框架索引类 skill）。`op-` 前缀的作用是让路由表一眼可辨，并保证 `Plugins/ops/skills/` 下全是算子卡或算子卡方法论。
+> 命名约定：算子卡与旧方法论 skill 一律 `op-` 前缀、不带 `dcu-` 前缀（`dcu-` 保留给源码/框架索引类 skill）。**例外 = 3 个知识域**：`auto-iteration`（流程入口）、`hip-kernel`（编译调优 / CUDA→HIP 移植）、`perf-roofline`（roofline 预测 + PMC 读数）——它们是 P3.5 聚合域，旧 `op-*` 方法论 skill 在 Phase C 前原位保留、仍是正文权威。
 
 ## 二、目录约定：最小五件套 + 按需四件
 
@@ -154,6 +154,8 @@ query 之间**没有复用** ⇒ K 被整份读 `ceil(S/q_per_ktile)` 遍 ⇒ `A
 状态列就是 `data/ops/registry.json` 的 `status`（由 `Plugins/ops/tests/test_doc_links.py` 校验一致）：
 **先看这一列决定进哪张卡，不用逐个翻 registry**。方法学 skill 没有状态机，记 `—`。
 
+> **P3.5 后本域有且只有 3 个知识域**：`auto-iteration`（流程入口）、`hip-kernel`（编译/移植）、`perf-roofline`（预测/读数）；下表其余 `op-*` 方法论 skill 是它们的正文来源，Phase C 前原位保留、不删。
+
 | skill | 状态 | 定位 |
 |---|---|---|
 | `op-contract` | — | 契约怎么写：字段规范、容差分级、不变量清单、地板依据 |
@@ -161,6 +163,8 @@ query 之间**没有复用** ⇒ K 被整份读 `ceil(S/q_per_ktile)` 遍 ⇒ `A
 | `op-profiling` | — | 实测卡在哪：PMC 硬件计数器怎么读→三级证据 + 口径陷阱表 + 可执行解析器 `scripts/pmc.py`（唯一权威实现）；**和 op-bench 是两套口径，别混** |
 | `op-gate` | — | 怎么判：四道门（执行身份→正确性→不变量→A-B）、四档决策、回退与留痕 |
 | `auto-iteration` | — | 怎么找下一个改动：候选队列→单实验→机器判定→落盘记账；**单模型、可中断、不重复劳动**（配 `loop.py`） |
+| `hip-kernel` | — | **HIP 编译调优 + CUDA→HIP 移植**：镜像对标实现的 `-mllvm` 集、从 .so 设备 ELF 读 VGPR/占用率、aicc vs hipcc；mfma / async copy / LDS / DCU device 坑（合并 `op-hip-compile` + 外部 cuda-to-hip；正文仍指向旧目录） |
+| `perf-roofline` | — | **预测与读数**：roofline 上界 + 绑定约束 + 唯一分母口径 + PMC 三级证据 + 判停语义（合并 `op-roofline` + `op-profiling`；正文仍指向旧目录） |
 | `op-stack-design` | — | 选哪个库、流水线怎么排：十一库画像（结构定律/可调面/已知遗留税/何时选它）+ 十条流水线定律，**写代码前排掉结构性不可行的设计**；单算子突破换成整库选型 |
 | `op-roofline` | — | 改动从哪来：物理常数→推导规则→算子模型，**先出预测与绑定约束再写代码**（配 `derive.py` / `hipbudget.py`）；写不出预测说明还没理解为什么慢 |
 | `op-source-patch` | — | **源码级改动**：定位→取源→编译→改(patch)→回归→留痕六步。把「卡片说哪个实现好」和「源码怎么改掉编出来验回去」接上；本地已有源码不重拉；只允许 patch 不直接改树。**含两条已落地的引擎级配方**（indexer 打分降精度 / fp8 KV 直读删 gather，见 `references/engine-recipes.yaml`） |
