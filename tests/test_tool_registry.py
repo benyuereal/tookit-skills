@@ -168,7 +168,10 @@ def test_nextstep_stage_alias_renders(alias):
 
 
 def test_nextstep_hints_generated_not_handwritten():
-    src = (REPO / "Plugins/ops/engine/nextstep.py").read_text(encoding="utf-8")
+    # P3.2：nextstep 拆成 engine/plan/ 包；marker 可能在 nextstep.py 或 plan 子模块里。
+    eng = REPO / "Plugins/ops/engine"
+    files = [eng / "nextstep.py"] + sorted((eng / "plan").rglob("*.py"))
+    src = "\n".join(f.read_text(encoding="utf-8") for f in files if f.is_file())
     assert "_REGISTRY.task_tools(" in src, "_TOOLS_OF_TASK 不是从 registry 生成的"
     # 历史 7 类 task_type 的提示必须保留（真臂最常读到的入口）
     for tt in ("analyze", "direction", "implement", "ab_test", "ablate", "isa", "claim"):

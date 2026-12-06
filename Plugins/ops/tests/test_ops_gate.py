@@ -151,11 +151,14 @@ class Fixture:
         # 所以把 shim 拷过去，而不是 engine 实现。
         shutil.copy(REPO / "Plugins" / "ops" / "skills" / "auto-iteration" / "loop.py",
                     opt / "loop.py")
-        # shim 转发到 engine/loop.py，模拟布局里也要有它，否则 shim 会 sys.exit
-        eng = self.root / "Plugins" / "ops" / "engine"
-        eng.mkdir(parents=True, exist_ok=True)
-        shutil.copy(REPO / "Plugins" / "ops" / "engine" / "loop.py",
-                    eng / "loop.py")
+        # shim 转发到 engine/loop.py。P3.3 后 loop.py 是 CLI 门面，实现在
+        # engine/loop_*.py 等兄弟模块；模拟安装布局必须把整套 engine 带上
+        # （真实插件安装也是整目录部署，不再是单文件部署）。
+        for _d in ("engine", "instrument", "tools"):
+            shutil.copytree(REPO / "Plugins" / "ops" / _d,
+                            self.root / "Plugins" / "ops" / _d,
+                            dirs_exist_ok=True,
+                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
 
         self.card = self.root / "Plugins" / "ops" / "skills" / "op-demo"
         (self.card / "bench").mkdir(parents=True)
